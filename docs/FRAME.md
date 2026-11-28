@@ -19,8 +19,10 @@ this file and that one disagree, that one wins and this template is updated.
   "lab", baseUrl, toolDoorUrl, toolDoorProtocol: "mcp" }` from `LAB_NAME` and
   `NEXT_PUBLIC_APP_URL`. The platform files it in its product registry, the
   Suite reads the registry and creates the Lab's release switch (`labs`,
-  `enabled = FALSE`). No platform migration, no Suite migration, no Suite
-  list. It never blocks the start and does nothing without a platform door.
+  `enabled = FALSE`, `stage = 'beta'`). No platform migration, no Suite
+  migration, no Suite list. **Every new Lab carries the "Beta" label** on its
+  Suite tile until Niclas releases it as production-ready (decision 28 Nov
+  2026); the label is switched under `/operator/labs`, per environment. It never blocks the start and does nothing without a platform door.
   What stays manual: the service key named exactly `LAB_KEY`, and releasing
   the Lab under `/operator/labs`. Protection and product-specific role names
   are set by a platform migration only. Fallback for a Lab that cannot
