@@ -1,6 +1,6 @@
 # The frame — what every Beyondles Lab guarantees
 
-Checked on: 2026-11-27
+Checked on: 2026-11-28
 
 This template is the executable form of the Lab frame. A Lab built from it
 passes `/lab-pipeline check` for everything that lives in the repo. The
@@ -19,8 +19,10 @@ this file and that one disagree, that one wins and this template is updated.
   "lab", baseUrl, toolDoorUrl, toolDoorProtocol: "mcp" }` from `LAB_NAME` and
   `NEXT_PUBLIC_APP_URL`. The platform files it in its product registry, the
   Suite reads the registry and creates the Lab's release switch (`labs`,
-  `enabled = FALSE`). No platform migration, no Suite migration, no Suite
-  list. It never blocks the start and does nothing without a platform door.
+  `enabled = FALSE`, `stage = 'beta'`). No platform migration, no Suite
+  migration, no Suite list. **Every new Lab carries the "Beta" label** on its
+  Suite tile until Niclas releases it as production-ready (decision 28 Nov
+  2026); the label is switched under `/operator/labs`, per environment. It never blocks the start and does nothing without a platform door.
   What stays manual: the service key named exactly `LAB_KEY`, and releasing
   the Lab under `/operator/labs`. Protection and product-specific role names
   are set by a platform migration only. Fallback for a Lab that cannot
@@ -729,6 +731,24 @@ The mandatory checks of every Lab (one row per Lab in beyondles-ops
 | Worker alive, if the Lab has a worker | L2, 15 min | `reportOps` from the worker loop (`<lab>.worker.alive`) |
 | Database backup ran | L1, dead-man 26 h | the labs server's backup script via `alert-mail.sh` |
 | Contract check | L3 (staging) | `scripts/contract-check.ts` |
+
+- **Shell scripts and the alert client.** Every call of `/opt/scripts/alert-mail.sh`
+  in a script under `ops/`, `scripts/` or `docker/` (directly, or through a
+  variable such as `"$MAILER"`) passes `--check`, `--environment` and
+  `--level`. A `--resolve` or `--status` call carries them too. Without
+  `--environment` the client cannot tell staging from production and without
+  `--level` it files level 1: on 28.11.2026 LeadLab's staging cron failures
+  were filed as production level 1 alerts. A staging script passes
+  `--environment staging --level 3`. `npm run check:frame` (block 17,
+  `scripts/support/alert-calls.mjs`) fails on every call that lacks one. A
+  script that reports through the Lab's own job frame (`runJob`,
+  `reportOps`) never calls the client and is not affected.
+- **Remedy.** Every check a Lab adds needs a line in
+  `beyondles-ops/etc-beyondles-ops/remedies.conf`: a `beyondles-ctl`
+  operation or `person "<why>"` (beyondles-ops `docs/remedies.md`). A job
+  may only get a `job-run` remedy if a second run that overlaps the cron run
+  is harmless: it sends nothing twice to anybody outside, charges nothing
+  twice and creates no duplicate records.
 
 **Release step.** After every production deploy,
 `GET /api/v1/ops/checks?environment=production` (read key) must list the

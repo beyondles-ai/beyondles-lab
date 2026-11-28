@@ -108,8 +108,9 @@ describe("poolMax", () => {
  * migration. Erasure (tenant/member delete, retention redaction) only touches
  * the live database, so these dumps must be closed to "other" users of the
  * host, must age out on a fixed clock and must be named in docs/RETENTION.md.
- * Root (the production watcher) and dev-* users (docker group) both run the
- * script, so the folder is shared through the docker group, not owner-only.
+ * The script does not write the dump itself: it calls the shared script of
+ * the Labs server (/opt/scripts/pre-deploy-dump.sh, beyondles-ci), which
+ * encrypts, closes folder and file and has no plaintext fallback (Core #131).
  */
 describe("pre-deploy safety dumps", () => {
   const script = () => readFileSync(path.join(root, "ops", "deploy", "production-deploy.sh"), "utf8");
@@ -130,22 +131,24 @@ describe("pre-deploy safety dumps", () => {
     return () => (works ??= runBash("echo ok").stdout?.trim() === "ok");
   })();
 
-  it("sets a umask that leaves nothing for other users before the dump folder and file are created", () => {
+  it("takes the dump through the shared encrypted script, before the migration", () => {
     const text = script();
-    const umask = text.search(/^umask 027$/m);
-    expect(umask, "production-deploy.sh has no `umask 027`").toBeGreaterThan(-1);
-    expect(umask).toBeLessThan(text.indexOf("mkdir -p"));
-    expect(umask).toBeLessThan(text.indexOf("pg_dump"));
+    const call = text.search(/^PRE_DEPLOY_DUMP_MAX_DAYS="\$DUMP_MAX_DAYS" \/opt\/scripts\/pre-deploy-dump\.sh dump "\$BACKUPS" -- \\$/m);
+    expect(call, "production-deploy.sh does not call pre-deploy-dump.sh").toBeGreaterThan(-1);
+    expect(text.indexOf("pg_dump", call)).toBeGreaterThan(call);
+    expect(call).toBeLessThan(text.indexOf("prisma migrate deploy"));
+    // `set -e` stops the deploy when the shared script fails; nothing may swallow that.
+    expect(text).toMatch(/^set -euo pipefail$/m);
+    expect(text).not.toMatch(/pre-deploy-dump\.sh[^\n]*\|\| true/);
   });
 
-  it("shares the backup folder through the docker group (2770) and makes every dump 640", () => {
+  it("never writes a plaintext dump or encrypts on its own", () => {
     const text = script();
-    expect(text).toContain('BACKUP_GROUP="docker"');
-    expect(text).toMatch(/chgrp "\$BACKUP_GROUP" "\$BACKUPS" && chmod 2770 "\$BACKUPS"/);
-    expect(text).toMatch(/chmod 640 "\$DUMP"/);
-    expect(text).toMatch(/pg_dump[^\n]*>\s*"\$DUMP"/);
-    // An owner-only folder locks out every other user who deploys.
-    expect(text).not.toMatch(/chmod 700 "\$BACKUPS"/);
+    // No redirect of pg_dump into a file, no own age call, no own file mode.
+    expect(text).not.toMatch(/pg_dump[^\n]*>/);
+    expect(text).not.toMatch(/\bage -[rR]\b/);
+    expect(text).not.toMatch(/chmod 6[0-9]{2} "\$DUMP"/);
+    expect(text).not.toContain("PRE_DEPLOY_AGE_RECIPIENT");
   });
 
   it("prunes dumps by age in minutes (find -mtime drops the fractional day), also without a deploy", () => {
@@ -208,17 +211,13 @@ describe("pre-deploy safety dumps", () => {
     ]);
   });
 
-  it("encrypts with age when a recipient is set, and keeps no plaintext then", () => {
-    const text = script();
-    expect(text).toMatch(/\| age -r "\$PRE_DEPLOY_AGE_RECIPIENT" > "\$DUMP"/);
-  });
-
   it("docs/RETENTION.md names the dumps and their real maximum age (limit plus the daily check)", () => {
     const doc = readFileSync(path.join(root, "docs", "RETENTION.md"), "utf8");
     expect(doc).toContain("pre-deploy");
     expect(doc).toContain(`\`PRE_DEPLOY_DUMP_MAX_DAYS\` (days, default ${PRE_DEPLOY_DUMP_MAX_DAYS})`);
     expect(doc).toContain(`can remain in internal safety backups for at most ${PRE_DEPLOY_DUMP_MAX_DAYS + 1} days`);
-    expect(doc).toContain("`root:docker` 2770");
+    expect(doc).toContain("stored encrypted only (`.dump.age`");
+    expect(doc).toContain("the folder is 700 and the dumps are 600");
   });
 
   // Starting bash (WSL on Windows) can take seconds on a busy machine.
