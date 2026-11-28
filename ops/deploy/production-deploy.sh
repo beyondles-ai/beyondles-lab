@@ -10,19 +10,20 @@
 #
 # Safety dumps (docs/RETENTION.md): every deploy dumps ALL tenants before the
 # migration. Tenant/member deletion and retention only erase the live
-# database, so the dumps are private and age out:
-#  - nothing for "other": the folder is root:docker 2770 (setgid, so every
-#    dump gets the docker group, and root and every dev-* user can write and
-#    prune it), the dumps are 640. The docker group can read the live
-#    database anyway (docker exec), so the group adds no reader.
+# database, so the dumps are encrypted, private and age out. The deploy does
+# not write them itself: it calls the shared script of the Labs server,
+# /opt/scripts/pre-deploy-dump.sh (source: beyondles-ci ops/playground), the
+# one place for every Lab:
+#  - encrypted only (age, public recipient of the server backups; the server
+#    cannot read its own dumps). No plaintext fallback: without encryption the
+#    deploy stops before the migration.
+#  - folder 700, file 600, pre-deploy-<stamp>.dump.age.
 #  - a dump is deleted once older than PRE_DEPLOY_DUMP_MAX_DAYS (default 7),
-#    checked at every deploy and daily, so none lives longer than that plus
-#    one day; at most 5 are kept. The daily check needs a line in
-#    /etc/cron.d/beyondles-jobs, e.g.
-#   15 3 * * * root /opt/scripts/examplelab-production-deploy.sh --prune-dumps
-# Set PRE_DEPLOY_AGE_RECIPIENT (an age public key, same tool as the backups)
-# to store the dumps encrypted only (pre-deploy-*.dump.age). Both settings
-# come from the environment or, if unset there, from "$REPO/.env".
+#    checked at every deploy and by the daily server guard
+#    (pre-deploy-dump.sh sweep, root cron), so none lives longer than that
+#    plus one day; at most 5 are kept. This Lab needs no cron line for it.
+# PRE_DEPLOY_DUMP_MAX_DAYS comes from the environment or, if unset there,
+# from "$REPO/.env".
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
@@ -31,7 +32,6 @@ BRANCH="main"
 PORT="__PROD_PORT__"
 LOG="/var/log/examplelab-production-deploy.log"
 BACKUPS="/opt/examplelab/backups"
-BACKUP_GROUP="docker"
 # Host setting: environment first, then the production .env, read the way
 # `docker compose --env-file` reads it: CR (CRLF file), surrounding blanks,
 # one pair of quotes and, when unquoted, a trailing " # comment" are dropped.
@@ -51,7 +51,6 @@ host_setting() {
   printf '%s' "$v"
 }
 PRE_DEPLOY_DUMP_MAX_DAYS="$(host_setting PRE_DEPLOY_DUMP_MAX_DAYS)"
-PRE_DEPLOY_AGE_RECIPIENT="$(host_setting PRE_DEPLOY_AGE_RECIPIENT)"
 DUMP_MAX_DAYS="${PRE_DEPLOY_DUMP_MAX_DAYS:-7}"
 # Whole days, never 0 (and no leading zero: bash would read 08 as octal).
 [[ "$DUMP_MAX_DAYS" =~ ^[1-9][0-9]*$ ]] || DUMP_MAX_DAYS=7
@@ -98,26 +97,12 @@ done
 [ "$("${COMPOSE[@]}" ps postgres --format '{{.Health}}')" = "healthy" ] || { say "postgres not healthy"; exit 1; }
 
 say "[safety dump before migrations]"
-# Private only for the dump: the checkout above keeps the host's umask.
-OLD_UMASK="$(umask)"
-umask 027
-mkdir -p "$BACKUPS"
-if [ "$(stat -c '%G %a' "$BACKUPS")" != "$BACKUP_GROUP 2770" ]; then
-  { chgrp "$BACKUP_GROUP" "$BACKUPS" && chmod 2770 "$BACKUPS"; } 2>/dev/null \
-    || say "could not set $BACKUPS to group $BACKUP_GROUP, mode 2770 (only its owner or root can); the dump file itself is 640"
-fi
-DUMP="$BACKUPS/pre-deploy-$(date +%Y%m%d-%H%M%S).dump"
-if [ -n "${PRE_DEPLOY_AGE_RECIPIENT:-}" ]; then
-  DUMP="$DUMP.age"
-  docker exec examplelab-production-postgres-1 pg_dump -U examplelab -d examplelab -Fc | age -r "$PRE_DEPLOY_AGE_RECIPIENT" > "$DUMP"
-else
-  say "PRE_DEPLOY_AGE_RECIPIENT not set: dump is NOT encrypted (mode 640, deleted once older than ${DUMP_MAX_DAYS} days)"
-  docker exec examplelab-production-postgres-1 pg_dump -U examplelab -d examplelab -Fc > "$DUMP"
-fi
-chmod 640 "$DUMP"
-umask "$OLD_UMASK"
-# A dump another user cannot delete must not stop the deploy; the daily
-# root cron run catches it.
+# Encrypted, private, age-limited: one place for every Lab (Core #131).
+# No plaintext fallback: without encryption the deploy stops here.
+PRE_DEPLOY_DUMP_MAX_DAYS="$DUMP_MAX_DAYS" /opt/scripts/pre-deploy-dump.sh dump "$BACKUPS" -- \
+  docker exec examplelab-production-postgres-1 pg_dump -U examplelab -d examplelab -Fc
+# A dump that cannot be deleted must not stop the deploy; the daily server
+# guard catches it.
 prune_dumps || say "WARNING: could not prune every pre-deploy dump in $BACKUPS"
 
 say "[migrate]"
