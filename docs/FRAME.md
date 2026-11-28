@@ -414,7 +414,8 @@ like every person.
   Classic tokens are not gated here: the platform issues none for an
   unreleased Lab. A Beyondles key is gated in both forms.
 - **Markers.** Every tool says what it does: `access` (`read`, `write`,
-  `destructive` = deletes, reaches somebody outside, spends money or credits),
+  `destructive` = deletes data that cannot be restored, or reaches somebody
+  outside; spending money or credits alone is a `write`),
   `idempotent`, `title` in German and English, and a `capability`
   (`mail.send`, `post.publish`, `calendar.write`) when its effect leaves the
   organisation through a connected account. `tools/list` carries them as
