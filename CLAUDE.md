@@ -12,6 +12,15 @@ accepted into the ecosystem.
 Read `docs/FRAME.md` once before the first change. It is the contract; this
 file is the short form.
 
+**A Lab does its own work.** It delivers its result from start to finish by
+itself: its own screens, its own background jobs, AI, web search and mail
+through the platform door. An agent in Beyondles HorAIzon may use a Lab
+through the MCP door, but a Lab never needs one. Never build a Lab whose work
+is done by an agent in Beyondles HorAIzon, never create agents or schedules
+there from a Lab, and never ship agent instructions as a prerequisite. The
+test: an organisation without a single agent switches the Lab on. If it does
+not deliver its result, it is built wrong.
+
 ## 1. What you may change and what you must not
 
 Change freely (this is the product):
@@ -167,8 +176,10 @@ section is a claim that everything was tested). Then follow
   sentence what it does — then run `npm run rename` once.
 - Retention periods for personal data, what the Lab stores, and where the
   real sample data is. Do not invent data shapes.
-- Anything that spends money, mails somebody outside the organisation or
-  deletes data: name it as a `destructive` tool and ask before wiring it.
+- Anything that mails somebody outside the organisation or deletes data:
+  name it as a `destructive` tool and ask before wiring it. A tool that only
+  spends money or credits is a `write` with its own scope: say what it costs
+  in its description.
 - Secrets, platform keys, server access: never generate or guess them. The
   Lab runs locally with `JWT_SECRET` + `ALLOW_LOCAL_JWT=true` and without a
   platform door until Beyondles provides keys.
