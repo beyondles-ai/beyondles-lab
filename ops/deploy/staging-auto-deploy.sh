@@ -4,6 +4,10 @@
 # on the Playground server. Cron runs this every 2 minutes; silent when idle.
 # NO `git clean` (the untracked .env lives at the repo root). NO seed, ever.
 #
+# The alert client needs --check, --environment and --level on EVERY call
+# (check:frame, docs/FRAME.md 7b): without them a staging failure is filed as a
+# production level 1 alert. This is staging, so level 3.
+#
 # Install: copy to /opt/scripts/examplelab-staging-auto-deploy.sh, replace
 # __STAGING_PORT__, chmod 750, add to /etc/cron.d/beyondles-autodeploy.
 # ---------------------------------------------------------------------------
@@ -26,9 +30,9 @@ _beyondles_alert_on_exit() {
       echo
       echo "Last log lines from ${LOG:-(no log file configured)}:"
       if [ -n "${LOG:-}" ] && [ -r "${LOG:-}" ]; then tail -n 30 "$LOG"; fi
-    } | "$mailer" --key "$name" --min-interval 3600 "Auto-deploy aborted: $name" >/dev/null 2>&1
+    } | "$mailer" --key "$name" --check "examplelab.deploy.staging" --environment staging --level 3 --min-interval 3600 "Auto-deploy aborted: $name" >/dev/null 2>&1
   elif [ "${CURRENT:-0}" = 1 ]; then
-    "$mailer" --key "$name" --resolve "Auto-deploy: $name" </dev/null >/dev/null 2>&1
+    "$mailer" --key "$name" --check "examplelab.deploy.staging" --environment staging --level 3 --resolve "Auto-deploy: $name" </dev/null >/dev/null 2>&1
   fi
   return 0
 }
