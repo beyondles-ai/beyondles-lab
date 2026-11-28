@@ -39,6 +39,7 @@ import {
   SWALLOW,
 } from "./support/frame-rules.mjs";
 import { DOOR_SURFACES, doorFieldWarnings, messageWarnings } from "./support/customer-surfaces.mjs";
+import { alertCallFindings } from "./support/alert-calls.mjs";
 import { informalAddressFindings } from "./support/informal-address.mjs";
 import { jobReportingFindings } from "./support/job-reporting.mjs";
 import { memoryDoorFindings } from "./support/memory-door.mjs";
@@ -587,6 +588,18 @@ for (const finding of memoryDoorFindings({ read, exists })) fail(finding);
     .filter((f) => /\.(ts|tsx|mjs)$/.test(f))
     .map((f) => ({ rel: path.relative(root, f), text: readFileSync(f, "utf8") }));
   for (const finding of jobReportingFindings({ read, files })) fail(finding);
+}
+
+// 17. Server alert client (docs/FRAME.md 7b, 28.11.2026): every call of
+//     alert-mail.sh in a shell script names --check, --environment and
+//     --level. Without them a staging failure is filed as a production level 1
+//     alert. Rule in scripts/support/alert-calls.mjs.
+{
+  const shellFiles = ["ops", "scripts", "docker"]
+    .flatMap((dir) => walk(path.join(root, dir)))
+    .filter((f) => f.endsWith(".sh"))
+    .map((f) => ({ rel: path.relative(root, f).split(path.sep).join("/"), text: readFileSync(f, "utf8") }));
+  for (const finding of alertCallFindings(shellFiles)) fail(finding);
 }
 
 // 15. Customer surfaces (November 2026, docs/FRAME.md 9.1 and 9.6). WARNINGS
