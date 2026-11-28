@@ -3,7 +3,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import { embed, storeFor } from "@/lib/platform/embeddings";
-import { complete, modelChoice, postDoor, TIER_TO_LEVEL } from "@/lib/platform/llm";
+import {
+  aiRefusalCode,
+  AI_REFUSAL_CODES,
+  base64DecodedBytes,
+  checkContent,
+  complete,
+  LLM_DOCUMENT_TYPES,
+  LLM_IMAGE_TYPES,
+  LLM_MAX_BODY_BYTES,
+  LLM_MAX_FILE_BYTES,
+  LLM_MAX_FILES_PER_REQUEST,
+  type LlmMessage,
+  modelChoice,
+  postDoor,
+  TIER_TO_LEVEL,
+} from "@/lib/platform/llm";
 import { generateImage, MEDIA_IMAGE_PROMPT_MAX, transcribe } from "@/lib/platform/media";
 
 /**
@@ -126,6 +141,102 @@ describe("llm.ts: useCase + level on the wire", () => {
   });
 });
 
+describe("llm.ts: content blocks (text, image, document)", () => {
+  const pdf = Buffer.from("%PDF-1.7\n%test\n").toString("base64");
+  const docx = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]).toString("base64");
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString("base64");
+  const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  const ask = (messages: LlmMessage[], fetchImpl: typeof fetch) => complete({ organisationId: ORG, action: "read", messages }, fetchImpl);
+
+  it("mirrors the door's limits and types (platform-api src/llm/files/validate.js, src/server.js)", () => {
+    expect(LLM_MAX_FILE_BYTES).toBe(20 * 1024 * 1024);
+    expect(LLM_MAX_FILES_PER_REQUEST).toBe(20);
+    expect(LLM_MAX_BODY_BYTES).toBe(50 * 1024 * 1024);
+    expect([...LLM_IMAGE_TYPES]).toEqual(["image/jpeg", "image/png", "image/webp", "image/gif"]);
+    expect(LLM_DOCUMENT_TYPES).toContain("application/pdf");
+    expect(LLM_DOCUMENT_TYPES).toContain(DOCX);
+    expect(base64DecodedBytes(Buffer.alloc(10).toString("base64"))).toBe(10);
+    expect(base64DecodedBytes(Buffer.alloc(11).toString("base64"))).toBe(11);
+  });
+
+  it("keeps a string content exactly as it was", async () => {
+    const { seen, fetchImpl } = platform(() => ok({ text: "hi" }));
+    await ask([{ role: "user", content: "plain" }, { role: "assistant", content: "ok" }, { role: "user", content: "more" }], fetchImpl);
+    expect(seen[0].body.messages).toEqual([
+      { role: "user", content: "plain" },
+      { role: "assistant", content: "ok" },
+      { role: "user", content: "more" },
+    ]);
+  });
+
+  it("passes text, PDF, Word and image blocks through unchanged", async () => {
+    const { seen, fetchImpl } = platform(() => ok({ text: "read", model: "m", provider: "p" }));
+    const messages: LlmMessage[] = [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "Summarise the files." },
+          { type: "document", mediaType: "application/pdf", data: pdf, name: "handoff.pdf" },
+          { type: "document", mediaType: DOCX, data: docx },
+          { type: "image", mediaType: "image/png", data: png, name: "screen.png" },
+        ],
+      },
+    ];
+    const result = await ask(messages, fetchImpl);
+    expect(result).toMatchObject({ ok: true, text: "read" });
+    expect(seen[0].body.messages).toEqual(messages);
+    expect(seen[0].body).toMatchObject({ useCase: "general", level: "workhorse" });
+  });
+
+  it("refuses what the door would refuse, before any call, without echoing the data", async () => {
+    const { fetchImpl } = platform(() => ok({ text: "never" }));
+    const doc = (data: string, extra: Record<string, unknown> = {}) => ({ type: "document" as const, mediaType: "application/pdf" as const, data, ...extra });
+    const cases: LlmMessage[][] = [
+      [{ role: "user", content: [] }],
+      [{ role: "user", content: [{ type: "text", text: "  " }] }],
+      [{ role: "assistant", content: [doc(pdf)] }],
+      [{ role: "user", content: [{ type: "document", mediaType: "text/plain" as never, data: pdf }] }],
+      [{ role: "user", content: [{ type: "image", mediaType: "application/pdf" as never, data: pdf }] }],
+      [{ role: "user", content: [doc(`data:application/pdf;base64,${pdf}`)] }],
+      [{ role: "user", content: [doc("")] }],
+      [{ role: "user", content: [doc(pdf, { name: "x".repeat(201) })] }],
+      [{ role: "user", content: [{ type: "tool_result" } as never] }],
+      [{ role: "user", content: [doc("A".repeat(Math.ceil((LLM_MAX_FILE_BYTES + 3) / 3) * 4))] }],
+      [{ role: "user", content: Array.from({ length: LLM_MAX_FILES_PER_REQUEST + 1 }, () => doc(pdf)) }],
+    ];
+    for (const messages of cases) {
+      const result = await ask(messages, fetchImpl);
+      expect(result).toMatchObject({ ok: false, status: 400, code: "VALIDATION" });
+      if (!result.ok) expect(result.message).not.toContain(pdf);
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("accepts exactly the door's file count and a file at the size limit", () => {
+    const many = Array.from({ length: LLM_MAX_FILES_PER_REQUEST }, () => ({ type: "document" as const, mediaType: "application/pdf" as const, data: pdf }));
+    expect(checkContent([{ role: "user", content: many }])).toBeNull();
+    // Unpadded base64 of 4k characters decodes to 3k bytes: the largest k within the limit passes, k + 1 does not.
+    const k = Math.floor(LLM_MAX_FILE_BYTES / 3);
+    const file = (chars: number): LlmMessage[] => [{ role: "user", content: [{ type: "document", mediaType: "application/pdf", data: "A".repeat(chars) }] }];
+    expect(checkContent(file(4 * k))).toBeNull();
+    expect(checkContent(file(4 * (k + 1)))).toMatch(/larger than 20 MB/);
+  });
+
+  it("refuses a body above the door's limit without a call", async () => {
+    const { fetchImpl } = platform(() => ok({}));
+    const result = await postDoor("/api/llm/complete", { text: "x".repeat(200) }, fetchImpl, { maxBodyBytes: 100 });
+    expect(result).toMatchObject({ ok: false, status: 400, code: "VALIDATION" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("surfaces the door's answer when no allowed model reads the file", async () => {
+    const { seen, fetchImpl } = platform(() => refused(422, "MODEL_NO_FILE_SUPPORT"));
+    const result = await ask([{ role: "user", content: [{ type: "document", mediaType: "application/pdf", data: pdf }] }], fetchImpl);
+    expect(result).toMatchObject({ ok: false, status: 422, code: "MODEL_NO_FILE_SUPPORT" });
+    expect(seen).toHaveLength(1);
+  });
+});
+
 describe("media.ts", () => {
   it("transcribes through /api/media/stt with useCase stt and the level", async () => {
     const { seen, fetchImpl } = platform(() =>
@@ -237,5 +348,59 @@ describe("embeddings.ts", () => {
     expect(await embed({ organisationId: ORG, action: "i", store: "s1", input: [] }, fetchImpl)).toMatchObject({ code: "VALIDATION" });
     expect(await embed({ organisationId: ORG, action: "i", store: "s1", input: [" "] }, fetchImpl)).toMatchObject({ code: "VALIDATION" });
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+describe("the door's two refusals (USAGE_LIMIT_REACHED, QUOTA_EXCEEDED)", () => {
+  const message = [{ role: "user" as const, content: "x" }];
+  const moneyRefusal = (status: number, code: string) =>
+    Response.json({ success: false, error: { code, message: "Ceiling of 25.00 EUR reached", details: { spent: 25.1 } } }, { status });
+
+  it.each([
+    ["QUOTA_EXCEEDED", 429],
+    ["USAGE_LIMIT_REACHED", 402],
+    ["USAGE_LIMIT_REACHED", 429],
+    ["QUOTA_EXCEEDED", 402],
+    ["QUOTA_EXCEEDED", 503],
+  ])("%s on HTTP %i is asked once and surfaced with its code", async (code, status) => {
+    const door = platform(() => moneyRefusal(status, code));
+    const result = await complete({ organisationId: ORG, action: "a", messages: message }, door.fetchImpl, { sleep: noSleep });
+    expect(result).toMatchObject({ ok: false, status, code });
+    expect(door.seen).toHaveLength(1);
+  });
+
+  it("is not retried on the embeddings and media paths either", async () => {
+    const door = platform(() => moneyRefusal(429, "QUOTA_EXCEEDED"));
+    const answer = await postDoor("/api/embeddings", {}, door.fetchImpl, { sleep: noSleep, retryOnNetworkError: true });
+    expect(answer).toMatchObject({ ok: false, code: "QUOTA_EXCEEDED" });
+    expect(door.seen).toHaveLength(1);
+  });
+
+  it("an unrelated 429 and 503 still retry up to three attempts", async () => {
+    const busy = platform(() => refused(429, "RATE_LIMITED"));
+    expect(await complete({ organisationId: ORG, action: "a", messages: message }, busy.fetchImpl, { sleep: noSleep })).toMatchObject({ code: "RATE_LIMITED" });
+    expect(busy.seen).toHaveLength(3);
+  });
+
+  it("aiRefusalCode matches the code only, on a failure object or a thrown error", () => {
+    expect(AI_REFUSAL_CODES).toEqual(["USAGE_LIMIT_REACHED", "QUOTA_EXCEEDED"]);
+    expect(aiRefusalCode({ ok: false, status: 429, code: "QUOTA_EXCEEDED", message: "x" })).toBe("QUOTA_EXCEEDED");
+    expect(aiRefusalCode(Object.assign(new Error("x"), { code: "USAGE_LIMIT_REACHED", status: 502 }))).toBe("USAGE_LIMIT_REACHED");
+    expect(aiRefusalCode({ code: "RATE_LIMITED", status: 429 })).toBeNull();
+    expect(aiRefusalCode({ status: 402 })).toBeNull();
+    expect(aiRefusalCode(null)).toBeNull();
+    expect(aiRefusalCode("QUOTA_EXCEEDED")).toBeNull();
+  });
+});
+
+describe("the calm sentence for a door refusal", () => {
+  it("exists in both languages and names no money, package or limit", async () => {
+    const en = (await import("../../messages/en.json")).default as { common: { aiUnavailable: string } };
+    const de = (await import("../../messages/de.json")).default as { common: { aiUnavailable: string } };
+    expect(en.common.aiUnavailable).toBe("AI features are not available at the moment. Please talk to your administrator.");
+    expect(de.common.aiUnavailable).toBe(
+      "Die KI-Funktionen stehen im Moment nicht zur Verfügung. Bitte wenden Sie sich an Ihre Administratorin oder Ihren Administrator.",
+    );
+    expect(`${en.common.aiUnavailable} ${de.common.aiUnavailable}`).not.toMatch(/limit|quota|package|paket|budget|€|eur|kosten|cost/i);
   });
 });

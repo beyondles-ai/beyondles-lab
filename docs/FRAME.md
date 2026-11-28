@@ -1,6 +1,6 @@
 # The frame — what every Beyondles Lab guarantees
 
-Checked on: 2026-10-26
+Checked on: 2026-11-27
 
 This template is the executable form of the Lab frame. A Lab built from it
 passes `/lab-pipeline check` for everything that lives in the repo. The
@@ -168,17 +168,55 @@ in `app-shell/HOST-CONTRACT.md` in the shared repo.
   goes as `{ model, fallback }`. The old `tier` (`fast`/`balanced`/`best`)
   still works for existing callers of `complete` and is sent as
   `useCase: "general"` with the matching level (`TIER_TO_LEVEL`).
+- Files go to the model inline: a message's `content` is a string or an
+  array of blocks, `{ type: "text", text }`, `{ type: "image", mediaType,
+  data, name? }` and `{ type: "document", mediaType, data, name? }` (`data` is
+  plain base64; files only in user messages). The door passes a PDF to the
+  model, turns Word, PowerPoint and Excel into text and stores nothing. The
+  client refuses before any call what the door would refuse (`checkContent`):
+  unknown types, more than `LLM_MAX_FILES_PER_REQUEST` (20) files, a file
+  above `LLM_MAX_FILE_BYTES` (20 MB decoded), a body above
+  `LLM_MAX_BODY_BYTES` (50 MB); these mirror platform-api
+  `src/llm/files/validate.js` and `src/server.js`. A call with an image or a
+  PDF goes only to a model that reads it; when none of the allowed models
+  does, the door answers `422 MODEL_NO_FILE_SUPPORT`, so a Lab that can do
+  without the file asks again without it. A string content behaves exactly
+  as before.
 - Embeddings go into a store named `<LAB_KEY>.<name>` (`storeFor`); the
   platform pins each store to one model. `needsReembedding: true` in an
   answer means the stored vectors must be rebuilt.
 - Purposes are `<LAB_KEY>.<action>` (`purposeFor`), stable forever.
 - Retry only on 429/503 (`postDoor`), never after a timeout or a lost
   connection: a completion, an image or a transcription may already be
-  billed. Embeddings are the exception (free, no side effect) and retry a
+  billed. The door's two refusals (below) are never retried, whatever the
+  status. Embeddings are the exception (free, no side effect) and retry a
   network error too. Mail only with an `idempotencyKey`.
 - Fixed variable names: `PLATFORM_API_URL`, `PLATFORM_API_KEY`,
-  `PLATFORM_EXPORT_KEY`, `PLATFORM_DELETE_KEY`, `NEXT_PUBLIC_PLATFORM_URL`,
-  `ON_BEHALF_ISSUER`, `BRAIN_API_URL`. `PLATFORM_SSO_URL` is retired and refused by the frame check.
+  `PLATFORM_EXPORT_KEY`, `PLATFORM_DELETE_KEY`, `PLATFORM_REASSIGN_KEY`,
+  `NEXT_PUBLIC_PLATFORM_URL`, `ON_BEHALF_ISSUER`, `BRAIN_API_URL`. `PLATFORM_SSO_URL` is retired and refused by the frame check.
+
+### 4.1 When the door refuses an AI call
+
+The door refuses on purpose when the organisation's package is used up
+(HTTP 402, `USAGE_LIMIT_REACHED`) or a spending ceiling is reached (HTTP 429,
+`QUOTA_EXCEEDED`; the search route answers 402 for this). That is a stop, not
+a crash. The failure keeps the shape `{ ok: false, status, code, message }`.
+
+- Ask `aiRefusalCode(failure)` (`src/lib/platform/llm.ts`). It matches the
+  CODE only, never the status or the message, and returns `null` for every
+  other failure.
+- Never retry. `postDoor` already does not; do not add a retry loop of your
+  own around a refused call, and do not count it as an outage.
+- Show `common.aiUnavailable` (German: "Die KI-Funktionen stehen im Moment
+  nicht zur Verfügung. Bitte wenden Sie sich an Ihre Administratorin oder
+  Ihren Administrator."). Never show the door's `message`: it can contain
+  money amounts. Use no money, package or limit words in your own text.
+- Where the AI part is optional (a digest, a suggestion), leave it out and
+  carry on. Where it is the point of the action, stop the action and show the
+  sentence. Do not charge the person's own allowance (a draft budget, a
+  counter) for a refused call: count only after the door accepted the call.
+- Do not log the refusal as an error that pages somebody; it is an expected
+  state of the organisation.
 
 ## 4a. The memory door (The Brain)
 
@@ -233,8 +271,15 @@ contact lists, drafts or e-mail addresses.
   removes rows without a forget. Retention redaction does not forget: the
   results in The Brain outlive the raw material on purpose.
 - **The edge is checked daily.** `brain-memory-recall` in
-  `src/server/jobs/contract-edges.ts`: the host check above, then one
-  `POST /api/memory/recall` with a real token against the staging Brain.
+  `src/server/jobs/contract-edges.ts` asks the Lab's own staging server,
+  `GET /api/platform/brain-status?organisationId=<uuid>` with the export key
+  (section 6), because the staging Brain API is reachable over the private
+  network only, never from the GitHub runner. The Lab
+  (`src/lib/platform/brain-status.ts`) runs the host check above, then one
+  `POST /api/memory/recall` with a real on-behalf token, and answers `200`
+  with a state only: `ok`, `unconfigured`, `wrong-host` (no call) or `failed`
+  (client code and HTTP status). Never a setting's value, never the items. A
+  Lab that is not explicitly production never calls the production Brain.
 - **Block 14 of `npm run check:frame`** (rule in
   `scripts/support/memory-door.mjs`, tested in
   `tests/unit/memory-door.test.ts`) fails a Lab without the module or the
@@ -490,7 +535,9 @@ the path prefix and the excluded MCP door. Example:
 `POST /api/v1/worker/expire-notes` (`expireNotes`), scheduled by
 `ops/cron/expire-notes.sh`. A worker route that deletes is a dry run unless
 the body says `"dryRun": false`; the scheduled caller sends that explicitly
-and a unit test feeds its exact body through the route.
+and a unit test feeds its exact body through the route. A scheduled worker
+route is a scheduled job: its `runJob` name goes into `SCHEDULED_JOBS`, and
+`tests/unit/jobs.test.ts` fails for a worker route that is not listed.
 
 ## 6. Tenant export
 
@@ -499,6 +546,9 @@ and a unit test feeds its exact body through the route.
 unknown organisation = `200` with `entities: {}`; echoes the requested id;
 `Cache-Control: no-store` everywhere; every tenant table included
 (`tests/unit/platform-export-coverage.test.ts` enforces it against the schema).
+
+`GET /api/platform/brain-status?organisationId=<uuid>` uses the same key and
+rules. It is read-only and serves the contract check (section 4a).
 
 ## 6a. Tenant deletion
 
@@ -576,18 +626,19 @@ it true by construction; `npm run check:frame` and the unit tests keep it so.
   `docker compose ... run --rm --no-deps toolchain npm run job -- retention`.
   check-frame fails on an empty `catch {}`, `.catch(() => {})` and `|| true`
   in `src/`, `scripts/`, `ops/`, `mcp/`, `docker/`.
-- **Alert before the first nightly job.** `src/server/jobs/alert.ts` mails
-  ops through the platform mail door (`OPS_ALERT_EMAIL`,
-  `OPS_ALERT_ORGANISATION_ID`; no mail key). Every run writes
-  `job_runs.lastSuccessAt`; the `heartbeat` job alerts when a job in
-  `SCHEDULED_JOBS` (`src/server/jobs/heartbeat.ts`) missed its window. Run
-  the heartbeat from a different scheduler than the jobs where possible.
-  A job that has not run yet gets one window of its own from the heartbeat's
-  first look (`lastStatus = pending`), so a new Lab or a new job sends no false
-  alarm. One run sends at most one mail listing all missed jobs; the run stays
-  complete unless that mail could not go out.
+- **Report before the first nightly job.** Every run of every job reports to
+  the platform's reporting desk through `runJob` (section 7b): `ok` or
+  `failing`, never a mail from the Lab. Every run writes
+  `job_runs.lastSuccessAt`; each job in `SCHEDULED_JOBS`
+  (`src/server/jobs/heartbeat.ts`) declares its window, its interval and
+  whether it protects data, and that is what its check tells the desk. The
+  `heartbeat` job no longer mails; it reports every job that missed its
+  window (or has never run once its first window has passed,
+  `lastStatus = pending`) as `failing` under the job's own check, next to the
+  desk's own dead-man.
 - **Deletion guards.** `src/server/jobs/deletion-guard.ts`: empty input
-  stops, more than 10 % of a table in one run stops (`*_MAX_SHARE`), and a
+  stops, more than 10 % of a table in one run stops (`*_MAX_SHARE`; for
+  retention, 10 % of the rows not yet redacted), and a
   dry run is the default: only an explicit `false`/`0`/`no`/`off` is real,
   `true`/`1`/`yes`, a typo or an empty value are dry.
 - **Retention.** `src/server/retention/registry.ts` lists every tenant table
@@ -607,7 +658,7 @@ it true by construction; `npm run check:frame` and the unit tests keep it so.
   (`src/server/jobs/contract-edges.ts`) makes one real, cheap call per edge
   against staging: door `/api/llm/complete` and `/api/media`, Suite
   `auth/me`, the export key and the memory door (`brain-memory-recall`,
-  section 4a). Daily via
+  section 4a, asked through the Lab's own `/api/platform/brain-status`). Daily via
   `.github/workflows/contract-check.yml`; a missing setting fails, it is
   never skipped. The repo secrets it needs are listed in that file and are
   set by a human.
@@ -625,9 +676,71 @@ it true by construction; `npm run check:frame` and the unit tests keep it so.
   AI calls carry `{ useCase, level }` or `{ model, fallback }`, never a key.
   Each key has one job: `PLATFORM_API_KEY` (calls to the platform),
   `PLATFORM_EXPORT_KEY` (platform reads the export), `PLATFORM_DELETE_KEY`
-  (platform deletes), worker API keys (schedulers). Third-party images in
+  (platform deletes), `PLATFORM_REASSIGN_KEY` (platform hands a leaver's
+  objects over and revokes the leaver's keys; the third part of the Lab's
+  `EXPORT_SOURCES` entry, `name=baseUrl|exportKey|reassignKey`), worker API
+  keys (schedulers). Third-party images in
   Compose, CI and the Dockerfile are pinned by digest; check-frame warns on
   an unpinned one.
+
+## 7b. Alerting
+
+The binding rules are in beyondles-ops `docs/alerting.md` (levels, grace
+periods, dead-man, who gets a mail); this section is how a Lab follows them.
+
+- **One helper.** `reportOps()` in `src/lib/platform/ops.ts` calls
+  `POST /api/v1/ops/report` of the platform with the Lab's own service key
+  (`PLATFORM_API_KEY`). Every check is `<LAB_KEY>.<area>.<name>`
+  (`opsCheckKey`), because a Lab key may only report its own checks. The
+  environment comes from `ON_BEHALF_ISSUER` (else the platform address);
+  unknown counts as staging, and staging never mails. The helper never
+  throws: a desk that is down is logged as `ops_report=failed` and the
+  caller goes on.
+- **Emergency path.** When the desk is not there (404 before the platform
+  release that brings it, 503 `OPS_DESK_UNAVAILABLE` / `OPS_NOT_MIGRATED`, or
+  no answer) a level 1 or 2 FAILURE goes out through the platform mail door
+  as before: purpose `<lab>.ops-alert` (level 1 `<lab>.retention-alert`), to
+  `OPS_ALERT_EMAIL` (default alerts@beyondles.ai), booked to
+  `OPS_ALERT_ORGANISATION_ID`, one idempotency key per check and hour. Once
+  the desk exists, the mail door turns such a mail into a desk report. Keep
+  both settings in the server `.env`; without the organisation the path is
+  off and logs `ops_fallback=failed`. A Lab never mails staff about operations itself
+  (business mails such as a new submission are not alerts and keep their
+  own recipients).
+- **Jobs.** `runJob` reports every run as `<lab>.job.<name>`: level 1 for a
+  job with `protectsData` (retention, erasure, export, backup), else level 2
+  with a grace of three runs (3 × `intervalMinutes`), at most one day (daily
+  and weekly jobs: 1440 min); `expectEveryMinutes` is the job's own
+  `expectEveryMinutes` (set it to 2 × interval + 10 for jobs that run every
+  few minutes) or else its `windowHours` × 60. A job that is not in `SCHEDULED_JOBS`
+  (run by hand) reports level 3. Notices that are information, not a fault
+  (items waiting for a person), are level 3 with `state: "info"`.
+- **Contract check.** `<lab>.contract.check`, level 3: it runs against
+  staging, so it is status for the Monday report.
+
+The mandatory checks of every Lab (one row per Lab in beyondles-ops
+`docs/alerting-coverage.md`):
+
+| Check | Level and grace | Where it comes from |
+|---|---|---|
+| Public reachability in production | L2, 10 min | outside the Lab (server probe, beyondles-ops) |
+| Production deploy | L2, 16 min | the labs server's deploy cron via `alert-mail.sh` |
+| Every scheduled job | L2, 3 runs (L1 for data-protection jobs); dead-man from its window | `runJob` and `SCHEDULED_JOBS` |
+| Worker alive, if the Lab has a worker | L2, 15 min | `reportOps` from the worker loop (`<lab>.worker.alive`) |
+| Database backup ran | L1, dead-man 26 h | the labs server's backup script via `alert-mail.sh` |
+| Contract check | L3 (staging) | `scripts/contract-check.ts` |
+
+**Release step.** After every production deploy,
+`GET /api/v1/ops/checks?environment=production` (read key) must list the
+Lab's `<lab>.job.*` checks after their first runs. A 400, 403 or 409 from the
+desk in the job log (`ops_report=failed ... code=...`) is a bug in the Lab's
+reports and is fixed before the release.
+
+**A Lab is not ready for release while a mandatory check is missing.** A new
+job goes into `SCHEDULED_JOBS` before its first cron line; `npm run
+check:frame` (block 16) fails when a scheduled job does not run through the
+job frame, and `tests/unit/jobs.test.ts` fails when a runnable job is not
+scheduled.
 
 ## 8. What the frame does NOT do
 
@@ -636,3 +749,148 @@ three container columns, add each function to the functions manifest with
 its route and tool (or a written exclusion), add every new tenant table to
 the export. `npm run check:frame` and the unit
 tests tell you when you drifted.
+
+## 9. What the customer sees (learnings of November 2026)
+
+Each rule below comes from a real case in a running Lab (mostly AdvisorLab,
+the reference for every point). Sections 1 to 8 keep their numbers; these
+are new.
+
+### 9.1 Usage: one percentage of the package, never money or tokens
+
+Decision of the company (2026-11-20): Beyondles sells business software at
+one total price. AI cost is not passed through and never displayed.
+
+- A Lab shows usage ONLY on its start page, as the ONE percentage it gets
+  from the Suite: `GET <suite>/api/platform/usage-status` with the caller's
+  Suite cookie (`src/lib/suite-usage.ts`, `fetchSuiteUsage`; 4 s time limit,
+  answers cached one minute per token, failures never cached).
+- Three outcomes, kept apart: `ok` (show the percentage), `hidden` (401/403:
+  the Suite shows the figure to owners and admins only; an unlimited package
+  has no percentage), `unavailable` (no answer, an error, an unreadable body).
+  A failed call is shown as "not available", NEVER as 0 %.
+- The answer carries `periodStart` and `periodEnd` (the organisation's
+  BILLING period, ISO, end exclusive). They are carried through; the tile
+  names the billing period and its last day, never a "month"
+  (`src/lib/package-usage-view.ts`, texts `dashboard.usage*`).
+- The template's start page (`src/app/(app)/page.tsx`) has the tile as its
+  default element. Keep it there and nowhere else.
+- No cost, no token count and no euro amount on any screen, in any `/api/v1`
+  answer or in any MCP tool result. Internal cost booking and caps the
+  customer sets (a daily ceiling, a maximum answer length) may stay.
+- Refusals of the AI door because the package is used up: section 4.1.
+- **Checked by** `npm run check:frame`, block 15, as WARNINGS: a field of the
+  three doors (`src/server/schemas`, `src/app/api/v1`, `src/lib/mcp`) or a
+  message key named like cost, euro, cents or token counts, and a message
+  text with a euro amount or tokens (rule in
+  `scripts/support/customer-surfaces.mjs`). Names of caps (`max...`,
+  `...Limit`, `budget...`) are not flagged. A warning, not an error, because
+  a Lab whose product is about money (personnel cost, postage, funding)
+  names it legitimately; a human decides each one.
+
+### 9.2 Show only what is released
+
+- A Lab never renders a link, tile or name of a product the organisation
+  does not have or that is hidden for it, not even greyed out.
+- "Beyondles HorAIzon" is always written in full and can be hidden for an
+  organisation. While it is hidden, no text may name it or its agents. The
+  Suite says so in `GET /api/auth/me`, `organisation.horizonHidden`
+  (beyondles-suite `lib/organisation-view.ts`, wording rules in
+  `lib/horizon-wording.ts`). A Lab that names Beyondles HorAIzon anywhere a
+  customer reads reads that field and treats a missing field as "do not
+  name it".
+- Lists show only what the organisation has (9.6).
+- Where the template already does it: the shared frame shows only the Suite
+  (`src/components/app-shell`, no product switcher), the organisation
+  settings link only for organisation owners and admins
+  (`src/lib/frame.ts`, `isOrganisationAdmin`), the Lab's settings only for
+  its admins (`src/lib/lab-nav.tsx`). The template names no other product to
+  customers. Machine-facing texts (tool descriptions, the door contract) are
+  not customer surfaces.
+
+### 9.3 Mail in the customer's name
+
+- A Lab that sends mail to the customer's OWN customers (a confirmation, a
+  notice) offers an optional "Sender address" per sending unit (an advisor,
+  a campaign, a booking page), with the hint `mail.senderEmailHint` that says
+  where the domain is confirmed: Beyondles Suite, Organisation settings, AI
+  and sending.
+- It passes that address as `from` to the platform mail door WITHOUT
+  `strictFrom`. The door sends from it once the domain is verified for the
+  organisation and until then as "<name> via Beyondles" with Reply-To set to
+  that address (platform-api `src/mail/send.js`, `resolveSender`). The door
+  checks the domain; the Lab checks only the format and refuses an invalid
+  address instead of storing or dropping it. An invalid STORED value reads
+  as "none", so one typo never stops a mail.
+- Helper: `src/lib/platform/customer-mail.ts` (`senderEmailField` for the
+  zod schema, `parseSenderEmail`, `readStoredSenderEmail`,
+  `customerMailFrom`, `sendCustomerMail`), tests in
+  `tests/unit/customer-mail.test.ts`. The template sends no customer mail
+  itself, so nothing calls it yet.
+- Mail is deliberately NOT gated by the package stop: a booking confirmation
+  must arrive even while AI is paused.
+- For the Suite to show the mail-domain section for the Lab, its key must be
+  in `SENDING_LAB_KEYS` (beyondles-suite `lib/admin-settings-nav.ts`).
+- Reference: AdvisorLab `settings.sender.email` (PR #206).
+
+### 9.4 Erasure by the customer
+
+- A Lab that stores personal data of the customer's own visitors, contacts,
+  guests or leads lets an owner or product admin erase, from inside the
+  Lab and on all three doors: ONE record, and EVERYTHING of one person (the
+  identifier, for example the e-mail address, goes in the request body,
+  never in the URL or query string).
+- Who may: a person who sees the container AND owns it or is a product admin
+  of the Lab. An edit right is not enough. Refused: worker keys, credentials
+  without a person, and every agent (also a private agent acting in its
+  owner's view). The same function hides the button and refuses in the
+  service: `mayEraseSubjectData` / `erasureRefusal` in
+  `src/lib/subject-erasure.ts` (uses `Actor.agentLevel`). In the service,
+  `not_visible` answers `not_found`, the other refusals `forbidden`.
+- One audit line per erasure, after it, with counts only
+  (`erasureAuditDetails`, which throws on anything that is not a count):
+  never the address, a name or a text.
+- A second call erases nothing and counts 0. Ask before erasing and say what
+  happens (9.6); the action is `destructive` with its own scope.
+- This is the customer's own erasure. The profile deletion of a Suite user
+  (6b) and the tenant deletion (6a) stay separate.
+- Reference: AdvisorLab `mayEraseVisitorData` (`src/lib/permissions.ts`),
+  `src/lib/operator-erasure.ts`, `POST /api/v1/contacts/erase`,
+  `DELETE /api/v1/conversations/{id}` (PRs #196, #197).
+
+### 9.5 Looking at what an AI feature knows
+
+- If a Lab feeds a knowledge store in The Brain that The Brain's own
+  interface does not show (a brain of the Lab's own kind, such as an advisor
+  brain), the customer must be able to look at that knowledge from inside
+  the Lab, read-only: list, search, a topic filter, paging, and an honest
+  count (say "more than N" when the window is full).
+- Same access as managing that knowledge; one function on all three doors.
+- Reference: AdvisorLab PR #208, `src/lib/knowledge/browse.ts` and
+  `src/lib/platform/brain-browse.ts` (why The Brain's dashboard browse route
+  cannot be used and how the canonical `output` function is paged instead).
+
+### 9.6 Wording and states
+
+Wording (every customer text, German and English, in `messages/`):
+
+- German uses the formal "Sie" (3a). Short everyday sentences. No IT
+  jargon: say what is meant ("the address of the page", not "URL").
+- No dash as punctuation (" – ", " — ", " - " between words): two sentences
+  or a comma. No arrows ("→", "->") in prose: say it in words.
+- English alongside German, same keys, same meaning.
+
+States (every page):
+
+- Loading, error with a way to try again, empty, and no access. The frame
+  gives the patterns (`PageState`, `error.tsx`, `/kein-zugriff`, 3a).
+- Every destructive action asks for confirmation and says what will happen
+  ("Deletes the note for everybody who can see it").
+- Feedback appears next to the action that caused it, not only at the top
+  of the page.
+- A group of permissions is offered as plain levels (for example "View",
+  "Edit", "Manage") with the details on demand, not as a wall of tick boxes.
+- Lists show only what the organisation has (9.2).
+- **Checked by** `npm run check:frame`, block 15, as WARNINGS: a dash used as
+  punctuation or an arrow in a message text. The rest is the review
+  checklist in `docs/BUILDING.md`, section 2.

@@ -1,6 +1,6 @@
 # Handover
 
-Checked on: 2026-10-07
+Checked on: 2026-11-27
 
 Copy this file into the handover of a Lab (one per handover, dated) and fill
 in every section. The reviewer starts at **Not tested**. No passwords, keys
@@ -22,13 +22,24 @@ instead.
 
 ## Scheduled jobs and alerts
 
-- Every job from `src/server/jobs/heartbeat.ts` with its cron line and window.
-- Where the alert mail goes (`OPS_ALERT_EMAIL`) and when it was last tried.
+- Every job from `src/server/jobs/heartbeat.ts` with its cron line, window, interval and level.
+- That each job's check (`<lab>.job.<name>`) shows up at the reporting desk
+  (`GET /api/v1/ops/checks`) after its first run, and every other mandatory
+  check of docs/FRAME.md 7b.
 
 ## Retention
 
 - Periods signed off by the customer (or "not yet", then in docs/OFFEN.md).
 - Whether a first real run was done, with which `RETENTION_MAX_SHARE`.
+
+## What the customer sees
+
+- The screen checklist of `docs/BUILDING.md` (docs/FRAME.md, section 9),
+  item by item: done, or why not. Every warning of `check:frame` block 15
+  with your decision (fixed, or why the name or text is right).
+- Usage: the start-page tile only, and which roles saw it on staging.
+- Mail to the customer's customers, data-subject erasure, knowledge in The
+  Brain: built (with the function ids) or "the Lab has none".
 
 ## Checks that ran
 

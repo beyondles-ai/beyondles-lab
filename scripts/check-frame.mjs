@@ -38,7 +38,9 @@ import {
   RETIRED_ENV,
   SWALLOW,
 } from "./support/frame-rules.mjs";
+import { DOOR_SURFACES, doorFieldWarnings, messageWarnings } from "./support/customer-surfaces.mjs";
 import { informalAddressFindings } from "./support/informal-address.mjs";
+import { jobReportingFindings } from "./support/job-reporting.mjs";
 import { memoryDoorFindings } from "./support/memory-door.mjs";
 import { loadMessages } from "./support/messages.mjs";
 
@@ -80,6 +82,8 @@ for (const rel of [
   "src/lib/platform/register.ts",
   "src/app/api/health/route.ts",
   "src/app/api/platform/export/route.ts",
+  // The Lab side of the contract edge `brain-memory-recall`.
+  "src/app/api/platform/brain-status/route.ts",
   "src/app/api/platform/organisation/route.ts",
   "src/server/services/platform-delete.ts",
   "tests/unit/platform-delete-coverage.test.ts",
@@ -147,6 +151,7 @@ for (const rel of [
   // deletion guards, retention, handover with "Not tested".
   "src/server/jobs/run-job.ts",
   "src/server/jobs/alert.ts",
+  "src/lib/platform/ops.ts",
   "src/server/jobs/heartbeat.ts",
   "src/server/jobs/deletion-guard.ts",
   "src/server/retention/registry.ts",
@@ -460,8 +465,6 @@ const warnings = [];
     }
   }
 }
-if (warnings.length > 0) console.warn("Frame check warnings:\n" + warnings.map((w) => `  - ${w}`).join("\n"));
-
 // 13. Closed-pages design (card #350, design system "closed pages v1"). The
 //     signed-in area renders the shared frame (AppShell from
 //     src/components/app-shell, generated from beyondles-shared) and only
@@ -573,6 +576,37 @@ if (warnings.length > 0) console.warn("Frame check warnings:\n" + warnings.map((
 //     every delete path forgets in The Brain. A Lab without the client
 //     fails. Rule and scanner in scripts/support/memory-door.mjs.
 for (const finding of memoryDoorFindings({ read, exists })) fail(finding);
+
+// 16. Every scheduled job reports to the platform's reporting desk
+//     (docs/FRAME.md 7b, beyondles-ops docs/alerting.md): it is in JOBS or
+//     runs through runJob with realJobDeps(), and the frame reports every
+//     run. Rule in scripts/support/job-reporting.mjs.
+{
+  const files = ["src", "scripts"]
+    .flatMap((dir) => walk(path.join(root, dir)))
+    .filter((f) => /\.(ts|tsx|mjs)$/.test(f))
+    .map((f) => ({ rel: path.relative(root, f), text: readFileSync(f, "utf8") }));
+  for (const finding of jobReportingFindings({ read, files })) fail(finding);
+}
+
+// 15. Customer surfaces (November 2026, docs/FRAME.md 9.1 and 9.6). WARNINGS
+//     only: customers see one usage percentage of the package, never cost,
+//     euro or token counts, so a field of the three doors' schemas, routes or
+//     MCP catalogue, or a message key or text, named like that is flagged; and
+//     message texts use no dash as punctuation and no arrow. Internal cost
+//     booking and customer-set caps are allowed, and a Lab about prices or API
+//     tokens names them legitimately, so a human decides each one. Rule in
+//     scripts/support/customer-surfaces.mjs, tested in
+//     tests/unit/customer-surfaces.test.ts.
+{
+  const doorFiles = DOOR_SURFACES.flatMap((dir) => walk(path.join(root, dir)))
+    .filter((f) => /\.(ts|tsx|mjs|js)$/.test(f))
+    .map((f) => ({ rel: path.relative(root, f), text: readFileSync(f, "utf8") }));
+  warnings.push(...doorFieldWarnings(doorFiles));
+  warnings.push(...messageWarnings("English messages", en), ...messageWarnings("German messages", de));
+}
+
+if (warnings.length > 0) console.warn("Frame check warnings:\n" + warnings.map((w) => `  - ${w}`).join("\n"));
 
 // Own app icon per lab (Niclas, 2026-11-07). A real lab (LAB_KEY is not the
 // template key "examplelab") must ship its own icon: the Beyondles tile with
