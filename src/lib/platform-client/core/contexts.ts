@@ -90,6 +90,7 @@ export function localAccessContext<T extends string>(
 export function workerAccessContext<T extends string>(
   organisationId: string,
   product: ProductConfig<T>,
+  settings: { membersMayShareOrg: boolean } = { membersMayShareOrg: true },
 ): AccessContext<T> {
   return {
     userId: "",
@@ -104,7 +105,8 @@ export function workerAccessContext<T extends string>(
     collections: [],
     grantedIds: emptyGrants(product.objectTypes),
     personalAllowed: false,
-    membersMayShareOrg: true,
+    // The organisation's real setting, read by `decide.resolveKeyAccess` (audit labs#21).
+    membersMayShareOrg: settings.membersMayShareOrg,
     membersMayCreateCollections: false,
     source: "worker-key",
     productRoleSource: "worker",

@@ -179,6 +179,35 @@ describe("the one error mapping", () => {
     );
   });
 
+  it("invalid input: the tool text carries the field list, the same on both wirings", () => {
+    const fields = [
+      { path: "title", message: "Required" },
+      { path: "tags.0", message: "Too long" },
+    ];
+    const direct = toToolResult(
+      new ServiceError("invalid_request", "Invalid input. See `fields`.", fields),
+    );
+    const viaHttp = toolErrorFromHttp(
+      400,
+      JSON.stringify({
+        error: {
+          code: "invalid_request",
+          message: "Invalid input. See `fields`.",
+          fields,
+        },
+      }),
+    );
+    expect(direct).toEqual(viaHttp);
+    expect(direct.content[0].text).toBe(
+      "invalid_request (HTTP 400): Invalid input. See `fields`. Fields: title: Required; tags.0: Too long",
+    );
+    expect(
+      toToolResult(
+        new ApiError(400, "invalid_request", "Invalid input. See `fields`.", fields),
+      ),
+    ).toEqual(direct);
+  });
+
   it("anything unexpected stays opaque", () => {
     expect(toToolResult(new Error("db password is x")).content[0].text).toBe(
       "internal_error (HTTP 500): Unexpected error.",
