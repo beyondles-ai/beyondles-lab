@@ -200,6 +200,8 @@ export async function getApiKeyAccessContext(input: MachineKey): Promise<Machine
     key: input,
     door: door(),
     userContext: client.userContext,
+    // A worker key follows the organisation's real membersMayShareOrg (audit labs#21).
+    orgSettings: client.orgSettings,
     product: PRODUCT,
   });
   if (!verdict.ok) return { ok: false, reason: verdict.code };
