@@ -202,21 +202,21 @@ describe("block 13: colour rules on the closed pages only", () => {
   // Owner decision D1 (2026-12-01): the colour rules apply only to the pages
   // behind the login and their components.
   const MIDDLEWARE =
-    'const PUBLIC_PATHS = [\n  "/api/health",\n  // A visitor opens the shared result without a Suite account.\n  "/ziel/",\n];\n';
+    'const PUBLIC_PATHS = [\n  "/api/health",\n  // A visitor opens the shared result without a Suite account.\n  "/shared/",\n];\n';
 
   it("passes public pages with inline styles, mail templates, report renderers and embeddable widgets (D1)", () => {
     expect(
       block("13", {
         ...shared,
         "src/middleware.ts": MIDDLEWARE,
-        "src/app/(public)/ziel/[token]/page.tsx":
+        "src/app/(public)/shared/[token]/page.tsx":
           'export default function P() { return <div style={{ background: "#0b1f3a", color: "rgb(255,255,255)" }} className="text-zinc-50" />; }\n',
         "src/components/emails/welcome.tsx":
           'export const Welcome = () => <td style={{ color: "#111111" }} className="bg-[#fafafa]" />;\n',
         "src/components/widget.css": ".bl-widget { color: #7c3aed; }\n",
         "src/app/embed.js/route.ts":
           'const css = ".x{background:#ffffff;color:rgba(0,0,0,.8)}";\n',
-        "src/server/competition/report-render.ts":
+        "src/server/reports/report-render.ts":
           'const head = `<th style="background:#0b1f3a" class="text-gray-700">`;\n',
         "src/lib/mail-theme.ts": 'export const ACCENT = "bg-violet-600";\n',
       }).findings,
@@ -244,13 +244,13 @@ describe("block 13: colour rules on the closed pages only", () => {
   });
 
   it("reads the public paths of the middleware and the address of a file (D1)", () => {
-    expect(publicPathsOf(MIDDLEWARE)).toEqual(["/api/health", "/ziel/"]);
-    expect(appAddressOf("src/app/(public)/ziel/[token]/page.tsx")).toBe(
-      "/ziel/[token]",
+    expect(publicPathsOf(MIDDLEWARE)).toEqual(["/api/health", "/shared/"]);
+    expect(appAddressOf("src/app/(public)/shared/[token]/page.tsx")).toBe(
+      "/shared/[token]",
     );
     expect(appAddressOf("src/app/page.tsx")).toBe("/");
-    const out = colourOutOfScope(["/ziel/", "/"]);
-    expect(out("src/app/(public)/ziel/[token]/page.tsx")).toBe(true);
+    const out = colourOutOfScope(["/shared/", "/"]);
+    expect(out("src/app/(public)/shared/[token]/page.tsx")).toBe(true);
     // "/" never opens everything.
     expect(out("src/app/(app)/page.tsx")).toBe(false);
     expect(out("src/app/(app)/widgets/page.tsx")).toBe(false);

@@ -262,9 +262,9 @@ describe("block 24: migration folders", () => {
   // one closed baseline file; a new duplicate still fails.
   describe("the closed baseline of applied duplicates", () => {
     const applied = {
-      "prisma/migrations/20261007120000_api_key_scopes/migration.sql": "x",
-      "prisma/migrations/20261007120000_s10_migration_state/migration.sql": "x",
-      "prisma/migrations/20261029120000_interactions/migration.sql": "x",
+      "prisma/migrations/20261007120000_add_reports/migration.sql": "x",
+      "prisma/migrations/20261007120000_add_tags/migration.sql": "x",
+      "prisma/migrations/20261029120000_add_comments/migration.sql": "x",
     };
     const baseline = (folders: unknown) => ({
       "prisma/migration-baseline.json": JSON.stringify({
@@ -278,8 +278,8 @@ describe("block 24: migration folders", () => {
           ctxOf({
             ...applied,
             ...baseline([
-              "20261007120000_api_key_scopes",
-              "20261007120000_s10_migration_state",
+              "20261007120000_add_reports",
+              "20261007120000_add_tags",
             ]),
           }),
         ),
@@ -294,8 +294,8 @@ describe("block 24: migration folders", () => {
           "prisma/migrations/20261201090000_a/migration.sql": "x",
           "prisma/migrations/20261201090000_b/migration.sql": "x",
           ...baseline([
-            "20261007120000_api_key_scopes",
-            "20261007120000_s10_migration_state",
+            "20261007120000_add_reports",
+            "20261007120000_add_tags",
           ]),
         }),
       );
@@ -314,15 +314,15 @@ describe("block 24: migration folders", () => {
         ctxOf({
           ...applied,
           ...baseline([
-            "20261007120000_api_key_scopes",
-            "20261007120000_s10_migration_state",
-            "20261029120000_interactions",
+            "20261007120000_add_reports",
+            "20261007120000_add_tags",
+            "20261029120000_add_comments",
             "20260101000000_gone",
           ]),
         }),
       );
       expect(out).toEqual([
-        "prisma/migration-baseline.json lists 20261029120000_interactions, which shares its number with no other folder: the baseline holds only already-applied duplicates; remove the line",
+        "prisma/migration-baseline.json lists 20261029120000_add_comments, which shares its number with no other folder: the baseline holds only already-applied duplicates; remove the line",
         "prisma/migration-baseline.json lists 20260101000000_gone, which is not a folder in prisma/migrations: the baseline holds only applied folders that exist; remove the line",
       ]);
     });
@@ -332,7 +332,7 @@ describe("block 24: migration folders", () => {
         "not json",
         JSON.stringify({ appliedDuplicates: "x" }),
         JSON.stringify({ appliedDuplicates: [], waive: ["24"] }),
-        JSON.stringify(["20261007120000_api_key_scopes"]),
+        JSON.stringify(["20261007120000_add_reports"]),
       ])
         expect(
           migrationFindings(

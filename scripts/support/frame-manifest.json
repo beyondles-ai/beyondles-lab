@@ -31,7 +31,7 @@
     "scripts/support/mandatory-files.mjs": "3de4e3a1f5fef1cf3136afd06c7e16f39a54de1ec9c88e116d3098714f5e442e",
     "scripts/support/memory-door.mjs": "436e355aab266fa61427d4ba38f4e2b3c11a89bdc1c706f92bbae1f012dd4937",
     "scripts/support/messages.mjs": "4c8a33a8b24cbf93155529f565b7438b73f9dbdf79ab6c5310abcba5e2ad698f",
-    "scripts/support/migrations.mjs": "8f95a7fed8279399fb6c4258a622bcc67bcd429eeffd568bba83483147e2da02",
+    "scripts/support/migrations.mjs": "7a8d946212a7c7fef8e14d85804595b5385d0ad94bcda829242a9d0a8a179698",
     "scripts/support/notifications.mjs": "29de50a27f7ae190e6c77f083c0badf6d1381a973353f4a932ba83838283ae26",
     "scripts/support/providers.mjs": "19eb6e7f0a626942078ab38bb4855fe2df464508704a1f5f26b8f18660e3a051",
     "scripts/support/server-only.ts": "341c17e796e97578f0388de546043ec5bcf47446cfb670dec16d320970bbf263",

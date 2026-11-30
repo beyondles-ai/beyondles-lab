@@ -12,7 +12,7 @@
  * migration makes Prisma run it again. The Lab lists the exact folder names
  * in MIGRATION_BASELINE:
  *
- *   { "appliedDuplicates": ["20261007120000_api_key_scopes", "20261007120000_s10_migration_state"] }
+ *   { "appliedDuplicates": ["20261007120000_add_reports", "20261007120000_add_tags"] }
  *
  * A number passes when EVERY folder that carries it is listed. The list may
  * hold only folders that exist and share their number with another folder;
