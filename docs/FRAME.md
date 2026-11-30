@@ -370,7 +370,7 @@ test fails when it is stale. `docs/OFFEN.md` no longer lists missing doors.
 
 ### 5.3 The machine doors
 
-**The door code is the shared module `doors`** (beyondles-shared, since 1.5.1, now 1.16.0,
+**The door code is the shared module `doors`** (beyondles-shared, since 1.5.1, now 1.16.1,
 card #383), generated into `src/lib/doors` and never edited here: the door
 contract (`src/lib/doors/door-contract.md`: order, error codes, JSON-RPC
 mapping, credentials, scope names), manifest types, parity check and reader,
@@ -448,7 +448,7 @@ exactly the scopes of its `scp` claim with the Lab prefix stripped
   there, never in a Lab. That shared check does not run in the public
   template or in a Lab outside the organisation, so `check:frame` block 5d
   also pins the sha256 of every file of the copy (`scripts/support/doors-pin.mjs`,
-  doors 1.16.0). A doors sync updates that pin in the same PR.
+  doors 1.16.1). A doors sync updates that pin in the same PR.
 - The core products (The Brain, Beyondles HorAIzon, Beyondles Suite) carry the
   same doors. `node scripts/check-frame.mjs --profile core --root <product>`
   checks one of them: its `doors.config.json` names the manifest, the parity
@@ -502,7 +502,7 @@ Lab itself, nothing is kept by hand in the Suite.
   log line without the key and a retry after 1, 5 and 30 minutes.
 - **Checks:** the parity test asserts `manifestProblems(catalogueInput())`
   is empty (runtime, also sees entries built by helper functions);
-  `check:frame` block 19 reads the same rule from the files
+  `check:frame` block 18 reads the same rule from the files
   (`scripts/support/key-areas.mjs`) and fails when the areas file, the
   manifest, the scopes file, the route, the publisher or
   `src/instrumentation.ts` is missing.
