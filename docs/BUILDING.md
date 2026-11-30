@@ -1,6 +1,6 @@
 # Building a Lab from this template — the guide for people
 
-Checked on: 2026-11-22
+Checked on: 2026-11-30
 
 This is the path from "I want a Lab" to "my Lab is live in the Beyondles
 Suite", for anyone outside Beyondles who builds one. Beyondles developers use
@@ -109,6 +109,11 @@ warns about some of it; the rest is read by the reviewer.
       percentage from the Suite (the template's tile).
 - [ ] Mail to your customer's customers: the optional sender address with
       its hint, sent through `sendCustomerMail` (never `strictFrom`).
+- [ ] Events a signed-in member should know (a job failed, a connection
+      broke, something waits for them): sent with the shared `notify()`, a
+      type in `src/lib/notification-types.ts`, a `dedupeKey` built from ids,
+      English and German texts, a link to the page that helps. No own mail,
+      push, bell or notification settings (`docs/FRAME.md`, 9.7).
 - [ ] Personal data of your customer's visitors or contacts: an owner or
       product admin can erase one record and one person inside the Lab, on
       all three doors, with an audit line of counts only.

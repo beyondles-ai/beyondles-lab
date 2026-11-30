@@ -21,6 +21,11 @@ Short form:
   generated, never edited); pages only fill the content, light only, colours
   only from the Beyondles names in `src/app/globals.css`, no own "Back to
   Suite" link, no language switch (`docs/FRAME.md`, section 3a).
+- A signed-in member is notified ONLY through the shared `notify()`
+  (`src/lib/notifications/`), always with a `dedupeKey`, types in
+  `src/lib/notification-types.ts`. Never your own mail, ntfy, web push or
+  notification table, no notification settings in the Lab: the bell is in the
+  frame and the person sets everything in the Suite (`docs/FRAME.md`, 9.7).
 - Every function: one service, three doors (screen, REST, MCP), one manifest entry.
 - Every new tenant table: export, deletion plans, retention registry.
 - What the customer sees follows `docs/FRAME.md` section 9: usage only as the

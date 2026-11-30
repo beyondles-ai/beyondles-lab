@@ -1,6 +1,6 @@
 # The frame — what every Beyondles Lab guarantees
 
-Checked on: 2026-11-28
+Checked on: 2026-11-30
 
 This template is the executable form of the Lab frame. A Lab built from it
 passes `/lab-pipeline check` for everything that lives in the repo. The
@@ -76,14 +76,16 @@ missing, the same page shows the frame with the error state instead, because
 Every page behind the login looks the same in every Beyondles product
 (design system "closed pages v1", approved 2026-10-13, card #350). The frame
 is not built here; it comes from `beyondles-ai/beyondles-shared`, module
-`app-shell`, as a generated copy in `src/components/app-shell/` (manifest
-`.beyondles-shared.json`, version 1.4.0). Never edit the copy: the CI step
-"Shared code is unchanged" fails on any difference. What a host must do is
+`app-shell`, as a generated copy in `src/components/app-shell/` (the
+version is the one line `version` in `.beyondles-shared.json`; this file
+names no number, so it cannot drift from it, and the CI step "Shared code is
+unchanged" uses the same tag). Never edit the copy: that step fails on any
+difference. What a host must do is
 in `app-shell/HOST-CONTRACT.md` in the shared repo.
 
 - **Signed-in layout** `src/app/(app)/layout.tsx` renders `AppShell`:
   sidebar (Lab name with the "LAB" tag, white, the Lab's own pages only),
-  topbar (breadcrumb, "Back to Suite ↗", person menu), organisation chip,
+  topbar (breadcrumb, notification bell, "Back to Suite ↗", person menu), organisation chip,
   slim footer (Imprint, Privacy, Terms, AI notice). Pages only fill the
   content area.
 - **Sidebar = this Lab only.** Overview, the Lab's objects, and under "Lab"
@@ -193,6 +195,12 @@ in `app-shell/HOST-CONTRACT.md` in the shared repo.
   billed. The door's two refusals (below) are never retried, whatever the
   status. Embeddings are the exception (free, no side effect) and retry a
   network error too. Mail only with an `idempotencyKey`.
+- **Notifications for members** (internal events, never mail to outsiders)
+  go through the platform's notification door, `POST /api/v1/notify`, with
+  the shared `notify()` from `src/lib/notifications/core` (module
+  `notifications`, same key `PLATFORM_API_KEY`). The Lab never calls ntfy,
+  Resend or a push service for this and keeps no notification settings of
+  its own. Section 9.7.
 - Fixed variable names: `PLATFORM_API_URL`, `PLATFORM_API_KEY`,
   `PLATFORM_EXPORT_KEY`, `PLATFORM_DELETE_KEY`, `PLATFORM_REASSIGN_KEY`,
   `NEXT_PUBLIC_PLATFORM_URL`, `ON_BEHALF_ISSUER`, `BRAIN_API_URL`. `PLATFORM_SSO_URL` is retired and refused by the frame check.
@@ -360,8 +368,8 @@ test fails when it is stale. `docs/OFFEN.md` no longer lists missing doors.
 
 ### 5.3 The machine doors
 
-**The door code is the shared module `doors`** (beyondles-shared 1.5.1,
-card #383), generated into `src/lib/doors` and never edited here: the door
+**The door code is the shared module `doors`** (beyondles-shared, card
+#383; the frame check pins it at 1.15.1), generated into `src/lib/doors` and never edited here: the door
 contract (`src/lib/doors/door-contract.md`: order, error codes, JSON-RPC
 mapping, credentials, scope names), manifest types, parity check and reader,
 OpenAPI and exclusions renderers, scope model, rate limiter, on-behalf
@@ -437,7 +445,7 @@ like every person.
   there, never in a Lab. That shared check does not run in the public
   template or in a Lab outside the organisation, so `check:frame` block 5d
   also pins the sha256 of every file of the copy (`scripts/support/doors-pin.mjs`,
-  doors 1.5.1). A doors sync updates that pin in the same PR.
+  doors 1.15.1). A doors sync updates that pin in the same PR.
 - The core products (The Brain, Beyondles HorAIzon, Beyondles Suite) carry the
   same doors. `node scripts/check-frame.mjs --profile core --root <product>`
   checks one of them: its `doors.config.json` names the manifest, the parity
@@ -915,3 +923,109 @@ States (every page):
 - **Checked by** `npm run check:frame`, block 15, as WARNINGS: a dash used as
   punctuation or an arrow in a message text. The rest is the review
   checklist in `docs/BUILDING.md`, section 2.
+
+### 9.7 Notifications for members (Dev #474, 2026-11-30)
+
+Decision of the company: ONE notification system for the whole platform. An
+internal event of a Lab ("something happened that a signed-in member should
+know") goes through the platform's notification door. The person sees it in
+ONE bell, the same in every product and Lab, and sets everything in ONE place:
+the Suite profile, area "Notifications" (channels e-mail and browser push per
+product and type, quiet hours, one extra notification address). The contract
+is platform-api `docs/notify.md`, Part B.
+
+What belongs here, and what never does:
+
+- **Through the door:** internal events for signed-in members of the
+  organisation (a job failed, a connection broke, something waits for your
+  approval, an import finished).
+- **Never through the door:** anything for people outside the organisation
+  (guests, signers, subscribers, visitors, leads, the customer's customers,
+  see 9.3), system mails (sign-in, verification, security, invitations,
+  contract documents, organisation deletion, package used up), operator and
+  staff alerts (the reporting desk, 7b), mails to an address configured on an
+  object (an owner copy address), and anything with an attachment.
+
+The pieces the template brings (the frame owns them, a Lab does not edit
+them):
+
+- **The shared module** `notifications`, generated into
+  `src/lib/notifications/` (`core`: `notify()`, `notifyDedupeKey()`,
+  `checkNotificationChannels()`, `registerNotificationTypes()`; `next`: the
+  route factory). Never edited here.
+- **The bell.** `src/app/(app)/layout.tsx` passes `notifications={{}}` to
+  `AppShell`, which renders the bell in the topbar. A Lab never builds a bell,
+  a badge or an inbox page of its own and never puts one into `headerActions`.
+- **The route** `src/app/api/platform-notifications/[...path]/route.ts`: a
+  same-origin proxy (the browser never calls the platform). It reads the
+  person's token with the Lab's own reader (`getAuthToken`), so a product key
+  alone never reads someone's inbox. The settings routes are not mounted: they
+  exist in the Suite only, and the bell links to them. `src/middleware.ts`
+  lists the path as public, because the route answers 401 itself and a redirect
+  to the Suite login would break the bell's background fetch. It is a frame
+  service in the functions manifest, not a function of the Lab.
+- **The type list** `src/lib/notification-types.ts`: ONE file with every type
+  the Lab sends. It carries `definitionVersion` and `definitionHash`; a change
+  raises the version by 1 and `npm run notifications:hash` rewrites the hash
+  (`tests/unit/notification-types.test.ts` fails otherwise). The hash also changes
+  with `npm run rename`, because the type keys carry the Lab key: run the
+  script once after it. The list is registered at the door on every start of
+  the web process (`src/instrumentation.ts`, never the worker route); a send
+  with a type that is not registered is refused. The template ships one
+  placeholder type (group `example`); a real Lab replaces it, `check:frame`
+  fails a Lab that still has it. It lives next to `src/lib/` and not in
+  `src/lib/notifications/`, because the sync owns that folder and deletes
+  every file in it that is not part of the module.
+  A Lab with no internal member event deletes the list, its test and the
+  registration (the type list must have at least one type); the bell stays.
+
+The rules for a sender:
+
+1. **Only through `notify()`.** Never your own `fetch` to the door, never ntfy
+   (the operator's channel), never `web-push`, never a service worker (browser
+   push lives on the Suite origin only), never Resend or `sendMail` for an
+   internal member event.
+2. **Always a `dedupeKey`**, built from the event with `notifyDedupeKey()`, from
+   ids only: `"<object id>:<event>[:<occurrence>]"`, never from the time of
+   sending, names or free text. The door delivers the same key at most once per
+   person for 90 days, so a retry is harmless.
+3. **Both languages.** `texts: { en: { title, body }, de: { title, body } }`,
+   plain text, German with "Sie". The sender never knows the person's language
+   and never picks a channel.
+4. **Recipient = a Suite user id** and the organisation that OWNS THE OBJECT of
+   the event. A person without a Suite user id is skipped before the call (log a
+   line), never guessed, never replaced by the whole organisation. An
+   organisation recipient names the roles `owner` and `admin` only.
+5. **A link** is an absolute https address of a Beyondles product (usually a page
+   of this Lab). Links to the connections workshop (`apilab`) are refused; link
+   to the Suite page `/connections`. No secrets, codes or tokens in texts or
+   links (`sensitive` is refused for people).
+6. **A failure of the door never breaks the business action.** `notify()` never
+   throws and returns a result. The action goes on. A sender whose event was
+   retried before (a job that throws and runs again) keeps that retry for
+   `unavailable` and `rate_limited` and sends again with the SAME key;
+   `invalid` and `refused` are bugs: log, do not retry. Add a test "door 503,
+   the event is retried, not lost".
+7. **New types start bell only** (`email: false, webpush: false`). The door
+   refuses `email: true` unless the type was an e-mail before and is on its own
+   reviewed list; `webpush` is always false.
+8. **Name types after the event** (`<lab>.<area>.<name>`): `contentlab.publish.failed`
+   is right, `contentlab.publish.failed-3-times` is wrong.
+9. **No notification settings in the Lab.** No switch screen, no per-person
+   e-mail flag, no quiet hours, no extra address. A link to the Suite settings
+   is the most a Lab may show. A switch that decides whether a FEATURE runs at
+   all (organisation level) stays; the person's choice of channel does not.
+10. **Staff is not a member.** Operational alerts go to the reporting desk (7b).
+
+Checked by `npm run check:frame` block 18 (rule in
+`scripts/support/notifications.mjs`, tests in
+`tests/unit/notifications-check.test.ts`): the mandatory files, the shared
+module in the manifest, `notifications` on `AppShell`, the public path, the
+registration at start, the route without settings routes; and findings for
+ntfy, `web-push`, a service worker or push subscription, an own call of
+`/api/v1/notify`, a prisma model that looks like an own notification, inbox or
+push-subscription table, and the template's example group in a real Lab.
+`tests/unit/notification-types.test.ts` holds the type list (hash, names, texts,
+bell-only defaults) and checks that every type a Lab sends is registered and
+every registered type is sent; `tests/unit/notifications.test.ts` holds the bell
+wiring and the route.
