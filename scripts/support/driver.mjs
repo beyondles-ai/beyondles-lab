@@ -276,7 +276,14 @@ export const TEMPLATE_REPOSITORY = "beyondles-ai/beyondles-lab";
  * template.
  */
 export function isTemplateRepository(root, env = process.env) {
-  if (env.GITHUB_ACTIONS === "true" && env.GITHUB_REPOSITORY)
+  // The CI variables describe the checkout in GITHUB_WORKSPACE only, never a
+  // `--root` folder elsewhere (a test fixture, another Lab).
+  if (
+    env.GITHUB_ACTIONS === "true" &&
+    env.GITHUB_REPOSITORY &&
+    env.GITHUB_WORKSPACE &&
+    samePath(root, env.GITHUB_WORKSPACE)
+  )
     return env.GITHUB_REPOSITORY.toLowerCase() === TEMPLATE_REPOSITORY;
   const r = spawnSync("git", ["-C", root, "remote", "get-url", "origin"], {
     encoding: "utf8",

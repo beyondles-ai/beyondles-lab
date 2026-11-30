@@ -289,15 +289,23 @@ describe("helpers", () => {
       }),
       "src/lib/lab.ts": 'export const LAB_KEY = "examplelab";\n',
     };
-    const ci = { GITHUB_ACTIONS: "true" };
+    const root = lab(files);
+    const ci = { GITHUB_ACTIONS: "true", GITHUB_WORKSPACE: root };
     expect(
-      createContext(lab(files), {
+      createContext(root, {
         env: { ...ci, GITHUB_REPOSITORY: "beyondles-ai/beyondles-lab" },
       }).isTemplate,
     ).toBe(true);
     expect(
-      createContext(lab(files), {
+      createContext(root, {
         env: { ...ci, GITHUB_REPOSITORY: "beyondles-ai/samplelab" },
+      }).isTemplate,
+    ).toBe(false);
+    // The template's CI checking another folder (a fixture, a Lab) does not
+    // make that folder the template.
+    expect(
+      createContext(lab(files), {
+        env: { ...ci, GITHUB_REPOSITORY: "beyondles-ai/beyondles-lab" },
       }).isTemplate,
     ).toBe(false);
     // A folder without git and outside CI is a Lab.
