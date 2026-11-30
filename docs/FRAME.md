@@ -977,7 +977,12 @@ them):
   `src/lib/notifications/`, because the sync owns that folder and deletes
   every file in it that is not part of the module.
   A Lab with no internal member event deletes the list, its test and the
-  registration (the type list must have at least one type); the bell stays.
+  registration in one commit (the type list must have at least one type); the
+  bell stays. The registration is the block `if (process.env.NEXT_RUNTIME ===
+  "nodejs") { ... registerNotificationTypes ... }` at the end of
+  `src/instrumentation.ts`. This is the ONE edit of a frame file that
+  `CLAUDE.md` section 1 allows; deleting only the file breaks the build (the
+  dynamic import) and block 18 of `check:frame`.
 
 The rules for a sender:
 

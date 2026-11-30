@@ -74,6 +74,13 @@ Never change (this is the frame, reviewed centrally):
   `src/app/globals.css`, `scripts/check-frame.mjs`, `scripts/rename-lab.mjs`,
   `.github/workflows/ci.yml`, `docker/**`, `ops/**`, `.env.example` (add your
   own variables below the frame block, never remove a frame variable).
+- **One allowed edit in a frame file:** a Lab with no internal member event
+  removes the notification-types block from `src/instrumentation.ts` (the
+  `if (process.env.NEXT_RUNTIME === "nodejs") { ... registerNotificationTypes ... }`
+  block), together with `src/lib/notification-types.ts` and
+  `tests/unit/notification-types.test.ts`, all three in one commit
+  (`docs/FRAME.md` 9.7). Deleting only the file breaks the build and block 18
+  of `check:frame`. Nothing else in `src/instrumentation.ts` changes.
 - If a frame file truly blocks you, write the reason in `docs/OFFEN.md` and
   stop. Do not patch around it.
 

@@ -30,6 +30,14 @@ describe("the wiring of the bell", () => {
     expect(route).toMatch(/getAuthToken/);
   });
 
+  it("writes the four handlers out as `export async function` (readers of routes do not see `export const`)", () => {
+    const route = source("src/app/api/platform-notifications/[...path]/route.ts");
+    for (const method of ["GET", "POST", "PUT", "DELETE"]) {
+      expect(route, `${method} handler`).toMatch(new RegExp(`export async function ${method}\\(`));
+    }
+    expect(route).not.toMatch(/export const (GET|POST|PUT|DELETE)\b/);
+  });
+
   it("is listed in the functions manifest as a frame service", () => {
     expect(source("src/server/functions.manifest.ts")).toMatch(/"platform-notifications":/);
     expect(readFileSync(path.join(root, "docs", "EXCLUSIONS.md"), "utf8")).toContain("`platform-notifications`");

@@ -24,6 +24,64 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
+/** Removes comments (a `//` inside a URL like `https://` stays). */
+function stripComments(text: string): string {
+  return text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+}
+
+/** Index just after the closing quote of the string that starts at `start`. */
+function skipString(text: string, start: number): number {
+  const quote = text[start];
+  let i = start + 1;
+  while (i < text.length && text[i] !== quote) i += text[i] === "\\" ? 2 : 1;
+  return i + 1;
+}
+
+/**
+ * The type of every `notify(...)` call in `text`, read from the call's OWN argument: the `type:`
+ * property of the object literal, at its top level (a `type:` in a nested object does not count).
+ * A call whose type cannot be read this way (`notify(input)`, `type,` shorthand, `type: someVariable`,
+ * a template literal) yields `UNREADABLE: ...`, which is never a registered type, so the test below
+ * fails instead of letting a send escape the check.
+ */
+export function sentTypesOf(text: string): string[] {
+  const keys: string[] = [];
+  for (const call of text.matchAll(/(?<![\w$])notify\(/g)) {
+    const open = call.index + call[0].length;
+    let i = open;
+    while (/\s/.test(text[i] ?? "")) i++;
+    if (text[i] !== "{") {
+      keys.push(`UNREADABLE: notify(${text.slice(open, open + 40).trim()}...) is not an object literal`);
+      continue;
+    }
+    let depth = 0;
+    let found: string | undefined;
+    for (; i < text.length; ) {
+      const char = text[i];
+      if (char === '"' || char === "'" || char === "`") {
+        i = skipString(text, i);
+        continue;
+      }
+      if (char === "{" || char === "(" || char === "[") depth++;
+      else if (char === "}" || char === ")" || char === "]") {
+        depth--;
+        if (depth === 0) break;
+      } else if (depth === 1 && found === undefined && /[\s,{]/.test(text[i - 1] ?? "") && text.startsWith("type", i)) {
+        const rest = text.slice(i + 4);
+        const property = /^\s*:\s*(?:NOTIFY_TYPE\.(\w+)\b|(["'])([^"'`\\]+)\2)\s*(?=[,}])/.exec(rest);
+        if (property) {
+          found = property[1] ? ((NOTIFY_TYPE as Record<string, string>)[property[1]] ?? `NOTIFY_TYPE.${property[1]}`) : property[3];
+        } else if (/^\s*[:,}]/.test(rest)) {
+          found = `UNREADABLE: type in ${text.slice(call.index, call.index + 60).trim()}... is not NOTIFY_TYPE.x or a string literal`;
+        }
+      }
+      i++;
+    }
+    keys.push(found ?? `UNREADABLE: no type in ${text.slice(call.index, call.index + 60).trim()}...`);
+  }
+  return keys;
+}
+
 /** The type keys sent by `notify({ ... type: X ... })` anywhere in src (generated copies excluded). */
 function sentTypes(): string[] {
   const generated = path.join(root, "src", "lib", "notifications") + path.sep;
@@ -31,20 +89,43 @@ function sentTypes(): string[] {
   for (const file of walk(path.join(root, "src"))) {
     if (!/\.(ts|tsx)$/.test(file) || file.startsWith(generated)) continue;
     if (file.endsWith(`${path.sep}notification-types.ts`)) continue;
-    const text = readFileSync(file, "utf8")
-      .replace(/\/\*[\s\S]*?\*\//g, "")
-      .replace(/(^|[^:])\/\/.*$/gm, "$1");
+    const text = stripComments(readFileSync(file, "utf8"));
     if (!/@\/lib\/notifications\/core/.test(text)) continue;
-    for (const call of text.matchAll(/\bnotify\(\s*\{/g)) {
-      const rest = text.slice(call.index);
-      const literal = /\btype:\s*["'`]([^"'`]+)["'`]/.exec(rest);
-      const named = /\btype:\s*NOTIFY_TYPE\.(\w+)/.exec(rest);
-      if (named) keys.push((NOTIFY_TYPE as Record<string, string>)[named[1]] ?? `NOTIFY_TYPE.${named[1]}`);
-      else if (literal) keys.push(literal[1]);
-    }
+    keys.push(...sentTypesOf(text));
   }
   return keys;
 }
+
+describe("the reader of notify() calls", () => {
+  const real = NOTIFY_TYPE.exampleSample;
+
+  it("reads the type of each call from its own argument, not from a later call", () => {
+    const text = `notify({ type: "mylab.foo.bar", to: 1 }); notify({ type: NOTIFY_TYPE.exampleSample, to: 2 });`;
+    expect(sentTypesOf(text)).toEqual(["mylab.foo.bar", real]);
+  });
+
+  it("takes whichever form comes first and ignores a type in a nested object", () => {
+    expect(sentTypesOf(`notify({ texts: { type: "nested.not.this" }, type: NOTIFY_TYPE.exampleSample })`)).toEqual([real]);
+    expect(sentTypesOf(`notify({\n  recipient: { kind: "user" },\n  type: 'a.b.c',\n  link: "/x?type: NOTIFY_TYPE.exampleSample",\n})`)).toEqual(["a.b.c"]);
+  });
+
+  it("reports a call it cannot read instead of skipping it", () => {
+    for (const text of [
+      `notify(input)`,
+      `notify({ ...input })`,
+      `notify({ type, to: 1 })`,
+      `notify({ type: kind, to: 1 })`,
+      "notify({ type: `${LAB_KEY}.a.b`, to: 1 })",
+      `notify({ type: NOTIFY_TYPE.exampleSample, to: 1 }); notify(prebuilt);`,
+    ]) {
+      expect(sentTypesOf(text).some((key) => key.startsWith("UNREADABLE")), text).toBe(true);
+    }
+  });
+
+  it("does not take other functions that end in notify", () => {
+    expect(sentTypesOf(`renotify({ type: "a.b.c" }); obj.notify({ type: "x.y.z" })`)).toEqual(["x.y.z"]);
+  });
+});
 
 describe("the type declaration", () => {
   const { definitionVersion, definitionHash, groups, types } = NOTIFICATION_TYPES;

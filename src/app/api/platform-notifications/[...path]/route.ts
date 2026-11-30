@@ -26,7 +26,18 @@ const routes = createNotificationRoutes({
 
 type Context = { params: Promise<{ path?: string[] }> };
 
-export const GET = (request: Request, context: Context) => routes.GET(request, context);
-export const POST = (request: Request, context: Context) => routes.POST(request, context);
-export const PUT = (request: Request, context: Context) => routes.PUT(request, context);
-export const DELETE = (request: Request, context: Context) => routes.DELETE(request, context);
+export async function GET(request: Request, context: Context) {
+  return routes.GET(request, context);
+}
+
+export async function POST(request: Request, context: Context) {
+  return routes.POST(request, context);
+}
+
+export async function PUT(request: Request, context: Context) {
+  return routes.PUT(request, context);
+}
+
+export async function DELETE(request: Request, context: Context) {
+  return routes.DELETE(request, context);
+}
