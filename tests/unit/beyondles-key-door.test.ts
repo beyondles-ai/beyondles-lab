@@ -25,8 +25,9 @@ import { GET as describeRoute } from "@/app/api/mcp/describe/route";
 import { POST as mcpRoute } from "@/app/api/mcp/route";
 import { DELETE as deleteNoteRoute } from "@/app/api/v1/notes/[noteId]/route";
 import { GET as listNotesRoute } from "@/app/api/v1/notes/route";
-import { requireApiKey } from "@/lib/api-auth";
+import { requireApiKey, requireScope } from "@/lib/api-auth";
 import { ApiError } from "@/lib/api-errors";
+import { FUNCTIONS } from "@/server/functions.manifest";
 import { __clearAccessCacheForTests } from "@/lib/platform/access";
 import { __resetRateLimitForTests } from "@/lib/rate-limit";
 import { __resetKeyExchangeForTests } from "@/lib/tool-door/key-exchange";
@@ -539,6 +540,30 @@ describe("area scopes on a Beyondles key (#495)", () => {
     expect(
       ((await res.json()) as { error: { message: string } }).error.message,
     ).toMatch(/\bwrite\b/);
+  });
+
+  it("the refusal names the area scope that would do and where a Beyondles key gets it", () => {
+    const refusalOf = (granted: string[], fn: Parameters<typeof requireScope>[1]) => {
+      try {
+        requireScope({ scopes: granted as never }, fn);
+      } catch (error) {
+        return error as ApiError;
+      }
+      throw new Error("expected a refusal");
+    };
+    const createNote = refusalOf(["notes:read"], FUNCTIONS.createNote);
+    expect(createNote).toMatchObject({ status: 403, code: "insufficient_scope" });
+    expect(createNote.message).toMatch(/\bwrite \(or notes:write\)/);
+    expect(createNote.message).toMatch(/Beyondles Suite/);
+
+    // An extra is named alone: no area scope stands in for it.
+    const deleteNote = refusalOf(["notes:write"], FUNCTIONS.deleteNote);
+    expect(deleteNote.message).toMatch(/\bnotes:delete\b/);
+    expect(deleteNote.message).not.toMatch(/notes:delete \(or/);
+
+    // A function without an area: the text as before, no "(or ...)".
+    const noArea = refusalOf([], { scopes: ["read"] });
+    expect(noArea.message).toMatch(/lacks the scope\(s\) read\./);
   });
 
   it("broad read and write behave as before", async () => {
