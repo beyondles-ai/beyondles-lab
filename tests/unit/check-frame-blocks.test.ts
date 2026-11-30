@@ -216,7 +216,7 @@ describe("block 9: no swallowed failure", () => {
     expect(findings).toEqual([]);
   });
 
-  it("fails a multi-line empty catch and a catch holding only a comment", () => {
+  it("fails a multi-line empty catch and a catch holding only a placeholder comment", () => {
     const { findings } = block("9", {
       "src/lib/a.ts": "try {\n  x();\n} catch {\n}\n",
       "src/lib/b.ts": "try { x(); } catch (e) {\n  // ignore, it is fine\n}\n",
@@ -224,9 +224,48 @@ describe("block 9: no swallowed failure", () => {
     });
     expect(findings.map((f: string) => f.split(";")[0])).toEqual([
       "src/lib/a.ts:3: empty catch block",
-      "src/lib/b.ts:1: empty catch block",
+      'src/lib/b.ts:1: empty catch block with a comment that gives no reason ("ignore, it is fine")',
       "ops/x.sh:1: `|| true` hides a failed command",
     ]);
+  });
+
+  // Owner decision D2 (2026-12-01): a catch that carries a written reason passes.
+  it("passes a catch whose comment states the reason as a sentence (block and line comments, .catch too)", () => {
+    const { findings } = block("9", {
+      "src/components/a.tsx":
+        "try { localStorage.setItem(k, v); } catch {\n  // Storage is blocked in a private window; the list still works without it.\n}\n",
+      "src/lib/b.ts":
+        "try { x(); } catch (e) { /* The file may not exist yet; the next run creates it. */ }\n",
+      "src/app/api/mcp/route.ts":
+        "await server.close().catch(() => {\n  // The client is already gone, so there is nobody left to tell.\n});\n",
+      "src/lib/c.ts":
+        "try { x(); } catch {\n  /*\n   * Ignore: the second attempt below reports the failure with its code.\n   */\n}\n",
+    });
+    expect(findings).toEqual([]);
+  });
+
+  it("still fails a placeholder, a to-do, a short phrase or a tool directive instead of a reason", () => {
+    const { findings } = block("9", {
+      "src/lib/a.ts": "try { x(); } catch { /* noop */ }\n",
+      "src/lib/b.ts":
+        "try { x(); } catch {\n  // TODO: handle the storage error properly later\n}\n",
+      "src/lib/c.ts": "try { x(); } catch {\n  // best effort cleanup\n}\n",
+      "src/lib/d.ts":
+        "try { x(); } catch {\n  // eslint-disable-next-line no-empty\n}\n",
+      "src/lib/e.ts": "p.catch(() => { /* */ });\n",
+      "src/lib/f.ts":
+        "p.catch(() => undefined); // The page closes anyway, nobody waits.\n",
+    });
+    expect(findings.map((f: string) => f.split(" (")[0].split(";")[0])).toEqual(
+      [
+        "src/lib/a.ts:1: empty catch block with a comment that gives no reason",
+        "src/lib/b.ts:1: empty catch block with a comment that gives no reason",
+        "src/lib/c.ts:1: empty catch block with a comment that gives no reason",
+        "src/lib/d.ts:1: empty catch block",
+        "src/lib/e.ts:1: promise error swallowed by .catch",
+        "src/lib/f.ts:1: promise error swallowed by .catch",
+      ],
+    );
   });
 });
 
@@ -298,8 +337,12 @@ describe("block 10: docs", () => {
         digests,
       ),
     ).toEqual([
-      expect.stringMatching(/^docs\/A\.md:1: names a server that is not a Lab host/),
-      expect.stringMatching(/^ops\/deploy\/x\.sh:1: names a server that is not a Lab host/),
+      expect.stringMatching(
+        /^docs\/A\.md:1: names a server that is not a Lab host/,
+      ),
+      expect.stringMatching(
+        /^ops\/deploy\/x\.sh:1: names a server that is not a Lab host/,
+      ),
     ]);
     expect(phraseCandidates("Runs on the Old-Box.")).toContain("old box");
   });

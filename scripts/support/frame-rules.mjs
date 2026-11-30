@@ -51,6 +51,47 @@ export const SWALLOW = [
   [/\|\|\s*true\b/, "`|| true` hides a failed command"],
 ];
 
+/**
+ * Owner decision D2 (2026-12-01): a catch that carries a written reason is
+ * allowed. The comment inside the catch body must state the reason as a
+ * sentence: at least four words once a leading placeholder ("ignore",
+ * "noop", "intentionally empty", ...) is taken away, and no to-do marker.
+ * "ignore", "noop", "todo", "best effort" or an empty comment is no reason.
+ */
+const PLACEHOLDER_LEAD =
+  /^(?:(?:ignored?|ignoring|ignore errors?|swallow(?:ed)?|noop|no-op|no op|nothing|empty|intentional(?:ly)?|on purpose|deliberately|silent(?:ly)?|expected|best[- ]effort|ok|fine|safe)\b[\s:,.;!-]*)+/i;
+const TODO_MARKER = /\b(?:todo|fixme|xxx|tbd|hack)\b/i;
+const TOOL_DIRECTIVE =
+  /^\s*(?:eslint-disable|eslint-enable|@ts-|prettier-ignore|istanbul|c8 )/i;
+
+/** The comments of `text` (line and block comments), each trimmed, tool directives left out. */
+export function commentsIn(text) {
+  return [...String(text).matchAll(/\/\/([^\n]*)|\/\*([\s\S]*?)\*\//g)]
+    .map((m) =>
+      (m[1] ?? m[2] ?? "")
+        .split("\n")
+        .map((l) => l.replace(/^\s*\*+\s?/, "").trim())
+        .join(" ")
+        .trim(),
+    )
+    .filter((c) => c && !TOOL_DIRECTIVE.test(c));
+}
+
+/** Is `comment` a written reason (a sentence), not a placeholder? */
+export function isWrittenReason(comment) {
+  const text = String(comment).replace(/\s+/g, " ").trim();
+  if (!text || TODO_MARKER.test(text)) return false;
+  const rest = text.replace(PLACEHOLDER_LEAD, "");
+  const words = rest.match(/[\p{L}][\p{L}'’-]*/gu) ?? [];
+  return words.length >= 4;
+}
+
+/** The reason written in a catch body (`slice` is the raw text of the match), or null. */
+export function catchReason(slice) {
+  const text = commentsIn(slice).join(" ");
+  return isWrittenReason(text) ? text : null;
+}
+
 /** Light only, no dark mode (closed-pages design, card #350). */
 export const DARK_MODE = [
   [/(^|[\s"'`{(])dark:/, "dark: class (light only, no dark mode)"],

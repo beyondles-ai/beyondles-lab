@@ -1572,10 +1572,22 @@ test; only the rest is review.
   template's and `design/app-icon.svg` no longer holds the template
   placeholder. Why: leftovers ship the template's demo object and icon to
   customers. Enforced by: check block 8 (skipped in the template repo).
-- **9 No swallowed failure.** No empty or comment-only `catch`, no
-  `.catch(() => {})`, no `|| true` in `src/`, `scripts/`, `ops/`, `mcp/`,
-  `docker/` (generated shared copies excepted). Why: a swallowed failure is a
-  job that reports success while it did nothing. Enforced by: check block 9.
+- **9 No swallowed failure.** No empty `catch`, no `.catch(() => {})` or
+  `.catch(() => undefined)`, no `|| true` in `src/`, `scripts/`, `ops/`,
+  `mcp/`, `docker/` (generated shared copies excepted). **A catch that
+  carries a written reason passes** (owner decision of 2026-12-01): its body
+  holds a comment that states the reason as a sentence, for example
+  `// Storage is blocked in a private window; the list still works without it.`
+  The check counts at least four words after a leading placeholder is taken
+  away; "ignore", "noop", "todo", "best effort", a tool directive such as
+  `eslint-disable` or an empty comment is no reason and still fails, and so
+  does a to-do marker anywhere in the comment. `.catch(() => undefined)` has
+  no body for a reason: write `.catch(() => { /* reason */ })`. Why: a
+  swallowed failure is a job that reports success while it did nothing; a
+  written reason lets the reviewer see that the silence is intended (a
+  storage write in a private window, a cleanup after the client left).
+  Enforced by: check block 9 (rule in `scripts/support/frame-rules.mjs`,
+  `catchReason`).
 - **10, 10b, 10c, 10d Docs.** Four blocks. (10) every file in `docs/` is
   generated or has `Checked on: YYYY-MM-DD`, `docs/OFFEN.md` is the one
   open-items file and `docs/HANDOVER.md` has `## Not tested`; (10b, release

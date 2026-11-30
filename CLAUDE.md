@@ -135,7 +135,8 @@ Never change (this is the frame, reviewed centrally):
 - **Every new tenant table** is in the export, the deletion plan, the person
   deletion plan and the retention registry. Four tests fail until it is.
 - **Jobs end with one line and an exit code** (`src/server/jobs/run-job.ts`).
-  No empty `catch`, no `|| true`. Anything that deletes stops on empty input
+  No empty `catch` (a catch may stay silent only with a comment that states
+  the reason as a sentence; "ignore" or "noop" is no reason), no `|| true`. Anything that deletes stops on empty input
   and on more than 10 % of a table, and is a dry run unless told otherwise.
   Every run reports to the platform's reporting desk through the frame; a
   scheduled job is in `SCHEDULED_JOBS` with its `intervalMinutes` (block 16

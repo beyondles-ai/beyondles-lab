@@ -40,7 +40,12 @@ import {
   doorsPinFindings,
   sharedVersionFindings,
 } from "./support/doors-pin.mjs";
-import { DARK_MODE, SWALLOW } from "./support/frame-rules.mjs";
+import {
+  DARK_MODE,
+  SWALLOW,
+  catchReason,
+  commentsIn,
+} from "./support/frame-rules.mjs";
 import {
   DOOR_SURFACES,
   doorFieldFindings,
@@ -499,7 +504,9 @@ function swallowed(ctx) {
   const out = [];
   for (const rel of files) {
     const kind = kindOf(rel);
-    const code = codeOnly(ctx.read(rel), kind);
+    const raw = ctx.read(rel).replace(/\r\n/g, "\n");
+    // Comments are blanked in place, so an offset in `code` is the same in `raw`.
+    const code = codeOnly(raw, kind);
     for (const [pattern, what] of SWALLOW) {
       const global = new RegExp(
         pattern.source,
@@ -508,8 +515,20 @@ function swallowed(ctx) {
       for (const m of code.matchAll(global)) {
         if (kind === "sh" && !/\|\|/.test(m[0])) continue; // catch patterns are JavaScript
         const n = code.slice(0, m.index).split("\n").length;
+        if (kind === "js") {
+          // Owner decision D2: a catch whose body states the reason passes.
+          const body = raw.slice(m.index, m.index + m[0].length);
+          if (catchReason(body)) continue;
+          const placeholder = commentsIn(body).join(" ");
+          if (placeholder) {
+            out.push(
+              `${rel}:${n}: ${what} with a comment that gives no reason (${JSON.stringify(placeholder.slice(0, 60))}); write the reason as a sentence, handle the failure, log it, or let it propagate`,
+            );
+            continue;
+          }
+        }
         out.push(
-          `${rel}:${n}: ${what}; handle the failure, log it with a reason, or let it propagate`,
+          `${rel}:${n}: ${what}; handle the failure, log it, let it propagate, or write the reason as a sentence in the catch`,
         );
       }
     }
