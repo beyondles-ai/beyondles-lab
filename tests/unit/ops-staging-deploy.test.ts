@@ -138,7 +138,7 @@ describe("staging auto-deploy retries a failed deploy", () => {
 
   it("resolves only when staging is proven current and no longer claims an aborted deploy left staging untouched", () => {
     const text = script();
-    expect(text).toMatch(/elif \[ "\$\{CURRENT:-0\}" = 1 \]; then\n\s*"\$mailer" --key "\$name" --resolve/);
+    expect(text).toMatch(/elif \[ "\$\{CURRENT:-0\}" = 1 \]; then\n\s*"\$mailer" --key "\$name" --check "examplelab\.deploy\.staging" --environment staging --level 3 --resolve/);
     expect(text).toMatch(/\[ "\$\(cat "\$MARK"\)" = "\$REMOTE" \]; then CURRENT=1; exit 0; fi/);
     expect(text).not.toContain("nothing was half-rolled-out");
     expect(text).toContain("--min-interval 3600");

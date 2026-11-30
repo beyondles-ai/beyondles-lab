@@ -367,10 +367,28 @@ async function askUserContext<T extends string>(
 }
 
 /**
+ * Whether a worker key may choose "the whole organisation" (audit labs#21). A worker is a plain
+ * member, so it follows the organisation's `membersMayShareOrg`. Door `local`: yes, as every
+ * local context. Door `ok`: the platform's setting. Anything else (no answer, not wired, door
+ * `off` or `unconfigured`): no, because the setting could not be confirmed.
+ */
+async function workerMayShareOrg<T extends string>(input: KeyAccessInput<T>): Promise<boolean> {
+  if (input.door.state === "local") return true;
+  if (input.door.state !== "ok" || input.orgSettings === undefined) return false;
+  try {
+    const answer = await input.orgSettings(input.key.organisationId);
+    return answer?.status === "answer" && answer.membersMayShareOrg === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Policies P1 and P3 for one API key. Never throws.
  *
- *  1. A worker key gets the worker context in EVERY door state, without a request: it hangs
- *     on the organisation, there is nobody to ask the platform about (B19).
+ *  1. A worker key gets the worker context in EVERY door state: it hangs on the organisation,
+ *     there is no person to ask the platform about (B19). Only the organisation's
+ *     `membersMayShareOrg` is read ({@link workerMayShareOrg}, audit labs#21).
  *  2. A user key without a creator is refused. It is not served as a worker.
  *  3. Door `off` or `unconfigured`: 503. No key acts in a view nobody confirmed (B2, B3).
  *  4. Door `local`: the local key context of its creator.
@@ -387,7 +405,11 @@ export async function resolveKeyAccess<T extends string>(
     const { key, door, product } = input;
 
     if (key.kind === "worker") {
-      return { ok: true, context: workerAccessContext(key.organisationId, product) };
+      const membersMayShareOrg = await workerMayShareOrg(input);
+      return {
+        ok: true,
+        context: workerAccessContext(key.organisationId, product, { membersMayShareOrg }),
+      };
     }
 
     const createdByUserId = key.createdByUserId;

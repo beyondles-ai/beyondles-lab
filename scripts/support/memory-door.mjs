@@ -158,7 +158,7 @@ export function objectEntries(body) {
 }
 
 /** The text of `export const FUNCTIONS = { ... }`, or null. */
-function functionsLiteral(manifest) {
+export function functionsLiteral(manifest) {
   const at = /export\s+const\s+FUNCTIONS\b[^=]*=\s*/.exec(manifest);
   if (!at) return null;
   return balancedObject(manifest, at.index + at[0].length);

@@ -2,9 +2,11 @@
  * Tool markers: what a tool does, said once per tool (connection layer contract, stage 6, 2.4/2.5).
  *
  * Every tool of a Lab says whether it only reads, changes something, or does something that
- * cannot be taken back by the caller (`destructive`: deletes data, reaches a person outside the
- * organisation, or spends money or provider credits). The agent safety of Beyondles HorAIzon
- * reads these markers instead of guessing from tool names.
+ * cannot be taken back by the caller (`destructive`: deletes data that cannot be restored, or
+ * reaches a person outside the organisation). Spending money or provider credits alone is a
+ * `write`: the organisation's package limits cost, and Beyondles HorAIzon asks a human before
+ * every `destructive` tool, which would stop a scheduled run at its first paid step. The agent
+ * safety of Beyondles HorAIzon reads these markers instead of guessing from tool names.
  *
  * Tools whose effect leaves the organisation through a connected account also carry a
  * capability tag (`mail.send`, `post.publish`, `calendar.write`), the same names the connection

@@ -73,9 +73,9 @@ and `development@beyondles.ai` through the platform mail door.
   new tag; intake replaces `develop` of the copy with the new tag (a merge
   commit, history kept).
 - **on_staging:** the server side of `/lab-pipeline` (phases 4 to 7): host,
-  tunnel, DNS, Suite row with `enabled = FALSE`, platform keys, two test
+  tunnel, DNS, Suite row with `enabled = FALSE` and the Beta label, platform keys, two test
   accounts for the builder.
-- **accepted:** the Suite creates the Lab row (switched off). Release PR `develop → main` (Niclas' click), Suite tile,
+- **accepted:** the Suite creates the Lab row (switched off, marked Beta). Release PR `develop → main` (Niclas' click), Suite tile,
   platform export/delete registration, Beyondles HorAIzon tool registration.
 - **live:** the Suite switches the Lab on for the builder's organisation
   (organisation exception); for everyone else it stays off.

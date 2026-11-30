@@ -7,7 +7,8 @@ import { FUNCTIONS, type FunctionId } from "@/server/functions.manifest";
 
 /**
  * The machine door for ONE function: the credential (key or on-behalf token,
- * release gate, rate limit), the function's scopes from the manifest, the
+ * release gate, rate limit), the function's scopes from the manifest (with
+ * its area scopes, card #495), the
  * worker-only rule for worker-triggered functions, and the `Actor`.
  *
  * Every `/api/v1` route calls this with the id of the function it serves
@@ -31,6 +32,7 @@ export async function openMachineDoor(
       "This route runs scheduled work and accepts a WORKER key of this Lab only.",
     );
   }
-  requireScope(key, entry.scopes);
+  // The entry itself, so its area scope can stand in for read / write (#495).
+  requireScope(key, entry);
   return machineActor(key);
 }

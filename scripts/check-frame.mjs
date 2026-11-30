@@ -39,8 +39,12 @@ import {
   SWALLOW,
 } from "./support/frame-rules.mjs";
 import { DOOR_SURFACES, doorFieldWarnings, messageWarnings } from "./support/customer-surfaces.mjs";
+import { alertCallFindings } from "./support/alert-calls.mjs";
 import { informalAddressFindings } from "./support/informal-address.mjs";
+import { jobReportingFindings } from "./support/job-reporting.mjs";
+import { keyAreaFindings } from "./support/key-areas.mjs";
 import { memoryDoorFindings } from "./support/memory-door.mjs";
+import { notificationFindings } from "./support/notifications.mjs";
 import { loadMessages } from "./support/messages.mjs";
 
 const args = parseFrameArgs(process.argv.slice(2));
@@ -81,6 +85,8 @@ for (const rel of [
   "src/lib/platform/register.ts",
   "src/app/api/health/route.ts",
   "src/app/api/platform/export/route.ts",
+  // The Lab side of the contract edge `brain-memory-recall`.
+  "src/app/api/platform/brain-status/route.ts",
   "src/app/api/platform/organisation/route.ts",
   "src/server/services/platform-delete.ts",
   "tests/unit/platform-delete-coverage.test.ts",
@@ -148,6 +154,7 @@ for (const rel of [
   // deletion guards, retention, handover with "Not tested".
   "src/server/jobs/run-job.ts",
   "src/server/jobs/alert.ts",
+  "src/lib/platform/ops.ts",
   "src/server/jobs/heartbeat.ts",
   "src/server/jobs/deletion-guard.ts",
   "src/server/retention/registry.ts",
@@ -211,6 +218,7 @@ const FRAME_CHECK_FILES = [
   ["scripts", "check-frame.mjs"],
   ["scripts", "support", "frame-rules.mjs"],
   ["scripts", "support", "core-profile.mjs"],
+  ["scripts", "support", "notifications.mjs"],
 ].map((parts) => path.join(root, ...parts));
 const isFrameCheckFile = (f) => FRAME_CHECK_FILES.includes(f);
 const sourceFiles = ["src", "docker", "ops", "scripts", "mcp", ".github"]
@@ -398,6 +406,7 @@ if (!IS_TEMPLATE_REPO) {
   const generated = [
     `${path.sep}src${path.sep}lib${path.sep}platform-client${path.sep}`,
     `${path.sep}src${path.sep}components${path.sep}share${path.sep}`,
+    `${path.sep}src${path.sep}lib${path.sep}notifications${path.sep}`,
     `${path.sep}node_modules${path.sep}`,
   ];
   const files = ["src", "scripts", "ops", "mcp", "docker"]
@@ -526,10 +535,14 @@ const warnings = [];
     [/\b(Language|Locale|Lang)(Switch|Switcher|Select|Selector|Toggle|Picker|Menu)\b/, "language switch: the language comes from the Suite (NEXT_LOCALE)"],
     [/\.set\(\s*(LOCALE_COOKIE|["']NEXT_LOCALE["'])/, "writes the language cookie: only the Suite does"],
   ];
+  // Generated shared code is not product UI. The doors copy is pinned byte
+  // for byte by block 5d, and its card references ("#495") are not colours.
   const generatedDirs = [
+    ["src", "lib", "doors"],
     ["src", "lib", "platform-client"],
     ["src", "components", "share"],
     ["src", "components", "app-shell"],
+    ["src", "lib", "notifications"],
     ["src", "generated"],
   ].map((parts) => path.join(root, ...parts) + path.sep);
   const globalsCss = path.join(root, "src", "app", "globals.css");
@@ -572,6 +585,68 @@ const warnings = [];
 //     every delete path forgets in The Brain. A Lab without the client
 //     fails. Rule and scanner in scripts/support/memory-door.mjs.
 for (const finding of memoryDoorFindings({ read, exists })) fail(finding);
+
+// 16. Every scheduled job reports to the platform's reporting desk
+//     (docs/FRAME.md 7b, beyondles-ops docs/alerting.md): it is in JOBS or
+//     runs through runJob with realJobDeps(), and the frame reports every
+//     run. Rule in scripts/support/job-reporting.mjs.
+{
+  const files = ["src", "scripts"]
+    .flatMap((dir) => walk(path.join(root, dir)))
+    .filter((f) => /\.(ts|tsx|mjs)$/.test(f))
+    .map((f) => ({ rel: path.relative(root, f), text: readFileSync(f, "utf8") }));
+  for (const finding of jobReportingFindings({ read, files })) fail(finding);
+}
+
+// 17. Server alert client (docs/FRAME.md 7b, 28.11.2026): every call of
+//     alert-mail.sh in a shell script names --check, --environment and
+//     --level. Without them a staging failure is filed as a production level 1
+//     alert. Rule in scripts/support/alert-calls.mjs.
+{
+  const shellFiles = ["ops", "scripts", "docker"]
+    .flatMap((dir) => walk(path.join(root, dir)))
+    .filter((f) => f.endsWith(".sh"))
+    .map((f) => ({ rel: path.relative(root, f).split(path.sep).join("/"), text: readFileSync(f, "utf8") }));
+  for (const finding of alertCallFindings(shellFiles)) fail(finding);
+}
+
+// 18. Key areas and the function catalogue (card #495, docs/FRAME.md 5.3a).
+//     The text half of the runtime rule in the parity test: src/lib/areas.ts
+//     declares the areas with EN + DE titles, every manifest function names
+//     one of them (and every area has a function), no area collides with an
+//     extra scope or a legacy name in the catalogue's vocabulary,
+//     GET /api/v1/functions.json exists and the instrumentation starts the
+//     publisher. A missing file fails, never skips. Rule in
+//     scripts/support/key-areas.mjs.
+for (const finding of keyAreaFindings({ read, exists })) fail(finding);
+
+// 19. Internal notifications (Dev #474, docs/FRAME.md 9.7). A member is
+//     notified through the platform's ONE notification door with the shared
+//     notify(): no ntfy, no web-push, no service worker, no own call of the
+//     door, no own notification table. The bell comes with the shared frame
+//     (route, layout prop, public path, type registration at start).
+//     Rule in scripts/support/notifications.mjs, tested in
+//     tests/unit/notifications-check.test.ts.
+{
+  const manifest = exists(".beyondles-shared.json") ? readJson(".beyondles-shared.json", {}) : {};
+  const generated = (manifest.modules ?? []).map((m) => path.join(root, m.dest) + path.sep);
+  const files = ["src", "scripts", "ops", "docker"]
+    .flatMap((dir) => walk(path.join(root, dir)))
+    .filter((f) => /\.(ts|tsx|mjs|js|sh)$/.test(f))
+    .filter((f) => !isFrameCheckFile(f))
+    .filter((f) => !generated.some((d) => f.startsWith(d)))
+    .map((f) => ({ rel: path.relative(root, f).split(path.sep).join("/"), text: readFileSync(f, "utf8") }));
+  for (const finding of notificationFindings({
+    exists,
+    read,
+    files,
+    schema: read("prisma/schema.prisma"),
+    deps,
+    modules: manifest.modules ?? [],
+    isTemplateRepo: IS_TEMPLATE_REPO,
+  }))
+    fail(finding);
+}
 
 // 15. Customer surfaces (November 2026, docs/FRAME.md 9.1 and 9.6). WARNINGS
 //     only: customers see one usage percentage of the package, never cost,

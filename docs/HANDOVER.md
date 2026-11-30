@@ -1,6 +1,6 @@
 # Handover
 
-Checked on: 2026-11-22
+Checked on: 2026-11-30
 
 Copy this file into the handover of a Lab (one per handover, dated) and fill
 in every section. The reviewer starts at **Not tested**. No passwords, keys
@@ -22,8 +22,10 @@ instead.
 
 ## Scheduled jobs and alerts
 
-- Every job from `src/server/jobs/heartbeat.ts` with its cron line and window.
-- Where the alert mail goes (`OPS_ALERT_EMAIL`) and when it was last tried.
+- Every job from `src/server/jobs/heartbeat.ts` with its cron line, window, interval and level.
+- That each job's check (`<lab>.job.<name>`) shows up at the reporting desk
+  (`GET /api/v1/ops/checks`) after its first run, and every other mandatory
+  check of docs/FRAME.md 7b.
 
 ## Retention
 
@@ -38,6 +40,19 @@ instead.
 - Usage: the start-page tile only, and which roles saw it on staging.
 - Mail to the customer's customers, data-subject erasure, knowledge in The
   Brain: built (with the function ids) or "the Lab has none".
+
+## Notifications for members
+
+- Every type of `src/lib/notification-types.ts` with its event site (file and
+  line of the `notify()` call), its recipient, and its default (bell only,
+  unless it was an e-mail before and is on the platform's list).
+- That every call carries a `dedupeKey` built from ids, both languages, and
+  that a failed call never breaks the action (the retry of a job stays).
+- That the Lab has no mail, ntfy, web push, bell or notification settings of
+  its own for members, or the written reason (docs/OFFEN.md). A Lab without an
+  internal member event says so here and has removed the placeholder.
+- Seen on staging: the bell in the topbar shows an item sent by the Lab, and
+  the Suite profile area "Notifications" lists the Lab's types.
 
 ## Checks that ran
 

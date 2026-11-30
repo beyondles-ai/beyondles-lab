@@ -454,6 +454,11 @@ export interface AccessClientOptions<T extends string = string> {
 export interface AccessClient<T extends string = string> {
   me(token: string | null | undefined, options?: MeOptions): Promise<MeResult<T>>;
   userContext(organisationId: string, userId: string, options?: UserContextOptions): Promise<MachineAnswer<T>>;
+  /**
+   * The organisation's sharing settings, `GET /api/access/orgs/<org>/settings?product=` with the
+   * service key alone (a worker key has no person to send a token for). Never throws.
+   */
+  orgSettings(organisationId: string): Promise<OrgSettingsAnswer>;
   /** Drops both caches and the "warned once" memory. */
   clear(): void;
 }
@@ -536,8 +541,23 @@ export interface KeyAccessInput<T extends string = string> {
   door: Door;
   /** `AccessClient.userContext`. Called only when the door state is `ok` and the key has a person. */
   userContext: (organisationId: string, userId: string) => Promise<MachineAnswer<T>>;
+  /**
+   * `AccessClient.orgSettings`. Called only for a WORKER key with the door state `ok`, so the
+   * worker follows the organisation's `membersMayShareOrg` (audit labs#21). Not wired, or no
+   * readable answer: the worker may not choose "the whole organisation" (fail closed).
+   */
+  orgSettings?: (organisationId: string) => Promise<OrgSettingsAnswer>;
   product: ProductConfig<T>;
 }
+
+/** The answer of `GET /api/access/orgs/<org>/settings?product=` (service key alone). */
+export type OrgSettingsAnswer =
+  | { status: "answer"; membersMayShareOrg: boolean; membersMayCreateCollections: boolean }
+  | {
+      status: "unavailable";
+      reason: "not-configured" | "network" | "unreadable" | "http";
+      httpStatus?: number;
+    };
 
 /** A named person without a key: a scheduled job that acts for whoever ordered it. */
 export interface JobAccessInput<T extends string = string> {

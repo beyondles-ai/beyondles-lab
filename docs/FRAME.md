@@ -1,6 +1,6 @@
 # The frame — what every Beyondles Lab guarantees
 
-Checked on: 2026-11-24
+Checked on: 2026-11-30
 
 This template is the executable form of the Lab frame. A Lab built from it
 passes `/lab-pipeline check` for everything that lives in the repo. The
@@ -19,8 +19,10 @@ this file and that one disagree, that one wins and this template is updated.
   "lab", baseUrl, toolDoorUrl, toolDoorProtocol: "mcp" }` from `LAB_NAME` and
   `NEXT_PUBLIC_APP_URL`. The platform files it in its product registry, the
   Suite reads the registry and creates the Lab's release switch (`labs`,
-  `enabled = FALSE`). No platform migration, no Suite migration, no Suite
-  list. It never blocks the start and does nothing without a platform door.
+  `enabled = FALSE`, `stage = 'beta'`). No platform migration, no Suite
+  migration, no Suite list. **Every new Lab carries the "Beta" label** on its
+  Suite tile until Niclas releases it as production-ready (decision 28 Nov
+  2026); the label is switched under `/operator/labs`, per environment. It never blocks the start and does nothing without a platform door.
   What stays manual: the service key named exactly `LAB_KEY`, and releasing
   the Lab under `/operator/labs`. Protection and product-specific role names
   are set by a platform migration only. Fallback for a Lab that cannot
@@ -86,14 +88,16 @@ missing, the same page shows the frame with the error state instead, because
 Every page behind the login looks the same in every Beyondles product
 (design system "closed pages v1", approved 2026-10-13, card #350). The frame
 is not built here; it comes from `beyondles-ai/beyondles-shared`, module
-`app-shell`, as a generated copy in `src/components/app-shell/` (manifest
-`.beyondles-shared.json`, version 1.4.0). Never edit the copy: the CI step
-"Shared code is unchanged" fails on any difference. What a host must do is
+`app-shell`, as a generated copy in `src/components/app-shell/` (the
+version is the one line `version` in `.beyondles-shared.json`; this file
+names no number, so it cannot drift from it, and the CI step "Shared code is
+unchanged" uses the same tag). Never edit the copy: that step fails on any
+difference. What a host must do is
 in `app-shell/HOST-CONTRACT.md` in the shared repo.
 
 - **Signed-in layout** `src/app/(app)/layout.tsx` renders `AppShell`:
   sidebar (Lab name with the "LAB" tag, white, the Lab's own pages only),
-  topbar (breadcrumb, "Back to Suite ↗", person menu), organisation chip,
+  topbar (breadcrumb, notification bell, "Back to Suite ↗", person menu), organisation chip,
   slim footer (Imprint, Privacy, Terms, AI notice). Pages only fill the
   content area.
 - **Sidebar = this Lab only.** Overview, the Lab's objects, and under "Lab"
@@ -203,6 +207,12 @@ in `app-shell/HOST-CONTRACT.md` in the shared repo.
   billed. The door's two refusals (below) are never retried, whatever the
   status. Embeddings are the exception (free, no side effect) and retry a
   network error too. Mail only with an `idempotencyKey`.
+- **Notifications for members** (internal events, never mail to outsiders)
+  go through the platform's notification door, `POST /api/v1/notify`, with
+  the shared `notify()` from `src/lib/notifications/core` (module
+  `notifications`, same key `PLATFORM_API_KEY`). The Lab never calls ntfy,
+  Resend or a push service for this and keeps no notification settings of
+  its own. Section 9.7.
 - Fixed variable names: `PLATFORM_API_URL`, `PLATFORM_API_KEY`,
   `PLATFORM_EXPORT_KEY`, `PLATFORM_DELETE_KEY`, `PLATFORM_REASSIGN_KEY`,
   `NEXT_PUBLIC_PLATFORM_URL`, `ON_BEHALF_ISSUER`, `BRAIN_API_URL`. `PLATFORM_SSO_URL` is retired and refused by the frame check.
@@ -283,8 +293,15 @@ contact lists, drafts or e-mail addresses.
   removes rows without a forget. Retention redaction does not forget: the
   results in The Brain outlive the raw material on purpose.
 - **The edge is checked daily.** `brain-memory-recall` in
-  `src/server/jobs/contract-edges.ts`: the host check above, then one
-  `POST /api/memory/recall` with a real token against the staging Brain.
+  `src/server/jobs/contract-edges.ts` asks the Lab's own staging server,
+  `GET /api/platform/brain-status?organisationId=<uuid>` with the export key
+  (section 6), because the staging Brain API is reachable over the private
+  network only, never from the GitHub runner. The Lab
+  (`src/lib/platform/brain-status.ts`) runs the host check above, then one
+  `POST /api/memory/recall` with a real on-behalf token, and answers `200`
+  with a state only: `ok`, `unconfigured`, `wrong-host` (no call) or `failed`
+  (client code and HTTP status). Never a setting's value, never the items. A
+  Lab that is not explicitly production never calls the production Brain.
 - **Block 14 of `npm run check:frame`** (rule in
   `scripts/support/memory-door.mjs`, tested in
   `tests/unit/memory-door.test.ts`) fails a Lab without the module or the
@@ -340,7 +357,7 @@ the parity test fails the build when it is not.
 ### 5.2 The functions manifest and the parity check
 
 `src/server/functions.manifest.ts` lists every service export with its
-scopes, its screen door (`action`, `page`), its REST route, its MCP tool, or
+area (`area`, section 5.3a), its scopes, its screen door (`action`, `page`), its REST route, its MCP tool, or
 `{ excluded: "<reason>" }` per door. `tests/unit/parity.test.ts` reads
 `src/server/services`, `src/server/actions`, `src/app/api/v1` and the MCP
 catalogue and fails when:
@@ -350,12 +367,14 @@ catalogue and fails when:
    route opens the door for another function, or a tool declares other scopes
    or calls another route than its entry);
 3. a route, tool or action exists that the manifest does not know;
-4. an entry lacks a door without an `excluded` reason.
+4. an entry lacks a door without an `excluded` reason;
+5. an entry has no area or names an unknown one, an area has no entry, or an
+   area collides with a scope (`manifestProblems`, section 5.3a).
 
 Whole service files outside the rule (the platform's export, deletion and
 hand-over calls) are listed in `FRAME_SERVICES`, screen mechanics such as
-"dismiss the new key" in `SCREEN_HELPERS`, `/api/v1/openapi.json` in
-`INFRASTRUCTURE_ROUTES`, each with a reason.
+"dismiss the new key" in `SCREEN_HELPERS`, `/api/v1/openapi.json` and
+`/api/v1/functions.json` in `INFRASTRUCTURE_ROUTES`, each with a reason.
 
 **Deliberate exclusions** live in the manifest, nowhere else.
 `docs/EXCLUSIONS.md` is generated from it (`npm run docs:exclusions`) and a
@@ -363,7 +382,7 @@ test fails when it is stale. `docs/OFFEN.md` no longer lists missing doors.
 
 ### 5.3 The machine doors
 
-**The door code is the shared module `doors`** (beyondles-shared 1.5.1,
+**The door code is the shared module `doors`** (beyondles-shared, since 1.5.1, now 1.16.2,
 card #383), generated into `src/lib/doors` and never edited here: the door
 contract (`src/lib/doors/door-contract.md`: order, error codes, JSON-RPC
 mapping, credentials, scope names), manifest types, parity check and reader,
@@ -385,15 +404,15 @@ exchanges per minute and client address) for a key token
 that exchanged the key itself sends that token as `Bearer`. In both forms a
 Beyondles key is a key: release gate, rate limit per key (`key:<id>`), and
 exactly the scopes of its `scp` claim with the Lab prefix stripped
-(`examplelab:write` becomes `write`); its owner is checked at the platform
-like every person.
+(`examplelab:write` becomes `write`, `examplelab:notes:read` becomes
+`notes:read`); its owner is checked at the platform like every person.
 
 - `POST /api/mcp` serves the tool catalogue (`src/lib/mcp/catalog.ts`) over
   Streamable HTTP; `mcp/server.mjs` is the stdio bridge for Claude Desktop/Code.
 - **`openMachineDoor(request, "<functionId>")`** (`src/server/machine-door.ts`)
   is the first line of every `/api/v1` handler: credential (`requireApiKey`),
-  release gate, rate limit, the function's scopes from the manifest, the
-  worker-only rule, and the `Actor`.
+  release gate, rate limit, the function's scopes from the manifest (with
+  its area scopes, section 5.4), the worker-only rule, and the `Actor`.
 - **Two credentials, one entry** (`requireApiKey`, `src/lib/api-auth.ts`):
   - `x-api-key`: a key of this Lab. USER keys act as their creator (asked at
     the platform per request), WORKER keys see organisation rows only.
@@ -417,7 +436,8 @@ like every person.
   Classic tokens are not gated here: the platform issues none for an
   unreleased Lab. A Beyondles key is gated in both forms.
 - **Markers.** Every tool says what it does: `access` (`read`, `write`,
-  `destructive` = deletes, reaches somebody outside, spends money or credits),
+  `destructive` = deletes data that cannot be restored, or reaches somebody
+  outside; spending money or credits alone is a `write`),
   `idempotent`, `title` in German and English, and a `capability`
   (`mail.send`, `post.publish`, `calendar.write`) when its effect leaves the
   organisation through a connected account. `tools/list` carries them as
@@ -427,7 +447,8 @@ like every person.
   `tests/unit/tool-catalog.test.ts` runs `catalogProblems` on the catalogue.
 - **Describe route.** `GET /api/mcp/describe` (same credentials and checks as
   `/api/mcp`) lists every tool with markers, titles, `scopes` and
-  `available` (the caller's credential carries the tool's scopes).
+  `available` (the caller's credential covers the tool's scopes, with the
+  area substitution of its manifest entry, exactly as at the REST door).
 - One log line per `tools/call`: `[tool-door] via=… cp=… org=… sub=… agent=…
   tool=… outcome=… jti=… key=…` (`key` = the Beyondles key behind the call),
   never arguments or results.
@@ -439,7 +460,7 @@ like every person.
   there, never in a Lab. That shared check does not run in the public
   template or in a Lab outside the organisation, so `check:frame` block 5d
   also pins the sha256 of every file of the copy (`scripts/support/doors-pin.mjs`,
-  doors 1.13.0). A doors sync updates that pin in the same PR.
+  doors 1.16.2). A doors sync updates that pin in the same PR.
 - The core products (The Brain, Beyondles HorAIzon, Beyondles Suite) carry the
   same doors. `node scripts/check-frame.mjs --profile core --root <product>`
   checks one of them: its `doors.config.json` names the manifest, the parity
@@ -451,16 +472,73 @@ like every person.
   provider hosts print as a `warn` row that names them, never as `ok`
   (The Brain still holds such keys; profile lab fails them as rule 11).
 
+### 5.3a Areas and the function catalogue (card #495)
+
+A person who creates a Beyondles key in the Suite chooses per AREA of a Lab
+what the key may do: no access, read, or read and write; the sensitive
+extras stay separate ticks. Everything the key screen shows comes from the
+Lab itself, nothing is kept by hand in the Suite.
+
+- **Areas** are declared once in `src/lib/areas.ts` (`defineAreas`): 1 to 15
+  (4 to 15 for a real Lab), ids `^[a-z][a-z0-9_]{1,30}$`, titles and a
+  one-sentence description in customer words, English and German. The
+  template has `notes` and `keys`; replace them with your own.
+- **Every manifest entry names its area** (`area: "<id>"`), also screen-only
+  and worker functions. The Lab's `FunctionEntry` type makes it required;
+  `service` stays the file the function lives in.
+- **Collision rule:** neither `<area>:read` nor `<area>:write` may already
+  be a scope of the Lab. `notes:delete` next to the area `notes` is fine; an
+  extra `reports:read` blocks an area `reports`, and so does a legacy name
+  `reports:read` added to `vocabulary` in `src/server/function-catalogue.ts`.
+- An area whose functions are all screen-only or worker functions (the
+  template's `keys`) gives a key nothing: the platform derives no
+  `<area>:read` / `<area>:write` for it, because no machine door would use
+  them. It still exists, because every function needs an area.
+- **Scope texts:** `LAB_SCOPE_FLAGS` in `src/lib/scopes.ts` decides for
+  every extra scope `dangerous` (deletes, erases, sends to the outside,
+  cancels, publishes, revokes, administers or spends credits; the key screen
+  marks it "sensitive") and `grantable` (`false` = never on a Beyondles key,
+  for worker-only or own-key-only scopes).
+- **The catalogue** is built by `src/server/function-catalogue.ts` from the
+  manifest, the areas, the scope texts and the MCP tool titles. It lists every
+  function with a REST or MCP door that needs a scope; screen-only, worker
+  and scope-free functions stay out (they still need an area). No cost,
+  price or rate fields.
+- `GET /api/v1/functions.json` serves it, public like `openapi.json`
+  (`Cache-Control: public, max-age=300`).
+- `src/instrumentation.ts` pushes it to the platform at start and every
+  6 hours (`src/lib/platform/function-catalogue.ts`:
+  `PUT <PLATFORM_API_URL>/api/registry/self/functions` with
+  `PLATFORM_API_KEY` as `X-API-Key`, never following a redirect). Without a
+  platform door, and during `next build`, it does nothing; a failure is one
+  log line without the key and a retry after 1, 5 and 30 minutes.
+- **Checks:** the parity test asserts `manifestProblems(catalogueInput())`
+  is empty (runtime, also sees entries built by helper functions);
+  `check:frame` block 18 reads the same rule from the files
+  (`scripts/support/key-areas.mjs`) and fails when the areas file, the
+  manifest, the scopes file, the route, the publisher or
+  `src/instrumentation.ts` is missing.
+
 ### 5.4 Scopes on machine credentials
 
 `src/lib/scopes.ts`. A key carries `read`, `write` and the Lab's own extra
 scopes (`LAB_SCOPES`, named `<object>:<verb>`, one for every operation that
 deletes data, reaches a person outside the organisation, or spends money or
 credits; the example has `notes:delete`). A function needs ALL scopes its
-manifest entry names; no scope implies another.
+manifest entry names. **The one substitution** (card #495): for a function in
+area `A`, the area scope `A:read` also satisfies a required `read`, and
+`A:write` a required `write`. Nothing else: `A:write` does not satisfy
+`read` (as `write` does not imply `read`), an area scope never satisfies an
+extra scope (`notes:delete`), another area's scope does nothing, and broad
+`read` / `write` and `*` behave exactly as before. An area scope is a
+narrower stand-in for a base scope, so no existing key gains or loses
+rights. Every machine check of a function goes through `missingScopesFor` /
+`hasScopesFor` with the manifest entry (`requireScope`, the describe route).
 
 - **New keys: read only.** The key form offers every scope as a tick box; the
-  list shows each key's scopes.
+  list shows each key's scopes. The Lab's own keys never carry area scopes
+  (`normaliseKeyScopes` keeps the vocabulary only); area scopes come from a
+  Beyondles key.
 - **Keys from before scopes** carry `*` (full access, also to scopes added
   later), set by migration `0002_api_key_scopes`. Their owners narrow them by
   creating a new key and revoking the old one; the list marks them.
@@ -473,8 +551,8 @@ manifest entry names; no scope implies another.
   this Lab, prefix stripped, never the fallback.
 - **People in the screen** are not scoped: their limit is the container rule
   in the service, which every door shares.
-- `requireScope` (`api-auth.ts`) answers `403 insufficient_scope` and names
-  the missing scopes. Every tool declares `scopes` in the catalogue (the
+- `requireScope` (`api-auth.ts`) takes the manifest entry, answers
+  `403 insufficient_scope` and names the missing scopes. Every tool declares `scopes` in the catalogue (the
   parity test compares them with the manifest); `/api/mcp/describe` shows
   them and sets `available` from the caller's credential.
 
@@ -552,6 +630,9 @@ unknown organisation = `200` with `entities: {}`; echoes the requested id;
 `Cache-Control: no-store` everywhere; every tenant table included
 (`tests/unit/platform-export-coverage.test.ts` enforces it against the schema).
 
+`GET /api/platform/brain-status?organisationId=<uuid>` uses the same key and
+rules. It is read-only and serves the contract check (section 4a).
+
 ## 6a. Tenant deletion
 
 `DELETE /api/platform/organisation?organisationId=<uuid>&runId=<uuid>` — the
@@ -628,16 +709,16 @@ it true by construction; `npm run check:frame` and the unit tests keep it so.
   `docker compose ... run --rm --no-deps toolchain npm run job -- retention`.
   check-frame fails on an empty `catch {}`, `.catch(() => {})` and `|| true`
   in `src/`, `scripts/`, `ops/`, `mcp/`, `docker/`.
-- **Alert before the first nightly job.** `src/server/jobs/alert.ts` mails
-  ops through the platform mail door (`OPS_ALERT_EMAIL`,
-  `OPS_ALERT_ORGANISATION_ID`; no mail key). Every run writes
-  `job_runs.lastSuccessAt`; the `heartbeat` job alerts when a job in
-  `SCHEDULED_JOBS` (`src/server/jobs/heartbeat.ts`) missed its window. Run
-  the heartbeat from a different scheduler than the jobs where possible.
-  A job that has not run yet gets one window of its own from the heartbeat's
-  first look (`lastStatus = pending`), so a new Lab or a new job sends no false
-  alarm. One run sends at most one mail listing all missed jobs; the run stays
-  complete unless that mail could not go out.
+- **Report before the first nightly job.** Every run of every job reports to
+  the platform's reporting desk through `runJob` (section 7b): `ok` or
+  `failing`, never a mail from the Lab. Every run writes
+  `job_runs.lastSuccessAt`; each job in `SCHEDULED_JOBS`
+  (`src/server/jobs/heartbeat.ts`) declares its window, its interval and
+  whether it protects data, and that is what its check tells the desk. The
+  `heartbeat` job no longer mails; it reports every job that missed its
+  window (or has never run once its first window has passed,
+  `lastStatus = pending`) as `failing` under the job's own check, next to the
+  desk's own dead-man.
 - **Deletion guards.** `src/server/jobs/deletion-guard.ts`: empty input
   stops, more than 10 % of a table in one run stops (`*_MAX_SHARE`; for
   retention, 10 % of the rows not yet redacted), and a
@@ -660,7 +741,7 @@ it true by construction; `npm run check:frame` and the unit tests keep it so.
   (`src/server/jobs/contract-edges.ts`) makes one real, cheap call per edge
   against staging: door `/api/llm/complete` and `/api/media`, Suite
   `auth/me`, the export key and the memory door (`brain-memory-recall`,
-  section 4a). Daily via
+  section 4a, asked through the Lab's own `/api/platform/brain-status`). Daily via
   `.github/workflows/contract-check.yml`; a missing setting fails, it is
   never skipped. The repo secrets it needs are listed in that file and are
   set by a human.
@@ -684,6 +765,83 @@ it true by construction; `npm run check:frame` and the unit tests keep it so.
   keys (schedulers). Third-party images in
   Compose, CI and the Dockerfile are pinned by digest; check-frame warns on
   an unpinned one.
+
+## 7b. Alerting
+
+The binding rules are in beyondles-ops `docs/alerting.md` (levels, grace
+periods, dead-man, who gets a mail); this section is how a Lab follows them.
+
+- **One helper.** `reportOps()` in `src/lib/platform/ops.ts` calls
+  `POST /api/v1/ops/report` of the platform with the Lab's own service key
+  (`PLATFORM_API_KEY`). Every check is `<LAB_KEY>.<area>.<name>`
+  (`opsCheckKey`), because a Lab key may only report its own checks. The
+  environment comes from `ON_BEHALF_ISSUER` (else the platform address);
+  unknown counts as staging, and staging never mails. The helper never
+  throws: a desk that is down is logged as `ops_report=failed` and the
+  caller goes on.
+- **Emergency path.** When the desk is not there (404 before the platform
+  release that brings it, 503 `OPS_DESK_UNAVAILABLE` / `OPS_NOT_MIGRATED`, or
+  no answer) a level 1 or 2 FAILURE goes out through the platform mail door
+  as before: purpose `<lab>.ops-alert` (level 1 `<lab>.retention-alert`), to
+  `OPS_ALERT_EMAIL` (default alerts@beyondles.ai), booked to
+  `OPS_ALERT_ORGANISATION_ID`, one idempotency key per check and hour. Once
+  the desk exists, the mail door turns such a mail into a desk report. Keep
+  both settings in the server `.env`; without the organisation the path is
+  off and logs `ops_fallback=failed`. A Lab never mails staff about operations itself
+  (business mails such as a new submission are not alerts and keep their
+  own recipients).
+- **Jobs.** `runJob` reports every run as `<lab>.job.<name>`: level 1 for a
+  job with `protectsData` (retention, erasure, export, backup), else level 2
+  with a grace of three runs (3 × `intervalMinutes`), at most one day (daily
+  and weekly jobs: 1440 min); `expectEveryMinutes` is the job's own
+  `expectEveryMinutes` (set it to 2 × interval + 10 for jobs that run every
+  few minutes) or else its `windowHours` × 60. A job that is not in `SCHEDULED_JOBS`
+  (run by hand) reports level 3. Notices that are information, not a fault
+  (items waiting for a person), are level 3 with `state: "info"`.
+- **Contract check.** `<lab>.contract.check`, level 3: it runs against
+  staging, so it is status for the Monday report.
+
+The mandatory checks of every Lab (one row per Lab in beyondles-ops
+`docs/alerting-coverage.md`):
+
+| Check | Level and grace | Where it comes from |
+|---|---|---|
+| Public reachability in production | L2, 10 min | outside the Lab (server probe, beyondles-ops) |
+| Production deploy | L2, 16 min | the labs server's deploy cron via `alert-mail.sh` |
+| Every scheduled job | L2, 3 runs (L1 for data-protection jobs); dead-man from its window | `runJob` and `SCHEDULED_JOBS` |
+| Worker alive, if the Lab has a worker | L2, 15 min | `reportOps` from the worker loop (`<lab>.worker.alive`) |
+| Database backup ran | L1, dead-man 26 h | the labs server's backup script via `alert-mail.sh` |
+| Contract check | L3 (staging) | `scripts/contract-check.ts` |
+
+- **Shell scripts and the alert client.** Every call of `/opt/scripts/alert-mail.sh`
+  in a script under `ops/`, `scripts/` or `docker/` (directly, or through a
+  variable such as `"$MAILER"`) passes `--check`, `--environment` and
+  `--level`. A `--resolve` or `--status` call carries them too. Without
+  `--environment` the client cannot tell staging from production and without
+  `--level` it files level 1: on 28.11.2026 LeadLab's staging cron failures
+  were filed as production level 1 alerts. A staging script passes
+  `--environment staging --level 3`. `npm run check:frame` (block 17,
+  `scripts/support/alert-calls.mjs`) fails on every call that lacks one. A
+  script that reports through the Lab's own job frame (`runJob`,
+  `reportOps`) never calls the client and is not affected.
+- **Remedy.** Every check a Lab adds needs a line in
+  `beyondles-ops/etc-beyondles-ops/remedies.conf`: a `beyondles-ctl`
+  operation or `person "<why>"` (beyondles-ops `docs/remedies.md`). A job
+  may only get a `job-run` remedy if a second run that overlaps the cron run
+  is harmless: it sends nothing twice to anybody outside, charges nothing
+  twice and creates no duplicate records.
+
+**Release step.** After every production deploy,
+`GET /api/v1/ops/checks?environment=production` (read key) must list the
+Lab's `<lab>.job.*` checks after their first runs. A 400, 403 or 409 from the
+desk in the job log (`ops_report=failed ... code=...`) is a bug in the Lab's
+reports and is fixed before the release.
+
+**A Lab is not ready for release while a mandatory check is missing.** A new
+job goes into `SCHEDULED_JOBS` before its first cron line; `npm run
+check:frame` (block 16) fails when a scheduled job does not run through the
+job frame, and `tests/unit/jobs.test.ts` fails when a runnable job is not
+scheduled.
 
 ## 8. What the frame does NOT do
 
@@ -837,3 +995,114 @@ States (every page):
 - **Checked by** `npm run check:frame`, block 15, as WARNINGS: a dash used as
   punctuation or an arrow in a message text. The rest is the review
   checklist in `docs/BUILDING.md`, section 2.
+
+### 9.7 Notifications for members (Dev #474, 2026-11-30)
+
+Decision of the company: ONE notification system for the whole platform. An
+internal event of a Lab ("something happened that a signed-in member should
+know") goes through the platform's notification door. The person sees it in
+ONE bell, the same in every product and Lab, and sets everything in ONE place:
+the Suite profile, area "Notifications" (channels e-mail and browser push per
+product and type, quiet hours, one extra notification address). The contract
+is platform-api `docs/notify.md`, Part B.
+
+What belongs here, and what never does:
+
+- **Through the door:** internal events for signed-in members of the
+  organisation (a job failed, a connection broke, something waits for your
+  approval, an import finished).
+- **Never through the door:** anything for people outside the organisation
+  (guests, signers, subscribers, visitors, leads, the customer's customers,
+  see 9.3), system mails (sign-in, verification, security, invitations,
+  contract documents, organisation deletion, package used up), operator and
+  staff alerts (the reporting desk, 7b), mails to an address configured on an
+  object (an owner copy address), and anything with an attachment.
+
+The pieces the template brings (the frame owns them, a Lab does not edit
+them):
+
+- **The shared module** `notifications`, generated into
+  `src/lib/notifications/` (`core`: `notify()`, `notifyDedupeKey()`,
+  `checkNotificationChannels()`, `registerNotificationTypes()`; `next`: the
+  route factory). Never edited here.
+- **The bell.** `src/app/(app)/layout.tsx` passes `notifications={{}}` to
+  `AppShell`, which renders the bell in the topbar. A Lab never builds a bell,
+  a badge or an inbox page of its own and never puts one into `headerActions`.
+- **The route** `src/app/api/platform-notifications/[...path]/route.ts`: a
+  same-origin proxy (the browser never calls the platform). It reads the
+  person's token with the Lab's own reader (`getAuthToken`), so a product key
+  alone never reads someone's inbox. The settings routes are not mounted: they
+  exist in the Suite only, and the bell links to them. `src/middleware.ts`
+  lists the path as public, because the route answers 401 itself and a redirect
+  to the Suite login would break the bell's background fetch. It is a frame
+  service in the functions manifest, not a function of the Lab.
+- **The type list** `src/lib/notification-types.ts`: ONE file with every type
+  the Lab sends. It carries `definitionVersion` and `definitionHash`; a change
+  raises the version by 1 and `npm run notifications:hash` rewrites the hash
+  (`tests/unit/notification-types.test.ts` fails otherwise). The hash also changes
+  with `npm run rename`, because the type keys carry the Lab key: run the
+  script once after it. The list is registered at the door on every start of
+  the web process (`src/instrumentation.ts`, never the worker route); a send
+  with a type that is not registered is refused. The template ships one
+  placeholder type (group `example`); a real Lab replaces it, `check:frame`
+  fails a Lab that still has it. It lives next to `src/lib/` and not in
+  `src/lib/notifications/`, because the sync owns that folder and deletes
+  every file in it that is not part of the module.
+  A Lab with no internal member event deletes the list, its test and the
+  registration in one commit (the type list must have at least one type); the
+  bell stays. The registration is the block `if (process.env.NEXT_RUNTIME ===
+  "nodejs") { ... registerNotificationTypes ... }` at the end of
+  `src/instrumentation.ts`. This is the ONE edit of a frame file that
+  `CLAUDE.md` section 1 allows; deleting only the file breaks the build (the
+  dynamic import) and block 19 of `check:frame`.
+
+The rules for a sender:
+
+1. **Only through `notify()`.** Never your own `fetch` to the door, never ntfy
+   (the operator's channel), never `web-push`, never a service worker (browser
+   push lives on the Suite origin only), never Resend or `sendMail` for an
+   internal member event.
+2. **Always a `dedupeKey`**, built from the event with `notifyDedupeKey()`, from
+   ids only: `"<object id>:<event>[:<occurrence>]"`, never from the time of
+   sending, names or free text. The door delivers the same key at most once per
+   person for 90 days, so a retry is harmless.
+3. **Both languages.** `texts: { en: { title, body }, de: { title, body } }`,
+   plain text, German with "Sie". The sender never knows the person's language
+   and never picks a channel.
+4. **Recipient = a Suite user id** and the organisation that OWNS THE OBJECT of
+   the event. A person without a Suite user id is skipped before the call (log a
+   line), never guessed, never replaced by the whole organisation. An
+   organisation recipient names the roles `owner` and `admin` only.
+5. **A link** is an absolute https address of a Beyondles product (usually a page
+   of this Lab). Links to the connections workshop (`apilab`) are refused; link
+   to the Suite page `/connections`. No secrets, codes or tokens in texts or
+   links (`sensitive` is refused for people).
+6. **A failure of the door never breaks the business action.** `notify()` never
+   throws and returns a result. The action goes on. A sender whose event was
+   retried before (a job that throws and runs again) keeps that retry for
+   `unavailable` and `rate_limited` and sends again with the SAME key;
+   `invalid` and `refused` are bugs: log, do not retry. Add a test "door 503,
+   the event is retried, not lost".
+7. **New types start bell only** (`email: false, webpush: false`). The door
+   refuses `email: true` unless the type was an e-mail before and is on its own
+   reviewed list; `webpush` is always false.
+8. **Name types after the event** (`<lab>.<area>.<name>`): `contentlab.publish.failed`
+   is right, `contentlab.publish.failed-3-times` is wrong.
+9. **No notification settings in the Lab.** No switch screen, no per-person
+   e-mail flag, no quiet hours, no extra address. A link to the Suite settings
+   is the most a Lab may show. A switch that decides whether a FEATURE runs at
+   all (organisation level) stays; the person's choice of channel does not.
+10. **Staff is not a member.** Operational alerts go to the reporting desk (7b).
+
+Checked by `npm run check:frame` block 19 (rule in
+`scripts/support/notifications.mjs`, tests in
+`tests/unit/notifications-check.test.ts`): the mandatory files, the shared
+module in the manifest, `notifications` on `AppShell`, the public path, the
+registration at start, the route without settings routes; and findings for
+ntfy, `web-push`, a service worker or push subscription, an own call of
+`/api/v1/notify`, a prisma model that looks like an own notification, inbox or
+push-subscription table, and the template's example group in a real Lab.
+`tests/unit/notification-types.test.ts` holds the type list (hash, names, texts,
+bell-only defaults) and checks that every type a Lab sends is registered and
+every registered type is sent; `tests/unit/notifications.test.ts` holds the bell
+wiring and the route.
