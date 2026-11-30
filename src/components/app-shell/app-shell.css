@@ -942,7 +942,9 @@
   background: none;
   color: var(--by-app-label-purple);
   font: 500 var(--by-app-fs-label) var(--by-app-ff);
-  white-space: nowrap;
+  /* A long label ("Alle als gelesen markieren") wraps on a phone instead of running out of the popover. */
+  min-width: 0;
+  text-align: right;
   cursor: pointer;
   appearance: none;
 }

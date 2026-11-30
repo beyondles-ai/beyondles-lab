@@ -217,7 +217,8 @@ async function readBody(request: Request): Promise<string | null> {
  * mounted with a non-Suite key (403 `NOTIFY_SETTINGS_SUITE_ONLY`). Passed on, the bell would take
  * the 401 for "signed out" and fall silent; so they are logged once and answered as 503
  * `NOTIFICATIONS_NOT_CONFIGURED`, and the bell shows its error state. 401 `USER_TOKEN_INVALID`
- * is the person's session and passes through.
+ * is the person's session and passes through, and so does 403 `NOTIFY_NOT_A_MEMBER` ("not a member"
+ * on the extra-address routes, B.7.6): the door never answers `FORBIDDEN` for a person.
  */
 const KEY_REFUSALS: Readonly<Record<string, number>> = {
   UNAUTHORIZED: 401,
@@ -226,15 +227,11 @@ const KEY_REFUSALS: Readonly<Record<string, number>> = {
   NOTIFY_SETTINGS_SUITE_ONLY: 403,
 };
 
-/** Routes where the door's 403 `FORBIDDEN` is about the person ("not a member"), not the key. */
-const PERSON_FORBIDDEN = new Set(["extra-email", "extra-email/verify"]);
-
-function keyRefusal(status: number, body: unknown, route: Route): string | null {
+function keyRefusal(status: number, body: unknown): string | null {
   if (status !== 401 && status !== 403) return null;
   const error = typeof body === "object" && body !== null ? (body as { error?: unknown }).error : undefined;
   const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined;
   if (typeof code !== "string" || KEY_REFUSALS[code] !== status) return null;
-  if (code === "FORBIDDEN" && PERSON_FORBIDDEN.has(route.pattern)) return null;
   return code;
 }
 
@@ -350,7 +347,7 @@ async function route(
     writeLogOnce(undefined, `NOTIFICATIONS_ROUTES_BAD_ANSWER_${answer.status}`, `notify_routes=failed status=${field(answer.status)} code=BAD_RESPONSE`);
     return problem(503, "NOTIFICATIONS_UNAVAILABLE", "Notifications are not available right now.");
   }
-  const refusal = keyRefusal(answer.status, parsed, entry);
+  const refusal = keyRefusal(answer.status, parsed);
   if (refusal) {
     writeLogOnce(undefined, `NOTIFICATIONS_ROUTES_KEY_${refusal}`, `notify_routes=failed status=${answer.status} code=${field(refusal)}`);
     return notConfigured();
