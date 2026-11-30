@@ -20,7 +20,7 @@
  */
 import { createHash } from "node:crypto";
 
-export const DOORS_PIN_VERSION = "1.16.0";
+export const DOORS_PIN_VERSION = "1.16.2";
 
 export const DOORS_PINS = {
   ts: {

@@ -57,6 +57,9 @@ Change freely (this is the product):
   German always uses the formal "Sie" (see section 2).
 - `src/lib/lab-nav.tsx` — the sidebar entries of your Lab's pages (only
   pages of this Lab, never a link out of it).
+- `src/lib/notification-types.ts` — the notification types your Lab sends to
+  members (section 2, "Notifications"); `notify()` calls at the event sites in
+  `src/server/**`.
 - `README.md` (the one sentence and the product description), `docs/OFFEN.md`.
 
 Never change (this is the frame, reviewed centrally):
@@ -67,7 +70,8 @@ Never change (this is the frame, reviewed centrally):
   `src/lib/scopes.ts` (except `LAB_SCOPES` and `LAB_SCOPE_FLAGS`), `src/lib/rate-limit.ts`, `src/lib/actor.ts`,
   `src/lib/audit.ts`, `src/lib/suite-usage.ts`, `src/lib/package-usage-view.ts`,
   `src/lib/subject-erasure.ts`, `src/lib/tool-door/**`, `src/lib/platform-client/**`,
-  `src/lib/brain-client/**` and `src/lib/doors/**` (generated from `beyondles-ai/beyondles-shared`),
+  `src/lib/brain-client/**`, `src/lib/doors/**` and `src/lib/notifications/**`
+  (generated from `beyondles-ai/beyondles-shared`), `src/app/api/platform-notifications/**`,
   `src/server/machine-door.ts`,
   `src/server/jobs/**` (add jobs, do not change the frame files),
   `src/app/api/platform/**`, `src/app/api/mcp/**`, `src/app/api/health/**`,
@@ -81,6 +85,13 @@ Never change (this is the frame, reviewed centrally):
   `src/app/globals.css`, `scripts/check-frame.mjs`, `scripts/rename-lab.mjs`,
   `.github/workflows/ci.yml`, `docker/**`, `ops/**`, `.env.example` (add your
   own variables below the frame block, never remove a frame variable).
+- **One allowed edit in a frame file:** a Lab with no internal member event
+  removes the notification-types block from `src/instrumentation.ts` (the
+  `if (process.env.NEXT_RUNTIME === "nodejs") { ... registerNotificationTypes ... }`
+  block), together with `src/lib/notification-types.ts` and
+  `tests/unit/notification-types.test.ts`, all three in one commit
+  (`docs/FRAME.md` 9.7). Deleting only the file breaks the build and block 19
+  of `check:frame`. Nothing else in `src/instrumentation.ts` changes.
 - If a frame file truly blocks you, write the reason in `docs/OFFEN.md` and
   stop. Do not patch around it.
 
@@ -137,6 +148,20 @@ Never change (this is the frame, reviewed centrally):
   Suite" link and no language switch: the frame and the Suite cover them.
   The sidebar lists only pages of this Lab. Block 13 of `check:frame` fails
   otherwise.
+- **Notifications** (`docs/FRAME.md` 9.7). An internal event that a signed-in
+  member should know goes ONLY through the shared `notify()` from
+  `@/lib/notifications/core`, ALWAYS with a `dedupeKey` (built with
+  `notifyDedupeKey()` from ids, never from the time), both languages in
+  `texts`, and a type that is in `src/lib/notification-types.ts`. Never your
+  own mail, ntfy, `web-push`, service worker or call of `/api/v1/notify` for
+  this. No own bell, no own notification table, no own notification settings
+  (no switch, no quiet hours, no extra address): the person sets everything in
+  the Suite profile, area "Notifications", and a link to it is the most the Lab
+  shows. New types start bell only. A failed `notify()` never breaks the action.
+  Mail to people outside the organisation and system mails stay mails (section
+  "What the customer sees"). After changing the list: raise `definitionVersion`
+  and run `npm run notifications:hash`. Block 19 of `check:frame` fails the
+  direct channels and the own tables.
 - **What the customer sees** (`docs/FRAME.md`, section 9). Usage only as
   the package percentage tile on the start page, never cost, euro or token
   counts on a screen, in `/api/v1` or in an MCP result. Only products the
@@ -212,7 +237,7 @@ section is a claim that everything was tested). Then follow
   the tests that enforce the frame).
 - Small commits with English messages in the form `feat(notes): …`,
   `fix(export): …`, `test(parity): …`.
-- Never edit generated files (`src/lib/platform-client/**`, `src/lib/brain-client/**`, `src/lib/doors/**`,
+- Never edit generated files (`src/lib/platform-client/**`, `src/lib/brain-client/**`, `src/lib/doors/**`, `src/lib/notifications/**`,
   `docs/EXCLUSIONS.md`, `docs/RETENTION.md`); regenerate them.
 - When a check fails, read its message: every message names the rule and the
   file. Fix the cause, never the check.

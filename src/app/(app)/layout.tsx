@@ -16,6 +16,10 @@ import { requireAccess } from "@/lib/rbac";
  * visit. Every page and action still checks again: a layout is not a security
  * boundary, server actions run without it.
  *
+ * `notifications={{}}` turns on the shared notification bell in the topbar
+ * (one bell in every product, docs/FRAME.md 9.7). It asks the same-origin
+ * routes `/api/platform-notifications/*`. The Lab adds no bell of its own.
+ *
  * The sidebar (src/lib/lab-nav.tsx) only leads to pages of this Lab. Back to Suite, profile,
  * organisation settings, help and sign out are in the frame's topbar and
  * person menu, built from the Suite URL of the running environment.
@@ -35,6 +39,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       organisation={{ name: organisationDisplayName(session) }}
       links={frame.links}
       sessionHint={frame.sessionHint}
+      notifications={{}}
     >
       {children}
     </AppShell>

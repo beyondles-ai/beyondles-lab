@@ -25,6 +25,12 @@ const PUBLIC_PATHS = [
    * hand-over = PLATFORM_REASSIGN_KEY).
    */
   "/api/platform/",
+  /**
+   * Notification bell (same-origin proxy to the platform's notification door).
+   * The route reads the session cookie itself and answers 401 without one;
+   * a redirect to the Suite login would break the bell's background fetch.
+   */
+  "/api/platform-notifications/",
 ];
 
 export function middleware(request: NextRequest) {

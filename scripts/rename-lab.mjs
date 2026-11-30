@@ -91,6 +91,12 @@ Still yours to do (the template cannot know these):
   3. Replace the example object "Note" (prisma/schema.prisma, src/server,
      src/app/(app)/notes, src/lib/mcp/catalog.ts) with your own objects.
      Keep the three container columns and the export coverage test.
+  3b. Notifications: replace the placeholder type in
+     src/lib/notification-types.ts with your own events (or delete the file,
+     its registration in src/instrumentation.ts and
+     tests/unit/notification-types.test.ts if the Lab has none), then run
+     \`npm run notifications:hash\` (the type keys carry the Lab key, so the
+     committed hash changes with the rename).
   4. Register the Lab: Suite labs row (enabled = FALSE, stage = 'beta'), platform
      service key + export key in Bitwarden, EXPORT_SOURCES on the platform.
   Then: npm install && npm run check:frame

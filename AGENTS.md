@@ -11,7 +11,11 @@ Short form:
 - Build the product in `src/server/services`, `src/server/schemas`,
   `src/server/actions`, `src/app/(app)`, `src/app/api/v1`, `src/lib/mcp/catalog.ts`,
   `src/server/functions.manifest.ts`, `prisma/`, `messages/`.
-- Never change the frame files listed in `CLAUDE.md`, section 1.
+- Never change the frame files listed in `CLAUDE.md`, section 1. The one
+  allowed edit: a Lab with no internal member event removes the
+  notification-types block in `src/instrumentation.ts` together with
+  `src/lib/notification-types.ts` and its test (`CLAUDE.md` section 1,
+  `docs/FRAME.md` 9.7).
 - English code, user text in `messages/de.json` and `messages/en.json`.
   German addresses the reader with the formal "Sie" (never "du", never the
   informal plural "ihr"); `check:frame` block 7b fails otherwise.
@@ -21,6 +25,11 @@ Short form:
   generated, never edited); pages only fill the content, light only, colours
   only from the Beyondles names in `src/app/globals.css`, no own "Back to
   Suite" link, no language switch (`docs/FRAME.md`, section 3a).
+- A signed-in member is notified ONLY through the shared `notify()`
+  (`src/lib/notifications/`), always with a `dedupeKey`, types in
+  `src/lib/notification-types.ts`. Never your own mail, ntfy, web push or
+  notification table, no notification settings in the Lab: the bell is in the
+  frame and the person sets everything in the Suite (`docs/FRAME.md`, 9.7).
 - Every function: one service, three doors (screen, REST, MCP), one manifest entry
   with its `area` from `src/lib/areas.ts` (card #495). An area scope
   (`<area>:read`, `<area>:write`) stands in for `read` / `write` in its own

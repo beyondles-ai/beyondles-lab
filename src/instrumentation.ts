@@ -14,6 +14,11 @@
  *    pushed to the platform now and every 6 hours, so the Suite's key screen
  *    shows this Lab's areas and functions. Same rules as 3; nothing during
  *    `next build`.
+ * 5. The notification types of this Lab (`src/lib/notification-types.ts`) are
+ *    registered at the platform's notification door, idempotently, on every
+ *    start of this web process (the ONE registering process, never the worker
+ *    route). Never blocks the start, never throws; a door that is not ready is
+ *    retried in the background (docs/FRAME.md 9.7).
  */
 export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
@@ -31,4 +36,13 @@ export async function register(): Promise<void> {
   void registerInBackground();
   // Timers are unref'd and it never throws; without a platform door it does nothing.
   startCataloguePublisher();
+
+  // Inside a literal `=== "nodejs"` test on purpose: the Edge compile then drops
+  // the import (an early `return` does not), and the notifications module reads
+  // `node:crypto`, which the Edge bundle cannot.
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    const { registerNotificationTypes } = await import("@/lib/notifications/core");
+    const { NOTIFICATION_TYPES } = await import("@/lib/notification-types");
+    void registerNotificationTypes(NOTIFICATION_TYPES);
+  }
 }
