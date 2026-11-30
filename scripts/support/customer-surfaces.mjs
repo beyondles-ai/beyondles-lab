@@ -3,11 +3,14 @@
  * `npm run check:frame` (block 15, every finding FAILS) and by
  * tests/unit/customer-surfaces.test.ts, so both read the same rule.
  *
- *  1. No cost on a customer surface (9.1): a field of the three doors (the
- *     zod schemas in `src/server/schemas`, the `/api/v1` routes, the MCP
- *     catalogue in `src/lib/mcp`) or a message key named like cost, euro,
- *     cents or token counts, and a message text with a euro amount or a token
- *     count, fails. Customers never see euros or costs. A name that is a cap
+ *  1. No AI cost on a customer surface (9.1): a field of the three doors
+ *     (the zod schemas in `src/server/schemas`, the `/api/v1` routes, the MCP
+ *     catalogue in `src/lib/mcp`) or a message key named like a token count,
+ *     or like cost, euro or cents together with usage, AI, model, credit,
+ *     door or platform, and a message text with a token count or a euro
+ *     amount of AI use, fails. Customers never see what the platform costs.
+ *     The customer's own business money (an event budget, personnel cost,
+ *     "etwa {amount} EUR") is product data and passes. A name that is a cap
  *     the customer sets (`maxTokens`, `costLimit`, `maxCostCentsPerDay`)
  *     is not flagged: customer-set caps may stay.
  *  2. Prose in the messages (9.6): no dash used as punctuation (" – ", " — ",
@@ -47,18 +50,32 @@ export function identifierWords(name) {
  */
 const CAP_WORDS = new Set(["max", "maximum", "limit", "limits", "cap", "ceiling", "budget"]);
 
-/** Does this field or key name money or AI consumption (and is not a cap)? */
+/**
+ * Words that tie money to the platform's AI consumption. A cost or euro name
+ * fails only together with one of them: the customer's own business money
+ * (an event budget `costEstimate`, personnel `costPerHour`, a funding
+ * programme's `coveredCosts`) is product data, not what Beyondles charges.
+ */
+const CONSUMPTION_WORDS = new Set(["usage", "ai", "llm", "model", "models", "credit", "credits", "door", "platform", "inference", "generation", "prompt", "completion"]);
+
+/** Does this field or key name AI consumption or its cost (and is not a cap)? */
 export function isCostName(name) {
   const words = identifierWords(name);
   if (words.some((w) => CAP_WORDS.has(w))) return false;
-  if (words.some((w) => COST_WORDS.has(w))) return true;
+  if (words.includes("tokens") && !words.includes("access") && !words.includes("refresh")) return true;
+  if (words.some((w) => COST_WORDS.has(w) && w !== "tokens") && words.some((w) => CONSUMPTION_WORDS.has(w))) return true;
   return words.some(
     (w, i) => w === "token" && (TOKEN_COUNT_PARTNERS.has(words[i - 1]) || TOKEN_COUNT_PARTNERS.has(words[i + 1])),
   );
 }
 
-/** A message text that shows a euro amount or a token count. */
-const COST_TEXT = /€|\bEUR\b|\bEuros?\b|\btokens\b/i;
+/** A message text that shows a token count, or a euro amount of AI use. */
+const TOKEN_TEXT = /\btokens\b/i;
+const EURO_TEXT = /€|\bEUR\b|\bEuros?\b/i;
+const CONSUMPTION_TEXT = /\b(KI|AI|LLM|Modell|model|Nutzung|usage|Verbrauch|consumption|Credits?|Guthaben)\b/i;
+const COST_TEXT = {
+  test: (value) => TOKEN_TEXT.test(value) || (EURO_TEXT.test(value) && CONSUMPTION_TEXT.test(value)),
+};
 
 /** A dash used as punctuation, or an arrow, inside a text. */
 const DASH_TEXT = /\s[–—]\s|\s[–—]$|^[–—]\s|[A-Za-zÄÖÜäöüß]\s-\s[A-Za-zÄÖÜäöüß]/;

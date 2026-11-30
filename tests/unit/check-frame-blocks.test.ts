@@ -9,6 +9,10 @@ import {
   inlineColourHits,
   nativeDialogHits,
 } from "../../scripts/support/design-rules.mjs";
+import {
+  phraseCandidates,
+  staleHostFindings,
+} from "../../scripts/support/docs-rules.mjs";
 import { createContext, runBlocks } from "../../scripts/support/driver.mjs";
 import { sha256 } from "../../scripts/support/frame-manifest.mjs";
 import { MANDATORY_FILES } from "../../scripts/support/mandatory-files.mjs";
@@ -36,9 +40,12 @@ const LAB_PKG = JSON.stringify({
 function block(
   id: string,
   files: Record<string, string | Buffer>,
-  options: { release?: boolean; manifest?: object } = {},
+  options: { release?: boolean; manifest?: object; template?: boolean } = {},
 ) {
-  const ctx = ctxOf(files, { release: options.release });
+  const ctx = ctxOf(files, {
+    release: options.release,
+    template: options.template,
+  });
   const [result] = runBlocks(
     ctx,
     labBlocks(options.manifest ?? null).filter(
@@ -146,8 +153,25 @@ describe("block 8: template leftovers", () => {
 
   it("skips the template repo", () => {
     expect(
-      block("8", { "package.json": TEMPLATE_PKG }, { manifest }).status,
+      block("8", { "package.json": TEMPLATE_PKG }, { manifest, template: true })
+        .status,
     ).toBe("skipped");
+  });
+
+  it("fails an unrenamed Lab that copies the template's package.json (not the template repository)", () => {
+    const result = block(
+      "8",
+      {
+        "package.json": TEMPLATE_PKG,
+        "src/lib/lab.ts":
+          'export const LAB_KEY = "examplelab";\nexport const LAB_NAME = "ExampleLab";\n',
+      },
+      { manifest },
+    );
+    expect(result.status).toBe("fail");
+    expect(result.findings).toContainEqual(
+      expect.stringContaining("package.json still carries the template name"),
+    );
   });
 
   it("passes a Lab whose own object is called Note but is its own code", () => {
@@ -223,7 +247,7 @@ describe("block 10: docs", () => {
       block(
         "10b",
         { "package.json": TEMPLATE_PKG },
-        { release: true, manifest },
+        { release: true, manifest, template: true },
       ).reason,
     ).toBe("template repo");
   });
@@ -258,18 +282,26 @@ describe("block 10: docs", () => {
     ).toEqual([expect.stringContaining("is still the template's text")]);
   });
 
-  it("10c passes the word playground, fails a retired server phrase", () => {
+  it("10c compares word runs with digests: a single word passes, the phrase fails", () => {
+    // A neutral placeholder phrase; the real phrases are kept as digests only.
+    const digests = [sha256("old box"), sha256("(the old box)")];
+    const ctx = (files: Record<string, string>) => ctxOf(files);
     expect(
-      block("10c", { "README.md": "A playground for ideas.\n" }).findings,
+      staleHostFindings(ctx({ "README.md": "A box for ideas.\n" }), digests),
     ).toEqual([]);
     expect(
-      block("10c", { "ops/deploy/x.sh": "# Runs on the Playground server.\n" })
-        .findings,
-    ).toEqual([
-      expect.stringMatching(
-        /^ops\/deploy\/x\.sh:1: ".*" names a retired server/,
+      staleHostFindings(
+        ctx({
+          "ops/deploy/x.sh": "# Runs on the Old Box.\n",
+          "docs/A.md": "Deployed (the old box) by hand.\n",
+        }),
+        digests,
       ),
+    ).toEqual([
+      expect.stringMatching(/^docs\/A\.md:1: names a server that is not a Lab host/),
+      expect.stringMatching(/^ops\/deploy\/x\.sh:1: names a server that is not a Lab host/),
     ]);
+    expect(phraseCandidates("Runs on the Old-Box.")).toContain("old box");
   });
 
   it("10d passes a lasting reason, fails 'not built yet'", () => {
@@ -365,7 +397,7 @@ describe("icon block", () => {
     expect(findings).toEqual([]);
   });
 
-  it("fails the template icon in a Lab, a private favicon and an image without public/", () => {
+  it("fails a private favicon and an image without public/", () => {
     const { findings } = block("icon", {
       "package.json": LAB_PKG,
       "src/lib/lab.ts": LAB_TS,
@@ -374,9 +406,19 @@ describe("icon block", () => {
       "docker/Dockerfile": "FROM x AS runtime\n",
     });
     expect(findings.map((f: string) => f.split(":")[0])).toEqual([
-      "src/app/icon.png is still the generic template icon",
       "src/middleware.ts",
       "docker/Dockerfile",
+    ]);
+  });
+
+  it("the template icon in a Lab is a template leftover (block 8, never a silent pass)", () => {
+    const { findings } = block("8", {
+      "package.json": LAB_PKG,
+      "src/lib/lab.ts": LAB_TS,
+      "src/app/icon.png": templateIcon,
+    });
+    expect(findings.map((f: string) => f.split(":")[0])).toEqual([
+      "src/app/icon.png is still the generic template icon",
     ]);
   });
 });

@@ -29,6 +29,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { isMainModule } from "./driver.mjs";
+
 import { compareVersions, parseVersion } from "./doors-pin.mjs";
 
 function git(shared, args, encoding = "utf8") {
@@ -126,10 +128,7 @@ export async function generateDoorsPins(shared) {
   };
 }
 
-const isMain =
-  process.argv[1] &&
-  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain) {
+if (isMainModule(import.meta.url)) {
   const argv = process.argv.slice(2);
   const value = (flag) => {
     const i = argv.indexOf(flag);

@@ -34,7 +34,7 @@ export function migrationFindings(ctx) {
   for (const [number, names] of byNumber)
     if (names.length > 1)
       out.push(
-        `prisma/migrations: ${names.join(" and ")} share the number ${number}; give the newer one the next free number (rename it before it is applied anywhere)`,
+        `prisma/migrations: ${names.join(" and ")} share the number ${number}; give the newer one the next free number. Not yet applied anywhere: rename the folder. Already applied: renaming alone makes Prisma run it again, so rename the folder and its row in _prisma_migrations together on every database (one release, with Beyondles), never the folder alone`,
       );
   return out;
 }

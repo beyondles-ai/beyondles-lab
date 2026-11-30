@@ -107,10 +107,8 @@ can decide instead of guessing. Remove entries when done.
   needs its cron line on the host. Generating the lines from the list (and a
   test that the generated file is current) would remove a step that is
   forgotten; not built.
-- **One cookie name for every environment.** The sign-in cookie is
-  `platform-auth-token` on staging and in production. A name per
-  environment (open template PR #55) depends on a separate staging domain,
-  which is still open.
+- **Per-environment cookie names (`AUTH_COOKIE_SUFFIX`).** Not yet adopted
+  in this template; see template PR #55.
 
 Deliberately missing doors are NOT listed here: they live in the functions
 manifest and `docs/EXCLUSIONS.md`.

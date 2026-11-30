@@ -11,20 +11,19 @@
 import { codeFilesIn, grepCode } from "./driver.mjs";
 import { packageFiles } from "./providers.mjs";
 
-export const STAFF_ADDRESSES = [
-  "alerts@beyondles.ai",
-  "development@beyondles.ai",
-  "ops@beyondles.ai",
-];
-const EXEMPT = ["src/lib/platform/ops.ts"];
+/** Any address at Beyondles: a Lab never mails one directly. */
+export const BEYONDLES_ADDRESS = /[A-Za-z0-9._%+-]+@beyondles\.ai\b/i;
+/**
+ * The frame's emergency path (src/lib/platform/ops.ts) and the support link
+ * of the frame (src/lib/suite-url.ts, SUPPORT_MAILTO); both are pinned by
+ * block 18.
+ */
+const EXEMPT = ["src/lib/platform/ops.ts", "src/lib/suite-url.ts"];
 
 const RULES = [
   [
-    new RegExp(
-      STAFF_ADDRESSES.map((a) => a.replace(/[.@]/g, "\\$&")).join("|"),
-      "i",
-    ),
-    "mails a Beyondles staff address",
+    BEYONDLES_ADDRESS,
+    "names a Beyondles address (for the support link use SUPPORT_MAILTO from @/lib/suite-url)",
   ],
   [
     /\bOPS_ALERT_EMAIL\b/,

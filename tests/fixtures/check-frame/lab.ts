@@ -33,7 +33,7 @@ export function lab(
 
 export function ctxOf(
   files: Record<string, string | Buffer>,
-  options: { release?: boolean } = {},
+  options: { release?: boolean; template?: boolean } = {},
 ) {
   return createContext(lab(files), options);
 }

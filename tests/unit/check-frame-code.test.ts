@@ -17,7 +17,10 @@ import {
   providerFindings,
 } from "../../scripts/support/providers.mjs";
 import { staffMailFindings } from "../../scripts/support/staff-mail.mjs";
-import { cleanLabs, ctxOf } from "../fixtures/check-frame/lab";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+import { cleanLabs, ctxOf, repoRoot } from "../fixtures/check-frame/lab";
 
 /**
  * The code rules of the frame check: blocks 4, 6, 15 (usage), 25 to 31. Each
@@ -181,6 +184,10 @@ describe("block 29: no request-derived or local addresses", () => {
           "src/lib/mcp/server.ts": 'return "http://127.0.0.1:3390";\n',
           "src/lib/a.ts":
             "const o = new URL(process.env.NEXT_PUBLIC_APP_URL!).origin;\nconst s = new URL(record.sourceUrl).origin;\n",
+          "src/app/api/v1/search/route.ts":
+            'const host = url.searchParams.get("host");\nconst h2 = form.get("host");\n',
+          "src/lib/stream-request.test.ts":
+            'const r = new Request("http://localhost:3000/x");\n',
         }),
       ),
     ).toEqual([]);
@@ -238,6 +245,8 @@ describe("block 26: no model ids", () => {
           "src/a.ts": 'complete({ useCase: "writing", level: "standard" });\n',
           "src/b.tsx": '<Card id="claude-access" />\n',
           "src/c.ts": 'const model = "whisper-large-v3";\n',
+          "src/server/advisor/engine.test.ts":
+            'mockDoor({ ok: true, model: "claude-haiku-4-5" });\n',
           ".env.example":
             "# A model like gpt-4o is chosen by the platform\nPLATFORM_API_URL=\n",
         }),
@@ -284,12 +293,17 @@ describe("block 27: door calls only from the door client", () => {
         "src/app/(app)/drafts/page.tsx":
           'import { complete } from "@/lib/platform/llm";\n',
         "src/app/api/v1/images/route.ts":
-          'import { image } from "@/lib/platform/media";\nexport const GET = async () => null;\n',
+          'import { generateImage } from "@/lib/platform/media";\nexport const GET = async () => null;\n',
+        "src/app/(app)/campaigns/page.tsx":
+          'import { llmAvailable } from "../../../lib/platform/llm";\nimport { complete } from "../../../lib/platform/llm";\n',
       }),
     );
     expect(out).toEqual([
       expect.stringMatching(
         /^src\/server\/services\/x\.ts:1: calls the platform door path directly/,
+      ),
+      expect.stringMatching(
+        /^src\/app\/\(app\)\/campaigns\/page\.tsx: a page or layout imports a paid door module/,
       ),
       expect.stringMatching(
         /^src\/app\/\(app\)\/drafts\/page\.tsx: a page or layout imports a paid door module/,
@@ -298,6 +312,23 @@ describe("block 27: door calls only from the door client", () => {
         /^src\/app\/api\/v1\/images\/route\.ts: a GET-only route imports a paid door module/,
       ),
     ]);
+  });
+
+  it("passes a page that imports only a helper or a type, a developer fake door and a unit test (real Lab constructs)", () => {
+    expect(
+      doorCallFindings(
+        ctxOf({
+          "src/app/(app)/campaigns/[campaignId]/page.tsx":
+            'import { llmAvailable, LLM_MAX_FILE_BYTES } from "@/lib/platform/llm";\nimport type { LlmResult } from "@/lib/platform/llm";\n',
+          "src/app/(app)/x/page.tsx":
+            'import { aiRefusalCode, type LlmMessage } from "@/lib/platform/llm";\n',
+          "scripts/dev-fake-platform.mjs":
+            'app.post("/api/llm/complete", reply);\n',
+          "src/server/advisor/engine.test.ts":
+            'mock("/api/llm/complete", { model: "x" });\n',
+        }),
+      ),
+    ).toEqual([]);
   });
 
   it("reads exported handlers in all three forms", () => {
@@ -318,6 +349,9 @@ describe("block 30: no staff mail, no own push", () => {
         ctxOf({
           "src/lib/platform/ops.ts":
             'const to = process.env.OPS_ALERT_EMAIL ?? "alerts@beyondles.ai";\n',
+          "src/lib/suite-url.ts":
+            'export const SUPPORT_MAILTO = "mailto:support@beyondles.ai";\n',
+          "src/server/mail.ts": 'const from = "noreply@example.com";\n',
         }),
       ),
     ).toEqual([]);
@@ -334,7 +368,7 @@ describe("block 30: no staff mail, no own push", () => {
     expect(out).toEqual([
       expect.stringMatching(/^package\.json: depends on web-push/),
       expect.stringMatching(
-        /^src\/server\/services\/x\.ts:1: mails a Beyondles staff address/,
+        /^src\/server\/services\/x\.ts:1: names a Beyondles address/,
       ),
       expect.stringMatching(
         /^src\/server\/services\/x\.ts:2: reads the emergency address setting/,
@@ -353,12 +387,48 @@ describe("block 31: no local access code", () => {
         ctxOf({
           "src/server/services/x.ts":
             'import { canEdit } from "@/lib/access-rules";\nif (!canEdit(ctx, "note", row)) throw e;\n',
-          "src/lib/access-rules.ts": "export function canEdit() {}\n",
+          "src/lib/access-rules.ts": readFileSync(
+            path.join(repoRoot, "src", "lib", "access-rules.ts"),
+            "utf8",
+          ),
           "src/app/(app)/settings/page.tsx":
             'const canEdit = canAdmin("settings:write");\n',
         }),
       ),
     ).toEqual([]);
+  });
+
+  it("passes a status or capability flag that is not an access decision (real Lab constructs)", () => {
+    expect(
+      accessCodeFindings(
+        ctxOf({
+          "src/app/(app)/posts/[id]/page.tsx":
+            'const canEdit = pub.status === "SCHEDULED";\nconst canManage = true;\n',
+          "src/app/(app)/publications/page.tsx":
+            'const canEdit = publication.capability !== "viewer";\nconst canSee =\n  postStatus === "DRAFT" || postStatus === "FAILED";\n',
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("fails own access code inside the access-rules wrapper", () => {
+    const template = readFileSync(
+      path.join(repoRoot, "src", "lib", "access-rules.ts"),
+      "utf8",
+    );
+    const out = accessCodeFindings(
+      ctxOf({
+        "src/lib/access-rules.ts": template.replace(
+          "return sharedCanEdit(ctx, type, row);",
+          "return row.ownerUserId === ctx.userId;",
+        ),
+      }),
+    );
+    expect(out).toEqual([
+      expect.stringMatching(
+        /^src\/lib\/access-rules\.ts:\d+: canEdit must be only `return sharedCanEdit\(\.\.\.\)`/,
+      ),
+    ]);
   });
 
   it("fails an own definition, also as an arrow or a comparison", () => {

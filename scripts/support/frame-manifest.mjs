@@ -36,6 +36,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { isMainModule } from "./driver.mjs";
+
 export const FRAME_FILES = [
   "src/lib/auth.ts",
   "src/lib/jwt-guard.ts",
@@ -139,9 +141,20 @@ const TEMPLATE = {
   name: ["Example", "Lab"].join(""),
 };
 
-/** Text with LF endings and the Lab's names turned back into the template's. */
+/** A reference to the shared check action at one release. */
+export const SHARED_CHECK_REF =
+  /(beyondles-ai\/beyondles-shared\/check@)v\d+\.\d+\.\d+\b/g;
+
+/**
+ * Text with LF endings, the shared check release replaced by a placeholder (a
+ * Lab on another shared release keeps the same frame files; block 5e keeps
+ * that release one version everywhere) and the Lab's names turned back into
+ * the template's.
+ */
 export function normaliseText(text, { labKey, labName } = {}) {
-  let out = String(text).replace(/\r\n/g, "\n");
+  let out = String(text)
+    .replace(/\r\n/g, "\n")
+    .replace(SHARED_CHECK_REF, "$1<shared-version>");
   if (labKey && labKey !== TEMPLATE.key) {
     const pairs = [
       [labName, TEMPLATE.name],
@@ -177,7 +190,7 @@ export function computeFrameManifest(root, { supportFiles } = {}) {
   const support = (supportFiles ?? []).filter(
     (rel) =>
       rel.startsWith(`${SUPPORT_DIR}/`) &&
-      /\.(mjs|json)$/.test(rel) &&
+      /\.(mjs|json|ts)$/.test(rel) &&
       !rel.endsWith("/frame-manifest.json"),
   );
   const list = [...new Set([...FRAME_FILES, ...support])].filter(has).sort();
@@ -245,13 +258,21 @@ export function frameIntegrityFindings(ctx, manifest) {
         `frame file differs from the template: ${rel}. Take the template's file; a Lab need goes into docs/OFFEN.md, never into the frame file`,
       );
   }
+  // The frame check's own folder holds the template's files only: every rule
+  // skips it, so an extra file there would be code nobody checks.
+  for (const rel of ctx.files)
+    if (
+      rel.startsWith(`${SUPPORT_DIR}/`) &&
+      rel !== `${SUPPORT_DIR}/frame-manifest.json` &&
+      !Object.hasOwn(manifest.files, rel)
+    )
+      out.push(
+        `${rel} is not a file of the frame check: ${SUPPORT_DIR}/ holds the template's files only (no rule checks that folder). Move the Lab's own script to scripts/`,
+      );
   return out;
 }
 
-const isMain =
-  process.argv[1] &&
-  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain) {
+if (isMainModule(import.meta.url)) {
   if (!process.argv.includes("--write")) {
     console.error(
       "usage: node scripts/support/frame-manifest.mjs --write   (in the template repository only)",

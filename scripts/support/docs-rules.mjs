@@ -8,8 +8,8 @@
  *       empty or copied section claims that everything was tested
  *  10c  no stale host text: the docs, README, CLAUDE.md, AGENTS.md,
  *       .env.example, ops/, docker/ and the rename script never send anybody
- *       to a retired server (exact phrases only; the word "playground" alone
- *       passes)
+ *       to a server that is not a Lab host (exact phrases only, kept as
+ *       digests; a single word alone passes)
  *  10d  a deliberate exclusion has a reason: "not built (yet)" or "backlog"
  *       is a gap, not a reason (docs/EXCLUSIONS.md)
  */
@@ -60,10 +60,36 @@ export function releaseHandoverFindings(ctx, manifest) {
   return out;
 }
 
-export const STALE_HOST =
-  /\bPlayground server\b|\bon the Playground\b|\(the Playground\)/i;
+/**
+ * The stale phrases as sha256 digests of their normalised words (lower case,
+ * single spaces), so this public check does not spell out an internal host
+ * name. A line fails when a run of two or three of its words, or the words
+ * inside a pair of brackets, has one of these digests.
+ */
+export const STALE_HOST_DIGESTS = [
+  "8aae567761147a36b1f71efce91755a05bd471d8e6efd7f2b03f44432c50acb6",
+  "32fafb4ed56f8a48ff82a4808346db7c6c584f7e287106750c98744ef6cac0c6",
+  "1d7f876f416519246b0b552a8057189a4dfbca5cf53e0877856fd7038834cfdd",
+];
 
-export function staleHostFindings(ctx) {
+/** The word runs of `line` (2 and 3 words, and bracketed text) that the digests are compared with. */
+export function phraseCandidates(line) {
+  const norm = (s) =>
+    s
+      .toLowerCase()
+      .replace(/[^a-z0-9äöüß]+/g, " ")
+      .trim();
+  const words = norm(line).split(" ").filter(Boolean);
+  const out = [];
+  for (let size = 2; size <= 3; size += 1)
+    for (let i = 0; i + size <= words.length; i += 1)
+      out.push(words.slice(i, i + size).join(" "));
+  for (const m of line.matchAll(/\(([^)]*)\)/g)) out.push(`(${norm(m[1])})`);
+  return out;
+}
+
+export function staleHostFindings(ctx, digests = STALE_HOST_DIGESTS) {
+  const known = new Set(digests);
   const files = ctx.files.filter(
     (rel) =>
       (rel.startsWith("docs/") && rel.endsWith(".md")) ||
@@ -84,10 +110,9 @@ export function staleHostFindings(ctx) {
       .replace(/\r\n/g, "\n")
       .split("\n")
       .forEach((line, i) => {
-        const m = STALE_HOST.exec(line);
-        if (m)
+        if (phraseCandidates(line).some((p) => known.has(sha256(p))))
           out.push(
-            `${rel}:${i + 1}: "${m[0]}" names a retired server; Labs run on the Beyondles Labs host (Docker Compose)`,
+            `${rel}:${i + 1}: names a server that is not a Lab host; Labs run on the Beyondles Labs host (Docker Compose)`,
           );
       });
   return out;

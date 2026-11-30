@@ -91,7 +91,10 @@ const ORG = "11111111-1111-4111-8111-111111111111";
 const USER = "33333333-3333-4333-8333-333333333333";
 const NOTE_ID = "99999999-9999-4999-8999-999999999999";
 
-const KEYS: Record<string, { kind: "USER" | "WORKER"; scopes: string[] }> = {
+const ORG_B = "22222222-2222-4222-8222-222222222222";
+
+const KEYS: Record<string, { kind: "USER" | "WORKER"; scopes: string[]; org?: string }> = {
+  orgb_full: { kind: "USER", scopes: ["*"], org: ORG_B },
   user_rw: { kind: "USER", scopes: ["read", "write"] },
   user_read: { kind: "USER", scopes: ["read"] },
   user_legacy: { kind: "USER", scopes: ["*"] },
@@ -109,7 +112,7 @@ function keyRow(plaintext: string) {
   return {
     id: `k-${plaintext}`,
     name: plaintext,
-    organisationId: ORG,
+    organisationId: spec.org ?? ORG,
     keyHash: hashApiKey(plaintext),
     createdByUserId: spec.kind === "WORKER" ? null : USER,
     kind: spec.kind,
@@ -430,6 +433,73 @@ describe("scopes", () => {
       ["examplelab_update_note", "write", false],
       ["examplelab_delete_note", "write+notes:delete", false],
     ]);
+  });
+});
+
+/** The organisation a Prisma `where` is scoped to (searched through AND/OR). */
+function orgOf(where: unknown): string | undefined {
+  if (!where || typeof where !== "object") return undefined;
+  const w = where as Record<string, unknown>;
+  if (typeof w.organisationId === "string") return w.organisationId;
+  for (const key of ["AND", "OR"])
+    for (const part of (w[key] as unknown[] | undefined) ?? []) {
+      const found = orgOf(part);
+      if (found) return found;
+    }
+  return undefined;
+}
+
+describe("two organisations: a key of organisation B never reaches organisation A (rule R57)", () => {
+  beforeEach(() => {
+    // The table holds one note of organisation A; a query sees it only when
+    // it is scoped to organisation A, as the database would answer.
+    h.note.findFirst.mockImplementation(async ({ where }: { where: unknown }) =>
+      orgOf(where) === ORG ? stored({ visibility: "ORGANISATION" }) : null,
+    );
+    h.note.findMany.mockImplementation(async ({ where }: { where: unknown }) =>
+      orgOf(where) === ORG ? [stored({ visibility: "ORGANISATION" })] : [],
+    );
+    h.note.count.mockImplementation(async ({ where }: { where: unknown }) =>
+      orgOf(where) === ORG ? 1 : 0,
+    );
+  });
+
+  it("reads, lists, changes and deletes nothing of A, at REST and MCP", async () => {
+    const get = await getNoteRoute(req(`/api/v1/notes/${NOTE_ID}`, "orgb_full"), params);
+    expect(get.status).toBe(404);
+    const list = await listNotesRoute(req("/api/v1/notes", "orgb_full"));
+    expect(list.status).toBe(200);
+    expect(JSON.stringify(await list.json())).not.toContain(NOTE_ID);
+    const patch = await patchNoteRoute(
+      req(`/api/v1/notes/${NOTE_ID}`, "orgb_full", { method: "PATCH", body: { title: "x" } }),
+      params,
+    );
+    expect(patch.status).toBe(404);
+    const del = await deleteNoteRoute(
+      req(`/api/v1/notes/${NOTE_ID}`, "orgb_full", { method: "DELETE" }),
+      params,
+    );
+    expect(del.status).toBe(404);
+    const tool = await callTool("orgb_full", "examplelab_get_note", { noteId: NOTE_ID });
+    expect(tool.result.content[0].text).toMatch(/^not_found/);
+    expect(h.note.update).not.toHaveBeenCalled();
+    expect(h.note.delete).not.toHaveBeenCalled();
+    expect(h.note.deleteMany).not.toHaveBeenCalled();
+    // Every query this key caused was scoped to its own organisation.
+    for (const fn of [h.note.findFirst, h.note.findMany, h.note.count])
+      for (const [args] of fn.mock.calls) expect(orgOf((args as { where: unknown }).where)).toBe(ORG_B);
+  });
+
+  it("a write names its organisation from the key, never from the body", async () => {
+    const res = await createNoteRoute(
+      req("/api/v1/notes", "orgb_full", {
+        method: "POST",
+        body: { title: "x", visibility: "organisation", organisationId: ORG },
+      }),
+    );
+    expect([200, 201]).toContain(res.status);
+    const { data } = h.note.create.mock.calls[0][0] as { data: { organisationId: string } };
+    expect(data.organisationId).toBe(ORG_B);
   });
 });
 

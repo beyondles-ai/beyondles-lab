@@ -110,6 +110,12 @@ frame check fails, the cosmetic ones too, and there is no waiver list.
 - **Visibility is filtered first** (rule R12): before any limit, page or
   sort, and in every search, related-items list, count and export too. A
   count or a "related" list that sees hidden rows leaks them.
+- **Two organisations in every service test** (rule R57). Every service
+  gets a test with a second organisation: a credential of organisation B
+  cannot read, list, count, export, change or delete a row of organisation
+  A, and a write takes `organisationId` from the actor, never from the body.
+  The template's example is the block "two organisations" in
+  `tests/unit/headless-notes.test.ts`; copy it for every object.
 
 The three files are thin layers over the shared access code in
 `src/lib/platform-client/` (generated from `beyondles-ai/beyondles-shared`,
@@ -630,6 +636,11 @@ manifest entry names; no scope implies another.
 
 - **New keys: read only.** The key form offers every scope as a tick box; the
   list shows each key's scopes.
+- **Who mints keys** (rule R58). Only a product admin of the organisation
+  creates or revokes a key, a worker key included
+  (`src/server/actions/api-keys.ts`); every key is bound to the one
+  organisation it was created in, and a worker key owns nothing. A Lab never
+  adds a second way to create keys (a tool, an API route, a job).
 - **Keys from before scopes** carry `*` (full access, also to scopes added
   later), set by migration `0002_api_key_scopes`. Their owners narrow them by
   creating a new key and revoking the old one; the list marks them.
@@ -982,9 +993,9 @@ periods, dead-man, who gets a mail); this section is how a Lab follows them.
   both settings in the server `.env`; without the organisation the path is
   off and logs `ops_fallback=failed`. A Lab never mails staff about operations itself
   (business mails such as a new submission are not alerts and keep their
-  own recipients). Block 30 fails a Beyondles staff address
-  (`alerts@`, `development@`, `ops@beyondles.ai`) or a read of
-  `OPS_ALERT_EMAIL` anywhere outside `src/lib/platform/ops.ts`, and any own
+  own recipients). Block 30 fails any Beyondles address in Lab code (the
+  support link comes from `SUPPORT_MAILTO` in `src/lib/suite-url.ts`) or a
+  read of `OPS_ALERT_EMAIL` anywhere outside `src/lib/platform/ops.ts`, and any own
   push channel (`web-push`, an `ntfy` host): notifications to people go
   through the platform's one notify door.
 - **Retry before alarm, and clear it** (rule R41). A transient failure is
@@ -1028,9 +1039,9 @@ The mandatory checks of every Lab (one row per Lab in beyondles-ops
   `scripts/support/alert-calls.mjs`) fails on every call that lacks one. A
   script that reports through the Lab's own job frame (`runJob`,
   `reportOps`) never calls the client and is not affected.
-- **Remedy.** Every check a Lab adds needs a line in
-  `beyondles-ops/etc-beyondles-ops/remedies.conf`: a `beyondles-ctl`
-  operation or `person "<why>"` (beyondles-ops `docs/remedies.md`). A job
+- **Remedy.** Every check a Lab adds needs a remedy entry at Beyondles (the
+  ops repository): an automatic repair operation or a person with the
+  reason. A job
   may only get a `job-run` remedy if a second run that overlaps the cron run
   is harmless: it sends nothing twice to anybody outside, charges nothing
   twice and creates no duplicate records.
@@ -1252,9 +1263,14 @@ test; only the rest is review.
   scanned (a new file counts once it is staged); a folder that is not a git
   checkout is scanned as a whole tree and the run says so in a note line.
 - Only two blocks may skip: 8 in the template repo itself, and 10b in the
-  template repo or outside a release check. Every other block runs
-  everywhere, the icon block too (only its "differs from the template's
-  icons" rule is for real Labs).
+  template repo or outside a release check. The driver enforces it: a skip
+  from any other block is a FAIL, and `--json` lists the skipped blocks in
+  `skipped` (`passed` is true only when every other block is ok). The
+  template repo is recognised by its repository (`GITHUB_REPOSITORY` in CI,
+  else the git remote `origin`), never by an unrenamed `package.json`: a Lab
+  that keeps the template's name runs block 8 and fails it.
+- The check never follows a symlink: a tracked symlink fails block 2, and
+  every read refuses a path whose real location is outside the Lab.
 
 ### 10.1 Blocks of `npm run check:frame`
 
@@ -1277,11 +1293,18 @@ test; only the rest is review.
   noticing. Enforced by: check block 1.
 - **2 Forbidden files and the repo root.** No `ecosystem.config.js`, no
   tracked `.env`, `.env.local` or other `.env*` file except `.env.example`;
-  only known files at the repo root (tracked files only, so an ignored local
-  file does not fail). Why: secrets never go into git, and an unknown root
-  file is almost always a shell mishap. Enforced by: check block 2.
+  only known files and common tool settings at the repo root
+  (`*.config.{ts,mjs,js,cjs,json}`, `tsconfig*.json`, `components.json`,
+  `.nvmrc`, `.npmrc`, `.editorconfig`; tracked files only, so an ignored
+  local file does not fail); a document at the root belongs in `docs/`; no
+  tracked symlink. Why: secrets never go into git, an unknown root file is
+  clutter or a shell mishap (block 21 catches the mishap names), and a
+  symlink can point the check at a file outside the Lab. Enforced by: check
+  block 2.
 - **3 CI.** `ci.yml` has the job `Quality Gates · app` with type check, lint,
-  unit tests, build and `check:frame`, and the job `migrations`; it calls the
+  unit tests, build and `check:frame` as commands of its `run:` steps
+  (arguments and `&&` chains count, an `echo` does not), and the job
+  `migrations`; it calls the
   shared quality gates; `pull_request` has no branch filter; no workflow has
   `continue-on-error: true` or `if: false`. Core products name
   `beyondles-shared/check@v<declared version>`. Why: a soft or filtered gate
@@ -1316,9 +1339,13 @@ test; only the rest is review.
   the shared drift check does not run outside the organisation; this one
   always does. Enforced by: check block 5d.
 - **5e Shared versions consistent.** Every module's `.shared-version`, the
-  manifest version and every `beyondles-shared/check@v<x>` agree. Why: a
-  Lab half on one version and half on another passes each check alone and
-  breaks at run time. Enforced by: check block 5e.
+  manifest version and every `beyondles-shared/check@v<x>` agree, and the
+  manifest declares only the known modules at their fixed destinations
+  (doors, app-shell, platform-client, brain-client, share-ui). Only those
+  folders count as generated and are left out of the code rules. Why: a Lab
+  half on one version and half on another passes each check alone and
+  breaks at run time, and an invented module would hide the Lab's own code
+  from every rule. Enforced by: check block 5e.
 - **6 No production Suite in code.** No literal or concatenated
   `beyondles.ai/api/auth/me` and no `?? "https://beyondles.ai"` fallback in
   `src/`, `mcp/`, `scripts/`. Why: a staging Lab must never sign in against
@@ -1328,15 +1355,17 @@ test; only the rest is review.
   Why: without it the Suite never lists the Lab. Enforced by: check block 6b.
 - **7 Both languages.** `messages/de.json` and `messages/en.json` have the
   same keys and no empty text. Why: a missing key shows a raw key to a
-  customer. Enforced by: check block 7 and `tests/unit/locale.test.ts`.
+  customer, an empty text shows nothing. Enforced by: check block 7 (keys
+  and empty texts) and `tests/unit/locale.test.ts`.
 - **7b Formal German.** No "du" or informal plural in `messages/de.json`.
   Why: the whole platform addresses customers with "Sie". Enforced by: check
   block 7b and `tests/unit/i18n.test.ts`.
 - **8 Renamed and example replaced.** A real Lab carries no `examplelab` or
   `ExampleLab` outside the generated shared copies, and no template example
-  file with its unchanged template content. Why: leftovers ship the template's
-  demo object to customers. Enforced by: check block 8 (skipped in the
-  template repo).
+  file with its unchanged template content, none of the four icons is still the
+  template's and `design/app-icon.svg` no longer holds the template
+  placeholder. Why: leftovers ship the template's demo object and icon to
+  customers. Enforced by: check block 8 (skipped in the template repo).
 - **9 No swallowed failure.** No empty or comment-only `catch`, no
   `.catch(() => {})`, no `|| true` in `src/`, `scripts/`, `ops/`, `mcp/`,
   `docker/` (generated shared copies excepted). Why: a swallowed failure is a
@@ -1347,8 +1376,8 @@ test; only the rest is review.
   check of a real Lab only) that section holds at least one line `- ...` and
   differs from the template's text; (10c) no doc, `README.md`, `CLAUDE.md`,
   `AGENTS.md`, `.env.example`, file under `ops/` or `docker/` or the rename
-  script names the retired host of the earlier setup (the exact phrases are
-  in the check; the word alone passes); (10d) no reason in
+  script names a server that is not a Lab host (the exact phrases are kept
+  in the check as digests; a single word alone passes); (10d) no reason in
   `docs/EXCLUSIONS.md` says "not built" or "backlog". Why: an undated doc
   lies after the next change, an empty "Not tested" claims everything was
   tested, and an exclusion is a decision, not a to-do. Enforced by: check
@@ -1359,15 +1388,23 @@ test; only the rest is review.
 - **12 Pinned images.** Third-party images in the Dockerfile, Compose and CI
   are pinned by digest. Why: a moving tag changes the image under a running
   Lab. Enforced by: check block 12.
-- **13 Closed-pages design.** Section 3a. Why: every Beyondles page behind
+- **13 Closed-pages design.** Section 3a. Raw hex and inline colour
+  functions fail on the closed-pages surface (`src/app/**/*.tsx`,
+  `src/components/**`, every stylesheet under `src/`); mail and public HTML
+  renderers elsewhere in `src/` carry literal colours because mail clients
+  do not read CSS variables. A CSS mask and relative colour syntax
+  (`oklch(from currentColor ...)`) pass. Why: every Beyondles page behind
   the login looks and behaves the same, and a group-wide loading boundary
   turns a 404 into a 200. Enforced by: check block 13.
 - **14 Memory door.** The shared Brain client and the wrapper exist, every
   manifest entry declares `memory`, and once a function writes, every delete
   path forgets (section 4a). Why: a deleted record must not live on as
   knowledge. Enforced by: check block 14.
-- **15 Customer surfaces.** No cost, euro or token name or text on the three
-  doors and in the messages, no dash as punctuation and no arrow in message
+- **15 Customer surfaces.** No token count and no cost, euro or cents name
+  tied to usage, AI, model, credit, door or platform on the three doors and
+  in the messages, no message text with a token count or a euro amount of AI
+  use (the customer's own business money, such as an event budget, passes),
+  no dash as punctuation and no arrow in message
   texts, no use of the Suite usage endpoint or the removed usage helpers
   (section 9.1, 9.6). Why: customers never see money or costs, and usage is
   shown only in the Suite. Enforced by: check block 15.
@@ -1395,6 +1432,11 @@ test; only the rest is review.
   `src/server/jobs/heartbeat.ts` (the Lab's scheduled jobs), `docker/`,
   `ops/`, `.env.example`, `src/app/globals.css`, `src/lib/lab.ts`,
   `src/lib/lab-nav.tsx` and the generated shared copies (blocks 5d, 5e).
+  `scripts/support/` holds the template's files only: an extra file there
+  fails (no rule checks that folder). The shared check release in `ci.yml`
+  (`beyondles-shared/check@v<x>`) is normalised before hashing, so a Lab on
+  another shared release keeps the same digest; block 5e keeps that release
+  one version.
   These are still frame files: never change them except where the Lab fills
   its own list, and other blocks check their rules. Why: a frame file edited
   in one Lab needs one fix per Lab forever. Enforced by: check block 18.
@@ -1420,18 +1462,31 @@ test; only the rest is review.
   that looks like success. Enforced by: check block 25.
 - **26 No model ids.** Section 4. A Claude id is `claude-` followed by a
   digit or a model family name, so an element id such as `claude-access`
-  passes. Why: the platform chooses and changes models. Enforced by: check
+  passes. Unit tests next to the code (`*.test.ts`, `*.spec.ts`) are left
+  out of blocks 25, 26, 27 and 29 (they mock the door's answer). The list of
+  models a customer may pick comes from the door at run time, and an
+  internal cost table is keyed by the door's answer: neither holds literal
+  ids. Why: the platform chooses and changes models. Enforced by: check
   block 26.
-- **27 Door calls.** Section 4. Why: one client keeps the retry and refusal
-  rules, and a page view never costs an AI call. Enforced by: check block 27.
+- **27 Door calls.** Section 4. No literal door path in `src/` or `mcp/`
+  outside the door client; a page, a layout or a GET-only route never
+  imports a paying function (`complete`, `postDoor`, `generateImage`,
+  `transcribe`, `embed`), by alias or relative path; `import type`,
+  constants and helpers such as `llmAvailable` pass. An indirect call (a page
+  calls a service that calls `complete()`) is covered by review (R23).
+  Developer tools under `scripts/` are covered by review. Why: one client
+  keeps the retry and refusal rules, and a page view never costs an AI
+  call. Enforced by: check block 27.
 - **28 No own login.** Section 2. A `register` segment under `oauth/` or
   `.well-known/` is OAuth client registration for agents (RFC 7591), not a
   person's sign-in, and passes. Why: the Suite is the only login. Enforced
   by: check block 28.
 - **29 No request-derived addresses.** Section 2: `.nextUrl.origin`,
-  `new URL(request.url).origin`, the `host` and `x-forwarded-*` headers and
-  local address literals in `src/`, comments ignored; a configured or stored
-  outside address passes. Why: an address built from the request goes
+  `new URL(request.url).origin`, the `host` and `x-forwarded-*` headers
+  (read from a headers object; a form field named `host` passes) and local
+  address literals in `src/`, comments ignored; a configured or stored
+  outside address passes. For a same-origin check compare the `Origin`
+  header with `new URL(process.env.NEXT_PUBLIC_APP_URL).host`. Why: an address built from the request goes
   wherever the caller wants. Enforced by: check block 29.
 - **30 No staff mail, no own push.** Section 7b. Why: operations go to the
   reporting desk and notifications to the notify door, never to a mailbox
@@ -1440,17 +1495,21 @@ test; only the rest is review.
   `canEdit`, `canManage`, `visibleWhere`, `chooseContainer`,
   `allowedVisibilities` or `resolvePersonAccess` in `src/` outside the four
   frame wrappers (`src/lib/access-rules.ts`, `src/lib/rbac.ts`,
-  `src/lib/platform-access.ts`, `src/lib/platform/access.ts`); imports,
-  calls and a variable holding the answer of one call pass. Why: copied
-  access code was the source of most access bugs. Enforced by: check
-  block 31.
-- **Icon block.** Section 7, "Own icons". Everywhere: the middleware lists
+  `src/lib/platform-access.ts`, `src/lib/platform/access.ts`), as a
+  function or an arrow; a variable of one of these names fails when its
+  value compares the owner, a role or the organisation. A status or
+  capability flag (`const canEdit = post.status === "DRAFT"`), imports and
+  calls pass. Inside `src/lib/access-rules.ts` (typed on the Lab's own
+  model, so not pinned by block 18) `canSee`, `canEdit` and `canManage` are
+  only `return shared<Name>(...)`, and `visibleWhere` scopes the
+  organisation and calls the shared `visibilityWhere`. Why: copied access
+  code was the source of most access bugs. Enforced by: check block 31.
+- **Icon block.** Section 7, "Own icons". The middleware lists
   `/icon.png`, `/apple-icon.png`, `/icon-maskable.png` and `/favicon.ico` as
   public, and `docker/Dockerfile` copies `public/` into the runtime image.
-  Real Labs only: none of the four icons is still the template's, and
-  `design/app-icon.svg` no longer holds the template placeholder. Why: a Lab
-  with the template icon is not recognisable, and an icon behind the login
-  or missing from the image is a broken image. Enforced by: the icon block.
+  Why: an icon behind the login or missing from the image is a broken image.
+  Enforced by: the icon block. That the icons are the Lab's own (not the
+  template's) is a template leftover: block 8.
 
 ### 10.2 Rules enforced by tests, CI jobs or the review
 
@@ -1582,3 +1641,11 @@ test; only the rest is review.
 - **R56 CI jobs are required** (section 7). Why: a job that is not required
   can be red at merge. Enforced by: the CI jobs `Quality Gates · app` and
   `Migrations · postgres` as required checks (ruleset, set by Beyondles).
+- **R57 Two organisations in every service test** (section 3). Why: a query
+  that forgets the organisation shows one customer's data to another, and a
+  test with one organisation cannot see it. Enforced by: the example test in
+  `tests/unit/headless-notes.test.ts` for the template's object; for a
+  Lab's own objects, review.
+- **R58 Only a product admin mints keys** (section 5.4). Why: a key is a
+  standing credential of the organisation; a second way to create one
+  bypasses the admin check. Enforced by: review.

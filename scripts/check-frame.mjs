@@ -59,10 +59,12 @@ import {
   formatReport,
   grepCode,
   isFrameCheck,
+  isMainModule,
   isReleasePullRequest,
   jsonReport,
   kindOf,
   runBlocks,
+  SHARED_MODULE_DESTS,
   skip,
 } from "./support/driver.mjs";
 import { mandatoryFileFindings } from "./support/mandatory-files.mjs";
@@ -103,12 +105,21 @@ import {
 import {
   externalLinkHits,
   inlineColourHits,
+  isClosedPagesSurface,
+  isMaskLine,
   nativeDialogHits,
 } from "./support/design-rules.mjs";
 
 // --- blocks -----------------------------------------------------------------
 
-/** Unknown files at the repo root are almost always a shell mishap. */
+/**
+ * The repo root holds tool settings only. Common tool config shapes pass
+ * (`playwright.config.ts`, `vitest.integration.config.ts`, `tsconfig.*.json`,
+ * `components.json`); names a shell mishap leaves (quotes, brackets, spaces)
+ * fail block 21 as well.
+ */
+const ROOT_CONFIG =
+  /^(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*\.config\.(?:ts|mts|cts|js|mjs|cjs|json)|tsconfig(?:\.[a-z0-9-]+)*\.json|components\.json|\.nvmrc|\.npmrc|\.editorconfig|\.node-version)$/;
 const ROOT_ALLOWED = new Set([
   ".beyondles-shared.json",
   ".dockerignore",
@@ -148,11 +159,18 @@ function forbiddenFiles(ctx) {
         `forbidden file in repo: ${rel} (an environment file is never committed; .env.example has names only)`,
       );
   }
-  for (const rel of ctx.files.filter((f) => !f.includes("/")))
-    if (!ROOT_ALLOWED.has(rel))
-      out.push(
-        `unexpected file at the repo root: ${JSON.stringify(rel)} (a shell mishap? remove it, or move it into a folder)`,
-      );
+  for (const rel of ctx.symlinks ?? [])
+    out.push(
+      `tracked symlink: ${rel}; the frame check never follows it (it could point outside the Lab). Commit the file itself, or remove the link`,
+    );
+  for (const rel of ctx.files.filter((f) => !f.includes("/"))) {
+    if (ROOT_ALLOWED.has(rel) || ROOT_CONFIG.test(rel)) continue;
+    out.push(
+      /\.md$/i.test(rel)
+        ? `unexpected document at the repo root: ${rel}; documents live in docs/ (move it there and date it)`
+        : `unexpected file at the repo root: ${JSON.stringify(rel)}; the root holds tool settings only. Move it into a folder, or remove it`,
+    );
+  }
   return out;
 }
 
@@ -294,14 +312,31 @@ function doorsPin(ctx) {
 }
 
 function sharedVersions(ctx) {
-  return sharedVersionFindings({
+  // Only the known modules at their fixed destinations: a module the Lab
+  // invents would turn its own folder into "generated" code nobody checks.
+  const unknown = (ctx.sharedManifest?.modules ?? [])
+    .filter(
+      (m) =>
+        !Object.hasOwn(SHARED_MODULE_DESTS, String(m?.name)) ||
+        SHARED_MODULE_DESTS[m.name] !==
+          String(m?.dest ?? "").replace(/\/+$/, ""),
+    )
+    .map(
+      (m) =>
+        `.beyondles-shared.json declares ${JSON.stringify({ name: m?.name, dest: m?.dest })}: only ${Object.entries(
+          SHARED_MODULE_DESTS,
+        )
+          .map(([name, dest]) => `${name} -> ${dest}`)
+          .join(", ")} are shared modules; take the template's file`,
+    );
+  return [...unknown, ...sharedVersionFindings({
     manifest: ctx.sharedManifest,
     read: ctx.read,
     exists: ctx.exists,
     workflows: ctx
       .under(".github/workflows", /\.ya?ml$/)
       .map((rel) => ({ rel, text: ctx.read(rel) })),
-  });
+  })];
 }
 
 function registration(ctx) {
@@ -330,20 +365,52 @@ const messageKeys = (obj, prefix = "") =>
       : [`${prefix}${k}`],
   );
 
-let messagesCache;
+/** The message trees of one context (one Lab), loaded once per context. */
+const messagesCache = new WeakMap();
 function messages(ctx) {
-  if (!messagesCache)
-    messagesCache = {
-      de: loadMessages(ctx.root, "de"),
-      en: loadMessages(ctx.root, "en"),
-    };
-  return messagesCache;
+  if (!messagesCache.has(ctx)) {
+    // A symlink under messages/ is never followed (block 2 fails on it).
+    const linked = (ctx.symlinks ?? []).some((rel) =>
+      rel.startsWith("messages/"),
+    );
+    const none = (locale) => ({
+      tree: {},
+      problems: [`messages/${locale}: a tracked symlink is not read`],
+      layout: "missing",
+    });
+    messagesCache.set(ctx, {
+      de: linked ? none("de") : loadMessages(ctx.root, "de"),
+      en: linked ? none("en") : loadMessages(ctx.root, "en"),
+    });
+  }
+  return messagesCache.get(ctx);
 }
+
+/** Dotted keys whose text is empty or only white space. */
+const emptyTexts = (tree, prefix = "") =>
+  Object.entries(tree ?? {}).flatMap(([k, v]) =>
+    v && typeof v === "object"
+      ? emptyTexts(v, `${prefix}${k}.`)
+      : typeof v === "string" && v.trim() === ""
+        ? [`${prefix}${k}`]
+        : [],
+  );
 
 function sameKeys(ctx) {
   const { de, en } = messages(ctx);
   const out = [...de.problems, ...en.problems];
-  if (out.length === 0) {
+  const loaded = out.length === 0;
+  for (const [label, tree] of [
+    ["German", de.tree],
+    ["English", en.tree],
+  ]) {
+    const empty = emptyTexts(tree);
+    if (empty.length > 0)
+      out.push(
+        `the ${label} messages have an empty text: ${empty.slice(0, 5).join(", ")}${empty.length > 5 ? ` and ${empty.length - 5} more` : ""}; every key carries a text in both languages`,
+      );
+  }
+  if (loaded) {
     const a = messageKeys(de.tree).sort();
     const b = messageKeys(en.tree).sort();
     if (JSON.stringify(a) !== JSON.stringify(b)) {
@@ -400,6 +467,19 @@ function templateLeftovers(ctx, manifest) {
       out.push(
         `template example still unchanged: ${rel}; replace Note with your own objects or delete it`,
       );
+  // The template's generic icon is a template leftover too.
+  const assets = manifest?.templateAssets ?? {
+    "src/app/icon.png": TEMPLATE_ICON_MD5,
+  };
+  for (const [rel, md5] of Object.entries(assets)) {
+    const buf = ctx.readBuffer(rel);
+    if (buf && createHash("md5").update(buf).digest("hex") === md5)
+      out.push(
+        `${rel} is still the generic template icon: put the Lab's Suite toolbox glyph into design/app-icon.svg and run node scripts/render-icons.mjs`,
+      );
+  }
+  if (ctx.read("design/app-icon.svg").includes("TEMPLATE:"))
+    out.push("design/app-icon.svg still has the template placeholder glyph");
   return out;
 }
 
@@ -532,8 +612,9 @@ function design(ctx) {
   const TOKENS = "use the Beyondles names from src/app/globals.css";
   const DESIGN = [
     ...DARK_MODE,
+    // Not a custom property of the Lab's own (`var(--share-amber-50)`).
     [
-      new RegExp(`\\b[a-z-]+-(${PALETTE})-\\d{2,3}\\b`),
+      new RegExp(`(?<![\\w-])[a-z][a-z-]*-(${PALETTE})-\\d{2,3}\\b`),
       `Tailwind default palette class: ${TOKENS}`,
     ],
     [
@@ -544,13 +625,14 @@ function design(ctx) {
     [
       /(?<![\w&/])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![\w-])/,
       `raw hex colour: ${TOKENS}`,
+      isClosedPagesSurface,
     ],
     // UI only (tsx/jsx): a server-side helper such as src/lib/suite-url.ts may
     // build a Suite address without being a link in the page.
     [
       /\bback\s*to\s*(the\s+)?(beyondles\s+)?suite\b|\bbackToSuite\b|\/toolbox\b/i,
       "own way back to the Suite: the frame's topbar has it",
-      /\.[jt]sx$/,
+      (rel) => /\.[jt]sx$/.test(rel),
     ],
     [
       /\b(Language|Locale|Lang)(Switch|Switcher|Select|Selector|Toggle|Picker|Menu)\b/,
@@ -581,13 +663,18 @@ function design(ctx) {
       .map((line) => (/^\s*(\/\/|\*|\/\*)/.test(line) ? "" : line));
     lines.forEach((line, i) => {
       for (const [pattern, what, onlyFiles] of DESIGN) {
-        if (onlyFiles && !onlyFiles.test(rel)) continue;
+        if (onlyFiles && !onlyFiles(rel)) continue;
+        if (onlyFiles === isClosedPagesSurface && isMaskLine(line)) continue;
         if (pattern.test(line)) out.push(`${rel}:${i + 1}: ${what}`);
       }
     });
-    const codeText = lines.join("\n");
-    for (const { n, what } of inlineColourHits(codeText))
-      out.push(`${rel}:${n}: ${what}`);
+    if (isClosedPagesSurface(rel)) {
+      const codeText = lines
+        .map((line) => (isMaskLine(line) ? "" : line))
+        .join("\n");
+      for (const { n, what } of inlineColourHits(codeText))
+        out.push(`${rel}:${n}: ${what}`);
+    }
     if (/\.tsx$/.test(rel)) {
       const jsx = codeOnly(ctx.read(rel));
       for (const { n, what } of [
@@ -654,22 +741,12 @@ function alertCalls(ctx) {
 /** The md5 of the template's generic icon (fallback when the manifest has no assets). */
 const TEMPLATE_ICON_MD5 = "fef079bc613c67b840a2b602d7d704f3";
 
-function icons(ctx, manifest) {
+/**
+ * The icons are public and shipped. Whether the Lab has its OWN icon is a
+ * template leftover and lives in block 8 (which the template skips).
+ */
+function icons(ctx) {
   const out = [];
-  if (!ctx.isTemplate) {
-    const assets = manifest?.templateAssets ?? {
-      "src/app/icon.png": TEMPLATE_ICON_MD5,
-    };
-    for (const [rel, md5] of Object.entries(assets)) {
-      const buf = ctx.readBuffer(rel);
-      if (buf && createHash("md5").update(buf).digest("hex") === md5)
-        out.push(
-          `${rel} is still the generic template icon: put the Lab's Suite toolbox glyph into design/app-icon.svg and run node scripts/render-icons.mjs`,
-        );
-    }
-    if (ctx.read("design/app-icon.svg").includes("TEMPLATE:"))
-      out.push("design/app-icon.svg still has the template placeholder glyph");
-  }
   // The icons are public, or the phone home screen gets a redirect to the login.
   const middleware = ctx.read("src/middleware.ts");
   for (const icon of [
@@ -781,16 +858,13 @@ export function labBlocks(manifest) {
     { id: "31", title: "no local access code", run: accessCodeFindings },
     {
       id: "icon",
-      title: "own app icon, public and shipped",
-      run: (ctx) => icons(ctx, manifest),
+      title: "app icons public and shipped",
+      run: icons,
     },
   ];
 }
 
-const isMain =
-  process.argv[1] &&
-  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain) {
+if (isMainModule(import.meta.url)) {
   const args = parseFrameArgs(process.argv.slice(2));
   if (args.error) {
     console.error(`${args.error}\n${args.usage}`);

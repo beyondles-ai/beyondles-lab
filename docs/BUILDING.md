@@ -156,6 +156,14 @@ from tests that were green while the Lab was broken.
   and expects a refusal, never an open door.
 - **Lists at size.** A list with more rows than its page shows "more"
   instead of stopping silently; test it with more rows than one page.
+- **Two organisations.** Every service gets a test with a second
+  organisation: a credential of organisation B reads, lists, counts,
+  exports, changes and deletes nothing of organisation A, and a write takes
+  the organisation from the actor, never from the body (FRAME.md rule R57;
+  copy the "two organisations" block of `tests/unit/headless-notes.test.ts`).
+- **No agent needed.** One test runs the Lab's core action for an
+  organisation that has no agent in Beyondles HorAIzon and gets the result
+  (a Lab works on its own). Name it in `docs/HANDOVER.md`.
 
 ## 3. Before you submit
 

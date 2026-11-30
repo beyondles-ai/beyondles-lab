@@ -14,7 +14,23 @@
  */
 const lineOf = (text, index) => text.slice(0, index).split("\n").length;
 
-export const INLINE_COLOUR = /(?<![\w-])(rgba?|hsla?|oklch)\(/;
+/** A colour function with a literal colour; relative syntax (`oklch(from currentColor ...)`) has none. */
+export const INLINE_COLOUR = /(?<![\w-])(rgba?|hsla?|oklch)\((?!\s*from\b)/;
+
+/**
+ * The closed-pages surface, where colours come only from the Beyondles names:
+ * the pages and components (`src/app/**\/*.tsx`, `src/components/**`) and
+ * every stylesheet under src/. Mail and public HTML renderers (src/lib,
+ * src/server) must carry literal colours, because mail clients do not read
+ * CSS variables; the raw hex and inline colour rules leave them alone.
+ */
+export const isClosedPagesSurface = (rel) =>
+  /^src\/app\/.*\.[jt]sx$/.test(rel) ||
+  /^src\/components\//.test(rel) ||
+  /^src\/.*\.css$/.test(rel);
+
+/** A CSS mask uses black as "fully shown", not as a colour. */
+export const isMaskLine = (line) => /\bmask(-image|-composite)?\s*:/.test(line);
 
 export function inlineColourHits(code) {
   const out = [];

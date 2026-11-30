@@ -30,6 +30,34 @@ function childLines(lines, i) {
   return out;
 }
 
+/**
+ * The shell commands of every `run:` in `bodyLines` (`run: x`, `- run: x`,
+ * `run: |` blocks), split on `&&`, `||`, `;` and new lines, trimmed. `echo`
+ * and `printf` lines are dropped, so printing a step never counts as running
+ * it.
+ */
+export function runCommands(bodyLines) {
+  const scripts = [];
+  for (let i = 0; i < bodyLines.length; i += 1) {
+    const m = /^(\s*)(?:-\s+)?run:\s*(.*)$/.exec(bodyLines[i]);
+    if (!m) continue;
+    const value = m[2].trim();
+    if (/^[|>][-+]?$/.test(value)) {
+      const own = indentOf(bodyLines[i]);
+      const block = [];
+      for (let j = i + 1; j < bodyLines.length; j += 1) {
+        if (bodyLines[j].trim() && indentOf(bodyLines[j]) <= own) break;
+        block.push(bodyLines[j]);
+      }
+      scripts.push(block.join("\n"));
+    } else scripts.push(value.replace(/^["']|["']$/g, ""));
+  }
+  return scripts
+    .flatMap((s) => s.split(/&&|\|\||;|\n/))
+    .map((c) => c.replace(/\s+#.*$/, "").trim())
+    .filter((c) => c && !/^(echo|printf)\b/.test(c));
+}
+
 export const APP_STEPS = [
   "npm run typecheck",
   "npm run lint",
@@ -124,15 +152,12 @@ export function ciFindings(ctx) {
         out.push(`${rel}: job "${want}" is missing (required check)`);
     const app = jobs.find((j) => id(j) === "app");
     if (app) {
-      const body = childLines(lines, lines.indexOf(app))
-        .map((l) => l.line)
-        .join("\n");
+      const commands = runCommands(
+        childLines(lines, lines.indexOf(app)).map((l) => l.line),
+      );
       for (const step of APP_STEPS)
         if (
-          !new RegExp(
-            `(^|[\\s:])${step.replace(/[.*+?^${}()|[\]\\:]/g, "\\$&")}\\s*$`,
-            "m",
-          ).test(body)
+          !commands.some((c) => c === step || c.startsWith(`${step} `))
         )
           out.push(
             `${rel}: job "app" does not run \`${step}\`; add it as a step (run: ${step})`,

@@ -15,7 +15,7 @@
  * Lab's own address comes from NEXT_PUBLIC_APP_URL. src/lib/mcp/server.ts is
  * the documented exception: its in-container self-call defaults to 127.0.0.1.
  */
-import { codeFilesIn, grepCode } from "./driver.mjs";
+import { codeFilesIn, grepCode, isTestFile } from "./driver.mjs";
 
 const AUTH_ME = /beyondles\.ai\/api\/auth\/me/;
 const AUTH_ME_CONCAT = /beyondles\.ai\/?["'`]\s*\+\s*["'`]\/api\/auth\/me/;
@@ -52,8 +52,10 @@ const RULES = [
     /\bnew URL\(\s*(request|req)\.url\s*\)\.origin\b/,
     "builds an address from the request (new URL(request.url).origin)",
   ],
+  // Only a headers object (`headers().get`, `request.headers.get`, a variable
+  // named like headers): `searchParams.get("host")` is a form field.
   [
-    /\.get\(\s*["'](host|x-forwarded-host|x-forwarded-proto)["']\s*\)/i,
+    /(?:\bheaders\(\)|\b\w*[hH]eaders|\bhead|\bh)\s*\.get\(\s*["'](host|x-forwarded-host|x-forwarded-proto)["']\s*\)/i,
     "reads the Host or X-Forwarded-* header",
   ],
   [
@@ -64,7 +66,7 @@ const RULES = [
 
 export function requestAddressFindings(ctx) {
   const files = codeFilesIn(ctx, ["src"], /\.(ts|tsx|js|mjs)$/).filter(
-    (rel) => !REQUEST_ADDRESS_EXCEPTIONS.includes(rel),
+    (rel) => !REQUEST_ADDRESS_EXCEPTIONS.includes(rel) && !isTestFile(rel),
   );
   const out = [];
   for (const { rel, n, line } of grepCode(ctx, files, (l) =>
@@ -72,7 +74,7 @@ export function requestAddressFindings(ctx) {
   )) {
     const what = RULES.find(([re]) => re.test(line))[1];
     out.push(
-      `${rel}:${n}: ${what}; take the Lab's own address from NEXT_PUBLIC_APP_URL (and the Suite's from NEXT_PUBLIC_PLATFORM_URL)`,
+      `${rel}:${n}: ${what}; take the Lab's own address from NEXT_PUBLIC_APP_URL (and the Suite's from NEXT_PUBLIC_PLATFORM_URL); for a same-origin check compare the Origin header with new URL(process.env.NEXT_PUBLIC_APP_URL).host`,
     );
   }
   return out;
