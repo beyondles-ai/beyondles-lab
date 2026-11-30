@@ -215,7 +215,7 @@ after a person consented.
   functions of the product: they appear in the manifest's infrastructure routes with a reason, not in
   the parity check. What the product must provide is in `oauth-door/HOST-CONTRACT.md`.
 
-## 7. The function catalogue (since 1.15.0, card #495)
+## 7. The function catalogue (since 1.16.0, card #495)
 
 Every product describes its functions for the key screen of the Beyondles Suite, generated from
 its manifest, its areas and its scope texts (`catalogue.ts`), never kept by hand anywhere else:

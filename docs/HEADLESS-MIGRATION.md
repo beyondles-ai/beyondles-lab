@@ -133,7 +133,7 @@ that show up to send `"visibility": "organisation"`; then switch.
 
 ## 7a. Areas and the function catalogue (card #495)
 
-On beyondles-shared 1.15.0 or later:
+On beyondles-shared 1.16.0 or later:
 
 1. Copy `src/lib/areas.ts` and declare the Lab's areas (customer words, EN
    and DE, one sentence each). An area `A` must not collide with an existing

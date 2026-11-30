@@ -20,7 +20,7 @@
  */
 import { createHash } from "node:crypto";
 
-export const DOORS_PIN_VERSION = "1.15.0";
+export const DOORS_PIN_VERSION = "1.16.0";
 
 export const DOORS_PINS = {
   ts: {
@@ -29,7 +29,7 @@ export const DOORS_PINS = {
     "catalogue.ts":
       "1a5571790e7d2a7bd6f5f760721c0ae3a12e177514a89213bca15282eeeba51d",
     "door-contract.md":
-      "e9b5ab471f50ddcad67056be3ded94b949b9b308e4b1f909ec3c89706e857ba1",
+      "9831fd81f89840149b6212ef7d0854a0e3cea57a69580946e0bbc4447b2758e7",
     "door-host.ts":
       "be91d0975478660f2ec0e6f47853be0c409392e3c8e73a2995f9c6bc3f33438e",
     "exclusions.ts":
@@ -73,7 +73,7 @@ export const DOORS_PINS = {
     "catalogue.ts":
       "78adf4a4c9685c1c09aa467d4511371860f8ed531da8cb7994ff6c118e947a73",
     "door-contract.md":
-      "e9b5ab471f50ddcad67056be3ded94b949b9b308e4b1f909ec3c89706e857ba1",
+      "9831fd81f89840149b6212ef7d0854a0e3cea57a69580946e0bbc4447b2758e7",
     "door-host.ts":
       "be91d0975478660f2ec0e6f47853be0c409392e3c8e73a2995f9c6bc3f33438e",
     "exclusions.ts":
@@ -121,7 +121,7 @@ export const DOORS_PINS = {
     "catalogue.js":
       "95572c2161c840f67e8574a39f1fb153e5b527ee92da914c24a2db694552c1d2",
     "door-contract.md":
-      "e9b5ab471f50ddcad67056be3ded94b949b9b308e4b1f909ec3c89706e857ba1",
+      "9831fd81f89840149b6212ef7d0854a0e3cea57a69580946e0bbc4447b2758e7",
     "door-host.d.ts":
       "749d62875dfd7fc64c1db503f5c50aef26e1b429bc45f86aa12031c6449b9edf",
     "door-host.js":
