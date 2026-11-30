@@ -1490,7 +1490,11 @@ test; only the rest is review.
   `src/app/api/v1/functions.json/route.ts` and their two tests), the cookie
   helper `src/lib/session-cookies.ts` with its test, and the bell's route
   `src/app/api/platform-notifications/[...path]/route.ts` with
-  `tests/unit/notifications.test.ts`. `src/lib/notification-types.ts` is not
+  `tests/unit/notifications.test.ts`. `ops/cron/expire-notes.sh` is
+  required only while `prisma/schema.prisma` still has the Notes example (a
+  `model Note` or a table mapped to `notes`; owner decision of 2026-12-01):
+  the example's expiry job needs its scheduled caller, a Lab without notes
+  needs neither. `src/lib/notification-types.ts` is not
   in the list: a Lab without member events deletes it (block 33). The list
   never contains
   `src/app/(app)/loading.tsx` (block 13 forbids it). Why: a missing or empty

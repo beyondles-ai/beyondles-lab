@@ -130,16 +130,39 @@ export const MANDATORY_FILES = [
   "src/server/jobs/simulation.ts",
   "scripts/simulate.ts",
   "docs/SIMULATION.md",
-  // Kept mandatory until it is decided whether a Lab without the example
-  // expiry job still carries it (open decision).
-  "ops/cron/expire-notes.sh",
 ];
+
+/**
+ * Owner decision D4 (2026-12-01): the scheduled caller of the example's
+ * expiry job is mandatory only while the Lab still has the Notes example,
+ * read from prisma/schema.prisma (a `model Note` or a table mapped to
+ * "notes"). A Lab that replaced Note with its own objects does not need it.
+ */
+export const NOTES_EXPIRY_CRON = "ops/cron/expire-notes.sh";
+
+/** Does the schema text still hold the template's Notes example? */
+export function hasNotesExample(schema) {
+  const code = String(schema)
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\/\/.*$/gm, "");
+  return (
+    /^\s*model\s+Note\s*\{/m.test(code) ||
+    /@@map\(\s*["']notes["']\s*\)/.test(code)
+  );
+}
 
 export function mandatoryFileFindings(ctx) {
   const out = [];
-  for (const rel of MANDATORY_FILES) {
+  const notes = hasNotesExample(ctx.read("prisma/schema.prisma"));
+  for (const rel of notes
+    ? [...MANDATORY_FILES, NOTES_EXPIRY_CRON]
+    : MANDATORY_FILES) {
     const buf = ctx.readBuffer(rel);
-    if (buf === null)
+    if (buf === null && rel === NOTES_EXPIRY_CRON)
+      out.push(
+        `missing mandatory file: ${rel} (take it from the template): prisma/schema.prisma still has the Notes example, and its expiry job needs this scheduled caller. A Lab that replaced Note with its own objects needs neither`,
+      );
+    else if (buf === null)
       out.push(`missing mandatory file: ${rel} (take it from the template)`);
     else if (buf.length === 0)
       out.push(`mandatory file is empty: ${rel} (take the template's file)`);

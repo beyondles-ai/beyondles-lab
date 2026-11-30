@@ -1,6 +1,6 @@
 # Building a Lab from this template — the guide for people
 
-Checked on: 2026-11-30
+Checked on: 2026-12-01
 
 This is the path from "I want a Lab" to "my Lab is live in the Beyondles
 Suite", for anyone outside Beyondles who builds one. Beyondles developers use
@@ -186,6 +186,9 @@ from tests that were green while the Lab was broken.
 
 - Replace the example object `Note` with your own objects, or delete it
   (`check:frame` block 8 fails on an unchanged template example file).
+  With the `Note` model gone, delete its scheduled caller
+  `ops/cron/expire-notes.sh` too; block 1 requires it only while
+  `prisma/schema.prisma` still has the Notes example.
 - Fill `docs/HANDOVER.md` completely. The **Not tested** section is read
   first by the reviewer; `npm run check:frame -- --release` fails while it
   is still the template's text.

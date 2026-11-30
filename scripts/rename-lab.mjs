@@ -90,7 +90,8 @@ Still yours to do (the template cannot know these):
   2. The one sentence in README.md that says what this Lab does.
   3. Replace the example object "Note" (prisma/schema.prisma, src/server,
      src/app/(app)/notes, src/lib/mcp/catalog.ts) with your own objects.
-     Keep the three container columns and the export coverage test.
+     Keep the three container columns and the export coverage test. With
+     the Note model gone, ops/cron/expire-notes.sh may go too.
   3b. Notifications: replace the placeholder type in
      src/lib/notification-types.ts with your own events (or delete the file,
      its registration in src/instrumentation.ts and

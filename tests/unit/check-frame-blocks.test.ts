@@ -15,7 +15,11 @@ import {
 } from "../../scripts/support/docs-rules.mjs";
 import { createContext, runBlocks } from "../../scripts/support/driver.mjs";
 import { sha256 } from "../../scripts/support/frame-manifest.mjs";
-import { MANDATORY_FILES } from "../../scripts/support/mandatory-files.mjs";
+import {
+  MANDATORY_FILES,
+  NOTES_EXPIRY_CRON,
+  hasNotesExample,
+} from "../../scripts/support/mandatory-files.mjs";
 import { cleanLabs, ctxOf, repoRoot } from "../fixtures/check-frame/lab";
 
 /**
@@ -201,6 +205,53 @@ describe("block 8: template leftovers", () => {
     expect(findings).toEqual([
       "template example still unchanged: src/server/services/notes.ts; replace Note with your own objects or delete it",
     ]);
+  });
+});
+
+// Owner decision D4 (2026-12-01): the expiry cron of the Notes example is
+// mandatory only while the Lab still has the example.
+describe("block 1: ops/cron/expire-notes.sh follows the Notes example", () => {
+  const cronFindings = (files: Record<string, string>) =>
+    block("1", files).findings.filter((f: string) =>
+      f.includes("expire-notes.sh"),
+    );
+  const NOTE_MODEL = 'model Note {\n  id String @id\n  @@map("notes")\n}\n';
+
+  it("is not in the fixed list", () => {
+    expect(MANDATORY_FILES).not.toContain(NOTES_EXPIRY_CRON);
+  });
+
+  it("passes a Lab without notes and without the script", () => {
+    expect(
+      cronFindings({
+        "prisma/schema.prisma":
+          '// The Notes example was replaced.\nmodel Report {\n  id String @id\n  @@map("reports")\n}\n',
+      }),
+    ).toEqual([]);
+  });
+
+  it("passes a Lab with the Notes example and the script", () => {
+    expect(
+      cronFindings({
+        "prisma/schema.prisma": NOTE_MODEL,
+        "ops/cron/expire-notes.sh": "#!/bin/bash\n",
+      }),
+    ).toEqual([]);
+  });
+
+  it("fails a Lab that still has the Notes example (model or table) without the script", () => {
+    for (const schema of [
+      NOTE_MODEL,
+      'model Memo {\n  id String @id\n  @@map("notes")\n}\n',
+    ])
+      expect(cronFindings({ "prisma/schema.prisma": schema })[0]).toMatch(
+        /^missing mandatory file: ops\/cron\/expire-notes\.sh .*still has the Notes example/,
+      );
+  });
+
+  it("reads the schema, not its comments", () => {
+    expect(hasNotesExample("// model Note {\nmodel Report {\n}\n")).toBe(false);
+    expect(hasNotesExample("model Note {\n}\n")).toBe(true);
   });
 });
 
