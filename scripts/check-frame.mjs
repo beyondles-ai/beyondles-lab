@@ -50,7 +50,9 @@ import {
 import { alertCallFindings } from "./support/alert-calls.mjs";
 import { informalAddressFindings } from "./support/informal-address.mjs";
 import { jobReportingFindings } from "./support/job-reporting.mjs";
+import { keyAreaFindings } from "./support/key-areas.mjs";
 import { memoryDoorFindings } from "./support/memory-door.mjs";
+import { notificationFindings } from "./support/notifications.mjs";
 import { loadMessages } from "./support/messages.mjs";
 import {
   codeFilesIn,
@@ -738,6 +740,37 @@ function alertCalls(ctx) {
   return alertCallFindings(files);
 }
 
+/**
+ * Block 32: key areas and the function catalogue (docs/FRAME.md 5.3a). The
+ * text half of the rule; the runtime half is the parity test. A missing file
+ * fails, never skips. Rule in scripts/support/key-areas.mjs.
+ */
+function keyAreas(ctx) {
+  return keyAreaFindings({ read: ctx.read, exists: ctx.exists });
+}
+
+/**
+ * Block 33: notifications for members go through the platform's one
+ * notification door with the shared notify() (docs/FRAME.md 9.7). Rule in
+ * scripts/support/notifications.mjs.
+ */
+function notifications(ctx) {
+  const files = codeFilesIn(
+    ctx,
+    ["src", "scripts", "ops", "docker"],
+    /\.(ts|tsx|mjs|js|sh)$/,
+  ).map((rel) => ({ rel, text: ctx.read(rel) }));
+  return notificationFindings({
+    exists: ctx.exists,
+    read: ctx.read,
+    files,
+    schema: ctx.read("prisma/schema.prisma"),
+    deps: { ...ctx.pkg.dependencies, ...ctx.pkg.devDependencies },
+    modules: ctx.sharedManifest?.modules ?? [],
+    isTemplateRepo: ctx.isTemplate,
+  });
+}
+
 /** The md5 of the template's generic icon (fallback when the manifest has no assets). */
 const TEMPLATE_ICON_MD5 = "fef079bc613c67b840a2b602d7d704f3";
 
@@ -856,6 +889,16 @@ export function labBlocks(manifest) {
     },
     { id: "30", title: "no staff mail, no own push", run: staffMailFindings },
     { id: "31", title: "no local access code", run: accessCodeFindings },
+    {
+      id: "32",
+      title: "key areas and the function catalogue",
+      run: keyAreas,
+    },
+    {
+      id: "33",
+      title: "notifications only through the notification door",
+      run: notifications,
+    },
     {
       id: "icon",
       title: "app icons public and shipped",

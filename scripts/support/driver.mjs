@@ -163,6 +163,7 @@ export const SHARED_MODULE_DESTS = {
   "platform-client": "src/lib/platform-client",
   "brain-client": "src/lib/brain-client",
   "share-ui": "src/components/share",
+  notifications: "src/lib/notifications",
 };
 
 /**

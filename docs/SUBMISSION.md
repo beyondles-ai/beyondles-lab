@@ -1,6 +1,6 @@
 # Submitting a Lab into the Beyondles ecosystem
 
-Checked on: 2026-11-30
+Checked on: 2026-12-01
 
 Status: **decided 2026-10-08, self-service since 2026-10-11.** This is the
 process behind "Build your own Lab" in the Suite. `docs/BUILDING.md` is the
@@ -110,9 +110,10 @@ and `development@beyondles.ai` through the platform mail door.
   runtime pins (19); font downloads at build time (20); repo and image
   hygiene (21); unsafe deploy scripts (22); compose without limits or with
   open ports (23); colliding migrations (24); too small `maxTokens` (25);
-  model ids (26); door calls outside the door client (27); an own login
+  model ids (26); door calls outside the door client (27); an own login or a session cookie named by hand
   (28); addresses taken from the request (29); staff mail or own push (30);
-  own access code (31); the template icon, icons behind the login or
+  own access code (31); functions without an area or no function catalogue
+  (32); own notification channels or tables (33); the template icon, icons behind the login or
   missing from the image (icon block).
 - The unit tests fail on: a tenant table missing from export, deletion plans
   or retention, a function missing a door or a manifest entry, a variable

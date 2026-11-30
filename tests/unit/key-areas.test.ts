@@ -10,7 +10,7 @@ import {
 import { AREAS } from "@/lib/areas";
 
 /**
- * Block 18 of `npm run check:frame` (scripts/support/key-areas.mjs): the
+ * Block 32 of `npm run check:frame` (scripts/support/key-areas.mjs): the
  * real repo passes, and each way a Lab can leave the key areas rule fails
  * with a message that names the rule. The rule reads files only; here it
  * reads the real repo with single files replaced.
@@ -48,7 +48,7 @@ const manifest = real.read(MANIFEST);
 const findingsWith = (overrides: Record<string, string | null>) =>
   keyAreaFindings(repoWith(overrides)).join("\n");
 
-describe("key areas rule (check:frame block 18)", () => {
+describe("key areas rule (check:frame block 32)", () => {
   it("passes on this repo", () => {
     expect(keyAreaFindings(real)).toEqual([]);
   });

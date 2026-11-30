@@ -1,6 +1,6 @@
 # Open items
 
-Checked on: 2026-11-30
+Checked on: 2026-12-01
 
 What is deliberately not finished. Every entry says WHY, so the next person
 can decide instead of guessing. Remove entries when done.
@@ -107,8 +107,11 @@ can decide instead of guessing. Remove entries when done.
   needs its cron line on the host. Generating the lines from the list (and a
   test that the generated file is current) would remove a step that is
   forgotten; not built.
-- **Per-environment cookie names (`AUTH_COOKIE_SUFFIX`).** Not yet adopted
-  in this template; see template PR #55.
+- **The shared notification route reads the request's own address.** The
+  generated `src/lib/notifications/next/routes.ts` (module `notifications`)
+  compares the `Origin` header with the request URL and the `Host` header
+  for its same-origin check. Block 29 does not read generated shared code;
+  the fix (compare with `NEXT_PUBLIC_APP_URL`) belongs in a shared release.
 
 Deliberately missing doors are NOT listed here: they live in the functions
 manifest and `docs/EXCLUSIONS.md`.

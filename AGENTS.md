@@ -33,7 +33,7 @@ Short form:
 - Every function: one service, three doors (screen, REST, MCP), one manifest entry
   with its `area` from `src/lib/areas.ts` (card #495). An area scope
   (`<area>:read`, `<area>:write`) stands in for `read` / `write` in its own
-  area only, never for an extra scope; `check:frame` block 18 and the parity
+  area only, never for an extra scope; `check:frame` block 32 and the parity
   test fail a function without an area.
 - Every new tenant table: export, deletion plans, retention registry.
 - What the customer sees follows `docs/FRAME.md` section 9: no usage figure

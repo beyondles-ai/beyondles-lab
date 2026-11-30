@@ -1,6 +1,6 @@
 # The frame — what every Beyondles Lab guarantees
 
-Checked on: 2026-11-30
+Checked on: 2026-12-01
 
 This template is the executable form of the Lab frame. A Lab built from it
 passes `/lab-pipeline check` for everything that lives in the repo. The
@@ -50,7 +50,8 @@ frame check fails, the cosmetic ones too, and there is no waiver list.
   `sign-up`, `forgot-password` or `reset-password`, no `next-auth`,
   `@auth/core`, `bcrypt`, `bcryptjs`, `argon2` or `passport-local`, no
   `CredentialsProvider`, no `ALLOW_LOCAL_*LOGIN` setting (block 28).
-- The Lab reads the cookie `platform-auth-token` and asks
+- The Lab reads the Suite's sign-in cookie (`platform-auth-token`, named per
+  environment, next item) and asks
   `GET <NEXT_PUBLIC_PLATFORM_URL>/api/auth/me` (`src/lib/auth.ts`). Each
   environment asks ITS OWN Suite. Sign-in and the gate have no production
   fallback (the middleware answers 503 and Compose refuses to start without
@@ -71,6 +72,11 @@ frame check fails, the cosmetic ones too, and there is no waiver list.
   staging Suite, not set against the production Suite. A Lab that looks for
   another name than its Suite writes finds no sign-in; a malformed value
   stops the request instead of falling back to the names of production.
+  Block 28 fails a session cookie named by hand in `src/` (a quoted
+  `platform-auth-token`, `platform-refresh-token` or `platform-session-hint`,
+  with or without a suffix, or a cookie header built in a template string);
+  comments, unit tests and `src/lib/session-cookies.ts` itself pass. Block 1
+  requires the helper and its test, block 18 pins the helper.
 - **No address from the request** (block 29). The sign-in callback base is
   `NEXT_PUBLIC_APP_URL` only; without it the middleware answers 503 and
   Compose refuses to start the `app` service. Code in `src/` never reads
@@ -1478,7 +1484,15 @@ test; only the rest is review.
   `tests/unit/platform-export-coverage.test.ts`, `tests/unit/scopes.test.ts`,
   `tests/unit/deployment-env.test.ts`, `public/icon-maskable.png` and the
   licences of the bundled fonts (`src/app/fonts/OFL-Inter.txt`,
-  `src/app/fonts/OFL-Poppins.txt`). The list never contains
+  `src/app/fonts/OFL-Poppins.txt`), the key areas and the function
+  catalogue (`src/lib/areas.ts`, `src/server/function-catalogue.ts`,
+  `src/lib/platform/function-catalogue.ts`,
+  `src/app/api/v1/functions.json/route.ts` and their two tests), the cookie
+  helper `src/lib/session-cookies.ts` with its test, and the bell's route
+  `src/app/api/platform-notifications/[...path]/route.ts` with
+  `tests/unit/notifications.test.ts`. `src/lib/notification-types.ts` is not
+  in the list: a Lab without member events deletes it (block 33). The list
+  never contains
   `src/app/(app)/loading.tsx` (block 13 forbids it). Why: a missing or empty
   frame file switches off the guarantee it carries without any test
   noticing. Enforced by: check block 1.
@@ -1532,7 +1546,8 @@ test; only the rest is review.
 - **5e Shared versions consistent.** Every module's `.shared-version`, the
   manifest version and every `beyondles-shared/check@v<x>` agree, and the
   manifest declares only the known modules at their fixed destinations
-  (doors, app-shell, platform-client, brain-client, share-ui). Only those
+  (doors, app-shell, platform-client, brain-client, share-ui,
+  notifications). Only those
   folders count as generated and are left out of the code rules. Why: a Lab
   half on one version and half on another passes each check alone and
   breaks at run time, and an invented module would hide the Lab's own code
@@ -1627,7 +1642,18 @@ test; only the rest is review.
   fails (no rule checks that folder). The shared check release in `ci.yml`
   (`beyondles-shared/check@v<x>`) is normalised before hashing, so a Lab on
   another shared release keeps the same digest; block 5e keeps that release
-  one version.
+  one version. Also not in the list: `src/lib/areas.ts`,
+  `src/lib/notification-types.ts` (the Lab's own areas and types) and
+  `src/server/function-catalogue.ts` (its `vocabulary`). Pinned since the
+  key areas and the notification door: the cookie helper, the catalogue
+  publisher, `GET /api/v1/functions.json` and the bell's route. **The one
+  allowed edit** (section 9.7): a Lab without member events removes the
+  notification-types block from `src/instrumentation.ts`; the manifest
+  holds that file's digest with the block (and the comment above it, blank
+  lines ignored) removed as well, and block 18 accepts it only while
+  `src/lib/notification-types.ts` does not exist and nothing in the file
+  calls `registerNotificationTypes`. Any other change fails, with a message
+  that names the allowed edit.
   These are still frame files: never change them except where the Lab fills
   its own list, and other blocks check their rules. Why: a frame file edited
   in one Lab needs one fix per Lab forever. Enforced by: check block 18.
@@ -1670,7 +1696,10 @@ test; only the rest is review.
   call. Enforced by: check block 27.
 - **28 No own login.** Section 2. A `register` segment under `oauth/` or
   `.well-known/` is OAuth client registration for agents (RFC 7591), not a
-  person's sign-in, and passes. Why: the Suite is the only login. Enforced
+  person's sign-in, and passes. No session cookie of the Suite named by
+  hand in `src/` (section 2; comments, unit tests and
+  `src/lib/session-cookies.ts` pass). Why: the Suite is the only login, and
+  a literal name makes a staging Lab read the production cookie. Enforced
   by: check block 28.
 - **29 No request-derived addresses.** Section 2: `.nextUrl.origin`,
   `new URL(request.url).origin`, the `host` and `x-forwarded-*` headers
@@ -1681,7 +1710,8 @@ test; only the rest is review.
   wherever the caller wants. Enforced by: check block 29.
 - **30 No staff mail, no own push.** Section 7b. Why: operations go to the
   reporting desk and notifications to the notify door, never to a mailbox
-  from a Lab. Enforced by: check block 30.
+  from a Lab. Enforced by: check block 30 (block 33 holds the rest of the
+  notification rules).
 - **31 No local access code.** Section 3: no own definition of `canSee`,
   `canEdit`, `canManage`, `visibleWhere`, `chooseContainer`,
   `allowedVisibilities` or `resolvePersonAccess` in `src/` outside the four
@@ -1695,6 +1725,29 @@ test; only the rest is review.
   only `return shared<Name>(...)`, and `visibleWhere` scopes the
   organisation and calls the shared `visibilityWhere`. Why: copied access
   code was the source of most access bugs. Enforced by: check block 31.
+- **32 Key areas and the function catalogue.** Section 5.3a: `src/lib/areas.ts`
+  declares 1 to 15 areas with English and German titles, every manifest
+  entry names one of them and every area has an entry, no area collides
+  with an extra scope or a legacy name in the catalogue's `vocabulary`,
+  `GET /api/v1/functions.json` serves the catalogue and
+  `src/instrumentation.ts` starts the publisher. A missing file fails, never
+  skips (rule in `scripts/support/key-areas.mjs`). Why: the Suite's key
+  screen shows only what the Lab publishes; a function without an area can
+  never be granted on a Beyondles key. Enforced by: check block 32 and the
+  parity test (`manifestProblems`, which also sees entries built by helper
+  functions).
+- **33 Notifications only through the notification door.** Section 9.7: the
+  shared module `notifications`, the bell's route without settings routes,
+  `notifications={{}}` on `AppShell`, the public path in the middleware and
+  the type registration at start (or none of the type list, its test and
+  the registration); no ntfy, `web-push`, service worker or push
+  subscription, no own call of `/api/v1/notify`, no prisma model that looks
+  like an own notification, inbox or push table, and no template example
+  group in a real Lab (rule in `scripts/support/notifications.mjs`). Why:
+  one bell and one settings page for every product; a Lab's own channel
+  reaches people who switched it off. Enforced by: check block 33,
+  `tests/unit/notification-types.test.ts` and
+  `tests/unit/notifications.test.ts`.
 - **Icon block.** Section 7, "Own icons". The middleware lists
   `/icon.png`, `/apple-icon.png`, `/icon-maskable.png` and `/favicon.ico` as
   public, and `docker/Dockerfile` copies `public/` into the runtime image.

@@ -39,6 +39,21 @@ export const MANDATORY_FILES = [
   "src/app/api/mcp/describe/route.ts",
   "src/app/api/platform/reassign-owner/route.ts",
   "src/app/api/v1/openapi.json/route.ts",
+  // Key areas and the function catalogue (docs/FRAME.md 5.3a, block 32).
+  "src/lib/areas.ts",
+  "src/server/function-catalogue.ts",
+  "src/lib/platform/function-catalogue.ts",
+  "src/app/api/v1/functions.json/route.ts",
+  "tests/unit/key-areas.test.ts",
+  "tests/unit/function-catalogue.test.ts",
+  // The Suite's session cookies under the names of this environment
+  // (docs/FRAME.md 2, block 28).
+  "src/lib/session-cookies.ts",
+  "tests/unit/session-cookies.test.ts",
+  // The notification bell's same-origin route and its test (docs/FRAME.md 9.7,
+  // block 33). The type list is optional: a Lab without member events deletes it.
+  "src/app/api/platform-notifications/[...path]/route.ts",
+  "tests/unit/notifications.test.ts",
   // The door code is the shared module `doors` (beyondles-shared), generated
   // into src/lib/doors and pinned by block 5d. The Lab keeps its manifest,
   // scopes, settings and the thin wrappers.

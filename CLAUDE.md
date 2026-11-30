@@ -80,7 +80,7 @@ Never change (this is the frame, reviewed centrally):
   generated from `beyondles-ai/beyondles-shared`), `src/app/(app)/layout.tsx`,
   `src/app/(app)/error.tsx`,
   `src/app/(app)/not-found.tsx`, `src/app/not-found.tsx`, `src/app/error.tsx`,
-  `src/lib/frame.ts`, `src/lib/suite-url.ts`, the theme mapping in
+  `src/lib/frame.ts`, `src/lib/suite-url.ts`, `src/lib/session-cookies.ts`, the theme mapping in
   `src/app/globals.css`, `scripts/check-frame.mjs`, `scripts/rename-lab.mjs`,
   `.github/workflows/ci.yml`, `docker/**`, `ops/**`, `.env.example` (add your
   own variables below the frame block, never remove a frame variable).
@@ -94,7 +94,9 @@ Never change (this is the frame, reviewed centrally):
   block), together with `src/lib/notification-types.ts` and
   `tests/unit/notification-types.test.ts`, all three in one commit
   (`docs/FRAME.md` 9.7). Deleting only the file breaks the build and block 33
-  of `check:frame`. Nothing else in `src/instrumentation.ts` changes.
+  of `check:frame`. Remove the comment lines right above the block too.
+  Block 18 accepts exactly this edit while `src/lib/notification-types.ts`
+  does not exist; nothing else in `src/instrumentation.ts` changes.
 - If a frame file truly blocks you, write the reason in `docs/OFFEN.md` and
   stop. Do not patch around it.
 
@@ -180,7 +182,9 @@ Never change (this is the frame, reviewed centrally):
   read-only routes never import the paid clients (block 27). A literal
   `maxTokens` is at least 1024 (block 25). No model id anywhere (block 26).
 - **No own login.** No login, registration or password route, no auth or
-  password library (block 28). No address taken from the request: no
+  password library, no session cookie of the Suite named by hand: read it
+  with `platformCookieName()` / `sessionCookies()` from
+  `src/lib/session-cookies.ts` (block 28). No address taken from the request: no
   `.nextUrl.origin`, no `host` header, no `localhost` literal in `src/`
   (block 29). No production Suite address as a fallback (block 6).
 - **No staff mail, no own push.** Alerts go through the frame's reporting

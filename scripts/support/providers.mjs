@@ -1,6 +1,7 @@
 /**
  * Block 4 (no provider, mail or connection SDK, no provider key, no provider
- * host) and block 28 (no own login) of the frame check.
+ * host) and block 28 (no own login, the Suite's session cookies only under
+ * the names of this environment) of the frame check.
  *
  * AI and mail go through the platform door, connections to a person's
  * accounts live in the Beyondles Suite only, and people sign in through the
@@ -21,6 +22,7 @@ import {
   grepCode,
   isBinary,
   isFrameCheck,
+  isTestFile,
   kindOf,
 } from "./driver.mjs";
 
@@ -32,6 +34,19 @@ export const CONNECTION_SDKS = [
   "@azure/msal-react",
   "@microsoft/microsoft-graph-client",
 ];
+
+/**
+ * The Suite's session cookies by a literal name (docs/FRAME.md 2): a quoted
+ * `platform-auth-token`, `platform-refresh-token` or `platform-session-hint`
+ * (with or without a suffix), or a cookie header or name built in a template
+ * string. The names depend on the environment; the Lab reads them through
+ * `src/lib/session-cookies.ts`, or a staging Lab reads the production cookie.
+ */
+export const SESSION_COOKIE_LITERAL =
+  /(['"`])platform-(?:auth-token|refresh-token|session-hint)(?:-[a-z0-9]+)?\1|platform-(?:auth-token|refresh-token|session-hint)(?:-[a-z0-9]+)?[=-]\$\{/;
+
+/** The one file that turns the environment's suffix into the cookie names. */
+export const SESSION_COOKIE_HELPER = "src/lib/session-cookies.ts";
 
 /** Own sign-in: the Suite signs people in. */
 export const LOGIN_PACKAGES = [
@@ -216,6 +231,19 @@ export function ownLoginFindings(ctx) {
   ))
     out.push(
       `${rel}:${n}: a switch for a local login (${line}); local development signs in with scripts/dev-login.mjs only`,
+    );
+  const helper = ctx.exists(SESSION_COOKIE_HELPER)
+    ? `platformCookieName() or sessionCookies() from ${SESSION_COOKIE_HELPER}`
+    : `the template's ${SESSION_COOKIE_HELPER} (missing here) and its platformCookieName() or sessionCookies()`;
+  for (const { rel, n } of grepCode(
+    ctx,
+    codeFilesIn(ctx, ["src"], /\.(ts|tsx|js|mjs)$/).filter(
+      (rel) => rel !== SESSION_COOKIE_HELPER && !isTestFile(rel),
+    ),
+    (l) => SESSION_COOKIE_LITERAL.test(l),
+  ))
+    out.push(
+      `${rel}:${n}: names a session cookie of the Suite by hand; its name depends on the environment (a staging Lab would read the production cookie). Use ${helper}`,
     );
   return out;
 }
