@@ -11,7 +11,9 @@ This file is the one rule book of the frame. Sections 1 to 9 explain the
 rules; section 10 lists every rule with its stable id, the reason, and what
 enforces it (a block of `npm run check:frame`, a test, a CI job, or the
 review). One strictness applies to every Lab, new or old: every block of the
-frame check fails, the cosmetic ones too, and there is no waiver list.
+frame check fails, the cosmetic ones too, and there is no waiver list. The
+one closed exception is the list of migrations already applied with a
+shared number (section 7, block 24).
 
 ## 1. Identity
 
@@ -930,7 +932,17 @@ handled per Lab, and is not part of the profile deletion.
 - **Migrations** (block 24): one folder per migration under
   `prisma/migrations/`, named `<number>_<lower_case_name>`, and the leading
   number is unique. Two folders with the same number apply in an order
-  nobody chose.
+  nobody chose. **The one, closed exception** (owner decision of
+  2026-12-01): duplicates that are already applied on a database stay,
+  because renaming an applied migration makes Prisma run it again. The Lab
+  lists their exact folder names in `prisma/migration-baseline.json`
+  (`{ "appliedDuplicates": ["<folder>", ...] }`, nothing else). A number
+  passes only when every folder that carries it is listed; the list may hold
+  only folders that exist and share their number with another folder; a new
+  folder with a listed number, or any new duplicate, still fails. The file
+  is written once for the duplicates a Lab already has and never grows with
+  a new migration. It is the only exception of its kind: there is no
+  general waiver list.
 - **Runtime pins** (block 19): `package.json` declares `engines.node` and
   `engines.npm`, and every `FROM node:<v>` in `docker/Dockerfile` and every
   `node-version:` in the workflows has the same Node major.
@@ -1689,8 +1701,12 @@ test; only the rest is review.
   or memory limit takes the host down with it; an open port or a socket
   mount bypasses the tunnel and the container boundary. Enforced by: check
   block 23.
-- **24 Migrations.** Section 7. Why: two migrations with one number apply
-  in an order nobody chose. Enforced by: check block 24.
+- **24 Migrations.** Section 7, with the closed baseline
+  `prisma/migration-baseline.json` for duplicates that are already applied
+  (exact folder names, only folders that exist and share their number; a
+  new duplicate still fails). Why: two migrations with one number apply in
+  an order nobody chose, and renaming an applied one runs it again.
+  Enforced by: check block 24.
 - **25 Token floor.** Section 4. Why: a small cap returns an empty answer
   that looks like success. Enforced by: check block 25.
 - **26 No model ids.** Section 4. A Claude id is `claude-` followed by a

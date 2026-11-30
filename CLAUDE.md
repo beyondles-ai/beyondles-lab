@@ -195,7 +195,8 @@ Never change (this is the frame, reviewed centrally):
 - **Build and deploy.** Fonts are bundled through `next/font/local`, never
   downloaded (block 20). `engines` in `package.json` match the Dockerfile
   and CI Node major (block 19). Migrations are folders with a unique leading
-  number (block 24). `.dockerignore` keeps dumps, backups and `.env` out of
+  number (block 24); duplicates already applied on a database are listed
+  once in `prisma/migration-baseline.json`, never a new one. `.dockerignore` keeps dumps, backups and `.env` out of
   the image (block 21). Compose services have restart, health check and a
   memory limit, ports only on `127.0.0.1` (block 23). Deploy scripts never
   use `flock -n`, a seed, `docker restart` or `git clean`, and dump only

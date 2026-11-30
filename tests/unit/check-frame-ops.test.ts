@@ -257,6 +257,92 @@ describe("block 24: migration folders", () => {
       ),
     ]);
   });
+
+  // Owner decision D3 (2026-12-01): already-applied duplicates stay through
+  // one closed baseline file; a new duplicate still fails.
+  describe("the closed baseline of applied duplicates", () => {
+    const applied = {
+      "prisma/migrations/20261007120000_api_key_scopes/migration.sql": "x",
+      "prisma/migrations/20261007120000_s10_migration_state/migration.sql": "x",
+      "prisma/migrations/20261029120000_interactions/migration.sql": "x",
+    };
+    const baseline = (folders: unknown) => ({
+      "prisma/migration-baseline.json": JSON.stringify({
+        appliedDuplicates: folders,
+      }),
+    });
+
+    it("passes applied duplicates when every folder of the number is listed", () => {
+      expect(
+        migrationFindings(
+          ctxOf({
+            ...applied,
+            ...baseline([
+              "20261007120000_api_key_scopes",
+              "20261007120000_s10_migration_state",
+            ]),
+          }),
+        ),
+      ).toEqual([]);
+    });
+
+    it("fails a new folder with a listed number, and a new duplicate elsewhere", () => {
+      const out = migrationFindings(
+        ctxOf({
+          ...applied,
+          "prisma/migrations/20261007120000_new_reports/migration.sql": "x",
+          "prisma/migrations/20261201090000_a/migration.sql": "x",
+          "prisma/migrations/20261201090000_b/migration.sql": "x",
+          ...baseline([
+            "20261007120000_api_key_scopes",
+            "20261007120000_s10_migration_state",
+          ]),
+        }),
+      );
+      expect(out).toEqual([
+        expect.stringMatching(
+          /^prisma\/migrations: 20261007120000_new_reports takes the number 20261007120000 of the applied duplicates in prisma\/migration-baseline\.json; a new migration takes the next free number/,
+        ),
+        expect.stringMatching(
+          /^prisma\/migrations: 20261201090000_a and 20261201090000_b share the number 20261201090000; .*list their exact folder names in prisma\/migration-baseline\.json/,
+        ),
+      ]);
+    });
+
+    it("fails a listed folder that does not exist or is no duplicate (the list is closed)", () => {
+      const out = migrationFindings(
+        ctxOf({
+          ...applied,
+          ...baseline([
+            "20261007120000_api_key_scopes",
+            "20261007120000_s10_migration_state",
+            "20261029120000_interactions",
+            "20260101000000_gone",
+          ]),
+        }),
+      );
+      expect(out).toEqual([
+        "prisma/migration-baseline.json lists 20261029120000_interactions, which shares its number with no other folder: the baseline holds only already-applied duplicates; remove the line",
+        "prisma/migration-baseline.json lists 20260101000000_gone, which is not a folder in prisma/migrations: the baseline holds only applied folders that exist; remove the line",
+      ]);
+    });
+
+    it("fails a baseline of another shape (no general waiver list)", () => {
+      for (const text of [
+        "not json",
+        JSON.stringify({ appliedDuplicates: "x" }),
+        JSON.stringify({ appliedDuplicates: [], waive: ["24"] }),
+        JSON.stringify(["20261007120000_api_key_scopes"]),
+      ])
+        expect(
+          migrationFindings(
+            ctxOf({ ...applied, "prisma/migration-baseline.json": text }),
+          )[0],
+        ).toMatch(
+          /^prisma\/migration-baseline\.json must be \{ "appliedDuplicates": \["<folder>", \.\.\.\] \} and nothing else/,
+        );
+    });
+  });
 });
 
 describe("block 12: images pinned by digest", () => {
