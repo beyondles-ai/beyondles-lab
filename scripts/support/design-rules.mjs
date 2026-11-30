@@ -29,6 +29,71 @@ export const isClosedPagesSurface = (rel) =>
   /^src\/components\//.test(rel) ||
   /^src\/.*\.css$/.test(rel);
 
+/**
+ * Owner decision D1 (2026-12-01): the colour rules of block 13 apply only to
+ * the pages behind the login and their components. Out of scope, because
+ * they cannot read the Lab's stylesheet:
+ *
+ *  - public pages: a file under src/app whose address (route groups and
+ *    parallel slots taken out) lies under a public path of src/middleware.ts
+ *    (`PUBLIC_PATHS`), such as a page rendered with inline styles for a
+ *    visitor;
+ *  - HTML mail templates, report renderers and embeddable scripts or
+ *    widgets, recognised by a folder (`emails/`, `mail/`, `embed/`,
+ *    `widgets/`, ...) or a file name (`widget.css`, `mail-theme.ts`,
+ *    `report-render.ts`, `embed.js`, ...). Never inside the signed-in route
+ *    group `src/app/(app)/`: a page there is a closed page whatever its name.
+ *
+ * Everything else under src/ keeps every colour rule.
+ */
+const OUT_OF_SCOPE_FOLDER =
+  /^(?:e-?mails?|mails?|mailers?|e-?mail-templates|mail-templates|embeds?|widgets?)(?:\.js)?$/i;
+const OUT_OF_SCOPE_NAME =
+  /^(?:(?:e-?mails?|mails?|mailers?|embeds?|widgets?)(?:[-_.](?:templates?|layout|theme|render|renderer|frame|html|styles?|js))?|(?:report|pdf)[-_](?:render|renderer|templates?|html|styles?))$/i;
+
+/** The string entries of `PUBLIC_PATHS` in src/middleware.ts (comments ignored). */
+export function publicPathsOf(middleware) {
+  const text = String(middleware)
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:])\/\/.*$/gm, "$1");
+  const list = /\bPUBLIC_PATHS\b[^=]*=\s*\[([\s\S]*?)\]/.exec(text);
+  if (!list) return [];
+  return [...list[1].matchAll(/["'`](\/[^"'`]*)["'`]/g)].map((m) => m[1]);
+}
+
+/** The address of a file under src/app (its folder, route groups and slots taken out), or null. */
+export function appAddressOf(rel) {
+  if (!rel.startsWith("src/app/")) return null;
+  const segments = rel
+    .slice("src/app/".length)
+    .split("/")
+    .slice(0, -1)
+    .filter((s) => !/^\(.*\)$/.test(s) && !s.startsWith("@"));
+  return `/${segments.join("/")}`;
+}
+
+/** `(rel) => true` for a file outside the colour rules (see above). */
+export function colourOutOfScope(publicPaths) {
+  const isPublic = (address) =>
+    publicPaths.some(
+      (p) =>
+        p !== "/" &&
+        (address === p.replace(/\/+$/, "") ||
+          address.startsWith(p.endsWith("/") ? p : `${p}/`)),
+    );
+  return (rel) => {
+    const address = appAddressOf(rel);
+    if (address !== null && isPublic(address)) return true;
+    if (rel.startsWith("src/app/(app)/")) return false;
+    const parts = rel.split("/");
+    const base = parts.pop().replace(/\.[^.]+$/, "");
+    return (
+      parts.some((p) => OUT_OF_SCOPE_FOLDER.test(p)) ||
+      OUT_OF_SCOPE_NAME.test(base)
+    );
+  };
+}
+
 /** A CSS mask uses black as "fully shown", not as a colour. */
 export const isMaskLine = (line) => /\bmask(-image|-composite)?\s*:/.test(line);
 

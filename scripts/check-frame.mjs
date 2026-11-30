@@ -110,11 +110,13 @@ import {
   sha256,
 } from "./support/frame-manifest.mjs";
 import {
+  colourOutOfScope,
   externalLinkHits,
   inlineColourHits,
   isClosedPagesSurface,
   isMaskLine,
   nativeDialogHits,
+  publicPathsOf,
 } from "./support/design-rules.mjs";
 
 // --- blocks -----------------------------------------------------------------
@@ -631,22 +633,38 @@ function design(ctx) {
   const PALETTE =
     "slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose";
   const TOKENS = "use the Beyondles names from src/app/globals.css";
+  // Owner decision D1: the colour rules apply to the pages behind the login
+  // and their components only; public pages, mail, report, embed and widget
+  // code cannot read the Lab's stylesheet.
+  const outOfScope = colourOutOfScope(
+    publicPathsOf(ctx.read("src/middleware.ts")),
+  );
+  const colourFile = (rel) => !outOfScope(rel);
+  const onClosedPages = (rel) => isClosedPagesSurface(rel) && !outOfScope(rel);
+  // [pattern, what, files it applies to, a CSS mask line passes]
   const DESIGN = [
     ...DARK_MODE,
     // Not a custom property of the Lab's own (`var(--share-amber-50)`).
     [
       new RegExp(`(?<![\\w-])[a-z][a-z-]*-(${PALETTE})-\\d{2,3}\\b`),
       `Tailwind default palette class: ${TOKENS}`,
+      colourFile,
     ],
     [
       new RegExp(`--color-(${PALETTE})-\\d{2,3}\\b`),
       `Tailwind default palette value: ${TOKENS}`,
+      colourFile,
     ],
-    [/\b[a-z-]+-\[(#|rgb|hsl|oklch)/, `arbitrary colour class: ${TOKENS}`],
+    [
+      /\b[a-z-]+-\[(#|rgb|hsl|oklch)/,
+      `arbitrary colour class: ${TOKENS}`,
+      colourFile,
+    ],
     [
       /(?<![\w&/])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![\w-])/,
       `raw hex colour: ${TOKENS}`,
-      isClosedPagesSurface,
+      onClosedPages,
+      true,
     ],
     // UI only (tsx/jsx): a server-side helper such as src/lib/suite-url.ts may
     // build a Suite address without being a link in the page.
@@ -683,13 +701,13 @@ function design(ctx) {
       .split("\n")
       .map((line) => (/^\s*(\/\/|\*|\/\*)/.test(line) ? "" : line));
     lines.forEach((line, i) => {
-      for (const [pattern, what, onlyFiles] of DESIGN) {
+      for (const [pattern, what, onlyFiles, maskPasses] of DESIGN) {
         if (onlyFiles && !onlyFiles(rel)) continue;
-        if (onlyFiles === isClosedPagesSurface && isMaskLine(line)) continue;
+        if (maskPasses && isMaskLine(line)) continue;
         if (pattern.test(line)) out.push(`${rel}:${i + 1}: ${what}`);
       }
     });
-    if (isClosedPagesSurface(rel)) {
+    if (onClosedPages(rel)) {
       const codeText = lines
         .map((line) => (isMaskLine(line) ? "" : line))
         .join("\n");

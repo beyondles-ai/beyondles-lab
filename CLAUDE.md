@@ -150,7 +150,10 @@ Never change (this is the frame, reviewed centrally):
   `prefers-color-scheme`, no `next-themes`. Colours only from the Beyondles
   names in `src/app/globals.css` (`text-heading`, `text-body`, `text-muted`,
   `bg-canvas`, `bg-card`, `border-line`, `bg-lavender`, `text-err`, ...),
-  never `zinc-`/`slate-`/... classes, raw hex or `bg-[#...]`. No own "Back to
+  never `zinc-`/`slate-`/... classes, raw hex or `bg-[#...]` (HTML mail
+  templates, report renderers, embeddable widgets and public pages with
+  inline styles are out of scope: put them in a folder such as `emails/` or
+  `widgets/`, or under a public path; `docs/FRAME.md` 10.1, block 13). No own "Back to
   Suite" link and no language switch: the frame and the Suite cover them.
   The sidebar lists only pages of this Lab. Block 13 of `check:frame` fails
   otherwise.

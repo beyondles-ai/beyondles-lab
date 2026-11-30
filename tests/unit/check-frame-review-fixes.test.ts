@@ -5,6 +5,11 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { labBlocks } from "../../scripts/check-frame.mjs";
 import { runCommands } from "../../scripts/support/ci-rules.mjs";
+import {
+  appAddressOf,
+  colourOutOfScope,
+  publicPathsOf,
+} from "../../scripts/support/design-rules.mjs";
 import { runBlocks } from "../../scripts/support/driver.mjs";
 import {
   frameIntegrityFindings,
@@ -184,8 +189,7 @@ describe("block 13: colour rules on the closed pages only", () => {
         ...shared,
         "src/lib/email/layout.ts":
           'const html = `<td style="background:#0b1f3a;color:rgb(255,255,255)">`;\n',
-        "src/server/reminders/link-page.ts":
-          'const accent = "#7c3aed";\n',
+        "src/server/reminders/link-page.ts": 'const accent = "#7c3aed";\n',
         "src/app/manifest.ts": 'export default { theme_color: "#ffffff" };\n',
         "src/components/x.tsx":
           'const s = { borderColor: "oklch(from currentColor l c h / 0.4)" };\nconst t = "bg-[var(--share-amber-50)]";\n',
@@ -193,6 +197,65 @@ describe("block 13: colour rules on the closed pages only", () => {
           ".fade { mask-image: linear-gradient(to bottom, #000 70%, transparent); }\n",
       }).findings,
     ).toEqual([]);
+  });
+
+  // Owner decision D1 (2026-12-01): the colour rules apply only to the pages
+  // behind the login and their components.
+  const MIDDLEWARE =
+    'const PUBLIC_PATHS = [\n  "/api/health",\n  // A visitor opens the shared result without a Suite account.\n  "/ziel/",\n];\n';
+
+  it("passes public pages with inline styles, mail templates, report renderers and embeddable widgets (D1)", () => {
+    expect(
+      block("13", {
+        ...shared,
+        "src/middleware.ts": MIDDLEWARE,
+        "src/app/(public)/ziel/[token]/page.tsx":
+          'export default function P() { return <div style={{ background: "#0b1f3a", color: "rgb(255,255,255)" }} className="text-zinc-50" />; }\n',
+        "src/components/emails/welcome.tsx":
+          'export const Welcome = () => <td style={{ color: "#111111" }} className="bg-[#fafafa]" />;\n',
+        "src/components/widget.css": ".bl-widget { color: #7c3aed; }\n",
+        "src/app/embed.js/route.ts":
+          'const css = ".x{background:#ffffff;color:rgba(0,0,0,.8)}";\n',
+        "src/server/competition/report-render.ts":
+          'const head = `<th style="background:#0b1f3a" class="text-gray-700">`;\n',
+        "src/lib/mail-theme.ts": 'export const ACCENT = "bg-violet-600";\n',
+      }).findings,
+    ).toEqual([]);
+  });
+
+  it("still fails the closed pages: a page in (app) named like mail, a page not on a public path, a closed component, the sidebar (D1)", () => {
+    const { findings } = block("13", {
+      ...shared,
+      "src/middleware.ts": MIDDLEWARE,
+      "src/app/(app)/emails/page.tsx": 'const a = "#ff0000";\n',
+      "src/app/(public)/results/page.tsx":
+        'const s = { color: "rgb(1,2,3)" };\n',
+      "src/components/notes/note-card.tsx": 'const c = "text-zinc-500";\n',
+      "src/lib/lab-nav.tsx": 'const c = "bg-[#123456]";\n',
+    });
+    expect(
+      findings.map((f: string) => f.split(": ").slice(0, 2).join(": ")),
+    ).toEqual([
+      "src/app/(app)/emails/page.tsx:1: raw hex colour",
+      "src/app/(public)/results/page.tsx:1: inline colour function",
+      "src/components/notes/note-card.tsx:1: Tailwind default palette class",
+      "src/lib/lab-nav.tsx:1: arbitrary colour class",
+    ]);
+  });
+
+  it("reads the public paths of the middleware and the address of a file (D1)", () => {
+    expect(publicPathsOf(MIDDLEWARE)).toEqual(["/api/health", "/ziel/"]);
+    expect(appAddressOf("src/app/(public)/ziel/[token]/page.tsx")).toBe(
+      "/ziel/[token]",
+    );
+    expect(appAddressOf("src/app/page.tsx")).toBe("/");
+    const out = colourOutOfScope(["/ziel/", "/"]);
+    expect(out("src/app/(public)/ziel/[token]/page.tsx")).toBe(true);
+    // "/" never opens everything.
+    expect(out("src/app/(app)/page.tsx")).toBe(false);
+    expect(out("src/app/(app)/widgets/page.tsx")).toBe(false);
+    expect(out("src/components/widgets/frame.tsx")).toBe(true);
+    expect(out("src/components/mailbox-list.tsx")).toBe(false);
   });
 
   it("still fails a raw hex or an inline colour on a page", () => {

@@ -242,7 +242,11 @@ in `app-shell/HOST-CONTRACT.md` in the shared repo.
   shadow only from the Beyondles names in `src/app/globals.css` (`canvas`,
   `card`, `line`, `heading`, `body`, `muted`, `brand`, `lavender`, status
   colours `ok`, `err`, `wait`); never Tailwind's default palettes, raw hex or
-  colour functions (`rgb(`, `rgba(`, `hsl(`, `hsla(`, `oklch(`).
+  colour functions (`rgb(`, `rgba(`, `hsl(`, `hsla(`, `oklch(`). This holds
+  for the pages behind the login and their components (owner decision of
+  2026-12-01). HTML mail templates, report renderers, embeddable scripts and
+  widgets, and public pages rendered with inline styles are out of scope:
+  they cannot read the Lab's stylesheet, so they carry literal colours.
 - **No native browser dialogs.** No `confirm(`, `alert(` or `prompt(` (also
   as `window.`): they cannot be styled or translated and block the page. Ask
   inside the page instead (a confirmation step or a dialog in the Beyondles
@@ -1622,11 +1626,22 @@ test; only the rest is review.
 - **12 Pinned images.** Third-party images in the Dockerfile, Compose and CI
   are pinned by digest. Why: a moving tag changes the image under a running
   Lab. Enforced by: check block 12.
-- **13 Closed-pages design.** Section 3a. Raw hex and inline colour
-  functions fail on the closed-pages surface (`src/app/**/*.tsx`,
-  `src/components/**`, every stylesheet under `src/`); mail and public HTML
-  renderers elsewhere in `src/` carry literal colours because mail clients
-  do not read CSS variables. A CSS mask and relative colour syntax
+- **13 Closed-pages design.** Section 3a. The colour rules apply only to
+  the pages behind the login and their components (owner decision of
+  2026-12-01). Raw hex and inline colour functions fail on the closed-pages
+  surface (`src/app/**/*.tsx`, `src/components/**`, every stylesheet under
+  `src/`); Tailwind palette classes and values and arbitrary colour classes
+  fail anywhere in `src/`. Out of scope, read by the check: (a) a file under
+  `src/app` whose address (route groups and slots taken out) lies under a
+  public path of `PUBLIC_PATHS` in `src/middleware.ts`, such as a public
+  page rendered with inline styles; (b) HTML mail templates, report
+  renderers and embeddable scripts or widgets, recognised by a folder
+  (`emails/`, `mail/`, `mailer/`, `embed/`, `widgets/`, `embed.js/`) or a
+  file name (`widget.css`, `mail-theme.ts`, `email-layout.ts`,
+  `report-render.ts`, `pdf-template.ts`, `embed.js`). The name rule never
+  applies inside `src/app/(app)/`: a page there is a closed page whatever
+  its name. Mail and report code under `src/lib` and `src/server` was never
+  on the surface. A CSS mask and relative colour syntax
   (`oklch(from currentColor ...)`) pass. Why: every Beyondles page behind
   the login looks and behaves the same, and a group-wide loading boundary
   turns a 404 into a 200. Enforced by: check block 13.
