@@ -26,7 +26,9 @@ import {
 } from "@/lib/tool-door/obo-door";
 import { checkLabReleased } from "@/lib/tool-door/release-gate";
 import { checkRateLimit, type RateCredential, type RateDoor } from "@/lib/rate-limit";
-import { missingScopes, scopesFromClaims, type GrantedScopes, type Scope } from "@/lib/scopes";
+import { BASE_SCOPES, missingScopesFor, scopesFromClaims, type GrantedScopes, type Scope } from "@/lib/scopes";
+import type { AreaScopedFunction } from "@/lib/doors/scopes";
+import { areaScope, isAreaId } from "@/lib/doors/areas";
 
 /**
  * The door for machines (door contract: `src/lib/doors/door-contract.md`).
@@ -107,14 +109,30 @@ export interface ApiKeyContext {
   beyondlesKeyId: string | null;
 }
 
-/** 403 `insufficient_scope` unless the credential carries every scope in `needed`. */
-export function requireScope(key: Pick<ApiKeyContext, "scopes">, needed: readonly Scope[]): void {
-  const missing = missingScopes(key.scopes, needed);
+/**
+ * 403 `insufficient_scope` unless the credential covers the function's scopes:
+ * every scope in `fn.scopes`, where the area scope `<area>:read` / `:write`
+ * stands in for the base scope `read` / `write` of a function in that area
+ * (card #495, `missingScopesFor`). Pass the manifest entry itself.
+ */
+export function requireScope(key: Pick<ApiKeyContext, "scopes">, fn: AreaScopedFunction<Scope>): void {
+  const missing = missingScopesFor(key.scopes, fn);
   if (missing.length > 0) {
+    // Name the area scope that would also do, so a Beyondles key holder knows
+    // what to tick in the Suite. Only for a base verb in a valid area, exactly
+    // the substitution `missingScopesFor` applies; extras are named alone.
+    const area = isAreaId(fn.area) ? fn.area : null;
+    const named = missing.map((scope) =>
+      area !== null && (scope === "read" || scope === "write") && BASE_SCOPES.includes(scope)
+        ? `${scope} (or ${areaScope(area, scope)})`
+        : scope,
+    );
     throw new ApiError(
       403,
       "insufficient_scope",
-      `This credential lacks the scope(s) ${missing.join(", ")}. A product admin creates a key with them in the Lab's settings.`,
+      area === null
+        ? `This credential lacks the scope(s) ${named.join(", ")}. A product admin creates a key with them in the Lab's settings.`
+        : `This credential lacks the scope(s) ${named.join(", ")}. A product admin creates a Lab key with them in the Lab's settings; a Beyondles key gets them in the Beyondles Suite.`,
     );
   }
 }

@@ -21,7 +21,11 @@ Short form:
   generated, never edited); pages only fill the content, light only, colours
   only from the Beyondles names in `src/app/globals.css`, no own "Back to
   Suite" link, no language switch (`docs/FRAME.md`, section 3a).
-- Every function: one service, three doors (screen, REST, MCP), one manifest entry.
+- Every function: one service, three doors (screen, REST, MCP), one manifest entry
+  with its `area` from `src/lib/areas.ts` (card #495). An area scope
+  (`<area>:read`, `<area>:write`) stands in for `read` / `write` in its own
+  area only, never for an extra scope; `check:frame` block 18 and the parity
+  test fail a function without an area.
 - Every new tenant table: export, deletion plans, retention registry.
 - What the customer sees follows `docs/FRAME.md` section 9: usage only as the
   package percentage on the start page (never cost, euro or tokens), only

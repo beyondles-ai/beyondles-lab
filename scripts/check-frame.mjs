@@ -42,6 +42,7 @@ import { DOOR_SURFACES, doorFieldWarnings, messageWarnings } from "./support/cus
 import { alertCallFindings } from "./support/alert-calls.mjs";
 import { informalAddressFindings } from "./support/informal-address.mjs";
 import { jobReportingFindings } from "./support/job-reporting.mjs";
+import { keyAreaFindings } from "./support/key-areas.mjs";
 import { memoryDoorFindings } from "./support/memory-door.mjs";
 import { loadMessages } from "./support/messages.mjs";
 
@@ -531,7 +532,10 @@ const warnings = [];
     [/\b(Language|Locale|Lang)(Switch|Switcher|Select|Selector|Toggle|Picker|Menu)\b/, "language switch: the language comes from the Suite (NEXT_LOCALE)"],
     [/\.set\(\s*(LOCALE_COOKIE|["']NEXT_LOCALE["'])/, "writes the language cookie: only the Suite does"],
   ];
+  // Generated shared code is not product UI. The doors copy is pinned byte
+  // for byte by block 5d, and its card references ("#495") are not colours.
   const generatedDirs = [
+    ["src", "lib", "doors"],
     ["src", "lib", "platform-client"],
     ["src", "components", "share"],
     ["src", "components", "app-shell"],
@@ -601,6 +605,16 @@ for (const finding of memoryDoorFindings({ read, exists })) fail(finding);
     .map((f) => ({ rel: path.relative(root, f).split(path.sep).join("/"), text: readFileSync(f, "utf8") }));
   for (const finding of alertCallFindings(shellFiles)) fail(finding);
 }
+
+// 18. Key areas and the function catalogue (card #495, docs/FRAME.md 5.3a).
+//     The text half of the runtime rule in the parity test: src/lib/areas.ts
+//     declares the areas with EN + DE titles, every manifest function names
+//     one of them (and every area has a function), no area collides with an
+//     extra scope or a legacy name in the catalogue's vocabulary,
+//     GET /api/v1/functions.json exists and the instrumentation starts the
+//     publisher. A missing file fails, never skips. Rule in
+//     scripts/support/key-areas.mjs.
+for (const finding of keyAreaFindings({ read, exists })) fail(finding);
 
 // 15. Customer surfaces (November 2026, docs/FRAME.md 9.1 and 9.6). WARNINGS
 //     only: customers see one usage percentage of the package, never cost,

@@ -1,7 +1,9 @@
+import type { ScopeText } from "@/lib/doors/catalogue";
 import {
   BASE_SCOPES,
   FULL_ACCESS,
   defineScopes,
+  type AreaScopedFunction,
   type GrantedScopes,
 } from "@/lib/doors/scopes";
 
@@ -14,8 +16,13 @@ export { BASE_SCOPES, FULL_ACCESS, type GrantedScopes };
  *
  * A small generic model: `read`, `write`, plus the Lab's own extra scopes for
  * operations that cannot be taken back or that reach outside the organisation
- * (`LAB_SCOPES`). A route or tool needs ALL scopes it names; no scope implies
- * another (`write` does not imply `read`, nor any extra scope).
+ * (`LAB_SCOPES`). A route or tool needs ALL scopes it names. The ONE
+ * substitution (card #495, `missingScopesFor`): a function in area `A`
+ * (`src/lib/areas.ts`) that requires the base scope `read` is also satisfied
+ * by the area scope `A:read`, one that requires `write` by `A:write`. Nothing
+ * else: `A:write` does not satisfy `read`, an area scope never satisfies an
+ * extra scope (`notes:delete`), another area's scope does nothing, and broad
+ * `read` / `write` and `*` behave as before (`write` does not imply `read`).
  *
  *  - A new key gets `read` only unless its creator ticks more.
  *  - Keys that existed before scopes carry the legacy marker `*` (full
@@ -27,6 +34,9 @@ export { BASE_SCOPES, FULL_ACCESS, type GrantedScopes };
  *    prefix is stripped (`stripProductPrefix`). `scopesFromClaims` is the ONE
  *    mapping from a token to scopes; a token without `scp` gets the fallback
  *    rule (`onBehalfScopes`).
+ *  - Area scopes only ever come from a Beyondles key (the Suite's key
+ *    screen). The Lab's OWN keys never carry them: `normaliseKeyScopes` keeps
+ *    the vocabulary below and drops everything else.
  *  - People in the screen are not scoped: their permission is the container
  *    rule in the service, which applies to every door alike.
  *
@@ -46,6 +56,36 @@ export const LAB_SCOPES = {
 } as const;
 
 export type Scope = (typeof BASE_SCOPES)[number] | keyof typeof LAB_SCOPES;
+
+/**
+ * What the Suite's key screen says about each extra scope (card #495). Decide
+ * BOTH flags for every scope in `LAB_SCOPES` (the type makes you):
+ *  - `dangerous: true` when it deletes, erases, sends to the outside,
+ *    cancels, publishes, revokes, administers or spends credits. The key
+ *    screen marks it "sensitive".
+ *  - `grantable: false` when it must never be on a Beyondles key (a
+ *    worker-only or own-key-only scope, an owner decision). The platform then
+ *    refuses it on a Beyondles key.
+ */
+export const LAB_SCOPE_FLAGS: Record<
+  keyof typeof LAB_SCOPES,
+  { dangerous: boolean; grantable: boolean }
+> = {
+  "notes:delete": { dangerous: true, grantable: true },
+};
+
+/** Every extra scope with its texts and flags, for the function catalogue. */
+export const SCOPE_TEXTS: Record<keyof typeof LAB_SCOPES, ScopeText> =
+  Object.fromEntries(
+    (Object.keys(LAB_SCOPES) as (keyof typeof LAB_SCOPES)[]).map((name) => [
+      name,
+      {
+        title: { en: LAB_SCOPES[name].en, de: LAB_SCOPES[name].de },
+        dangerous: LAB_SCOPE_FLAGS[name].dangerous,
+        grantable: LAB_SCOPE_FLAGS[name].grantable,
+      },
+    ]),
+  ) as Record<keyof typeof LAB_SCOPES, ScopeText>;
 
 /** The shared helpers bound to this Lab's vocabulary. */
 export const SCOPE_MODEL = defineScopes({
@@ -72,6 +112,26 @@ export function hasScopes(
   needed: readonly Scope[],
 ): boolean {
   return SCOPE_MODEL.hasScopes(granted, needed);
+}
+
+/**
+ * The scopes a credential lacks for ONE function of the manifest, with the
+ * area substitution (card #495). Pass the manifest entry itself
+ * (`FUNCTIONS[id]`): every machine check of a function goes through here, so
+ * the REST door and the MCP describe filter agree.
+ */
+export function missingScopesFor(
+  granted: GrantedScopes,
+  fn: AreaScopedFunction<Scope>,
+): Scope[] {
+  return SCOPE_MODEL.missingScopesFor(granted, fn);
+}
+
+export function hasScopesFor(
+  granted: GrantedScopes,
+  fn: AreaScopedFunction<Scope>,
+): boolean {
+  return SCOPE_MODEL.hasScopesFor(granted, fn);
 }
 
 /** What the key form may store: known scopes in vocabulary order; nothing usable = read only. */

@@ -1,6 +1,6 @@
 # The frame — what every Beyondles Lab guarantees
 
-Checked on: 2026-11-28
+Checked on: 2026-11-30
 
 This template is the executable form of the Lab frame. A Lab built from it
 passes `/lab-pipeline check` for everything that lives in the repo. The
@@ -337,7 +337,7 @@ the parity test fails the build when it is not.
 ### 5.2 The functions manifest and the parity check
 
 `src/server/functions.manifest.ts` lists every service export with its
-scopes, its screen door (`action`, `page`), its REST route, its MCP tool, or
+area (`area`, section 5.3a), its scopes, its screen door (`action`, `page`), its REST route, its MCP tool, or
 `{ excluded: "<reason>" }` per door. `tests/unit/parity.test.ts` reads
 `src/server/services`, `src/server/actions`, `src/app/api/v1` and the MCP
 catalogue and fails when:
@@ -347,12 +347,14 @@ catalogue and fails when:
    route opens the door for another function, or a tool declares other scopes
    or calls another route than its entry);
 3. a route, tool or action exists that the manifest does not know;
-4. an entry lacks a door without an `excluded` reason.
+4. an entry lacks a door without an `excluded` reason;
+5. an entry has no area or names an unknown one, an area has no entry, or an
+   area collides with a scope (`manifestProblems`, section 5.3a).
 
 Whole service files outside the rule (the platform's export, deletion and
 hand-over calls) are listed in `FRAME_SERVICES`, screen mechanics such as
-"dismiss the new key" in `SCREEN_HELPERS`, `/api/v1/openapi.json` in
-`INFRASTRUCTURE_ROUTES`, each with a reason.
+"dismiss the new key" in `SCREEN_HELPERS`, `/api/v1/openapi.json` and
+`/api/v1/functions.json` in `INFRASTRUCTURE_ROUTES`, each with a reason.
 
 **Deliberate exclusions** live in the manifest, nowhere else.
 `docs/EXCLUSIONS.md` is generated from it (`npm run docs:exclusions`) and a
@@ -360,7 +362,7 @@ test fails when it is stale. `docs/OFFEN.md` no longer lists missing doors.
 
 ### 5.3 The machine doors
 
-**The door code is the shared module `doors`** (beyondles-shared 1.5.1,
+**The door code is the shared module `doors`** (beyondles-shared, since 1.5.1, now 1.16.0,
 card #383), generated into `src/lib/doors` and never edited here: the door
 contract (`src/lib/doors/door-contract.md`: order, error codes, JSON-RPC
 mapping, credentials, scope names), manifest types, parity check and reader,
@@ -382,15 +384,15 @@ exchanges per minute and client address) for a key token
 that exchanged the key itself sends that token as `Bearer`. In both forms a
 Beyondles key is a key: release gate, rate limit per key (`key:<id>`), and
 exactly the scopes of its `scp` claim with the Lab prefix stripped
-(`examplelab:write` becomes `write`); its owner is checked at the platform
-like every person.
+(`examplelab:write` becomes `write`, `examplelab:notes:read` becomes
+`notes:read`); its owner is checked at the platform like every person.
 
 - `POST /api/mcp` serves the tool catalogue (`src/lib/mcp/catalog.ts`) over
   Streamable HTTP; `mcp/server.mjs` is the stdio bridge for Claude Desktop/Code.
 - **`openMachineDoor(request, "<functionId>")`** (`src/server/machine-door.ts`)
   is the first line of every `/api/v1` handler: credential (`requireApiKey`),
-  release gate, rate limit, the function's scopes from the manifest, the
-  worker-only rule, and the `Actor`.
+  release gate, rate limit, the function's scopes from the manifest (with
+  its area scopes, section 5.4), the worker-only rule, and the `Actor`.
 - **Two credentials, one entry** (`requireApiKey`, `src/lib/api-auth.ts`):
   - `x-api-key`: a key of this Lab. USER keys act as their creator (asked at
     the platform per request), WORKER keys see organisation rows only.
@@ -425,7 +427,8 @@ like every person.
   `tests/unit/tool-catalog.test.ts` runs `catalogProblems` on the catalogue.
 - **Describe route.** `GET /api/mcp/describe` (same credentials and checks as
   `/api/mcp`) lists every tool with markers, titles, `scopes` and
-  `available` (the caller's credential carries the tool's scopes).
+  `available` (the caller's credential covers the tool's scopes, with the
+  area substitution of its manifest entry, exactly as at the REST door).
 - One log line per `tools/call`: `[tool-door] via=… cp=… org=… sub=… agent=…
   tool=… outcome=… jti=… key=…` (`key` = the Beyondles key behind the call),
   never arguments or results.
@@ -437,7 +440,7 @@ like every person.
   there, never in a Lab. That shared check does not run in the public
   template or in a Lab outside the organisation, so `check:frame` block 5d
   also pins the sha256 of every file of the copy (`scripts/support/doors-pin.mjs`,
-  doors 1.5.1). A doors sync updates that pin in the same PR.
+  doors 1.16.0). A doors sync updates that pin in the same PR.
 - The core products (The Brain, Beyondles HorAIzon, Beyondles Suite) carry the
   same doors. `node scripts/check-frame.mjs --profile core --root <product>`
   checks one of them: its `doors.config.json` names the manifest, the parity
@@ -449,16 +452,73 @@ like every person.
   provider hosts print as a `warn` row that names them, never as `ok`
   (The Brain still holds such keys; profile lab fails them as rule 11).
 
+### 5.3a Areas and the function catalogue (card #495)
+
+A person who creates a Beyondles key in the Suite chooses per AREA of a Lab
+what the key may do: no access, read, or read and write; the sensitive
+extras stay separate ticks. Everything the key screen shows comes from the
+Lab itself, nothing is kept by hand in the Suite.
+
+- **Areas** are declared once in `src/lib/areas.ts` (`defineAreas`): 1 to 15
+  (4 to 15 for a real Lab), ids `^[a-z][a-z0-9_]{1,30}$`, titles and a
+  one-sentence description in customer words, English and German. The
+  template has `notes` and `keys`; replace them with your own.
+- **Every manifest entry names its area** (`area: "<id>"`), also screen-only
+  and worker functions. The Lab's `FunctionEntry` type makes it required;
+  `service` stays the file the function lives in.
+- **Collision rule:** neither `<area>:read` nor `<area>:write` may already
+  be a scope of the Lab. `notes:delete` next to the area `notes` is fine; an
+  extra `reports:read` blocks an area `reports`, and so does a legacy name
+  `reports:read` added to `vocabulary` in `src/server/function-catalogue.ts`.
+- An area whose functions are all screen-only or worker functions (the
+  template's `keys`) gives a key nothing: the platform derives no
+  `<area>:read` / `<area>:write` for it, because no machine door would use
+  them. It still exists, because every function needs an area.
+- **Scope texts:** `LAB_SCOPE_FLAGS` in `src/lib/scopes.ts` decides for
+  every extra scope `dangerous` (deletes, erases, sends to the outside,
+  cancels, publishes, revokes, administers or spends credits; the key screen
+  marks it "sensitive") and `grantable` (`false` = never on a Beyondles key,
+  for worker-only or own-key-only scopes).
+- **The catalogue** is built by `src/server/function-catalogue.ts` from the
+  manifest, the areas, the scope texts and the MCP tool titles. It lists every
+  function with a REST or MCP door that needs a scope; screen-only, worker
+  and scope-free functions stay out (they still need an area). No cost,
+  price or rate fields.
+- `GET /api/v1/functions.json` serves it, public like `openapi.json`
+  (`Cache-Control: public, max-age=300`).
+- `src/instrumentation.ts` pushes it to the platform at start and every
+  6 hours (`src/lib/platform/function-catalogue.ts`:
+  `PUT <PLATFORM_API_URL>/api/registry/self/functions` with
+  `PLATFORM_API_KEY` as `X-API-Key`, never following a redirect). Without a
+  platform door, and during `next build`, it does nothing; a failure is one
+  log line without the key and a retry after 1, 5 and 30 minutes.
+- **Checks:** the parity test asserts `manifestProblems(catalogueInput())`
+  is empty (runtime, also sees entries built by helper functions);
+  `check:frame` block 18 reads the same rule from the files
+  (`scripts/support/key-areas.mjs`) and fails when the areas file, the
+  manifest, the scopes file, the route, the publisher or
+  `src/instrumentation.ts` is missing.
+
 ### 5.4 Scopes on machine credentials
 
 `src/lib/scopes.ts`. A key carries `read`, `write` and the Lab's own extra
 scopes (`LAB_SCOPES`, named `<object>:<verb>`, one for every operation that
 deletes data, reaches a person outside the organisation, or spends money or
 credits; the example has `notes:delete`). A function needs ALL scopes its
-manifest entry names; no scope implies another.
+manifest entry names. **The one substitution** (card #495): for a function in
+area `A`, the area scope `A:read` also satisfies a required `read`, and
+`A:write` a required `write`. Nothing else: `A:write` does not satisfy
+`read` (as `write` does not imply `read`), an area scope never satisfies an
+extra scope (`notes:delete`), another area's scope does nothing, and broad
+`read` / `write` and `*` behave exactly as before. An area scope is a
+narrower stand-in for a base scope, so no existing key gains or loses
+rights. Every machine check of a function goes through `missingScopesFor` /
+`hasScopesFor` with the manifest entry (`requireScope`, the describe route).
 
 - **New keys: read only.** The key form offers every scope as a tick box; the
-  list shows each key's scopes.
+  list shows each key's scopes. The Lab's own keys never carry area scopes
+  (`normaliseKeyScopes` keeps the vocabulary only); area scopes come from a
+  Beyondles key.
 - **Keys from before scopes** carry `*` (full access, also to scopes added
   later), set by migration `0002_api_key_scopes`. Their owners narrow them by
   creating a new key and revoking the old one; the list marks them.
@@ -471,8 +531,8 @@ manifest entry names; no scope implies another.
   this Lab, prefix stripped, never the fallback.
 - **People in the screen** are not scoped: their limit is the container rule
   in the service, which every door shares.
-- `requireScope` (`api-auth.ts`) answers `403 insufficient_scope` and names
-  the missing scopes. Every tool declares `scopes` in the catalogue (the
+- `requireScope` (`api-auth.ts`) takes the manifest entry, answers
+  `403 insufficient_scope` and names the missing scopes. Every tool declares `scopes` in the catalogue (the
   parity test compares them with the manifest); `/api/mcp/describe` shows
   them and sets `available` from the caller's credential.
 

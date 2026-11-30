@@ -1,6 +1,7 @@
 import type { z } from "zod";
 
 import type { MemoryKind } from "@/lib/brain-client";
+import { FUNCTION_CATALOGUE_INFRASTRUCTURE_ROUTE } from "@/lib/doors/catalogue";
 import type {
   Excluded,
   FrameServices,
@@ -9,6 +10,7 @@ import type {
   RestDoor as SharedRestDoor,
   ScreenHelpers,
 } from "@/lib/doors/manifest";
+import type { AreaId } from "@/lib/areas";
 import { TOOL_PREFIX } from "@/lib/lab";
 import type { Scope } from "@/lib/scopes";
 import {
@@ -40,7 +42,15 @@ import {
  * a test fails when it is stale.
  *
  * Key = the service export's name. `scopes` = what a MACHINE credential needs
- * (the screen is limited by the container rules instead).
+ * (the screen is limited by the container rules instead). `area` = the
+ * product area the function belongs to (`src/lib/areas.ts`, card #495):
+ * REQUIRED on every entry, also screen-only and worker ones. A Beyondles key
+ * with `<area>:read` passes where an entry of that area requires `read`, and
+ * `<area>:write` where it requires `write`; extras stay as declared. The
+ * parity test fails while an entry has no area or an area has no entry
+ * (`manifestProblems`), and the function catalogue
+ * (`GET /api/v1/functions.json`, `src/server/function-catalogue.ts`) is built
+ * from this file.
  */
 
 export type { Excluded, McpDoor, ScreenDoor } from "@/lib/doors/manifest";
@@ -55,16 +65,19 @@ export type RestDoor = SharedRestDoor<z.ZodType>;
  * with The Brain (`excluded`). Optional for the parity check; block 14 of
  * `npm run check:frame` fails an entry without it.
  */
-export type MemoryDoor = { writes: readonly MemoryKind[]; reads: boolean } | Excluded;
+export type MemoryDoor =
+  { writes: readonly MemoryKind[]; reads: boolean } | Excluded;
 
 /**
  * One function of this Lab: the shared entry (`src/lib/doors/manifest.ts`,
  * generated from beyondles-shared, never edited here) with this Lab's scopes
  * and zod schemas, plus the Lab's memory door. `service` is the file under
  * `src/server/services` without `.ts`; `trigger: "worker"` is a cron-style
- * trigger, WORKER key only, REST only (docs/FRAME.md 5).
+ * trigger, WORKER key only, REST only (docs/FRAME.md 5). `area` is required
+ * here, although optional in the shared type.
  */
-export type FunctionEntry = SharedFunctionEntry<Scope, z.ZodType> & {
+export type FunctionEntry = SharedFunctionEntry<Scope, z.ZodType, AreaId> & {
+  area: AreaId;
   memory?: MemoryDoor;
 };
 
@@ -78,7 +91,8 @@ const KEYS_ARE_FOR_PEOPLE =
  * whatever the Lab wrote for it (platform-delete.ts, notes.ts).
  */
 const NOTES_ARE_RAW_MATERIAL: MemoryDoor = {
-  excluded: "Example notes are raw material, not results; The Brain takes results only.",
+  excluded:
+    "Example notes are raw material, not results; The Brain takes results only.",
 };
 const KEYS_ARE_NOT_KNOWLEDGE: MemoryDoor = {
   excluded: "Credentials are never knowledge.",
@@ -87,6 +101,7 @@ const KEYS_ARE_NOT_KNOWLEDGE: MemoryDoor = {
 export const FUNCTIONS = {
   listNotes: {
     service: "notes",
+    area: "notes",
     scopes: ["read"],
     screen: { page: "/notes" },
     rest: {
@@ -101,6 +116,7 @@ export const FUNCTIONS = {
   },
   getNote: {
     service: "notes",
+    area: "notes",
     scopes: ["read"],
     screen: { page: "/notes/[noteId]" },
     rest: {
@@ -114,6 +130,7 @@ export const FUNCTIONS = {
   },
   createNote: {
     service: "notes",
+    area: "notes",
     scopes: ["write"],
     screen: { action: "createNoteAction" },
     rest: {
@@ -129,6 +146,7 @@ export const FUNCTIONS = {
   },
   updateNote: {
     service: "notes",
+    area: "notes",
     scopes: ["write"],
     screen: { action: "updateNoteAction" },
     rest: {
@@ -143,6 +161,7 @@ export const FUNCTIONS = {
   },
   deleteNote: {
     service: "notes",
+    area: "notes",
     scopes: ["write", "notes:delete"],
     screen: { action: "deleteNoteAction" },
     rest: {
@@ -156,6 +175,7 @@ export const FUNCTIONS = {
   },
   countVisibleNotes: {
     service: "notes",
+    area: "notes",
     scopes: ["read"],
     screen: { page: "/" },
     rest: {
@@ -167,6 +187,7 @@ export const FUNCTIONS = {
   },
   expireNotes: {
     service: "notes",
+    area: "notes",
     scopes: ["write", "notes:delete"],
     trigger: "worker",
     screen: { excluded: "Scheduled job without a person; nobody clicks it." },
@@ -185,6 +206,7 @@ export const FUNCTIONS = {
   },
   listApiKeys: {
     service: "api-keys",
+    area: "keys",
     scopes: ["read"],
     screen: { page: "/settings" },
     rest: { excluded: KEYS_ARE_FOR_PEOPLE },
@@ -193,6 +215,7 @@ export const FUNCTIONS = {
   },
   createApiKey: {
     service: "api-keys",
+    area: "keys",
     scopes: ["write"],
     screen: { action: "createApiKeyAction" },
     rest: { excluded: KEYS_ARE_FOR_PEOPLE },
@@ -201,6 +224,7 @@ export const FUNCTIONS = {
   },
   revokeApiKey: {
     service: "api-keys",
+    area: "keys",
     scopes: ["write"],
     screen: { action: "revokeApiKeyAction" },
     rest: { excluded: KEYS_ARE_FOR_PEOPLE },
@@ -237,4 +261,5 @@ export const INFRASTRUCTURE_ROUTES: InfrastructureRoutes = [
     reason:
       "The machine-readable description of /api/v1, generated from this manifest.",
   },
+  FUNCTION_CATALOGUE_INFRASTRUCTURE_ROUTE,
 ];

@@ -1,6 +1,6 @@
 # Adopting "headless by construction" in an existing Lab
 
-Checked on: 2026-10-14
+Checked on: 2026-11-30
 
 The template enforces since 06.10.2026 what it used to only state: every
 function exists once, in a service, and is reachable through the screen,
@@ -131,6 +131,27 @@ for a credential without a person. Before switching, log every machine create
 that names no container for one or two weeks; tell the owners of the keys
 that show up to send `"visibility": "organisation"`; then switch.
 
+## 7a. Areas and the function catalogue (card #495)
+
+On beyondles-shared 1.16.0 or later:
+
+1. Copy `src/lib/areas.ts` and declare the Lab's areas (customer words, EN
+   and DE, one sentence each). An area `A` must not collide with an existing
+   scope `A:read` / `A:write` (also a legacy name a service still checks).
+2. Give every manifest entry its `area`, also entries built by helper
+   functions, and narrow the Lab's `FunctionEntry` type so `area` is required.
+3. Decide `dangerous` and `grantable` for every extra scope
+   (`LAB_SCOPE_FLAGS`), copy `src/server/function-catalogue.ts` and put every
+   legacy scope name the Lab still checks into `vocabulary`.
+4. Switch every machine check of a function to the manifest entry:
+   `requireScope(key, FUNCTIONS[id])` with `missingScopesFor`, and the
+   describe route to `hasScopesFor` with the tool's entry. Hand-written
+   extra checks outside the manifest stay as they are.
+5. Copy `src/app/api/v1/functions.json/route.ts` (list it in
+   `INFRASTRUCTURE_ROUTES`), `src/lib/platform/function-catalogue.ts` and the
+   `startCataloguePublisher()` line in `src/instrumentation.ts`.
+6. Add `manifestProblems(catalogueInput())` to the parity test.
+
 ## 8. Doors, tools, worker routes
 
 - Every route calls `openMachineDoor(request, "<functionId>")` first; the
@@ -146,9 +167,12 @@ that show up to send `"visibility": "organisation"`; then switch.
   stays allowed.
 - Add `src/app/api/v1/openapi.json/route.ts` and list it in
   `INFRASTRUCTURE_ROUTES`.
+- Every route and the describe filter check scopes with the manifest entry
+  (`missingScopesFor`), so an area scope works the same on both doors.
 
 ## 9. Check
 
 `npm run typecheck && npm run lint && npm test && npm run build && npm run check:frame`.
 The frame check now also requires the manifest, the machine door, the parity
-test and `docs/EXCLUSIONS.md`.
+test and `docs/EXCLUSIONS.md`, and (block 18) the areas, an area on every
+function, the catalogue route and the publisher.

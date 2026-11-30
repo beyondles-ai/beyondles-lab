@@ -20,26 +20,30 @@
  */
 import { createHash } from "node:crypto";
 
-export const DOORS_PIN_VERSION = "1.5.1";
+export const DOORS_PIN_VERSION = "1.16.0";
 
 export const DOORS_PINS = {
   ts: {
+    "areas.ts":
+      "f139ec2d239d29377f2cac17604bdb7653ceabd539b038dde52a17911773ba18",
+    "catalogue.ts":
+      "1a5571790e7d2a7bd6f5f760721c0ae3a12e177514a89213bca15282eeeba51d",
     "door-contract.md":
-      "28c4424eb4f2dd18eb581b95550afaeec5de8915983e616f0c0e2c935fbe5e1c",
+      "9831fd81f89840149b6212ef7d0854a0e3cea57a69580946e0bbc4447b2758e7",
     "door-host.ts":
       "be91d0975478660f2ec0e6f47853be0c409392e3c8e73a2995f9c6bc3f33438e",
     "exclusions.ts":
       "c6abe070acc215b28633d37c218009cafc847e4f2856fe1416b9d94286b2415a",
     "index.ts":
-      "662bf70beb176a5db60ca2d611af8223afadc65596067b5b41313dc8c391b4b9",
+      "c022cbeae9dd21cdb7400bac2d3775e91d1d67ed629ce4a648037ea5022eb39d",
     "manifest.ts":
-      "e71c8d2eb572b250361a994b119c5fd9d3c6af1c3ec4459da554e6652a557089",
+      "b39ff570121e4d992299fb167eb9f0f767f738ff4bb6c4910594f652a20793d0",
     "on-behalf.ts":
       "0a7c10fa37e84af63a86735ddce31c0d00e4937ad96553bf39d55859c7c7292d",
     "openapi.ts":
       "98b27606b73d33de2c3c180868dee18784d952fbecfc94ce887d50f7b7aae41c",
     "parity.ts":
-      "11646b929ee08d70aa2bb7246dd423d0dc50fbd0ae9069509addd1ac779d5a1e",
+      "49fb61bf6f118dac45cb67014f31b9306ed8fe3be06eb95f1c156d9a3e0ccb28",
     "rate-limit.ts":
       "5dbfaa0fd2f469050a97733894cba21712318062a949385f96f9aa24e97ff09e",
     "readers/express.ts":
@@ -51,35 +55,39 @@ export const DOORS_PINS = {
     "readers/source-files.ts":
       "aae5a0fd5d6540d0d4bfa39c8148ec3b128f543c1a7844a8e93721678251343e",
     "scopes.ts":
-      "37ca4aeadb2e3cc7e24c153943231b5124696cbb88163ca536494e81ce0914e4",
+      "43df5239fe0426c52a35fe114b3486860d903a34a51bd61dcc0b27afea4a9290",
     "tool-door/call-log.ts":
       "d1b58ac67d0b14257c3892697d245b709bd10020a5475666332f47c3d31142ab",
     "tool-door/describe.ts":
       "3ce5af3c5cf2e10125017cd0bc2e42f99a1bade3f83eb7112abeab0b84f18f13",
     "tool-door/markers.ts":
-      "8b216956ca5a0a93be3da168bb4e0ed9b5d530467216774b39c4f7a4dc83d723",
+      "b26e5f4a1697dd82cbe5078747d8fe55f03245dea2c0a10564c9310d3e2f349e",
     "tool-door/obo-door.ts":
       "b3aefa1a3c8b73c1a699e9be7bd8354b9acc5e15533564288b805258ed555f35",
     "tool-door/release-gate.ts":
       "6fc658dd26dbeb466d6f368795154f2e75d3efed788e85a82cbd738f6cb02793",
   },
   "ts+.js": {
+    "areas.ts":
+      "f139ec2d239d29377f2cac17604bdb7653ceabd539b038dde52a17911773ba18",
+    "catalogue.ts":
+      "78adf4a4c9685c1c09aa467d4511371860f8ed531da8cb7994ff6c118e947a73",
     "door-contract.md":
-      "28c4424eb4f2dd18eb581b95550afaeec5de8915983e616f0c0e2c935fbe5e1c",
+      "9831fd81f89840149b6212ef7d0854a0e3cea57a69580946e0bbc4447b2758e7",
     "door-host.ts":
       "be91d0975478660f2ec0e6f47853be0c409392e3c8e73a2995f9c6bc3f33438e",
     "exclusions.ts":
       "a84b8fc152a81020cddc72dfd37892c197b1b2b6ac59f6de5a93ddf5d954324c",
     "index.ts":
-      "0a3de9e94a1797db8350cd93b9c6e08bff57544db1df8c15c29c5fba96a3aa1f",
+      "04567ae1e2a8818de4d54d704430051f891977cca912c0aea2dbc38d081277e4",
     "manifest.ts":
-      "e71c8d2eb572b250361a994b119c5fd9d3c6af1c3ec4459da554e6652a557089",
+      "b39ff570121e4d992299fb167eb9f0f767f738ff4bb6c4910594f652a20793d0",
     "on-behalf.ts":
       "0a7c10fa37e84af63a86735ddce31c0d00e4937ad96553bf39d55859c7c7292d",
     "openapi.ts":
       "06e0dae2c43c0e6996262f8d18b288c05739ba2e1199193e54efd7167d3bf50a",
     "parity.ts":
-      "de502675290ab15d66f2e37d41b1e8beae1c48cb175d041cb48139b21c9234f1",
+      "2ed657350a3b318e53be7f6fb62bbd9c3a7c7415451dff8af96b71b47ee19703",
     "rate-limit.ts":
       "5dbfaa0fd2f469050a97733894cba21712318062a949385f96f9aa24e97ff09e",
     "readers/express.ts":
@@ -91,21 +99,29 @@ export const DOORS_PINS = {
     "readers/source-files.ts":
       "aae5a0fd5d6540d0d4bfa39c8148ec3b128f543c1a7844a8e93721678251343e",
     "scopes.ts":
-      "37ca4aeadb2e3cc7e24c153943231b5124696cbb88163ca536494e81ce0914e4",
+      "1f173b507fd283b0c8cecb4fa5ea1bc09ac2c03acf82fb85a79170c07371d955",
     "tool-door/call-log.ts":
       "8d7aef1903046a74ce53c198fae79c7059d07fb122f3be93b950ed38c43bbf82",
     "tool-door/describe.ts":
       "7a86f3b046d2509fd3e81b5d5aabfa2aaeba745133d1cb8e0f87ce8509fc9970",
     "tool-door/markers.ts":
-      "8b216956ca5a0a93be3da168bb4e0ed9b5d530467216774b39c4f7a4dc83d723",
+      "b26e5f4a1697dd82cbe5078747d8fe55f03245dea2c0a10564c9310d3e2f349e",
     "tool-door/obo-door.ts":
       "b38a2dc79ad4b52c977c1183fee9e8ecace0224e01c61fac21861b90925befbe",
     "tool-door/release-gate.ts":
       "c2dc3dd736a9c685e1df8e9e6922361a67a2b474de69248ecdec168cef8eaf96",
   },
   cjs: {
+    "areas.d.ts":
+      "cfe81058cd6bfc4eb6743cd3ef10720db95446037365f944ac2b08c96026b167",
+    "areas.js":
+      "90cbcd3e11582032e8651ddd8d136b6894337693deb79450c98b0127de220760",
+    "catalogue.d.ts":
+      "e713574b5fbb653fc77f920ae49b9692b160bacac2d40621fbb88d33da29892e",
+    "catalogue.js":
+      "95572c2161c840f67e8574a39f1fb153e5b527ee92da914c24a2db694552c1d2",
     "door-contract.md":
-      "28c4424eb4f2dd18eb581b95550afaeec5de8915983e616f0c0e2c935fbe5e1c",
+      "9831fd81f89840149b6212ef7d0854a0e3cea57a69580946e0bbc4447b2758e7",
     "door-host.d.ts":
       "749d62875dfd7fc64c1db503f5c50aef26e1b429bc45f86aa12031c6449b9edf",
     "door-host.js":
@@ -115,13 +131,13 @@ export const DOORS_PINS = {
     "exclusions.js":
       "4424e0fad315ed94e6cc9b9e8316ab58321ba9661a8f2d7abc0573aaa3b684be",
     "index.d.ts":
-      "662bf70beb176a5db60ca2d611af8223afadc65596067b5b41313dc8c391b4b9",
+      "c022cbeae9dd21cdb7400bac2d3775e91d1d67ed629ce4a648037ea5022eb39d",
     "index.js":
-      "875d55049816308bfa036d12226534f5f226fcdb27f8012f5347b07660a10d4e",
+      "f881a02378f090c6fa9df17433307f4612b33d26343f77d41f67b50c8823fb3e",
     "manifest.d.ts":
-      "c92e05b708f9a08999a7c49e6594b4dff567f606e96b7006bafc2b6cfbba61a9",
+      "7107f89ca49381592c7b8cad89577e8bea61fec0863ce5de3bfeaac6e844d652",
     "manifest.js":
-      "a697aa4761476d29ad217c71bb8c602e9b4a791c7ae30c97cb7a558ae77f10fb",
+      "681e5f1a5d0c3e501a40b279303cdab885771bf8ad41cc42e9d20f7f3895fbd2",
     "on-behalf.d.ts":
       "6adac22fffbb46071490beb15cc4ca7446918185b0165c967be0b10b09e1e3d1",
     "on-behalf.js":
@@ -131,9 +147,9 @@ export const DOORS_PINS = {
     "openapi.js":
       "e61d6b0cee35aee614d417a12d762f6498a5c2afa1ae4f8f2adacfa579020302",
     "parity.d.ts":
-      "26d81c50249183bdb6f0d6776a4c923a5130601f1786ede78cc0465f4b9653f6",
+      "046bc13830b653ac3cef43798fae0fa7d7a34b87cfe79954fbe9e8d5c1674cc7",
     "parity.js":
-      "c6b8393ef3a84e520137da2585acbf5e1a8ad9d2b69f3e8356502a54cae20da0",
+      "71fee3c00811fe43923c74d1d351148814dd77c012f38ed17af89ba620bbee17",
     "rate-limit.d.ts":
       "bd2211ab38b557b8fde2f27f68b2cf49f70397bf4e0e9b1e8f97d6af80ec06c9",
     "rate-limit.js":
@@ -155,9 +171,9 @@ export const DOORS_PINS = {
     "readers/source-files.js":
       "962ccb288dbb5cfd56d5e46f3f9608c9af09fa4d35447fec739764c08508573f",
     "scopes.d.ts":
-      "4721ddc61e6b0b09f8172fc4dc2bc0578fd0c232090ade339c2286aeac1b5da5",
+      "362593a97e9b9062da66dc72fca81a17daae72bd602578a2bea21d8aa2e742ae",
     "scopes.js":
-      "b17dc41f1785efd2d4c752fbe3436578dd41c0f258b6c6d6a36ada1607f3444a",
+      "7079748d35edb6aed114873e468415858072c24d4f376662471d446093011aae",
     "tool-door/call-log.d.ts":
       "6fe0d0bd20074cee610d96ea4c0440b31e2845d2152a3f071f015ff4bc574663",
     "tool-door/call-log.js":
@@ -167,9 +183,9 @@ export const DOORS_PINS = {
     "tool-door/describe.js":
       "5c901ced71c9db1705d918ec422912e164182d3f1609573bb41c337a778cabc4",
     "tool-door/markers.d.ts":
-      "d576ba5d1c74f6185207e6e8669c94bb910a340ca098b01550fce830503978ce",
+      "5826b634db44b270f3ee2bfad70144de39bd75d44cdab3ecdc7404425751840a",
     "tool-door/markers.js":
-      "5326184d2e3527795cc831b3c39686f3fe475e31b89c2723b77c38534256ae0a",
+      "e720f4e2e609a45a5883896e0661c3f359623a3fd4702d3925c0966bda02e8fb",
     "tool-door/obo-door.d.ts":
       "0a96c57c4091a93202ca64b967c5d91054523c9bb91475fadb1180b2c0250f0a",
     "tool-door/obo-door.js":

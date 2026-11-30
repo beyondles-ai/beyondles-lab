@@ -3,8 +3,17 @@
  *
  * A small generic model: two base scopes (`read`, `write` in a Lab; `brain:read`, `brain:write` in
  * a core product) plus the product's own extra scopes for operations that cannot be taken back or
- * that reach outside the organisation. A route or tool needs ALL scopes it names; no scope implies
- * another (`write` does not imply `read`, nor any extra scope).
+ * that reach outside the organisation. A route or tool needs ALL scopes it names. `missingScopes`
+ * compares names only: no scope implies another (`write` does not imply `read`, nor any extra).
+ *
+ * The ONE substitution (card #495, `missingScopesFor`): a function that names its product AREA
+ * (`area: "contacts"`) and requires the base scope `read` is also satisfied by the area scope
+ * `contacts:read`; one that requires `write`, by `contacts:write`. Nothing else: `contacts:write`
+ * does not satisfy `read`, an area scope never satisfies an extra (`mail:send`, `people:write`),
+ * another area's scope does nothing, broad `read` / `write` and `*` behave exactly as before.
+ * Only a verb that IS a base scope of the product is substituted: in Beyondles HorAIzon (base
+ * `read`, `tasks:write`) `write` is an extra, so `approvals:write` stands in for nothing there.
+ * An area scope is a narrower stand-in for a base scope, so no existing key gains or loses rights.
  *
  *  - A new key gets the default scopes (read only) unless its creator ticks more.
  *  - Keys that existed before scopes carry the legacy marker `*` (full access, also to scopes added
@@ -23,8 +32,10 @@
  *
  * Moved from the Lab template (`src/lib/scopes.ts`) for #383. The template's vocabulary
  * (`LAB_SCOPES`) stays in the product; this file takes it as an argument, or binds it once with
- * `defineScopes`. Pure, no imports.
+ * `defineScopes`. Pure: its only import is `areas.ts`, which is pure as well.
  */
+
+import { isAreaId } from "./areas";
 
 export const BASE_SCOPES = ["read", "write"] as const;
 
@@ -41,6 +52,50 @@ export function missingScopes<S extends string>(granted: GrantedScopes, needed: 
 
 export function hasScopes<S extends string>(granted: GrantedScopes, needed: readonly S[]): boolean {
   return missingScopes(granted, needed).length === 0;
+}
+
+/** What `missingScopesFor` reads of a function entry: its required scopes and its area. */
+export interface AreaScopedFunction<S extends string = string> {
+  scopes: readonly S[];
+  area?: string;
+}
+
+/**
+ * The scopes a credential lacks for ONE function, with the substitution rule of card #495: for a
+ * function in area `A`, a required `read` is also satisfied by the granted `A:read`, a required
+ * `write` by `A:write`, but only when that verb is one of the product's BASE scopes (`base`,
+ * default `BASE_SCOPES` = `read`, `write`: every Lab). Every other required name must be granted
+ * literally, as in `missingScopes`. A function without an area, or with anything that is not an
+ * area id (`isAreaId`: the pattern, not `read` / `write`, no prototype name), is checked exactly
+ * like `missingScopes(granted, fn.scopes)`.
+ *
+ * Pass the manifest entry itself: `missingScopesFor(granted, FUNCTIONS[functionId])`. A product
+ * whose base scopes are NOT exactly `read` and `write` (Beyondles HorAIzon, InsightLab) uses its
+ * scope model's bound version, `SCOPES.missingScopesFor(granted, entry)`, or passes its base.
+ * Use it in every place that checks a function's scopes for a machine caller (REST door, MCP
+ * availability), so all doors agree.
+ */
+export function missingScopesFor<S extends string>(
+  granted: GrantedScopes,
+  fn: AreaScopedFunction<S>,
+  base: readonly string[] = BASE_SCOPES,
+): S[] {
+  const missing = missingScopes(granted, fn.scopes);
+  const area: unknown = fn.area;
+  if (missing.length === 0 || !isAreaId(area) || !Array.isArray(base)) return missing;
+  const readInArea = base.includes("read") ? `${area}:read` : null;
+  const writeInArea = base.includes("write") ? `${area}:write` : null;
+  return missing.filter(
+    (scope) =>
+      !(
+        (scope === "read" && readInArea !== null && granted.includes(readInArea)) ||
+        (scope === "write" && writeInArea !== null && granted.includes(writeInArea))
+      ),
+  );
+}
+
+export function hasScopesFor(granted: GrantedScopes, fn: AreaScopedFunction, base: readonly string[] = BASE_SCOPES): boolean {
+  return missingScopesFor(granted, fn, base).length === 0;
 }
 
 /**
@@ -127,6 +182,9 @@ export interface ScopeModel<S extends string> {
   DEFAULT_KEY_SCOPES: readonly S[];
   missingScopes(granted: GrantedScopes, needed: readonly S[]): S[];
   hasScopes(granted: GrantedScopes, needed: readonly S[]): boolean;
+  /** `missingScopesFor` with this product's `BASE`: only a base verb is ever substituted. */
+  missingScopesFor(granted: GrantedScopes, fn: AreaScopedFunction<S>): S[];
+  hasScopesFor(granted: GrantedScopes, fn: AreaScopedFunction<S>): boolean;
   normaliseKeyScopes(values: readonly unknown[]): S[];
   onBehalfScopes(input: { personUserId: string | null; scp: readonly string[] | undefined }): S[];
   scopesFromClaims(
@@ -161,6 +219,8 @@ export function defineScopes<B extends string, E extends string = never>(input: 
     DEFAULT_KEY_SCOPES: defaults,
     missingScopes: (granted, needed) => missingScopes(granted, needed),
     hasScopes: (granted, needed) => hasScopes(granted, needed),
+    missingScopesFor: (granted, fn) => missingScopesFor(granted, fn, base),
+    hasScopesFor: (granted, fn) => hasScopesFor(granted, fn, base),
     normaliseKeyScopes: (values) => normaliseKeyScopes(values, all, defaults),
     onBehalfScopes: (person) => onBehalfScopes(person, fallback),
     scopesFromClaims: (claims, options) =>

@@ -6,11 +6,14 @@ import {
   FULL_ACCESS,
   LAB_SCOPES,
   hasScopes,
+  hasScopesFor,
   missingScopes,
+  missingScopesFor,
   normaliseKeyScopes,
   onBehalfScopes,
   scopesFromClaims,
 } from "@/lib/scopes";
+import { FUNCTIONS } from "@/server/functions.manifest";
 
 /** Scopes on machine credentials: a small generic model, one place for each rule. */
 
@@ -52,6 +55,54 @@ describe("hasScopes / missingScopes", () => {
 
   it("an empty grant covers nothing", () => {
     expect(missingScopes([], ["read"])).toEqual(["read"]);
+  });
+});
+
+describe("missingScopesFor / hasScopesFor (area scopes, #495)", () => {
+  const list = FUNCTIONS.listNotes;
+  const create = FUNCTIONS.createNote;
+  const remove = FUNCTIONS.deleteNote;
+
+  it("an area scope stands in for the base scope of its own area only", () => {
+    expect(hasScopesFor(["notes:read"], list)).toBe(true);
+    expect(hasScopesFor(["notes:write"], create)).toBe(true);
+    expect(hasScopesFor(["keys:read"], list)).toBe(false);
+    expect(missingScopesFor(["keys:read"], list)).toEqual(["read"]);
+  });
+
+  it("A:write does not satisfy read, and an extra stays required", () => {
+    expect(missingScopesFor(["notes:write"], list)).toEqual(["read"]);
+    expect(missingScopesFor(["notes:write"], remove)).toEqual(["notes:delete"]);
+    expect(missingScopesFor(["notes:delete"], remove)).toEqual(["write"]);
+    expect(hasScopesFor(["notes:write", "notes:delete"], remove)).toBe(true);
+  });
+
+  it("a token's area scopes keep their area, prefix stripped; another product's are dropped", () => {
+    expect(
+      scopesFromClaims({
+        aud: "examplelab",
+        sub: "u1",
+        scp: ["examplelab:notes:read", "leadlab:notes:write"],
+      }),
+    ).toEqual(["notes:read"]);
+  });
+
+  it("broad scopes and the full-access marker behave exactly as before", () => {
+    for (const fn of Object.values(FUNCTIONS)) {
+      for (const granted of [
+        ["read"],
+        ["write"],
+        ["read", "write"],
+        ["read", "write", "notes:delete"],
+        [FULL_ACCESS],
+        [],
+      ]) {
+        expect(
+          missingScopesFor(granted, fn),
+          JSON.stringify([granted, fn.scopes]),
+        ).toEqual(missingScopes(granted, fn.scopes));
+      }
+    }
   });
 });
 
