@@ -41,6 +41,7 @@ const SCOPES_FILE = "src/lib/scopes.ts";
 const ROUTE = "src/app/api/v1/functions.json/route.ts";
 const INSTRUMENTATION = "src/instrumentation.ts";
 const PUBLISHER = "src/lib/platform/function-catalogue.ts";
+const CATALOGUE = "src/server/function-catalogue.ts";
 
 const areas = real.read(AREAS_FILE);
 const manifest = real.read(MANIFEST);
@@ -155,5 +156,38 @@ describe("key areas rule (check:frame block 18)", () => {
           "export function startCataloguePublisher() { return () => {}; }\n",
       }),
     ).toMatch(/does not start the shared startFunctionCataloguePublisher/);
+  });
+
+  it("fails, never skips, when the manifest, the scopes file or the instrumentation is missing", () => {
+    expect(findingsWith({ [MANIFEST]: null })).toMatch(
+      /missing src\/server\/functions\.manifest\.ts/,
+    );
+    expect(findingsWith({ [SCOPES_FILE]: null })).toMatch(
+      /missing src\/lib\/scopes\.ts/,
+    );
+    expect(findingsWith({ [INSTRUMENTATION]: null })).toMatch(
+      /missing src\/instrumentation\.ts/,
+    );
+  });
+
+  it("fails an area that collides with a legacy name in the catalogue's vocabulary", () => {
+    const catalogue = real
+      .read(CATALOGUE)
+      .replace(
+        "vocabulary: SCOPE_MODEL.ALL_SCOPES,",
+        'vocabulary: [...SCOPE_MODEL.ALL_SCOPES, "notes:read"],',
+      );
+    expect(catalogue).not.toBe(real.read(CATALOGUE));
+    expect(findingsWith({ [CATALOGUE]: catalogue })).toMatch(
+      /area "notes" collides with the legacy scope "notes:read" in src\/server\/function-catalogue\.ts/,
+    );
+    // A legacy name that is no area scope is fine.
+    const harmless = real
+      .read(CATALOGUE)
+      .replace(
+        "vocabulary: SCOPE_MODEL.ALL_SCOPES,",
+        'vocabulary: [...SCOPE_MODEL.ALL_SCOPES, "notes:export"],',
+      );
+    expect(keyAreaFindings(repoWith({ [CATALOGUE]: harmless }))).toEqual([]);
   });
 });

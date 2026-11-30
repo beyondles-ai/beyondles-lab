@@ -468,7 +468,12 @@ Lab itself, nothing is kept by hand in the Suite.
   `service` stays the file the function lives in.
 - **Collision rule:** neither `<area>:read` nor `<area>:write` may already
   be a scope of the Lab. `notes:delete` next to the area `notes` is fine; an
-  extra `reports:read` blocks an area `reports`.
+  extra `reports:read` blocks an area `reports`, and so does a legacy name
+  `reports:read` added to `vocabulary` in `src/server/function-catalogue.ts`.
+- An area whose functions are all screen-only or worker functions (the
+  template's `keys`) gives a key nothing: the platform derives no
+  `<area>:read` / `<area>:write` for it, because no machine door would use
+  them. It still exists, because every function needs an area.
 - **Scope texts:** `LAB_SCOPE_FLAGS` in `src/lib/scopes.ts` decides for
   every extra scope `dangerous` (deletes, erases, sends to the outside,
   cancels, publishes, revokes, administers or spends credits; the key screen
@@ -490,7 +495,9 @@ Lab itself, nothing is kept by hand in the Suite.
 - **Checks:** the parity test asserts `manifestProblems(catalogueInput())`
   is empty (runtime, also sees entries built by helper functions);
   `check:frame` block 18 reads the same rule from the files
-  (`scripts/support/key-areas.mjs`).
+  (`scripts/support/key-areas.mjs`) and fails when the areas file, the
+  manifest, the scopes file, the route, the publisher or
+  `src/instrumentation.ts` is missing.
 
 ### 5.4 Scopes on machine credentials
 

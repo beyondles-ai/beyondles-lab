@@ -543,7 +543,10 @@ describe("area scopes on a Beyondles key (#495)", () => {
   });
 
   it("the refusal names the area scope that would do and where a Beyondles key gets it", () => {
-    const refusalOf = (granted: string[], fn: Parameters<typeof requireScope>[1]) => {
+    const refusalOf = (
+      granted: string[],
+      fn: Parameters<typeof requireScope>[1],
+    ) => {
       try {
         requireScope({ scopes: granted as never }, fn);
       } catch (error) {
@@ -552,7 +555,10 @@ describe("area scopes on a Beyondles key (#495)", () => {
       throw new Error("expected a refusal");
     };
     const createNote = refusalOf(["notes:read"], FUNCTIONS.createNote);
-    expect(createNote).toMatchObject({ status: 403, code: "insufficient_scope" });
+    expect(createNote).toMatchObject({
+      status: 403,
+      code: "insufficient_scope",
+    });
     expect(createNote.message).toMatch(/\bwrite \(or notes:write\)/);
     expect(createNote.message).toMatch(/Beyondles Suite/);
 

@@ -16,14 +16,17 @@
  *     declares `area: "<id>"` with one of those ids, and every area has at
  *     least one entry.
  *  3. Collision rule: no area id `A` with an extra scope `A:read` or
- *     `A:write` in `LAB_SCOPES` (`src/lib/scopes.ts`).
+ *     `A:write` in `LAB_SCOPES` (`src/lib/scopes.ts`), nor with a legacy
+ *     name the Lab adds to `vocabulary` in `src/server/function-catalogue.ts`.
  *  4. The route `src/app/api/v1/functions.json/route.ts` serves the
  *     catalogue (`functionCatalogueResponse`).
  *  5. `src/instrumentation.ts` starts the publisher
  *     (`startCataloguePublisher()` from `src/lib/platform/function-catalogue.ts`,
  *     which calls the shared `startFunctionCataloguePublisher`).
  *
- * Text only, no TypeScript import: the frame check runs with plain Node.
+ * A missing manifest, scopes file or instrumentation fails: the rule never
+ * skips silently. Text only, no TypeScript import: the frame check runs
+ * with plain Node.
  */
 import { functionsLiteral, objectEntries } from "./memory-door.mjs";
 
@@ -33,6 +36,7 @@ const SCOPES_FILE = "src/lib/scopes.ts";
 const ROUTE = "src/app/api/v1/functions.json/route.ts";
 const INSTRUMENTATION = "src/instrumentation.ts";
 const PUBLISHER = "src/lib/platform/function-catalogue.ts";
+const CATALOGUE = "src/server/function-catalogue.ts";
 
 export const AREA_ID = /^[a-z][a-z0-9_]{1,30}$/;
 const RESERVED = ["read", "write"];
@@ -137,6 +141,42 @@ function labScopeNames(text) {
 }
 
 /**
+ * The scope-shaped names written into the `vocabulary: [...]` array of
+ * `src/server/function-catalogue.ts` (legacy names next to
+ * `SCOPE_MODEL.ALL_SCOPES`). A plain `vocabulary: SCOPE_MODEL.ALL_SCOPES`
+ * adds none.
+ */
+function vocabularyNames(text) {
+  const clean = code(text);
+  const at = /\bvocabulary\s*:\s*\[/.exec(clean);
+  if (!at) return [];
+  const open = at.index + at[0].length - 1;
+  let depth = 0;
+  let end = clean.length;
+  for (let i = open; i < clean.length;) {
+    const c = clean[i];
+    if (c === '"' || c === "'" || c === "`") {
+      i = skipString(clean, i);
+      continue;
+    }
+    if (c === "[") depth += 1;
+    else if (c === "]") {
+      depth -= 1;
+      if (depth === 0) {
+        end = i;
+        break;
+      }
+    }
+    i += 1;
+  }
+  return [
+    ...clean
+      .slice(open, end)
+      .matchAll(/(["'`])([a-z][a-z0-9_]*:[a-z0-9_:-]+)\1/g),
+  ].map((m) => m[2]);
+}
+
+/**
  * The findings of the key areas rule. `io` = `{ read(rel), exists(rel) }`
  * with paths relative to the repo root.
  */
@@ -181,7 +221,9 @@ export function keyAreaFindings(io) {
   const ids = areas.map((area) => area.id).filter(Boolean);
 
   // 2. Every function names one of them; every area has a function.
-  if (io.exists(MANIFEST)) {
+  if (!io.exists(MANIFEST))
+    fail(`missing ${MANIFEST} (every function with its area, card #495)`);
+  else {
     const literal = functionsLiteral(io.read(MANIFEST));
     const entries = literal ? objectEntries(literal) : [];
     const used = new Set();
@@ -212,16 +254,27 @@ export function keyAreaFindings(io) {
     }
   }
 
-  // 3. The collision rule against the Lab's extra scopes.
-  if (io.exists(SCOPES_FILE)) {
-    const extras = new Set(labScopeNames(io.read(SCOPES_FILE)));
-    for (const id of ids)
-      for (const verb of ["read", "write"])
-        if (extras.has(`${id}:${verb}`))
-          fail(
-            `${AREAS_FILE}: area "${id}" collides with the extra scope "${id}:${verb}" in ${SCOPES_FILE}; choose another area id`,
-          );
-  }
+  // 3. The collision rule against the Lab's extra scopes and the legacy
+  //    names in the catalogue's vocabulary.
+  const extras = new Set();
+  if (!io.exists(SCOPES_FILE))
+    fail(`missing ${SCOPES_FILE} (the Lab's scopes, card #495)`);
+  else for (const name of labScopeNames(io.read(SCOPES_FILE))) extras.add(name);
+  const legacy = new Set(
+    io.exists(CATALOGUE) ? vocabularyNames(io.read(CATALOGUE)) : [],
+  );
+  for (const id of ids)
+    for (const verb of ["read", "write"]) {
+      const name = `${id}:${verb}`;
+      if (extras.has(name))
+        fail(
+          `${AREAS_FILE}: area "${id}" collides with the extra scope "${name}" in ${SCOPES_FILE}; choose another area id`,
+        );
+      else if (legacy.has(name))
+        fail(
+          `${AREAS_FILE}: area "${id}" collides with the legacy scope "${name}" in ${CATALOGUE} (vocabulary); choose another area id`,
+        );
+    }
 
   // 4. The catalogue route.
   if (!io.exists(ROUTE))
@@ -244,8 +297,11 @@ export function keyAreaFindings(io) {
     fail(
       `${PUBLISHER} does not start the shared startFunctionCataloguePublisher`,
     );
-  if (
-    io.exists(INSTRUMENTATION) &&
+  if (!io.exists(INSTRUMENTATION))
+    fail(
+      `missing ${INSTRUMENTATION} (starts the publisher of the function catalogue)`,
+    );
+  else if (
     !/\bstartCataloguePublisher\s*\(\s*\)/.test(code(io.read(INSTRUMENTATION)))
   )
     fail(
