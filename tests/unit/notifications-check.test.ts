@@ -9,7 +9,7 @@ import {
 } from "../../scripts/support/notifications.mjs";
 
 /**
- * Block 18 of check-frame (docs/FRAME.md 9.7): a Lab notifies its members only
+ * Block 19 of check-frame (docs/FRAME.md 9.7): a Lab notifies its members only
  * through the shared notify(). These cases hold the rule in both directions:
  * the clean template passes, every direct channel and every own notification
  * table fails.
@@ -48,7 +48,7 @@ function run(
 }
 const code = (text: string) => run({ files: [{ rel: "src/server/services/x.ts", text }] });
 
-describe("notification rules (check-frame block 18)", () => {
+describe("notification rules (check-frame block 19)", () => {
   it("passes a Lab that is wired the way the template is", () => {
     expect(run()).toEqual([]);
   });

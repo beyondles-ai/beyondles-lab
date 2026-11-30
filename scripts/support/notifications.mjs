@@ -1,5 +1,5 @@
 /**
- * Block 18 of check-frame (docs/FRAME.md 9.7, Dev #474): internal notifications
+ * Block 19 of check-frame (docs/FRAME.md 9.7, Dev #474): internal notifications
  * to signed-in members go through ONE door, the platform's notification door,
  * with the shared `notify()`. The person sees them in the bell of the shared
  * frame and sets everything in the Suite profile. So a Lab must not:

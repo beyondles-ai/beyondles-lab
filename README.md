@@ -75,6 +75,7 @@ server — see `src/lib/jwt-guard.ts`.
 | `src/lib/audit.ts`, `src/lib/service-errors.ts` | the audit line (written by services) and the one error mapping |
 | `src/lib/scopes.ts`, `src/lib/rate-limit.ts` | key scopes and the rate limit of the machine doors |
 | `src/app/api/v1/openapi.json/route.ts`, `src/lib/openapi.ts` | the OpenAPI document of `/api/v1`, generated from the manifest |
+| `src/lib/areas.ts`, `src/server/function-catalogue.ts`, `src/app/api/v1/functions.json/route.ts`, `src/lib/platform/function-catalogue.ts` | the Lab's areas and its function catalogue for the Suite's key screen (card #495): served at `/api/v1/functions.json` and pushed to the platform at start |
 | `docs/EXCLUSIONS.md`, `docs/HEADLESS-MIGRATION.md` | the generated exclusions list; how an existing Lab adopts the headless pieces |
 | `src/components/share/`, `.beyondles-shared.json` | the share blocks (picker, badge, people picker, dialog): **generated from `beyondles-ai/beyondles-shared`, never edited here** |
 | `src/lib/platform-client/` | the access client, decisions and container rules behind `platform-access.ts`, `platform/access.ts`, `access-rules.ts`, `rbac.ts` and `api-auth.ts`: **generated from `beyondles-ai/beyondles-shared`, never edited here** |

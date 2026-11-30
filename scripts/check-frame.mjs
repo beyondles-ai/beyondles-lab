@@ -42,6 +42,7 @@ import { DOOR_SURFACES, doorFieldWarnings, messageWarnings } from "./support/cus
 import { alertCallFindings } from "./support/alert-calls.mjs";
 import { informalAddressFindings } from "./support/informal-address.mjs";
 import { jobReportingFindings } from "./support/job-reporting.mjs";
+import { keyAreaFindings } from "./support/key-areas.mjs";
 import { memoryDoorFindings } from "./support/memory-door.mjs";
 import { notificationFindings } from "./support/notifications.mjs";
 import { loadMessages } from "./support/messages.mjs";
@@ -534,7 +535,10 @@ const warnings = [];
     [/\b(Language|Locale|Lang)(Switch|Switcher|Select|Selector|Toggle|Picker|Menu)\b/, "language switch: the language comes from the Suite (NEXT_LOCALE)"],
     [/\.set\(\s*(LOCALE_COOKIE|["']NEXT_LOCALE["'])/, "writes the language cookie: only the Suite does"],
   ];
+  // Generated shared code is not product UI. The doors copy is pinned byte
+  // for byte by block 5d, and its card references ("#495") are not colours.
   const generatedDirs = [
+    ["src", "lib", "doors"],
     ["src", "lib", "platform-client"],
     ["src", "components", "share"],
     ["src", "components", "app-shell"],
@@ -606,7 +610,17 @@ for (const finding of memoryDoorFindings({ read, exists })) fail(finding);
   for (const finding of alertCallFindings(shellFiles)) fail(finding);
 }
 
-// 18. Internal notifications (Dev #474, docs/FRAME.md 9.7). A member is
+// 18. Key areas and the function catalogue (card #495, docs/FRAME.md 5.3a).
+//     The text half of the runtime rule in the parity test: src/lib/areas.ts
+//     declares the areas with EN + DE titles, every manifest function names
+//     one of them (and every area has a function), no area collides with an
+//     extra scope or a legacy name in the catalogue's vocabulary,
+//     GET /api/v1/functions.json exists and the instrumentation starts the
+//     publisher. A missing file fails, never skips. Rule in
+//     scripts/support/key-areas.mjs.
+for (const finding of keyAreaFindings({ read, exists })) fail(finding);
+
+// 19. Internal notifications (Dev #474, docs/FRAME.md 9.7). A member is
 //     notified through the platform's ONE notification door with the shared
 //     notify(): no ntfy, no web-push, no service worker, no own call of the
 //     door, no own notification table. The bell comes with the shared frame

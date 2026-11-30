@@ -82,6 +82,18 @@ E-Mail ein", "Ihre Organisation"), or neutral noun style for labels
 `messages/de.json`. Look at every page at 1440 px and 390 px wide before you
 call it done.
 
+Areas: every function belongs to one area of your Lab (`src/lib/areas.ts`,
+`docs/FRAME.md`, section 5.3a). A person creating a Beyondles key in the
+Suite chooses per area "no access", "read" or "read and write". Name the
+areas in your customers' words, in English and German, one sentence each
+(the template has "Notes" and "API keys"; replace them). Give every manifest
+entry its `area`, and decide for every extra scope whether it is
+`dangerous` and whether it may be on a Beyondles key (`LAB_SCOPE_FLAGS` in
+`src/lib/scopes.ts`). An area scope stands in for `read` or `write` in its
+own area only; extras such as `notes:delete` stay separate ticks. The Lab
+publishes its function catalogue by itself (`GET /api/v1/functions.json` and
+a push to the platform at start); you write nothing for the Suite.
+
 Keep these green at every step: `npm run check:frame`, `npm test`,
 `npm run build`. Every message names the rule and the file.
 
