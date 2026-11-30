@@ -26,7 +26,8 @@ import {
 } from "@/lib/tool-door/obo-door";
 import { checkLabReleased } from "@/lib/tool-door/release-gate";
 import { checkRateLimit, type RateCredential, type RateDoor } from "@/lib/rate-limit";
-import { missingScopes, scopesFromClaims, type GrantedScopes, type Scope } from "@/lib/scopes";
+import { missingScopesFor, scopesFromClaims, type GrantedScopes, type Scope } from "@/lib/scopes";
+import type { AreaScopedFunction } from "@/lib/doors/scopes";
 
 /**
  * The door for machines (door contract: `src/lib/doors/door-contract.md`).
@@ -107,9 +108,14 @@ export interface ApiKeyContext {
   beyondlesKeyId: string | null;
 }
 
-/** 403 `insufficient_scope` unless the credential carries every scope in `needed`. */
-export function requireScope(key: Pick<ApiKeyContext, "scopes">, needed: readonly Scope[]): void {
-  const missing = missingScopes(key.scopes, needed);
+/**
+ * 403 `insufficient_scope` unless the credential covers the function's scopes:
+ * every scope in `fn.scopes`, where the area scope `<area>:read` / `:write`
+ * stands in for the base scope `read` / `write` of a function in that area
+ * (card #495, `missingScopesFor`). Pass the manifest entry itself.
+ */
+export function requireScope(key: Pick<ApiKeyContext, "scopes">, fn: AreaScopedFunction<Scope>): void {
+  const missing = missingScopesFor(key.scopes, fn);
   if (missing.length > 0) {
     throw new ApiError(
       403,

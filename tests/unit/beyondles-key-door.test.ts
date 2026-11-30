@@ -21,6 +21,7 @@ const h = vi.hoisted(() => {
 });
 vi.mock("@/lib/db", () => ({ db: h.dbMock }));
 
+import { GET as describeRoute } from "@/app/api/mcp/describe/route";
 import { POST as mcpRoute } from "@/app/api/mcp/route";
 import { DELETE as deleteNoteRoute } from "@/app/api/v1/notes/[noteId]/route";
 import { GET as listNotesRoute } from "@/app/api/v1/notes/route";
@@ -474,5 +475,95 @@ describe("POST /api/mcp with a Beyondles key", () => {
     expect(log.mock.calls.map((c) => String(c[0]))).toContain(
       `[tool-door] via=api-key cp=- org=${ORG} sub=${USER} agent=- tool=examplelab_list_notes outcome=ok jti=- key=${KEY_ID}`,
     );
+  });
+});
+
+/**
+ * Area scopes (card #495, door contract 2.4): a Beyondles key may hold
+ * `examplelab:<area>:read|write` instead of the broad `examplelab:read|write`.
+ * For a function in area `A`, `A:read` stands in for the base scope `read`
+ * and `A:write` for `write`; nothing else. Checked through the real routes,
+ * so the REST door and the MCP describe filter must agree.
+ */
+describe("area scopes on a Beyondles key (#495)", () => {
+  const listNotes = () => listNotesRoute(req("/api/v1/notes", asKey));
+  const deleteNote = () =>
+    deleteNoteRoute(req(`/api/v1/notes/${NOTE}`, asKey, { method: "DELETE" }), {
+      params: Promise.resolve({ noteId: NOTE }),
+    });
+  const codeOf = async (res: Response) =>
+    ((await res.json()) as { error: { code: string } }).error.code;
+  const withScp = (next: string[]) => {
+    __resetKeyExchangeForTests();
+    scp = next;
+    exchangeAnswer = () => exchanged(keyToken());
+  };
+
+  it("notes:read lets a read function of the notes area through", async () => {
+    withScp([`${AUD}:notes:read`]);
+    const res = await listNotes();
+    expect(res.status).toBe(200);
+  });
+
+  it("another area's scope does nothing for the notes area: 403 insufficient_scope", async () => {
+    withScp([`${AUD}:keys:read`, `${AUD}:keys:write`]);
+    const res = await listNotes();
+    expect(res.status).toBe(403);
+    expect(await codeOf(res)).toBe("insufficient_scope");
+  });
+
+  it("notes:write does not satisfy read", async () => {
+    withScp([`${AUD}:notes:write`]);
+    const res = await listNotes();
+    expect(res.status).toBe(403);
+    expect(await codeOf(res)).toBe("insufficient_scope");
+  });
+
+  it("notes:write stands in for write, but the extra notes:delete is still required", async () => {
+    withScp([`${AUD}:notes:read`, `${AUD}:notes:write`]);
+    const without = await deleteNote();
+    expect(without.status).toBe(403);
+    expect(
+      ((await without.json()) as { error: { message: string } }).error.message,
+    ).toMatch(/notes:delete/);
+
+    withScp([`${AUD}:notes:write`, `${AUD}:notes:delete`]);
+    // The door lets it through; the note does not exist.
+    expect((await deleteNote()).status).toBe(404);
+  });
+
+  it("an area scope never stands in for an extra: notes:delete alone is not write", async () => {
+    withScp([`${AUD}:notes:delete`]);
+    const res = await deleteNote();
+    expect(res.status).toBe(403);
+    expect(
+      ((await res.json()) as { error: { message: string } }).error.message,
+    ).toMatch(/\bwrite\b/);
+  });
+
+  it("broad read and write behave as before", async () => {
+    withScp([`${AUD}:read`]);
+    expect((await listNotes()).status).toBe(200);
+    withScp([`${AUD}:write`, `${AUD}:notes:delete`]);
+    expect((await deleteNote()).status).toBe(404);
+  });
+
+  it("the MCP describe filter agrees with the REST door", async () => {
+    withScp([`${AUD}:notes:read`]);
+    const res = await describeRoute(req("/api/mcp/describe", asKey));
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      tools: { name: string; available: boolean }[];
+    };
+    const available = Object.fromEntries(
+      body.tools.map((tool) => [tool.name, tool.available]),
+    );
+    expect(available).toMatchObject({
+      examplelab_list_notes: true,
+      examplelab_get_note: true,
+      examplelab_create_note: false,
+      examplelab_update_note: false,
+      examplelab_delete_note: false,
+    });
   });
 });
