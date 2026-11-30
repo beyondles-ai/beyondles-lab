@@ -56,8 +56,7 @@ Never change (this is the frame, reviewed centrally):
   `src/lib/platform-access.ts`, `src/lib/platform/**`, `src/lib/api-auth.ts`,
   `src/lib/api-keys.ts`, `src/lib/api-errors.ts`, `src/lib/service-errors.ts`,
   `src/lib/scopes.ts`, `src/lib/rate-limit.ts`, `src/lib/actor.ts`,
-  `src/lib/audit.ts`, `src/lib/suite-usage.ts`, `src/lib/package-usage-view.ts`,
-  `src/lib/subject-erasure.ts`, `src/lib/tool-door/**`, `src/lib/platform-client/**`,
+  `src/lib/audit.ts`, `src/lib/subject-erasure.ts`, `src/lib/tool-door/**`, `src/lib/platform-client/**`,
   `src/lib/brain-client/**` and `src/lib/doors/**` (generated from `beyondles-ai/beyondles-shared`),
   `src/server/machine-door.ts`,
   `src/server/jobs/**` (add jobs, do not change the frame files),
@@ -70,6 +69,10 @@ Never change (this is the frame, reviewed centrally):
   `src/app/globals.css`, `scripts/check-frame.mjs`, `scripts/rename-lab.mjs`,
   `.github/workflows/ci.yml`, `docker/**`, `ops/**`, `.env.example` (add your
   own variables below the frame block, never remove a frame variable).
+- A subset of these files is checked byte for byte against the template
+  (block 18 of `check:frame`, list in `scripts/support/frame-manifest.json`);
+  the rest is reviewed. Either way, a frame file changes only by taking the
+  template's version.
 - If a frame file truly blocks you, write the reason in `docs/OFFEN.md` and
   stop. Do not patch around it.
 
@@ -116,16 +119,39 @@ Never change (this is the frame, reviewed centrally):
   Suite" link and no language switch: the frame and the Suite cover them.
   The sidebar lists only pages of this Lab. Block 13 of `check:frame` fails
   otherwise.
-- **What the customer sees** (`docs/FRAME.md`, section 9). Usage only as
-  the package percentage tile on the start page, never cost, euro or token
+- **What the customer sees** (`docs/FRAME.md`, section 9). No usage figure
+  in the Lab: usage is shown only in the Suite. Never cost, euro or token
   counts on a screen, in `/api/v1` or in an MCP result. Only products the
   organisation has; "Beyondles HorAIzon" in full and never while hidden.
   Mail to the customer's customers through `sendCustomerMail` (own sender
   address, never `strictFrom`). Visitor or contact data: erasure inside the
   Lab with `mayEraseSubjectData`, counts-only audit. No dashes or arrows in
   texts; every page has loading, error, empty and no-access states; ask
-  before anything destructive. Block 15 of `check:frame` warns; the
+  before anything destructive. Block 15 of `check:frame` fails; the
   checklist in `docs/BUILDING.md` covers the rest.
+- **AI door.** Calls to `/api/llm`, `/api/media`, `/api/embeddings` and
+  `/api/mail/send` only from `src/lib/platform/`; pages, layouts and
+  read-only routes never import the paid clients (block 27). A literal
+  `maxTokens` is at least 1024 (block 25). No model id anywhere (block 26).
+- **No own login.** No login, registration or password route, no auth or
+  password library (block 28). No address taken from the request: no
+  `.nextUrl.origin`, no `host` header, no `localhost` literal in `src/`
+  (block 29). No production Suite address as a fallback (block 6).
+- **No staff mail, no own push.** Alerts go through the frame's reporting
+  desk, never a mail to a Beyondles address; no `web-push` (block 30).
+- **No own access code.** Never define `canSee`, `canEdit`, `visibleWhere`
+  or `chooseContainer` yourself; import them (block 31).
+- **Build and deploy.** Fonts are bundled through `next/font/local`, never
+  downloaded (block 20). `engines` in `package.json` match the Dockerfile
+  and CI Node major (block 19). Migrations are folders with a unique leading
+  number (block 24). `.dockerignore` keeps dumps, backups and `.env` out of
+  the image (block 21). Compose services have restart, health check and a
+  memory limit, ports only on `127.0.0.1` (block 23). Deploy scripts never
+  use `flock -n`, a seed, `docker restart` or `git clean`, and dump only
+  through the host's encrypted script (block 22).
+- **One strictness.** Every block of `check:frame` fails, the cosmetic ones
+  too; there is no waiver list. The full rule book with reasons is
+  `docs/FRAME.md`, section 10.
 - **Docs are dated.** Every file in `docs/` carries `Checked on: YYYY-MM-DD`
   (today's date when you touch it) or is generated.
 - **Secrets never in git.** `.env` is ignored; `.env.example` has names only.
@@ -164,6 +190,7 @@ npm test
 npm run build
 npm run docs:exclusions && npm run docs:retention
 npm run simulate -- 20      # needs the platform door; skip locally without it
+npm run check:frame -- --release   # before a release: "Not tested" filled
 ```
 
 Fill `docs/HANDOVER.md` completely, especially **Not tested** (an empty
