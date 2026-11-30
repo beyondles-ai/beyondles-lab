@@ -42,6 +42,7 @@ import { DOOR_SURFACES, doorFieldWarnings, messageWarnings } from "./support/cus
 import { alertCallFindings } from "./support/alert-calls.mjs";
 import { informalAddressFindings } from "./support/informal-address.mjs";
 import { jobReportingFindings } from "./support/job-reporting.mjs";
+import { keyAreaFindings } from "./support/key-areas.mjs";
 import { memoryDoorFindings } from "./support/memory-door.mjs";
 import { loadMessages } from "./support/messages.mjs";
 
@@ -580,6 +581,14 @@ const warnings = [];
 //     every delete path forgets in The Brain. A Lab without the client
 //     fails. Rule and scanner in scripts/support/memory-door.mjs.
 for (const finding of memoryDoorFindings({ read, exists })) fail(finding);
+
+// 18. Key areas and the function catalogue (card #495, docs/FRAME.md 5.3a).
+//     The text half of the runtime rule in the parity test: src/lib/areas.ts
+//     declares the areas with EN + DE titles, every manifest function names
+//     one of them (and every area has a function), no area collides with an
+//     extra scope, GET /api/v1/functions.json exists and the instrumentation
+//     starts the publisher. Rule in scripts/support/key-areas.mjs.
+for (const finding of keyAreaFindings({ read, exists })) fail(finding);
 
 // 16. Every scheduled job reports to the platform's reporting desk
 //     (docs/FRAME.md 7b, beyondles-ops docs/alerting.md): it is in JOBS or
