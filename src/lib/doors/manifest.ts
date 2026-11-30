@@ -37,9 +37,22 @@ export interface RestDoor<TSchema = unknown> {
 
 export type McpDoor = { tool: string } | Excluded;
 
-export interface FunctionEntry<S extends string = string, TSchema = unknown> {
+export interface FunctionEntry<S extends string = string, TSchema = unknown, A extends string = string> {
   /** The service file the function lives in, without extension. */
   service: string;
+  /**
+   * The product AREA the function belongs to (card #495): an id of the product's `defineAreas`
+   * list. Optional in the type so a product that has not declared areas yet still compiles; the
+   * product's parity test fails through `manifestProblems` while any function lacks one. An area
+   * scope (`<area>:read`, `<area>:write`) stands in for the base scope `read` / `write` of the
+   * functions in this area, nothing else (`missingScopesFor`, door-contract.md section 2.4).
+   */
+  area?: A;
+  /**
+   * The function's title for people choosing a key's rights (EN and DE). Optional: the function
+   * catalogue falls back to the MCP tool's title, then the REST summary, then the id.
+   */
+  title?: { en: string; de: string };
   /** What a MACHINE credential needs (people in the screen are limited by the product's own rules). */
   scopes: readonly S[];
   /** `worker`: a cron-style trigger; WORKER key only, REST only. */
@@ -71,10 +84,13 @@ export type InfrastructureRoutes = ReadonlyArray<InfrastructureRoute>;
  *   export const FUNCTIONS = defineFunctions<Scope, z.ZodType>()({ listNotes: { ... } });
  *   export type FunctionId = keyof typeof FUNCTIONS;
  *
+ * A third type argument, the union of the product's area ids, makes a misspelt `area` a compile
+ * error: `defineFunctions<Scope, z.ZodType, AreaId>()` (`AreaId` from `areas.ts`, `AreaIdOf`).
+ *
  * Curried because TypeScript cannot infer `T` while `S` is given explicitly.
  */
-export function defineFunctions<S extends string, TSchema = unknown>() {
-  return <T extends Record<string, FunctionEntry<S, TSchema>>>(functions: T): T => functions;
+export function defineFunctions<S extends string, TSchema = unknown, A extends string = string>() {
+  return <T extends Record<string, FunctionEntry<S, TSchema, A>>>(functions: T): T => functions;
 }
 
 /** True when the door is `{ excluded: ... }`. */

@@ -3,7 +3,14 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { AREAS } from "@/lib/areas";
+import {
+  buildFunctionCatalogue,
+  manifestProblems,
+} from "@/lib/doors/catalogue";
+import { assertNoManifestProblems } from "@/lib/doors/parity";
 import { renderExclusions } from "@/server/exclusions";
+import { catalogueInput } from "@/server/function-catalogue";
 import {
   FRAME_SERVICES,
   FUNCTIONS,
@@ -56,6 +63,7 @@ describe("the template", () => {
       .sort();
     expect(routes).toEqual([
       "DELETE /api/v1/notes/{noteId} deleteNote",
+      "GET /api/v1/functions.json null",
       "GET /api/v1/notes listNotes",
       "GET /api/v1/notes/{noteId} getNote",
       "GET /api/v1/openapi.json null",
@@ -66,10 +74,105 @@ describe("the template", () => {
   });
 });
 
+describe("areas and the function catalogue (#495)", () => {
+  it("every function has an area and the catalogue is valid", () => {
+    expect(manifestProblems(catalogueInput())).toEqual([]);
+    expect(() => assertNoManifestProblems(catalogueInput())).not.toThrow();
+  });
+
+  it("every declared area has at least one function, and every function a declared area", () => {
+    const ids = AREAS.map((area) => area.id as string);
+    for (const [id, fn] of Object.entries(FUNCTIONS)) {
+      expect(ids, id).toContain(fn.area);
+    }
+    for (const id of ids) {
+      expect(
+        Object.values(FUNCTIONS).some((fn) => fn.area === id),
+        id,
+      ).toBe(true);
+    }
+  });
+
+  it("lists the machine functions with their area, scopes and titles; screen-only and worker ones stay out", () => {
+    const catalogue = buildFunctionCatalogue(catalogueInput());
+    expect(catalogue).toMatchObject({
+      catalogue: 1,
+      product: "examplelab",
+      name: "ExampleLab",
+      baseScopes: ["read", "write"],
+    });
+    expect(catalogue.areas.map((area) => area.id)).toEqual(["notes", "keys"]);
+    expect(catalogue.scopes).toEqual([
+      {
+        name: "notes:delete",
+        title: {
+          en: "Delete notes permanently",
+          de: "Notizen endgültig löschen",
+        },
+        dangerous: true,
+        grantable: true,
+      },
+    ]);
+    expect(
+      catalogue.functions.map((fn) => [fn.id, fn.area, fn.scopes.join(" ")]),
+    ).toEqual([
+      ["createNote", "notes", "write"],
+      ["deleteNote", "notes", "write notes:delete"],
+      ["getNote", "notes", "read"],
+      ["listNotes", "notes", "read"],
+      ["updateNote", "notes", "write"],
+    ]);
+    expect(catalogue.functions.find((fn) => fn.id === "listNotes")).toEqual({
+      id: "listNotes",
+      area: "notes",
+      title: { en: "List notes", de: "Notizen auflisten" },
+      scopes: ["read"],
+      rest: { method: "GET", path: "/api/v1/notes" },
+      mcp: { tool: "examplelab_list_notes" },
+    });
+  });
+
+  it("fails for a function without an area, an unknown area and an area that collides with a scope", () => {
+    const input = catalogueInput();
+    const functions = {
+      ...input.functions,
+      lost: { ...FUNCTIONS.listNotes, area: undefined },
+      stray: { ...FUNCTIONS.listNotes, area: "elsewhere" },
+    };
+    expect(manifestProblems({ ...input, functions })).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/function lost has no area/),
+        expect.stringMatching(
+          /function stray names the unknown area "elsewhere"/,
+        ),
+      ]),
+    );
+    expect(
+      manifestProblems({
+        ...input,
+        vocabulary: [...input.vocabulary, "notes:write"],
+        scopes: {
+          ...input.scopes,
+          "notes:write": {
+            title: { en: "Write notes", de: "Notizen schreiben" },
+          },
+        },
+      }),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(
+          /area "notes" collides with the existing scope "notes:write"/,
+        ),
+      ]),
+    );
+  });
+});
+
 /* -------------------------------------------------------------- fixtures */
 
 const entry = (over: Partial<FunctionEntry> = {}): FunctionEntry => ({
   service: "things",
+  area: "notes",
   scopes: ["read"],
   screen: { action: "listThingsAction" },
   rest: {

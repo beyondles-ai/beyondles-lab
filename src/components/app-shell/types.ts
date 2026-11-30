@@ -90,6 +90,14 @@ export interface ShellLinks {
   switchAccount?: string;
 }
 
+/** The notification bell of the topbar (Dev #474). */
+export interface ShellNotifications {
+  /** Same-origin base path the product mounted. Default '/api/platform-notifications'. */
+  basePath?: string;
+  /** Unread-count poll in ms. Default 60000, minimum 30000. */
+  pollMs?: number;
+}
+
 export interface AppShellProps {
   locale: ShellLocale;
   product: ShellProduct;
@@ -110,8 +118,14 @@ export interface AppShellProps {
    * empty: `platform-session-hint`, the name without an environment suffix.
    */
   sessionHintCookie?: string | null;
-  /** Product slot in the topbar, left of "Back to Suite" (a bell, a help button). */
+  /** Product slot in the topbar, left of "Back to Suite" (a help button). The bell is not one: see `notifications`. */
   headerActions?: ReactNode;
+  /**
+   * Turns on the notification bell: the shell renders it in the topbar, left of
+   * `headerActions`. The product mounts the shared same-origin routes first
+   * (`app/api/platform-notifications/[...path]/route.ts`). Missing or null: no bell.
+   */
+  notifications?: ShellNotifications | null;
   /** Shown above the topbar, for example the staging banner. */
   banner?: ReactNode;
   /** Origin of the legal pages. Default `https://beyondles.ai`. */

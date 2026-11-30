@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { platformCookieName } from "@/lib/session-cookies";
 
 /**
  * Upstream sign-in check. It only checks WHETHER a Suite cookie is present
@@ -25,6 +26,12 @@ const PUBLIC_PATHS = [
    * hand-over = PLATFORM_REASSIGN_KEY).
    */
   "/api/platform/",
+  /**
+   * Notification bell (same-origin proxy to the platform's notification door).
+   * The route reads the session cookie itself and answers 401 without one;
+   * a redirect to the Suite login would break the bell's background fetch.
+   */
+  "/api/platform-notifications/",
 ];
 
 /**
@@ -40,7 +47,10 @@ export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
   if (isPublicPath(pathname)) return NextResponse.next();
 
-  if (request.cookies.get("platform-auth-token")?.value) {
+  // The Suite cookie of THIS environment (card #466, `src/lib/session-cookies.ts`):
+  // with a suffix set, the production cookie arrives under its own name and is
+  // no sign-in here.
+  if (request.cookies.get(platformCookieName())?.value) {
     // The cookie may still hold an expired or revoked token. Pass the page on
     // so `rbac.requireSession` can send the person back here after signing
     // in. Always overwritten: a value sent by the client is never trusted.

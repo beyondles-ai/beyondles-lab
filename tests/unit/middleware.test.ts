@@ -72,4 +72,10 @@ describe("middleware", () => {
     expect(response.status).toBe(503);
     expect(response.headers.get("location")).toBeNull();
   });
+
+  it("lets the notification bell's routes through without a cookie (the route answers 401 itself)", () => {
+    const response = middleware(new NextRequest("https://examplelab.test/api/platform-notifications/unread-count"));
+    expect(response.headers.get("location")).toBeNull();
+    expect(response.status).toBe(200);
+  });
 });

@@ -54,6 +54,16 @@ export interface ShellMessages {
   signedOutTitle: string;
   signedOutBody: string;
   signIn: string;
+  notifications: string;
+  notificationsUnread: string;
+  notificationsMarkAllRead: string;
+  notificationsSettings: string;
+  notificationsEmpty: string;
+  notificationsError: string;
+  notificationsLoadMore: string;
+  notificationsImportant: string;
+  notificationsUnreadItem: string;
+  notificationsJustNow: string;
 }
 
 const en: ShellMessages = {
@@ -105,6 +115,16 @@ const en: ShellMessages = {
   signedOutTitle: 'Signed out',
   signedOutBody: 'You were signed out in another tab.',
   signIn: 'Sign in',
+  notifications: 'Notifications',
+  notificationsUnread: 'Notifications, {count} unread',
+  notificationsMarkAllRead: 'Mark all as read',
+  notificationsSettings: 'Notification settings',
+  notificationsEmpty: 'No notifications yet',
+  notificationsError: 'Notifications are not available right now',
+  notificationsLoadMore: 'Load more',
+  notificationsImportant: 'Important',
+  notificationsUnreadItem: 'Unread',
+  notificationsJustNow: 'Just now',
 };
 
 const de: ShellMessages = {
@@ -157,6 +177,16 @@ const de: ShellMessages = {
   signedOutTitle: 'Abgemeldet',
   signedOutBody: 'In einem anderen Tab wurde die Abmeldung ausgeführt.',
   signIn: 'Anmelden',
+  notifications: 'Benachrichtigungen',
+  notificationsUnread: 'Benachrichtigungen, {count} ungelesen',
+  notificationsMarkAllRead: 'Alle als gelesen markieren',
+  notificationsSettings: 'Einstellungen für Benachrichtigungen',
+  notificationsEmpty: 'Noch keine Benachrichtigungen',
+  notificationsError: 'Benachrichtigungen sind gerade nicht verfügbar',
+  notificationsLoadMore: 'Mehr laden',
+  notificationsImportant: 'Wichtig',
+  notificationsUnreadItem: 'Ungelesen',
+  notificationsJustNow: 'Gerade eben',
 };
 
 /** Both dictionaries, for tests and for hosts that need a shell word in their own text. */

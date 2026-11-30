@@ -37,7 +37,16 @@ Change freely (this is the product):
 - `src/app/api/v1/**` — one REST route per function, starting with
   `openMachineDoor(request, "<functionId>")`.
 - `src/lib/mcp/catalog.ts` — one tool per function, with markers.
-- `src/server/functions.manifest.ts` — every function with its three doors.
+- `src/server/functions.manifest.ts` — every function with its three doors
+  and its `area`.
+- `src/lib/areas.ts` — the Lab's areas (card #495): the groups a person
+  chooses per Beyondles key (no access, read, read and write). Customer
+  words, English and German, one sentence each.
+- `LAB_SCOPES` and `LAB_SCOPE_FLAGS` in `src/lib/scopes.ts` — the Lab's extra
+  scopes, each with `dangerous` and `grantable` decided. Nothing else in that
+  file.
+- `vocabulary` in `src/server/function-catalogue.ts`, only to add a legacy
+  scope name the Lab still checks.
 - `src/server/services/platform-export.ts`, `platform-delete.ts`,
   `platform-delete-member.ts`, `src/server/retention/registry.ts` — add every
   new table there (tests fail until you do).
@@ -48,6 +57,9 @@ Change freely (this is the product):
   German always uses the formal "Sie" (see section 2).
 - `src/lib/lab-nav.tsx` — the sidebar entries of your Lab's pages (only
   pages of this Lab, never a link out of it).
+- `src/lib/notification-types.ts` — the notification types your Lab sends to
+  members (section 2, "Notifications"); `notify()` calls at the event sites in
+  `src/server/**`.
 - `README.md` (the one sentence and the product description), `docs/OFFEN.md`.
 
 Never change (this is the frame, reviewed centrally):
@@ -55,12 +67,15 @@ Never change (this is the frame, reviewed centrally):
   `src/instrumentation.ts`, `src/lib/rbac.ts`, `src/lib/access-rules.ts`,
   `src/lib/platform-access.ts`, `src/lib/platform/**`, `src/lib/api-auth.ts`,
   `src/lib/api-keys.ts`, `src/lib/api-errors.ts`, `src/lib/service-errors.ts`,
-  `src/lib/scopes.ts`, `src/lib/rate-limit.ts`, `src/lib/actor.ts`,
+  `src/lib/scopes.ts` (except `LAB_SCOPES` and `LAB_SCOPE_FLAGS`), `src/lib/rate-limit.ts`, `src/lib/actor.ts`,
   `src/lib/audit.ts`, `src/lib/subject-erasure.ts`, `src/lib/tool-door/**`, `src/lib/platform-client/**`,
-  `src/lib/brain-client/**` and `src/lib/doors/**` (generated from `beyondles-ai/beyondles-shared`),
+  `src/lib/brain-client/**`, `src/lib/doors/**` and `src/lib/notifications/**`
+  (generated from `beyondles-ai/beyondles-shared`), `src/app/api/platform-notifications/**`,
   `src/server/machine-door.ts`,
   `src/server/jobs/**` (add jobs, do not change the frame files),
   `src/app/api/platform/**`, `src/app/api/mcp/**`, `src/app/api/health/**`,
+  `src/app/api/v1/openapi.json/**`, `src/app/api/v1/functions.json/**`,
+  `src/lib/platform/function-catalogue.ts`,
   `src/app/kein-zugriff/**`, `src/components/app-shell/**` (the shared frame,
   generated from `beyondles-ai/beyondles-shared`), `src/app/(app)/layout.tsx`,
   `src/app/(app)/error.tsx`,
@@ -73,6 +88,13 @@ Never change (this is the frame, reviewed centrally):
   (block 18 of `check:frame`, list in `scripts/support/frame-manifest.json`);
   the rest is reviewed. Either way, a frame file changes only by taking the
   template's version.
+- **One allowed edit in a frame file:** a Lab with no internal member event
+  removes the notification-types block from `src/instrumentation.ts` (the
+  `if (process.env.NEXT_RUNTIME === "nodejs") { ... registerNotificationTypes ... }`
+  block), together with `src/lib/notification-types.ts` and
+  `tests/unit/notification-types.test.ts`, all three in one commit
+  (`docs/FRAME.md` 9.7). Deleting only the file breaks the build and block 33
+  of `check:frame`. Nothing else in `src/instrumentation.ts` changes.
 - If a frame file truly blocks you, write the reason in `docs/OFFEN.md` and
   stop. Do not patch around it.
 
@@ -98,6 +120,16 @@ Never change (this is the frame, reviewed centrally):
 - **One function, three doors.** Each service export is in the manifest with
   a screen door, a REST route and an MCP tool, or a written exclusion. The
   parity test fails otherwise.
+- **Every function has an area.** `area: "<id>"` on every manifest entry,
+  from `src/lib/areas.ts`; every area has a function; no area `A` while an
+  extra scope `A:read` or `A:write` exists. The parity test
+  (`manifestProblems`) and block 32 of `check:frame` fail otherwise.
+- **Scopes.** A function needs all scopes its entry names. The one
+  substitution: in area `A`, `A:read` also satisfies `read` and `A:write`
+  satisfies `write`. `A:write` never satisfies `read`, an area scope never
+  satisfies an extra scope, and broad `read` / `write` and `*` work as
+  before. Every machine check passes the manifest entry
+  (`missingScopesFor`, `requireScope(key, FUNCTIONS[id])`).
 - **Every new tenant table** is in the export, the deletion plan, the person
   deletion plan and the retention registry. Four tests fail until it is.
 - **Jobs end with one line and an exit code** (`src/server/jobs/run-job.ts`).
@@ -119,6 +151,20 @@ Never change (this is the frame, reviewed centrally):
   Suite" link and no language switch: the frame and the Suite cover them.
   The sidebar lists only pages of this Lab. Block 13 of `check:frame` fails
   otherwise.
+- **Notifications** (`docs/FRAME.md` 9.7). An internal event that a signed-in
+  member should know goes ONLY through the shared `notify()` from
+  `@/lib/notifications/core`, ALWAYS with a `dedupeKey` (built with
+  `notifyDedupeKey()` from ids, never from the time), both languages in
+  `texts`, and a type that is in `src/lib/notification-types.ts`. Never your
+  own mail, ntfy, `web-push`, service worker or call of `/api/v1/notify` for
+  this. No own bell, no own notification table, no own notification settings
+  (no switch, no quiet hours, no extra address): the person sets everything in
+  the Suite profile, area "Notifications", and a link to it is the most the Lab
+  shows. New types start bell only. A failed `notify()` never breaks the action.
+  Mail to people outside the organisation and system mails stay mails (section
+  "What the customer sees"). After changing the list: raise `definitionVersion`
+  and run `npm run notifications:hash`. Block 33 of `check:frame` fails the
+  direct channels and the own tables.
 - **What the customer sees** (`docs/FRAME.md`, section 9). No usage figure
   in the Lab: usage is shown only in the Suite. Never cost, euro or token
   counts on a screen, in `/api/v1` or in an MCP result. Only products the
@@ -171,8 +217,8 @@ Never change (this is the frame, reviewed centrally):
 5. MCP: an entry in `src/lib/mcp/catalog.ts` with `TOOL_PREFIX`, markers
    (`access`, `idempotent`, `title` de/en, `capability` when the effect leaves
    the organisation) and `scopes`.
-6. Manifest: the entry in `src/server/functions.manifest.ts` naming all
-   three doors, the scopes and the memory door (`memory`: which results it
+6. Manifest: the entry in `src/server/functions.manifest.ts` naming its
+   `area`, all three doors, the scopes and the memory door (`memory`: which results it
    writes into The Brain and whether it reads, or `excluded` with the
    reason; docs/FRAME.md 4a). A function whose objects are written there
    forgets them on every delete path.
@@ -218,7 +264,7 @@ section is a claim that everything was tested). Then follow
   the tests that enforce the frame).
 - Small commits with English messages in the form `feat(notes): …`,
   `fix(export): …`, `test(parity): …`.
-- Never edit generated files (`src/lib/platform-client/**`, `src/lib/brain-client/**`, `src/lib/doors/**`,
+- Never edit generated files (`src/lib/platform-client/**`, `src/lib/brain-client/**`, `src/lib/doors/**`, `src/lib/notifications/**`,
   `docs/EXCLUSIONS.md`, `docs/RETENTION.md`); regenerate them.
 - When a check fails, read its message: every message names the rule and the
   file. Fix the cause, never the check.

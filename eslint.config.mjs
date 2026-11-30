@@ -23,6 +23,7 @@ const eslintConfig = [
       "src/components/app-shell/**",
       "src/lib/brain-client/**",
       "src/lib/doors/**",
+      "src/lib/notifications/**",
     ],
   },
 ];

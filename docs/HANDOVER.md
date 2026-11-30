@@ -40,6 +40,19 @@ secret store instead.
 - Mail to the customer's customers, data-subject erasure, knowledge in The
   Brain: built (with the function ids) or "the Lab has none".
 
+## Notifications for members
+
+- Every type of `src/lib/notification-types.ts` with its event site (file and
+  line of the `notify()` call), its recipient, and its default (bell only,
+  unless it was an e-mail before and is on the platform's list).
+- That every call carries a `dedupeKey` built from ids, both languages, and
+  that a failed call never breaks the action (the retry of a job stays).
+- That the Lab has no mail, ntfy, web push, bell or notification settings of
+  its own for members, or the written reason (docs/OFFEN.md). A Lab without an
+  internal member event says so here and has removed the placeholder.
+- Seen on staging: the bell in the topbar shows an item sent by the Lab, and
+  the Suite profile area "Notifications" lists the Lab's types.
+
 ## Checks that ran
 
 - `npm run check:frame -- --release`, CI run link, contract check run link, simulation
