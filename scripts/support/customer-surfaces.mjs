@@ -1,23 +1,25 @@
 /**
- * Customer-surface rules of November 2026 (docs/FRAME.md 9.1 and 9.6), used
- * by `npm run check:frame` (block 15, WARNINGS only) and by
+ * Customer-surface rules (docs/FRAME.md 9.1 and 9.6), used by
+ * `npm run check:frame` (block 15, every finding FAILS) and by
  * tests/unit/customer-surfaces.test.ts, so both read the same rule.
  *
- *  1. No cost on a customer surface (9.1, decision of 2026-11-20): a field
- *     of the three doors (the zod schemas in `src/server/schemas`, the
- *     `/api/v1` routes, the MCP catalogue in `src/lib/mcp`) or a message key
- *     named like cost, euro, cents or token counts, and a message text with
- *     a euro amount or a token count, is a warning. The customer sees ONE
- *     usage percentage from the Suite and nothing else. A name that is a cap
- *     the customer sets (`maxTokens`, `costLimit`, `maxCostCentsPerDay`) is
- *     not flagged: customer-set caps may stay.
+ *  1. No cost on a customer surface (9.1): a field of the three doors (the
+ *     zod schemas in `src/server/schemas`, the `/api/v1` routes, the MCP
+ *     catalogue in `src/lib/mcp`) or a message key named like cost, euro,
+ *     cents or token counts, and a message text with a euro amount or a token
+ *     count, fails. Customers never see euros or costs. A name that is a cap
+ *     the customer sets (`maxTokens`, `costLimit`, `maxCostCentsPerDay`)
+ *     is not flagged: customer-set caps may stay.
  *  2. Prose in the messages (9.6): no dash used as punctuation (" – ", " — ",
  *     " - " between words) and no arrow ("→", "->", "=>") in a text.
+ *  3. No usage figure in a Lab (9.1): usage, package and limits are shown in
+ *     the Beyondles Suite only. Code that fetches or renders the Suite's usage
+ *     (`fetchSuiteUsage`, `packageUsageTile`, `/api/platform/usage-status`,
+ *     an import of `suite-usage` or `package-usage-view`) fails.
  *
- * WHY WARNINGS: internal cost booking and a customer-set cap are allowed and
- * may sit next to those files (an internal field that never leaves the Lab),
- * and a Lab whose product is about prices or API tokens names them
- * legitimately. A human reads each warning and decides; nothing fails.
+ * One strictness for every Lab: an internal field that must not reach a
+ * customer is named so that it does not read as cost (or it lives outside
+ * the three doors' files).
  *
  * Text only, no TypeScript import: the frame check runs with plain Node.
  */
@@ -71,16 +73,16 @@ export function messageEntries(tree, prefix = "") {
 }
 
 /**
- * Warnings for the messages of one language. Keys of the generated `share`
+ * Findings for the messages of one language. Keys of the generated `share`
  * namespace are skipped (beyondles-shared owns them).
  */
 export function messageWarnings(label, tree) {
   const out = [];
   for (const { key, value } of messageEntries(tree)) {
     if (key.startsWith("share.")) continue;
-    if (key.split(".").some(isCostName)) out.push(`${label} "${key}": the key names cost, euro or tokens; customers see one usage percentage only (docs/FRAME.md 9.1)`);
+    if (key.split(".").some(isCostName)) out.push(`${label} "${key}": the key names cost, euro or tokens; customers never see cost, euro or token counts; rename it or keep it off the customer surfaces (docs/FRAME.md 9.1)`);
     if (typeof value !== "string") continue;
-    if (COST_TEXT.test(value)) out.push(`${label} "${key}": the text shows a euro amount or tokens; customers see one usage percentage only (docs/FRAME.md 9.1)`);
+    if (COST_TEXT.test(value)) out.push(`${label} "${key}": the text shows a euro amount or tokens; customers never see cost, euro or token counts; rename it or keep it off the customer surfaces (docs/FRAME.md 9.1)`);
     if (DASH_TEXT.test(value)) out.push(`${label} "${key}": a dash used as punctuation; write two short sentences or use a comma (docs/FRAME.md 9.6)`);
     if (ARROW_TEXT.test(value)) out.push(`${label} "${key}": an arrow in a text; say it in words (docs/FRAME.md 9.6)`);
   }
@@ -91,7 +93,7 @@ export function messageWarnings(label, tree) {
 const FIELD = /(?:^|[\s{,(])["']?([A-Za-z_$][\w$]*)["']?\s*\??:(?!:)/g;
 
 /**
- * Warnings for the door files. `files` is a list of `{ rel, text }`. Comment
+ * Findings for the door files. `files` is a list of `{ rel, text }`. Comment
  * lines and block comments are skipped, so a comment may NAME the rule.
  */
 export function doorFieldWarnings(files) {
@@ -103,10 +105,41 @@ export function doorFieldWarnings(files) {
       const code = line.replace(/(["'`])(?:\\.|(?!\1).)*\1(?!\s*\??:)/g, '""');
       for (const m of code.matchAll(FIELD)) {
         if (isCostName(m[1])) {
-          out.push(`${rel}:${i + 1}: field "${m[1]}" names cost, euro or tokens on a customer door; customers see one usage percentage only (docs/FRAME.md 9.1)`);
+          out.push(`${rel}:${i + 1}: field "${m[1]}" names cost, euro or tokens on a customer door; customers never see cost, euro or token counts; rename it or keep it off the customer surfaces (docs/FRAME.md 9.1)`);
         }
       }
     });
   }
   return out;
 }
+
+/** Block 15 names (the rules are the same as before; they now fail). */
+export const messageFindings = messageWarnings;
+export const doorFieldFindings = doorFieldWarnings;
+
+/** Code that fetches or shows the Suite's usage inside a Lab. */
+export const USAGE_IN_LAB = [
+  [/\bfetchSuiteUsage\b/, "fetches the Suite's usage (fetchSuiteUsage)"],
+  [/\bpackageUsageTile\b/, "renders a usage tile (packageUsageTile)"],
+  [/\/api\/platform\/usage-status\b/, "calls the Suite's usage endpoint (/api/platform/usage-status)"],
+  [/["'`][^"'`]*\b(suite-usage|package-usage-view)["'`]/, "imports the usage view (suite-usage / package-usage-view)"],
+];
+
+/**
+ * Findings for code files (`[{ rel, text }]`; block comments and comment
+ * lines are skipped): a Lab shows no usage figure, usage lives in the Suite.
+ */
+export function usageInLabFindings(files) {
+  const out = [];
+  for (const { rel, text } of files) {
+    const lines = text.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, " ")).split("\n");
+    lines.forEach((line, i) => {
+      if (/^\s*(\/\/|\*)/.test(line)) return;
+      for (const [re, what] of USAGE_IN_LAB)
+        if (re.test(line))
+          out.push(`${rel}:${i + 1}: ${what}; a Lab shows no usage figure, usage is shown in the Beyondles Suite only (docs/FRAME.md 9.1). Remove it`);
+    });
+  }
+  return out;
+}
+

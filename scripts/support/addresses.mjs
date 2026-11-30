@@ -1,0 +1,79 @@
+/**
+ * Block 6 (the Suite address is never hard-coded for sign-in) and block 29
+ * (no address derived from the request or pointing at the local machine) of
+ * the frame check.
+ *
+ * Why 6: a Lab that asks the production Suite who somebody is, or falls back
+ * to it when a setting is missing, signs staging people in against
+ * production. The Suite address comes from NEXT_PUBLIC_PLATFORM_URL only;
+ * `DEFAULT_SUITE_URL` in src/lib/suite-url.ts is the named constant of the
+ * back-to-Suite links and is not matched.
+ *
+ * Why 29: the Host and X-Forwarded-* headers are set by whoever sends the
+ * request. A callback, link or redirect built from them can point anywhere;
+ * a localhost literal breaks the moment the code runs in a container. The
+ * Lab's own address comes from NEXT_PUBLIC_APP_URL. src/lib/mcp/server.ts is
+ * the documented exception: its in-container self-call defaults to 127.0.0.1.
+ */
+import { codeFilesIn, grepCode } from "./driver.mjs";
+
+const AUTH_ME = /beyondles\.ai\/api\/auth\/me/;
+const AUTH_ME_CONCAT = /beyondles\.ai\/?["'`]\s*\+\s*["'`]\/api\/auth\/me/;
+const PROD_FALLBACK =
+  /(\?\?|\|\|)\s*["'`]https:\/\/(www\.)?beyondles\.ai\/?["'`]/;
+
+export function suiteAddressFindings(ctx) {
+  const files = codeFilesIn(
+    ctx,
+    ["src", "mcp", "scripts"],
+    /\.(ts|tsx|js|mjs|cjs)$/,
+  );
+  return grepCode(
+    ctx,
+    files,
+    (l) => AUTH_ME.test(l) || AUTH_ME_CONCAT.test(l) || PROD_FALLBACK.test(l),
+  ).map(({ rel, n, line }) =>
+    PROD_FALLBACK.test(line)
+      ? `${rel}:${n}: falls back to the production Suite (${line}); without NEXT_PUBLIC_PLATFORM_URL answer with the configuration error, never with production`
+      : `${rel}:${n}: hard-codes the Suite address for /api/auth/me; read NEXT_PUBLIC_PLATFORM_URL`,
+  );
+}
+
+export const REQUEST_ADDRESS_EXCEPTIONS = ["src/lib/mcp/server.ts"];
+
+const RULES = [
+  [
+    /\.nextUrl\??\.origin\b/,
+    "builds an address from the request (nextUrl.origin)",
+  ],
+  // Only the request's own URL: `new URL(configured).origin` or the origin of
+  // a stored outside address is not derived from the request.
+  [
+    /\bnew URL\(\s*(request|req)\.url\s*\)\.origin\b/,
+    "builds an address from the request (new URL(request.url).origin)",
+  ],
+  [
+    /\.get\(\s*["'](host|x-forwarded-host|x-forwarded-proto)["']\s*\)/i,
+    "reads the Host or X-Forwarded-* header",
+  ],
+  [
+    /["'`]http:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)\b/,
+    "a localhost address in code",
+  ],
+];
+
+export function requestAddressFindings(ctx) {
+  const files = codeFilesIn(ctx, ["src"], /\.(ts|tsx|js|mjs)$/).filter(
+    (rel) => !REQUEST_ADDRESS_EXCEPTIONS.includes(rel),
+  );
+  const out = [];
+  for (const { rel, n, line } of grepCode(ctx, files, (l) =>
+    RULES.some(([re]) => re.test(l)),
+  )) {
+    const what = RULES.find(([re]) => re.test(line))[1];
+    out.push(
+      `${rel}:${n}: ${what}; take the Lab's own address from NEXT_PUBLIC_APP_URL (and the Suite's from NEXT_PUBLIC_PLATFORM_URL)`,
+    );
+  }
+  return out;
+}

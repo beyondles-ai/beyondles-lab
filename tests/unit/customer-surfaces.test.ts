@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import { doorFieldWarnings, isCostName, messageWarnings } from "../../scripts/support/customer-surfaces.mjs";
 
 /**
- * Block 15 of check-frame (docs/FRAME.md 9.1 and 9.6, warnings only): cost,
- * euro and token counts on the customer doors and in the messages, and
+ * Block 15 of check-frame (docs/FRAME.md 9.1 and 9.6, every finding FAILS):
+ * cost, euro and token counts on the customer doors and in the messages, and
  * dashes and arrows in message texts. The rule must not cry wolf on what a
  * Lab legitimately has: auth tokens, percentages, prices, customer-set caps.
  */
@@ -71,5 +71,21 @@ describe("messageWarnings", () => {
       share: { costNote: "– generated –" },
     };
     expect(messageWarnings("German messages", tree)).toEqual([]);
+  });
+});
+
+describe("block 15 in the frame check", () => {
+  it("fails the run (no longer a warning)", async () => {
+    const { cleanLabs, lab, runCheck } = await import("../fixtures/check-frame/lab");
+    try {
+      const pass = runCheck(lab({ "messages/de.json": '{"a":{"b":"Gespeichert."}}', "messages/en.json": '{"a":{"b":"Saved."}}' }));
+      expect(pass.out).toContain("[15] ok");
+      const fail = runCheck(lab({ "messages/de.json": '{"a":{"b":"Kosten: 3 €"}}', "messages/en.json": '{"a":{"b":"Cost: 3 €"}}' }));
+      expect(fail.status).toBe(1);
+      expect(fail.out).toContain("[15] FAIL (2)");
+      expect(fail.out).not.toContain("Frame check warnings");
+    } finally {
+      cleanLabs();
+    }
   });
 });

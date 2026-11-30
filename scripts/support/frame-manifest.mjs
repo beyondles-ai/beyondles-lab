@@ -1,0 +1,287 @@
+#!/usr/bin/env node
+/**
+ * Frame integrity (block 18 of scripts/check-frame.mjs) and the data other
+ * blocks compare a Lab with: scripts/support/frame-manifest.json.
+ *
+ *   node scripts/support/frame-manifest.mjs --write     (template only)
+ *
+ * FRAME_FILES are the frame files a Lab must keep byte for byte (after its
+ * rename): a file is listed only if docs and CLAUDE.md say "never change" AND
+ * it holds no list or vocabulary the Lab fills. A Lab need goes into
+ * docs/OFFEN.md; a frame file changes only by taking the template's version.
+ *
+ * Deliberately NOT listed (each with its reason):
+ *   src/middleware.ts, src/lib/api-errors.ts   no extension point yet for public paths and error codes
+ *   src/lib/scopes.ts                          LAB_SCOPES: the Lab's own scopes
+ *   src/lib/access-rules.ts                    typed on the Lab's own Prisma model
+ *   src/lib/audit.ts                           the Lab's default object type
+ *   src/lib/platform/access.ts                 OBJECT_TYPES: the Lab's own object types
+ *   src/lib/platform/memory.ts                 the Lab's memory reference prefixes
+ *   src/server/jobs/heartbeat.ts               SCHEDULED_JOBS: the Lab's own jobs
+ *   docker/**, ops/**, .env.example            the Lab adds its own variables and jobs; blocks 5, 22, 23 check the rules
+ *   src/app/globals.css, src/lib/lab.ts, src/lib/lab-nav.tsx   the Lab's own theme additions, name and pages
+ *   generated shared copies                    blocks 5d, 5e and the shared check action
+ *
+ * Digests are sha256 over the text with LF line endings, after the Lab's
+ * names are turned back into the template's (`LAB_NAME` -> ExampleLab,
+ * `LAB_KEY` upper case -> EXAMPLELAB, `LAB_KEY` -> examplelab, longest
+ * first): the inverse of `npm run rename`.
+ *
+ * The manifest is read next to the RUNNING check, never from `--root`: in a
+ * Lab's CI it compares with the frame that Lab took; run from a fresh
+ * template checkout with `--root <lab>` it compares with the newest frame.
+ */
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const FRAME_FILES = [
+  "src/lib/auth.ts",
+  "src/lib/jwt-guard.ts",
+  "src/lib/rbac.ts",
+  "src/lib/platform-access.ts",
+  "src/lib/api-auth.ts",
+  "src/lib/api-keys.ts",
+  "src/lib/service-errors.ts",
+  "src/lib/rate-limit.ts",
+  "src/lib/actor.ts",
+  "src/lib/subject-erasure.ts",
+  "src/lib/frame.ts",
+  "src/lib/suite-url.ts",
+  "src/instrumentation.ts",
+  "src/lib/platform/brain-status.ts",
+  "src/lib/platform/customer-mail.ts",
+  "src/lib/platform/door.ts",
+  "src/lib/platform/embeddings.ts",
+  "src/lib/platform/llm.ts",
+  "src/lib/platform/mail.ts",
+  "src/lib/platform/media.ts",
+  "src/lib/platform/on-behalf.ts",
+  "src/lib/platform/ops.ts",
+  "src/lib/platform/register.ts",
+  "src/lib/tool-door/call-log.ts",
+  "src/lib/tool-door/describe.ts",
+  "src/lib/tool-door/host.ts",
+  "src/lib/tool-door/key-exchange.ts",
+  "src/lib/tool-door/lab-client.ts",
+  "src/lib/tool-door/markers.ts",
+  "src/lib/tool-door/obo-door.ts",
+  "src/lib/tool-door/release-gate.ts",
+  "src/server/machine-door.ts",
+  "src/server/jobs/run-job.ts",
+  "src/server/jobs/alert.ts",
+  "src/server/jobs/deletion-guard.ts",
+  "src/server/jobs/contract-edges.ts",
+  "scripts/simulate.ts",
+  "src/app/api/platform/brain-status/route.ts",
+  "src/app/api/platform/export/route.ts",
+  "src/app/api/platform/member/route.ts",
+  "src/app/api/platform/organisation/route.ts",
+  "src/app/api/platform/reassign-owner/route.ts",
+  "src/app/api/mcp/route.ts",
+  "src/app/api/mcp/describe/route.ts",
+  "src/app/api/health/route.ts",
+  "src/app/kein-zugriff/page.tsx",
+  "src/app/kein-zugriff/layout.tsx",
+  "src/app/(app)/layout.tsx",
+  "src/app/(app)/error.tsx",
+  "src/app/(app)/not-found.tsx",
+  "src/app/not-found.tsx",
+  "src/app/error.tsx",
+  ".github/workflows/ci.yml",
+  ".github/workflows/contract-check.yml",
+  ".github/workflows/relock.yml",
+  "scripts/rename-lab.mjs",
+  "scripts/check-frame.mjs",
+  "scripts/support/alert-calls.mjs",
+  "scripts/support/core-profile.mjs",
+  "scripts/support/customer-surfaces.mjs",
+  "scripts/support/doors-pin.mjs",
+  "scripts/support/doors-pins-generate.mjs",
+  "scripts/support/doors-pins.json",
+  "scripts/support/frame-manifest.mjs",
+  "scripts/support/frame-rules.mjs",
+  "scripts/support/informal-address.mjs",
+  "scripts/support/job-reporting.mjs",
+  "scripts/support/memory-door.mjs",
+  "scripts/support/messages.mjs",
+  "LICENSE",
+];
+
+/** Every other scripts/support/*.mjs of the check is pinned too (added at write time). */
+const SUPPORT_DIR = "scripts/support";
+
+/** The template's icons: a real Lab must ship its own (icon block). */
+export const TEMPLATE_ASSETS = [
+  "src/app/icon.png",
+  "src/app/apple-icon.png",
+  "src/app/favicon.ico",
+  "public/icon-maskable.png",
+];
+
+/** The template's example object Note: a real Lab replaces or deletes it (block 8). */
+export const EXAMPLE_FILES = [
+  "src/server/services/notes.ts",
+  "src/server/schemas/notes.ts",
+  "src/server/actions/notes.ts",
+  "src/app/(app)/notes/page.tsx",
+  "src/app/(app)/notes/[noteId]/page.tsx",
+  "src/app/api/v1/notes/route.ts",
+  "src/app/api/v1/notes/[noteId]/route.ts",
+  "src/app/api/v1/worker/expire-notes/route.ts",
+  "src/components/notes/note-error.tsx",
+  "src/components/notes/note-visibility-field.tsx",
+];
+
+const TEMPLATE = {
+  key: ["example", "lab"].join(""),
+  name: ["Example", "Lab"].join(""),
+};
+
+/** Text with LF endings and the Lab's names turned back into the template's. */
+export function normaliseText(text, { labKey, labName } = {}) {
+  let out = String(text).replace(/\r\n/g, "\n");
+  if (labKey && labKey !== TEMPLATE.key) {
+    const pairs = [
+      [labName, TEMPLATE.name],
+      [labKey.toUpperCase(), TEMPLATE.key.toUpperCase()],
+      [labKey, TEMPLATE.key],
+    ]
+      .filter(([from]) => from)
+      .sort((a, b) => b[0].length - a[0].length);
+    for (const [from, to] of pairs) out = out.split(from).join(to);
+  }
+  return out;
+}
+
+export const sha256 = (text) =>
+  createHash("sha256").update(text, "utf8").digest("hex");
+const md5 = (buffer) => createHash("md5").update(buffer).digest("hex");
+
+/** The "## Not tested" section of docs/HANDOVER.md (heading to next "## "), trimmed. */
+export function notTestedSection(text) {
+  const lines = String(text).replace(/\r\n/g, "\n").split("\n");
+  const start = lines.findIndex((l) => /^## Not tested\s*$/.test(l));
+  if (start === -1) return null;
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((l) => /^## /.test(l));
+  return (end === -1 ? rest : rest.slice(0, end)).join("\n").trim();
+}
+
+/** The manifest of the template at `root` (see the file header). */
+export function computeFrameManifest(root, { supportFiles } = {}) {
+  const read = (rel) =>
+    readFileSync(path.join(root, ...rel.split("/")), "utf8");
+  const has = (rel) => existsSync(path.join(root, ...rel.split("/")));
+  const support = (supportFiles ?? []).filter(
+    (rel) =>
+      rel.startsWith(`${SUPPORT_DIR}/`) &&
+      /\.(mjs|json)$/.test(rel) &&
+      !rel.endsWith("/frame-manifest.json"),
+  );
+  const list = [...new Set([...FRAME_FILES, ...support])].filter(has).sort();
+  const files = Object.fromEntries(
+    list.map((rel) => [rel, sha256(normaliseText(read(rel)))]),
+  );
+  const templateAssets = Object.fromEntries(
+    TEMPLATE_ASSETS.filter(has).map((rel) => [
+      rel,
+      md5(readFileSync(path.join(root, ...rel.split("/")))),
+    ]),
+  );
+  const example = Object.fromEntries(
+    EXAMPLE_FILES.filter(has).map((rel) => [
+      rel,
+      sha256(normaliseText(read(rel))),
+    ]),
+  );
+  const section = has("docs/HANDOVER.md")
+    ? notTestedSection(read("docs/HANDOVER.md"))
+    : null;
+  return {
+    about:
+      "Frame files a Lab keeps byte for byte (block 18) and the template's icons, example and handover text. Generated by `node scripts/support/frame-manifest.mjs --write` in the template; never edit by hand, take the template's file.",
+    files,
+    templateAssets,
+    example,
+    handoverNotTested: section === null ? null : sha256(section),
+  };
+}
+
+let cached;
+/** The manifest next to the running check, or null when it is missing. */
+export function loadFrameManifest() {
+  if (cached !== undefined) return cached;
+  try {
+    cached = JSON.parse(
+      readFileSync(new URL("./frame-manifest.json", import.meta.url), "utf8"),
+    );
+  } catch {
+    cached = null;
+  }
+  return cached;
+}
+
+/**
+ * Block 18: every listed frame file exists and its normalised digest is the
+ * template's. `ctx` is the driver context; `manifest` the parsed JSON.
+ */
+export function frameIntegrityFindings(ctx, manifest) {
+  if (!manifest?.files)
+    return [
+      "scripts/support/frame-manifest.json is missing next to the frame check: take the template's scripts/support folder",
+    ];
+  const names = { labKey: ctx.labKey, labName: ctx.labName };
+  const out = [];
+  for (const [rel, expected] of Object.entries(manifest.files)) {
+    if (!ctx.exists(rel)) {
+      out.push(`frame file missing: ${rel}. Take the template's file`);
+      continue;
+    }
+    const digest = sha256(normaliseText(ctx.read(rel), names));
+    if (digest !== expected)
+      out.push(
+        `frame file differs from the template: ${rel}. Take the template's file; a Lab need goes into docs/OFFEN.md, never into the frame file`,
+      );
+  }
+  return out;
+}
+
+const isMain =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  if (!process.argv.includes("--write")) {
+    console.error(
+      "usage: node scripts/support/frame-manifest.mjs --write   (in the template repository only)",
+    );
+    process.exit(2);
+  }
+  const root = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "..",
+    "..",
+  );
+  const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+  const lab = existsSync(path.join(root, "src", "lib", "lab.ts"))
+    ? readFileSync(path.join(root, "src", "lib", "lab.ts"), "utf8")
+    : "";
+  const labKey = (lab.match(/LAB_KEY\s*=\s*"([^"]+)"/) ?? [])[1];
+  if (labKey !== TEMPLATE.key || !/\btemplate\b/.test(pkg.description ?? "")) {
+    console.error(
+      "refused: only the template (LAB_KEY examplelab, package description names the template) writes the frame manifest; a Lab takes the template's file",
+    );
+    process.exit(1);
+  }
+  const { readdirSync } = await import("node:fs");
+  const supportFiles = readdirSync(
+    path.join(root, ...SUPPORT_DIR.split("/")),
+  ).map((n) => `${SUPPORT_DIR}/${n}`);
+  const manifest = computeFrameManifest(root, { supportFiles });
+  const out = fileURLToPath(new URL("./frame-manifest.json", import.meta.url));
+  writeFileSync(out, JSON.stringify(manifest, null, 2) + "\n");
+  console.log(
+    `wrote ${out}: ${Object.keys(manifest.files).length} frame files, ${Object.keys(manifest.example).length} example files`,
+  );
+}

@@ -25,7 +25,11 @@ import {
   readDoorsConfig,
   withoutComments,
 } from "../../scripts/support/core-profile.mjs";
-import { DOORS_PIN_VERSION } from "../../scripts/support/doors-pin.mjs";
+/** The shared version of the template's own copy of doors (the fixture copies it). */
+const DOORS_PIN_VERSION = readFileSync(
+  path.resolve(__dirname, "..", "..", "src", "lib", "doors", ".shared-version"),
+  "utf8",
+).trim();
 
 /**
  * Profile "core" of `scripts/check-frame.mjs` (card #383, step E): a core
@@ -406,8 +410,9 @@ describe("profile core", () => {
       product({ "lib/shared-doors/.shared-version": "1.5.0\n" }),
     );
     expect(version.findings).toEqual([
+      expect.stringContaining(".shared-version says 1.5.0: sync again"),
       expect.stringContaining(
-        '[5d] lib/shared-doors/.shared-version says "1.5.0"',
+        "[5d] lib/shared-doors/.shared-version: doors 1.5.0 is older than every version this frame check knows",
       ),
     ]);
   });
@@ -441,7 +446,7 @@ describe("profile core", () => {
       }),
     );
     expect(report.findings).toEqual([
-      `[3] .github/workflows/ci.yml runs beyondles-shared/check@v1.5.0, the pinned version is v${DOORS_PIN_VERSION}`,
+      `[3] .github/workflows/ci.yml runs beyondles-shared/check@v1.5.0, the declared shared version is v${DOORS_PIN_VERSION}`,
     ]);
   });
 
@@ -754,6 +759,7 @@ describe("the command line", () => {
     expect(existsSync(path.join(repoRoot, "doors.config.json"))).toBe(false);
     const run = spawnSync(process.execPath, [script], { encoding: "utf8" });
     expect(run.status).toBe(0);
-    expect(run.stdout).toContain("Frame check passed.");
+    // The template skips the real-Lab blocks (8, 10b) and names them.
+    expect(run.stdout).toContain("Frame check passed (skipped: 8, 10b).");
   });
 });

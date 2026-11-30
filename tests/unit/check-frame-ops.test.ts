@@ -1,0 +1,286 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import {
+  deployFindings,
+  joinedLines,
+  nonBlockingFlock,
+} from "../../scripts/support/deploy-rules.mjs";
+import {
+  buildDownloadFindings,
+  composeFindings,
+  imagePinFindings,
+  plainSegment,
+  repoHygieneFindings,
+  runtimePinFindings,
+} from "../../scripts/support/hygiene.mjs";
+import { migrationFindings } from "../../scripts/support/migrations.mjs";
+import { cleanLabs, ctxOf, repoRoot } from "../fixtures/check-frame/lab";
+
+/** Blocks 12, 19 to 24 of the frame check: build, image, server and database hygiene. */
+
+afterEach(cleanLabs);
+
+const fromRepo = (...rels: string[]) =>
+  Object.fromEntries(
+    rels.map((rel) => [
+      rel,
+      readFileSync(path.join(repoRoot, ...rel.split("/")), "utf8"),
+    ]),
+  );
+
+describe("block 19: runtime pins", () => {
+  const ok = {
+    "package.json": JSON.stringify({
+      engines: { node: ">=22 <23", npm: ">=10 <11" },
+    }),
+    "docker/Dockerfile":
+      "FROM node:22-alpine@sha256:abc AS deps\nFROM deps AS builder\n",
+    ".github/workflows/ci.yml":
+      "      - uses: actions/setup-node@v4\n        with: { node-version: 22, cache: npm }\n",
+  };
+
+  it("passes one Node major everywhere", () => {
+    expect(runtimePinFindings(ctxOf(ok))).toEqual([]);
+  });
+
+  it("fails missing engines and another major in the Dockerfile", () => {
+    expect(runtimePinFindings(ctxOf({ ...ok, "package.json": "{}" }))).toEqual([
+      expect.stringContaining('no "engines.node"'),
+      expect.stringContaining('no "engines.npm"'),
+    ]);
+    expect(
+      runtimePinFindings(
+        ctxOf({ ...ok, "docker/Dockerfile": "FROM node:20-alpine AS deps\n" }),
+      ),
+    ).toEqual([
+      "docker/Dockerfile:1: FROM node:20-alpine is not Node 22 (package.json engines.node); use node:22-...",
+    ]);
+  });
+});
+
+describe("block 20: no build-time downloads", () => {
+  it("passes local fonts", () => {
+    expect(
+      buildDownloadFindings(
+        ctxOf({
+          "src/app/layout.tsx": 'import localFont from "next/font/local";\n',
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("fails next/font/google", () => {
+    expect(
+      buildDownloadFindings(
+        ctxOf({
+          "src/app/layout.tsx": 'import { Inter } from "next/font/google";\n',
+        }),
+      ),
+    ).toEqual([
+      expect.stringMatching(
+        /^src\/app\/layout\.tsx:1: downloads fonts at build time/,
+      ),
+    ]);
+  });
+});
+
+describe("block 21: repo hygiene", () => {
+  const ok = {
+    ".dockerignore":
+      ".env\n.env.*\n!.env.example\n/*.dump\n**/*.dump.age\n*.sql.gz\nbackups/\nseed-backup*\n",
+    ".gitattributes": "* text=auto eol=lf\n",
+    "src/app/(app)/notes/[noteId]/page.tsx": "x",
+    "src/app/[...slug]/page.tsx": "x",
+    "src/app/@modal/(.)photo/page.tsx": "x",
+    "public/.gitkeep": "",
+  };
+
+  it("passes the required ignores, LF and Next.js route forms", () => {
+    expect(repoHygieneFindings(ctxOf(ok))).toEqual([]);
+    expect(
+      [
+        "(app)",
+        "[noteId]",
+        "[[...slug]]",
+        "(..)(..)photo",
+        "openapi.json",
+        "@slot",
+      ].every(plainSegment),
+    ).toBe(true);
+  });
+
+  it("fails a .dockerignore without dumps, CRLF, a shell-mishap name and an empty file", () => {
+    const out = repoHygieneFindings(
+      ctxOf({
+        ...ok,
+        ".dockerignore": ".env\n.env.*\n",
+        ".gitattributes": "*.png binary\n",
+        "0)": "x",
+        "{,+": "x",
+        "src/lib/auth.ts": "",
+      }),
+    );
+    expect(out).toEqual([
+      expect.stringMatching(
+        /^\.dockerignore lacks \*\.dump, \*\.dump\.age, \*\.sql\.gz, backups, seed-backup\*/,
+      ),
+      expect.stringMatching(/^\.gitattributes has no/),
+      expect.stringMatching(/^"0\)": the name "0\)" is not a plain file name/),
+      expect.stringMatching(/^"\{,\+": the name/),
+      expect.stringMatching(/^src\/lib\/auth\.ts is empty/),
+    ]);
+  });
+});
+
+describe("block 22: deploy and shell scripts", () => {
+  it("passes the template's deploy scripts (two-line dump call included)", () => {
+    expect(
+      deployFindings(
+        ctxOf(
+          fromRepo(
+            "ops/deploy/production-deploy.sh",
+            "ops/deploy/staging-auto-deploy.sh",
+            "docker/Dockerfile",
+          ),
+        ),
+      ),
+    ).toEqual([]);
+  });
+
+  it("joins continued lines and keeps the first line number", () => {
+    expect(joinedLines("a \\\n  b\n# c\nd")).toEqual([
+      { line: "a    b", n: 1 },
+      { line: "d", n: 4 },
+    ]);
+    expect(nonBlockingFlock("flock -w 100 9 || exit 0")).toBe(false);
+    expect(nonBlockingFlock("flock -xn 9 || exit 0")).toBe(true);
+  });
+
+  it("fails each rule once", () => {
+    const out = deployFindings(
+      ctxOf({
+        "ops/deploy/staging-auto-deploy.sh": [
+          "flock -n 9 || exit 0",
+          "docker exec db pg_dump -U x > /tmp/x.sql",
+          "npm run db:seed",
+          '"${COMPOSE[@]}" restart app',
+          "git clean -fdx",
+        ].join("\n"),
+        "ops/deploy/production-deploy.sh":
+          "docker compose run --rm toolchain npx prisma migrate deploy\n",
+      }),
+    );
+    expect(out.map((f: string) => f.split(";")[0])).toEqual([
+      "ops/deploy/production-deploy.sh:1: migrate deploy without a pre-deploy dump before it",
+      "ops/deploy/staging-auto-deploy.sh:1: flock without waiting skips silently",
+      "ops/deploy/staging-auto-deploy.sh:2: a database dump outside pre-deploy-dump.sh",
+      "ops/deploy/staging-auto-deploy.sh:3: seeds a database",
+      "ops/deploy/staging-auto-deploy.sh:4: restarts a container",
+      "ops/deploy/staging-auto-deploy.sh:5: git clean deletes the untracked .env of the server",
+    ]);
+  });
+});
+
+describe("block 23: Compose services", () => {
+  it("passes the template's stack with its staging override and the one-shot toolchain", () => {
+    expect(
+      composeFindings(
+        ctxOf({
+          ...fromRepo(
+            "docker/docker-compose.yml",
+            "docker/compose.staging.yml",
+          ),
+          "src/lib/lab.ts": 'export const LAB_KEY = "examplelab";\n',
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("fails a missing memory limit, an open port, the Docker socket and a host mount", () => {
+    const compose = [
+      "services:",
+      "  app:",
+      "    restart: unless-stopped",
+      "    healthcheck:",
+      "      test: x",
+      '    ports: ["3000:3000"]',
+      "    volumes:",
+      "      - /var/run/docker.sock:/var/run/docker.sock",
+      "      - /opt/examplelab/uploads:/data",
+      "",
+    ].join("\n");
+    const out = composeFindings(
+      ctxOf({
+        "docker/docker-compose.yml": compose,
+        "src/lib/lab.ts": 'export const LAB_KEY = "examplelab";\n',
+      }),
+    );
+    expect(out.map((f: string) => f.split(";")[0])).toEqual([
+      "docker/docker-compose.yml:6: service app publishes 3000:3000 on every interface",
+      "docker/docker-compose.yml:8: service app mounts the Docker socket",
+      "docker/docker-compose.yml:8: service app mounts the host path /var/run/docker.sock",
+      "docker/docker-compose.yml:2: service app has no memory limit (mem_limit: or deploy.resources.limits.memory)",
+    ]);
+  });
+});
+
+describe("block 24: migration folders", () => {
+  it("passes numbered folders with unique numbers", () => {
+    expect(
+      migrationFindings(
+        ctxOf({
+          "prisma/migrations/0001_init/migration.sql": "x",
+          "prisma/migrations/0002_x/migration.sql": "x",
+          "prisma/migrations/migration_lock.toml": "x",
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("fails two folders with one number and an odd name", () => {
+    const out = migrationFindings(
+      ctxOf({
+        "prisma/migrations/20261007120000_a/migration.sql": "x",
+        "prisma/migrations/20261007120000_b/migration.sql": "x",
+        "prisma/migrations/Add-Thing/migration.sql": "x",
+      }),
+    );
+    expect(out).toEqual([
+      expect.stringMatching(
+        /^prisma\/migrations\/Add-Thing: the folder name must be/,
+      ),
+      expect.stringMatching(
+        /^prisma\/migrations: 20261007120000_a and 20261007120000_b share the number 20261007120000/,
+      ),
+    ]);
+  });
+});
+
+describe("block 12: images pinned by digest", () => {
+  it("passes digests, own images and build stages", () => {
+    const ctx = ctxOf({
+      "package.json": '{"name":"samplelab"}',
+      "docker/Dockerfile":
+        "FROM node:22-alpine@sha256:abc AS deps\nFROM deps AS builder\n",
+      "docker/docker-compose.yml":
+        "services:\n  app:\n    image: ${APP_IMAGE:-samplelab-app:latest}\n  db:\n    image: postgres:16-alpine@sha256:def\n",
+    });
+    expect(imagePinFindings(ctx)).toEqual([]);
+  });
+
+  it("fails a third-party image without a digest (a FAIL now, not a warning)", () => {
+    expect(
+      imagePinFindings(
+        ctxOf({
+          "docker/docker-compose.yml":
+            "services:\n  db:\n    image: postgres:16-alpine\n",
+        }),
+      ),
+    ).toEqual([
+      "docker/docker-compose.yml:3: image postgres:16-alpine is not pinned by digest; append @sha256:<digest>",
+    ]);
+  });
+});

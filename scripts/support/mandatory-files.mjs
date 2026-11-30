@@ -1,0 +1,133 @@
+/**
+ * Block 1 of the frame check: the files every Lab carries. Each must exist
+ * and must not be empty (an empty file passes every existence test and
+ * protects nothing).
+ *
+ * Never list `src/app/(app)/loading.tsx`: a group-wide loading boundary turns
+ * notFound() into HTTP 200, so block 13 FORBIDS it (a unit test guards this).
+ */
+export const MANDATORY_FILES = [
+  "docker/Dockerfile",
+  "docker/docker-compose.yml",
+  "docker/compose.staging.yml",
+  ".github/workflows/ci.yml",
+  ".env.example",
+  "src/lib/lab.ts",
+  "src/lib/auth.ts",
+  "src/lib/jwt-guard.ts",
+  "src/lib/scopes.ts",
+  "src/lib/rate-limit.ts",
+  "src/lib/subject-erasure.ts",
+  "src/lib/platform-reassign-auth.ts",
+  "src/lib/platform/customer-mail.ts",
+  "src/middleware.ts",
+  "src/instrumentation.ts",
+  // Self-registration at the platform registry.
+  "src/lib/platform/register.ts",
+  "src/app/api/health/route.ts",
+  "src/app/api/platform/export/route.ts",
+  // The Lab side of the contract edge `brain-memory-recall`.
+  "src/app/api/platform/brain-status/route.ts",
+  "src/app/api/platform/organisation/route.ts",
+  "src/server/services/platform-delete.ts",
+  "tests/unit/platform-delete-coverage.test.ts",
+  "tests/unit/platform-export-coverage.test.ts",
+  "src/app/api/platform/member/route.ts",
+  "src/server/services/platform-delete-member.ts",
+  "tests/unit/platform-delete-member-coverage.test.ts",
+  "src/app/api/mcp/route.ts",
+  "src/app/api/mcp/describe/route.ts",
+  "src/app/api/platform/reassign-owner/route.ts",
+  "src/app/api/v1/openapi.json/route.ts",
+  // The door code is the shared module `doors` (beyondles-shared), generated
+  // into src/lib/doors and pinned by block 5d. The Lab keeps its manifest,
+  // scopes, settings and the thin wrappers.
+  "src/lib/doors/.shared-version",
+  "src/lib/doors/door-contract.md",
+  "src/lib/doors/on-behalf.ts",
+  "src/lib/doors/tool-door/markers.ts",
+  "src/lib/doors/tool-door/obo-door.ts",
+  "src/lib/doors/tool-door/release-gate.ts",
+  "src/lib/platform/on-behalf.ts",
+  "src/lib/tool-door/host.ts",
+  "src/lib/tool-door/key-exchange.ts",
+  "tests/unit/tool-catalog.test.ts",
+  "tests/unit/scopes.test.ts",
+  "tests/unit/deployment-env.test.ts",
+  // Headless by construction: the manifest, its parity test and the generated
+  // exclusions list.
+  "src/server/functions.manifest.ts",
+  "src/server/machine-door.ts",
+  "tests/unit/parity.test.ts",
+  "docs/EXCLUSIONS.md",
+  "src/app/icon.png",
+  "src/app/apple-icon.png",
+  "src/app/favicon.ico",
+  "public/icon-maskable.png",
+  // Fonts are bundled (block 20); their licences travel with them.
+  "src/app/fonts/OFL-Inter.txt",
+  "src/app/fonts/OFL-Poppins.txt",
+  // Own app icon per Lab: source and render script.
+  "design/app-icon.svg",
+  "scripts/render-icons.mjs",
+  "src/app/kein-zugriff/page.tsx",
+  // Closed-pages design: the shared frame (app-shell), the signed-in layout
+  // that renders it, the states of the signed-in area, the no-access layout
+  // and the server-side Suite links. Block 13 checks what they contain.
+  "src/components/app-shell/index.ts",
+  "src/components/app-shell/app-shell.css",
+  "src/components/app-shell/.shared-version",
+  "src/app/(app)/layout.tsx",
+  "src/app/(app)/error.tsx",
+  "src/app/(app)/not-found.tsx",
+  "src/app/not-found.tsx",
+  "src/lib/lab-nav.tsx",
+  "src/app/kein-zugriff/layout.tsx",
+  "src/app/globals.css",
+  "src/lib/frame.ts",
+  "src/lib/suite-url.ts",
+  "tests/unit/app-shell-frame.test.ts",
+  "mcp/package.json",
+  "mcp/server.mjs",
+  "docs/OFFEN.md",
+  "README.md",
+  // Builder guidance: the template teaches people and AI agents building a Lab.
+  "CLAUDE.md",
+  "AGENTS.md",
+  "docs/BUILDING.md",
+  "docs/SUBMISSION.md",
+  "docs/HANDOVER.md",
+  // Job frame, alert, heartbeat, deletion guards, retention, handover.
+  "src/server/jobs/run-job.ts",
+  "src/server/jobs/alert.ts",
+  "src/lib/platform/ops.ts",
+  "src/server/jobs/heartbeat.ts",
+  "src/server/jobs/deletion-guard.ts",
+  "src/server/retention/registry.ts",
+  "src/server/retention/redaction.ts",
+  "tests/unit/jobs.test.ts",
+  "tests/unit/retention.test.ts",
+  "tests/unit/locale.test.ts",
+  "docs/RETENTION.md",
+  "src/server/jobs/contract-edges.ts",
+  "scripts/contract-check.ts",
+  ".github/workflows/contract-check.yml",
+  "src/server/jobs/simulation.ts",
+  "scripts/simulate.ts",
+  "docs/SIMULATION.md",
+  // Kept mandatory until it is decided whether a Lab without the example
+  // expiry job still carries it (open decision).
+  "ops/cron/expire-notes.sh",
+];
+
+export function mandatoryFileFindings(ctx) {
+  const out = [];
+  for (const rel of MANDATORY_FILES) {
+    const buf = ctx.readBuffer(rel);
+    if (buf === null)
+      out.push(`missing mandatory file: ${rel} (take it from the template)`);
+    else if (buf.length === 0)
+      out.push(`mandatory file is empty: ${rel} (take the template's file)`);
+  }
+  return out;
+}
