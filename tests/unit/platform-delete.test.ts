@@ -146,6 +146,31 @@ describe("deleteOrganisation", () => {
     expect(out.failures).toHaveLength(1);
     expect(JSON.stringify(out)).not.toContain("customer@example.com");
   });
+
+  it("a second run after a full run answers ok with zero counts and touches nothing", async () => {
+    const first = await deleteOrganisation(ORG, RUN);
+    expect(first.ok).toBe(true);
+    // The full run removed the organisation row: the lookup now finds nothing.
+    organisationFindFirst.mockResolvedValue(null);
+    calls.length = 0;
+    transaction.mockClear();
+    const second = await deleteOrganisation(ORG, RUN);
+    expect(second.ok).toBe(true);
+    expect(second.failures).toEqual([]);
+    expect(second.items.every((i) => i.itemCount === 0)).toBe(true);
+    expect(transaction).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
+  });
+
+  it("a run after a failed run completes every planned table", async () => {
+    transaction.mockRejectedValueOnce(new Error("connection lost"));
+    expect((await deleteOrganisation(ORG, RUN)).ok).toBe(false);
+    // The transaction rolled back, so the organisation is still there.
+    const retry = await deleteOrganisation(ORG, RUN);
+    expect(retry.ok).toBe(true);
+    expect(retry.items.filter((i) => i.store === "postgres").every((i) => i.outcome === "success")).toBe(true);
+    expect(calls).toEqual(["note", "apiKey", "organisation"]);
+  });
 });
 
 describe("deleteOrganisation and the memory door", () => {

@@ -8,7 +8,7 @@ import { exportOrganisation } from "@/server/services/platform-export";
  * `GET /api/platform/export?organisationId=<uuid>` — the tenant export for
  * the Beyondles platform (one zip per customer, fanned out to every Lab).
  *
- * Rules (SIDE-PROJECTS.md, "Every Lab implements the export endpoint"):
+ * Rules (docs/FRAME.md 6, "Every Lab implements the export endpoint"):
  *  - security boundary is `X-API-Key` against `PLATFORM_EXPORT_KEY`, constant
  *    time; unset key = `503 EXPORT_NOT_CONFIGURED`, never open;
  *  - `organisationId` validated as a well-formed uuid and no more;

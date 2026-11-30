@@ -49,14 +49,17 @@ export function buildEdges(): Edge[] {
         init: {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-API-Key": env.PLATFORM_API_KEY },
-          // The door contract: { useCase, level }. Smallest possible call.
+          // The door contract: { useCase, level }. A short answer is asked for
+          // in the prompt; the token ceiling stays at the floor of 1024 so a
+          // model that reasons before answering is not cut off (an empty or
+          // truncated answer would fail the contract for the wrong reason).
           body: json({
             organisationId: env.CONTRACT_ORGANISATION_ID,
             purpose: `${LAB_KEY}.contract-check`,
             useCase: "verification",
             level: "economy",
             messages: [{ role: "user", content: "Reply with the single word OK." }],
-            maxTokens: 5,
+            maxTokens: 1024,
           }),
         },
       }),

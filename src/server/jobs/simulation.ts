@@ -88,7 +88,9 @@ export function judgeRequest(scenario: Scenario, exchanges: Exchange[], organisa
         content: `GOAL: ${scenario.goal}\n\nTRANSCRIPT:\n${JSON.stringify(exchanges, null, 1).slice(0, 12_000)}`,
       },
     ],
-    maxTokens: 200,
+    // The judge answers one short JSON line (JUDGE_SYSTEM); 1024 is the
+    // floor so a reasoning model is never cut off before the verdict.
+    maxTokens: 1024,
   };
 }
 

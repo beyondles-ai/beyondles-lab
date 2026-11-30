@@ -1,6 +1,6 @@
 import "server-only";
 
-import { cookies, headers } from "next/headers";
+import { cookies } from "next/headers";
 
 import { SESSION_HINT_COOKIE } from "@/components/app-shell/session-hint";
 import type { ShellLinks, ShellLocale, ShellProduct } from "@/components/app-shell/types";
@@ -30,13 +30,8 @@ export interface FrameContext {
 
 export async function frameContext(orgRole: string | null | undefined): Promise<FrameContext> {
   const jar = await cookies();
-  const head = await headers();
   const locale = (await resolveLocale()) === "de" ? "de" : "en";
-  const startUrl = appStartUrl(
-    process.env.NEXT_PUBLIC_APP_URL,
-    head.get("x-forwarded-host") ?? head.get("host"),
-    head.get("x-forwarded-proto"),
-  );
+  const startUrl = appStartUrl(process.env.NEXT_PUBLIC_APP_URL);
   return {
     locale,
     sessionHint: jar.get(SESSION_HINT_COOKIE)?.value ?? null,

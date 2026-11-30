@@ -25,6 +25,8 @@ export type ApiErrorCode =
   /** On-behalf token: could not be checked (configuration, platform keys, person check). */
   | "token_check_unavailable"
   | "rate_limited"
+  /** The request body is larger than the route accepts (`readJson`, default 1 MB). */
+  | "payload_too_large"
   /** On-behalf token: the named person has no active membership any more. */
   | "person_gone"
   /** On-behalf token: the named person has no access to this Lab. */
@@ -94,10 +96,45 @@ export function apiJson<T>(data: T, status = 200): NextResponse<T> {
   return NextResponse.json(data, { status, headers: { "Cache-Control": "no-store" } });
 }
 
-export async function readJson(request: Request): Promise<unknown> {
+/** Largest JSON body `readJson` accepts unless the route names its own limit: 1 MB. */
+export const DEFAULT_MAX_JSON_BYTES = 1024 * 1024;
+
+function payloadTooLarge(maxBytes: number): ApiError {
+  return new ApiError(413, "payload_too_large", `The body is larger than ${maxBytes} bytes.`);
+}
+
+/**
+ * The request body as JSON, at most `maxBytes` (default 1 MB) long. A larger
+ * body answers 413 `payload_too_large` BEFORE it is parsed: first by its
+ * declared Content-Length, then by counting while reading (a body without a
+ * length, or with a wrong one, stops at the limit). A route that needs more
+ * passes its own limit.
+ */
+export async function readJson(request: Request, options: { maxBytes?: number } = {}): Promise<unknown> {
+  const maxBytes = options.maxBytes ?? DEFAULT_MAX_JSON_BYTES;
+  const declared = Number(request.headers.get("content-length") ?? "");
+  if (Number.isFinite(declared) && declared > maxBytes) throw payloadTooLarge(maxBytes);
+
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  if (request.body) {
+    const reader = request.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) {
+        await reader.cancel();
+        throw payloadTooLarge(maxBytes);
+      }
+      chunks.push(value);
+    }
+  }
+  const text = new TextDecoder().decode(Buffer.concat(chunks));
   try {
-    return await request.json();
-  } catch {
+    return JSON.parse(text);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
     throw new ApiError(400, "invalid_request", "The body is not valid JSON.");
   }
 }

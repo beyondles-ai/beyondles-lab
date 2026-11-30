@@ -1,12 +1,12 @@
 name: Contract check
 
-# Lab learnings (Masoud, 30.09.2026, rule 15): one real, cheap call per
+# Lab learnings (2026-09-30, rule 15): one real, cheap call per
 # platform edge against STAGING, once a day. Every run reports to the staging
 # reporting desk as `<lab>.contract.check`, level 3 (status, never a mail). Lab tests use a
 # fake door; this is the only check that the real edges still answer.
 #
 # Repo secrets a HUMAN must set (Settings > Secrets and variables > Actions),
-# staging values, from Bitwarden "Beyondles Infrastruktur":
+# staging values, from the Beyondles secret store:
 #   PLATFORM_API_URL            https://api-staging.beyondles.ai
 #   PLATFORM_API_KEY            the Lab's STAGING service key
 #   NEXT_PUBLIC_PLATFORM_URL    https://suite-staging.beyondles.ai

@@ -2,6 +2,10 @@
   "name": "examplelab",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=22 <23",
+    "npm": ">=10 <11"
+  },
   "description": "ExampleLab — a Beyondles Lab built from the beyondles-lab template.",
   "scripts": {
     "dev": "next dev -p 3390",
@@ -10,6 +14,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:db": "vitest run --config tests/db/vitest.config.ts",
     "test:watch": "vitest",
     "check:frame": "node scripts/check-frame.mjs",
     "docs:exclusions": "tsx scripts/write-exclusions.ts",

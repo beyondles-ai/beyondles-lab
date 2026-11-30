@@ -1,5 +1,5 @@
 /**
- * The job frame (lab learnings, Masoud 30.09.2026, rule 2).
+ * The job frame (lab learnings, 2026-09-30, rule 2).
  *
  * WHY: a failed chat turn once wrote no log line and the staging AI door was
  * dead for 12 days; a rollout script said "success" after copying nothing.

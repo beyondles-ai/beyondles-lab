@@ -179,6 +179,27 @@ describe("redirect to the Suite login keeps the Lab page", () => {
     await expect(requireOrg()).rejects.toThrow(/^redirect:https:\/\/suite\.test\/login$/);
   });
 
+  it("the callback base is the configured app URL, never the request's Host", async () => {
+    h.requestHeaders = new Headers({ "x-lab-pathname": "/notes", host: "evil.test", "x-forwarded-host": "evil.test" });
+    await expect(requireOrg()).rejects.toThrow(
+      "redirect:https://suite.test/login?callbackUrl=https%3A%2F%2Fexamplelab.test%2Fnotes",
+    );
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "");
+    await expect(requireOrg()).rejects.toThrow(/^redirect:https:\/\/suite\.test\/login$/);
+  });
+
+  it("no platform URL, no production login address", async () => {
+    vi.stubEnv("NEXT_PUBLIC_PLATFORM_URL", "");
+    h.requestHeaders = new Headers({ "x-lab-pathname": "/notes" });
+    const error = await requireOrg().then(
+      () => null,
+      (e: unknown) => e as Error,
+    );
+    expect(error?.message).not.toMatch(/^redirect:/);
+    expect(error?.message).not.toContain("beyondles.ai");
+    expect(error?.message).toMatch(/NEXT_PUBLIC_PLATFORM_URL is not configured/);
+  });
+
   it("a protocol-relative path is never passed on", async () => {
     h.requestHeaders = new Headers({ "x-lab-pathname": "//evil.test/x" });
     await expect(requireOrg()).rejects.toThrow(/^redirect:https:\/\/suite\.test\/login$/);

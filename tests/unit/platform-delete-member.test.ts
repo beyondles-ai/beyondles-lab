@@ -197,6 +197,26 @@ describe("deletePerson", () => {
       timeout: 100_000,
     });
   });
+
+  it("a second run after a full run answers ok with zero counts", async () => {
+    expect((await deletePerson(ORG, USER, TO, RUN)).ok).toBe(true);
+    // The full run left nothing of the person: every statement now matches no row.
+    for (const m of [note.deleteMany, note.updateMany, apiKey.deleteMany, apiKey.updateMany]) {
+      m.mockResolvedValue({ count: 0 });
+    }
+    const second = await deletePerson(ORG, USER, TO, RUN);
+    expect(second.ok).toBe(true);
+    expect(second.items.every((i) => i.itemCount === 0 && i.outcome === "skipped")).toBe(true);
+  });
+
+  it("a run after a failed run completes every planned statement", async () => {
+    transaction.mockRejectedValueOnce(new Error("connection lost"));
+    expect((await deletePerson(ORG, USER, TO, RUN)).ok).toBe(false);
+    const retry = await deletePerson(ORG, USER, TO, RUN);
+    expect(retry.ok).toBe(true);
+    expect(retry.items.every((i) => i.outcome === "success")).toBe(true);
+    expect(note.deleteMany).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("deletePerson and the memory door", () => {

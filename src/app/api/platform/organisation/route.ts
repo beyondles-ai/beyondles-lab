@@ -9,7 +9,7 @@ import { deleteOrganisation } from "@/server/services/platform-delete";
  * the tenant deletion for the Beyondles platform (one erasure per customer,
  * fanned out to every Lab). The counterpart of `GET /api/platform/export`.
  *
- * Rules (SIDE-PROJECTS.md, "Every Lab implements the deletion endpoint"):
+ * Rules (docs/FRAME.md 6a, "Every Lab implements the deletion endpoint"):
  *  - security boundary is `X-API-Key` against `PLATFORM_DELETE_KEY`, constant
  *    time; unset key = `503 DELETE_NOT_CONFIGURED`, never open, and never a
  *    fallback to the export key;

@@ -10,3 +10,12 @@ mcp/node_modules
 logs
 test-results
 coverage
+
+# Database dumps and backups never enter an image (they hold every tenant's
+# data). Not `*.sql`: the Prisma migrations are .sql and the toolchain image
+# needs them.
+*.dump
+*.dump.age
+*.sql.gz
+backups/
+seed-backup*

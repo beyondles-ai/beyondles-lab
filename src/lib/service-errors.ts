@@ -107,30 +107,44 @@ export function toToolResult(error: unknown): ToolErrorResult {
   return toolError(toolErrorText(500, "internal_error", "Unexpected error."));
 }
 
+type ErrorEnvelope = {
+  error?: { code?: unknown; message?: unknown; fields?: unknown };
+};
+
+/**
+ * The `{ error: { code, message, fields } }` envelope of an answer body, or
+ * `null` when the body is no JSON (a proxy page, an empty answer): the caller
+ * then reports the raw body as `http_error`.
+ */
+function parseErrorEnvelope(body: string): ErrorEnvelope | null {
+  if (!body.trim()) return null;
+  try {
+    const parsed: unknown = JSON.parse(body);
+    return parsed && typeof parsed === "object" ? (parsed as ErrorEnvelope) : null;
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+
 /** The default wiring: the tool called `/api/v1` and got an error answer. */
 export function toolErrorFromHttp(
   status: number,
   body: string,
 ): ToolErrorResult {
-  try {
-    const parsed = JSON.parse(body) as {
-      error?: { code?: unknown; message?: unknown; fields?: unknown };
-    };
-    if (
-      typeof parsed.error?.code === "string" &&
-      typeof parsed.error.message === "string"
-    ) {
-      return toolError(
-        toolErrorText(
-          status,
-          parsed.error.code,
-          parsed.error.message,
-          fieldList(parsed.error.fields),
-        ),
-      );
-    }
-  } catch {
-    // not the envelope: fall through
+  const parsed = parseErrorEnvelope(body);
+  if (
+    typeof parsed?.error?.code === "string" &&
+    typeof parsed.error.message === "string"
+  ) {
+    return toolError(
+      toolErrorText(
+        status,
+        parsed.error.code,
+        parsed.error.message,
+        fieldList(parsed.error.fields),
+      ),
+    );
   }
   const short = body.length > 500 ? `${body.slice(0, 500)}…` : body;
   return toolError(
