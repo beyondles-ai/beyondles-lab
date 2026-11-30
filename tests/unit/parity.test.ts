@@ -63,6 +63,7 @@ describe("the template", () => {
       .sort();
     expect(routes).toEqual([
       "DELETE /api/v1/notes/{noteId} deleteNote",
+      "GET /api/v1/functions.json null",
       "GET /api/v1/notes listNotes",
       "GET /api/v1/notes/{noteId} getNote",
       "GET /api/v1/openapi.json null",

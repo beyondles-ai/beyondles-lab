@@ -10,6 +10,10 @@
  * 3. Self-registration at the platform registry (`src/lib/platform/register.ts`),
  *    in the background: the Lab appears in the Suite without a manual
  *    migration. Never blocks the start, does nothing without a platform door.
+ * 4. The function catalogue (card #495, `src/lib/platform/function-catalogue.ts`):
+ *    pushed to the platform now and every 6 hours, so the Suite's key screen
+ *    shows this Lab's areas and functions. Same rules as 3; nothing during
+ *    `next build`.
  */
 export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
@@ -18,9 +22,13 @@ export async function register(): Promise<void> {
   const { door } = await import("@/lib/platform/door");
   const { LAB_NAME } = await import("@/lib/lab");
   const { registerInBackground } = await import("@/lib/platform/register");
+  const { startCataloguePublisher } =
+    await import("@/lib/platform/function-catalogue");
 
   assertProductionEnvSane();
   reportDoorOnce(door(), LAB_NAME);
   // Fire and forget: never awaited, never rejects (it catches everything itself).
   void registerInBackground();
+  // Timers are unref'd and it never throws; without a platform door it does nothing.
+  startCataloguePublisher();
 }
