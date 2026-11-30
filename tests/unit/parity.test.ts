@@ -105,7 +105,10 @@ describe("areas and the function catalogue (#495)", () => {
     expect(catalogue.scopes).toEqual([
       {
         name: "notes:delete",
-        title: { en: "Delete notes permanently", de: "Notizen endgültig löschen" },
+        title: {
+          en: "Delete notes permanently",
+          de: "Notizen endgültig löschen",
+        },
         dangerous: true,
         grantable: true,
       },
@@ -139,7 +142,9 @@ describe("areas and the function catalogue (#495)", () => {
     expect(manifestProblems({ ...input, functions })).toEqual(
       expect.arrayContaining([
         expect.stringMatching(/function lost has no area/),
-        expect.stringMatching(/function stray names the unknown area "elsewhere"/),
+        expect.stringMatching(
+          /function stray names the unknown area "elsewhere"/,
+        ),
       ]),
     );
     expect(
@@ -148,12 +153,16 @@ describe("areas and the function catalogue (#495)", () => {
         vocabulary: [...input.vocabulary, "notes:write"],
         scopes: {
           ...input.scopes,
-          "notes:write": { title: { en: "Write notes", de: "Notizen schreiben" } },
+          "notes:write": {
+            title: { en: "Write notes", de: "Notizen schreiben" },
+          },
         },
       }),
     ).toEqual(
       expect.arrayContaining([
-        expect.stringMatching(/area "notes" collides with the existing scope "notes:write"/),
+        expect.stringMatching(
+          /area "notes" collides with the existing scope "notes:write"/,
+        ),
       ]),
     );
   });

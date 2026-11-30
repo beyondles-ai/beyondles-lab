@@ -40,7 +40,9 @@ const MAX_AREAS = 15;
 
 /** Code without block and line comments (a comment may name a rule). */
 function code(text) {
-  return text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+  return text
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:])\/\/.*$/gm, "$1");
 }
 
 /** Index after the string literal that starts at `i`. */
@@ -64,7 +66,7 @@ function topLevelObjects(src, open) {
   const objects = [];
   let depth = 0;
   let start = -1;
-  for (let i = open; i < src.length; ) {
+  for (let i = open; i < src.length;) {
     const c = src[i];
     if (c === '"' || c === "'" || c === "`") {
       i = skipString(src, i);
@@ -88,7 +90,9 @@ function topLevelObjects(src, open) {
 
 /** The string value of `key: "..."` directly in `text`, or undefined. */
 function stringProp(text, key) {
-  const match = new RegExp(`\\b${key}\\s*:\\s*(["'\`])((?:\\\\.|(?!\\1).)*)\\1`).exec(text);
+  const match = new RegExp(
+    `\\b${key}\\s*:\\s*(["'\`])((?:\\\\.|(?!\\1).)*)\\1`,
+  ).exec(text);
   return match ? match[2] : undefined;
 }
 
@@ -110,7 +114,10 @@ export function readAreas(text) {
     // The title is the first `title: { ... }`; the description has its own key.
     const title = objectProp(object, "title") ?? "";
     return {
-      id: stringProp(object.replace(/\b(title|description)\s*:\s*\{[^}]*\}/g, ""), "id"),
+      id: stringProp(
+        object.replace(/\b(title|description)\s*:\s*\{[^}]*\}/g, ""),
+        "id",
+      ),
       en: stringProp(title, "en"),
       de: stringProp(title, "de"),
     };
@@ -122,8 +129,11 @@ function labScopeNames(text) {
   const clean = code(text);
   const at = /\bLAB_SCOPES\s*=\s*\{/.exec(clean);
   if (!at) return [];
-  const body = topLevelObjects(`[${clean.slice(at.index + at[0].length - 1)}`, 0)[0] ?? "";
-  return [...body.matchAll(/(["'])([a-z][a-z0-9_]*:[a-z0-9_:-]+)\1\s*:/g)].map((m) => m[2]);
+  const body =
+    topLevelObjects(`[${clean.slice(at.index + at[0].length - 1)}`, 0)[0] ?? "";
+  return [...body.matchAll(/(["'])([a-z][a-z0-9_]*:[a-z0-9_:-]+)\1\s*:/g)].map(
+    (m) => m[2],
+  );
 }
 
 /**
@@ -136,24 +146,35 @@ export function keyAreaFindings(io) {
 
   // 1. The areas.
   let areas = [];
-  if (!io.exists(AREAS_FILE)) fail(`missing ${AREAS_FILE} (the Lab's areas, card #495)`);
+  if (!io.exists(AREAS_FILE))
+    fail(`missing ${AREAS_FILE} (the Lab's areas, card #495)`);
   else {
     const declared = readAreas(io.read(AREAS_FILE));
-    if (declared === null) fail(`${AREAS_FILE} does not declare its areas with defineAreas([...]) from @/lib/doors/areas`);
+    if (declared === null)
+      fail(
+        `${AREAS_FILE} does not declare its areas with defineAreas([...]) from @/lib/doors/areas`,
+      );
     else {
       areas = declared;
       if (areas.length < 1 || areas.length > MAX_AREAS)
-        fail(`${AREAS_FILE} declares ${areas.length} areas; a Lab has 1 to ${MAX_AREAS}`);
+        fail(
+          `${AREAS_FILE} declares ${areas.length} areas; a Lab has 1 to ${MAX_AREAS}`,
+        );
       const seen = new Set();
       areas.forEach((area, index) => {
         const label = area.id ? `area "${area.id}"` : `area ${index + 1}`;
         if (!area.id) fail(`${AREAS_FILE}: ${label} has no id: "..."`);
         else if (!AREA_ID.test(area.id) || RESERVED.includes(area.id))
-          fail(`${AREAS_FILE}: ${label}: the id must match ${AREA_ID} and not be read or write`);
-        else if (seen.has(area.id)) fail(`${AREAS_FILE}: ${label} is declared twice`);
+          fail(
+            `${AREAS_FILE}: ${label}: the id must match ${AREA_ID} and not be read or write`,
+          );
+        else if (seen.has(area.id))
+          fail(`${AREAS_FILE}: ${label} is declared twice`);
         if (area.id) seen.add(area.id);
         if (!area.en?.trim() || !area.de?.trim())
-          fail(`${AREAS_FILE}: ${label} needs a title with an English and a German text ({ en: "...", de: "..." })`);
+          fail(
+            `${AREAS_FILE}: ${label} needs a title with an English and a German text ({ en: "...", de: "..." })`,
+          );
       });
     }
   }
@@ -167,17 +188,27 @@ export function keyAreaFindings(io) {
     for (const entry of entries) {
       const value = entry.props.get("area");
       if (value === undefined) {
-        fail(`${MANIFEST}: ${entry.name} declares no area (area: "<id>" from ${AREAS_FILE})`);
+        fail(
+          `${MANIFEST}: ${entry.name} declares no area (area: "<id>" from ${AREAS_FILE})`,
+        );
         continue;
       }
       const id = /^["'`]([^"'`]*)["'`]$/.exec(value)?.[1];
-      if (id === undefined) fail(`${MANIFEST}: ${entry.name}.area must be a string literal, one of ${ids.join(", ") || "the declared areas"}`);
-      else if (!ids.includes(id)) fail(`${MANIFEST}: ${entry.name} names the unknown area "${id}" (declared: ${ids.join(", ") || "none"})`);
+      if (id === undefined)
+        fail(
+          `${MANIFEST}: ${entry.name}.area must be a string literal, one of ${ids.join(", ") || "the declared areas"}`,
+        );
+      else if (!ids.includes(id))
+        fail(
+          `${MANIFEST}: ${entry.name} names the unknown area "${id}" (declared: ${ids.join(", ") || "none"})`,
+        );
       else used.add(id);
     }
     // Entries built by helper functions are invisible to this scan; the parity test sees them.
     if (entries.length > 0) {
-      for (const id of ids) if (!used.has(id)) fail(`${AREAS_FILE}: area "${id}" has no function in ${MANIFEST}`);
+      for (const id of ids)
+        if (!used.has(id))
+          fail(`${AREAS_FILE}: area "${id}" has no function in ${MANIFEST}`);
     }
   }
 
@@ -187,20 +218,39 @@ export function keyAreaFindings(io) {
     for (const id of ids)
       for (const verb of ["read", "write"])
         if (extras.has(`${id}:${verb}`))
-          fail(`${AREAS_FILE}: area "${id}" collides with the extra scope "${id}:${verb}" in ${SCOPES_FILE}; choose another area id`);
+          fail(
+            `${AREAS_FILE}: area "${id}" collides with the extra scope "${id}:${verb}" in ${SCOPES_FILE}; choose another area id`,
+          );
   }
 
   // 4. The catalogue route.
-  if (!io.exists(ROUTE)) fail(`missing ${ROUTE} (GET /api/v1/functions.json, the function catalogue)`);
+  if (!io.exists(ROUTE))
+    fail(
+      `missing ${ROUTE} (GET /api/v1/functions.json, the function catalogue)`,
+    );
   else if (!/\bfunctionCatalogueResponse\s*\(/.test(code(io.read(ROUTE))))
-    fail(`${ROUTE} does not answer with functionCatalogueResponse from @/lib/doors/catalogue`);
+    fail(
+      `${ROUTE} does not answer with functionCatalogueResponse from @/lib/doors/catalogue`,
+    );
 
   // 5. The publisher at start.
-  if (!io.exists(PUBLISHER)) fail(`missing ${PUBLISHER} (pushes the function catalogue to the platform)`);
-  else if (!/\bstartFunctionCataloguePublisher\s*\(/.test(code(io.read(PUBLISHER))))
-    fail(`${PUBLISHER} does not start the shared startFunctionCataloguePublisher`);
-  if (io.exists(INSTRUMENTATION) && !/\bstartCataloguePublisher\s*\(\s*\)/.test(code(io.read(INSTRUMENTATION))))
-    fail(`${INSTRUMENTATION} does not call startCataloguePublisher() (the function catalogue is never published)`);
+  if (!io.exists(PUBLISHER))
+    fail(
+      `missing ${PUBLISHER} (pushes the function catalogue to the platform)`,
+    );
+  else if (
+    !/\bstartFunctionCataloguePublisher\s*\(/.test(code(io.read(PUBLISHER)))
+  )
+    fail(
+      `${PUBLISHER} does not start the shared startFunctionCataloguePublisher`,
+    );
+  if (
+    io.exists(INSTRUMENTATION) &&
+    !/\bstartCataloguePublisher\s*\(\s*\)/.test(code(io.read(INSTRUMENTATION)))
+  )
+    fail(
+      `${INSTRUMENTATION} does not call startCataloguePublisher() (the function catalogue is never published)`,
+    );
 
   return findings;
 }

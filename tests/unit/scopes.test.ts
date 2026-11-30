@@ -89,10 +89,18 @@ describe("missingScopesFor / hasScopesFor (area scopes, #495)", () => {
 
   it("broad scopes and the full-access marker behave exactly as before", () => {
     for (const fn of Object.values(FUNCTIONS)) {
-      for (const granted of [["read"], ["write"], ["read", "write"], ["read", "write", "notes:delete"], [FULL_ACCESS], []]) {
-        expect(missingScopesFor(granted, fn), JSON.stringify([granted, fn.scopes])).toEqual(
-          missingScopes(granted, fn.scopes),
-        );
+      for (const granted of [
+        ["read"],
+        ["write"],
+        ["read", "write"],
+        ["read", "write", "notes:delete"],
+        [FULL_ACCESS],
+        [],
+      ]) {
+        expect(
+          missingScopesFor(granted, fn),
+          JSON.stringify([granted, fn.scopes]),
+        ).toEqual(missingScopes(granted, fn.scopes));
       }
     }
   });
