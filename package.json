@@ -14,6 +14,7 @@
     "check:frame": "node scripts/check-frame.mjs",
     "docs:exclusions": "tsx scripts/write-exclusions.ts",
     "docs:retention": "tsx scripts/write-retention.ts",
+    "notifications:hash": "tsx --tsconfig scripts/tsconfig.json scripts/write-notification-hash.ts",
     "job": "tsx --tsconfig scripts/tsconfig.json scripts/run-job.ts",
     "contract:check": "tsx --tsconfig scripts/tsconfig.json scripts/contract-check.ts",
     "simulate": "tsx --tsconfig scripts/tsconfig.json scripts/simulate.ts",

@@ -10,6 +10,11 @@
  * 3. Self-registration at the platform registry (`src/lib/platform/register.ts`),
  *    in the background: the Lab appears in the Suite without a manual
  *    migration. Never blocks the start, does nothing without a platform door.
+ * 4. The notification types of this Lab (`src/lib/notification-types.ts`) are
+ *    registered at the platform's notification door, idempotently, on every
+ *    start of this web process (the ONE registering process, never the worker
+ *    route). Never blocks the start, never throws; a door that is not ready is
+ *    retried in the background (docs/FRAME.md 9.7).
  */
 export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
@@ -23,4 +28,12 @@ export async function register(): Promise<void> {
   reportDoorOnce(door(), LAB_NAME);
   // Fire and forget: never awaited, never rejects (it catches everything itself).
   void registerInBackground();
+  // Inside a literal `=== "nodejs"` test on purpose: the Edge compile then drops
+  // the import (an early `return` does not), and the notifications module reads
+  // `node:crypto`, which the Edge bundle cannot.
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    const { registerNotificationTypes } = await import("@/lib/notifications/core");
+    const { NOTIFICATION_TYPES } = await import("@/lib/notification-types");
+    void registerNotificationTypes(NOTIFICATION_TYPES);
+  }
 }

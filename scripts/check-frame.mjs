@@ -43,6 +43,7 @@ import { alertCallFindings } from "./support/alert-calls.mjs";
 import { informalAddressFindings } from "./support/informal-address.mjs";
 import { jobReportingFindings } from "./support/job-reporting.mjs";
 import { memoryDoorFindings } from "./support/memory-door.mjs";
+import { notificationFindings } from "./support/notifications.mjs";
 import { loadMessages } from "./support/messages.mjs";
 
 const args = parseFrameArgs(process.argv.slice(2));
@@ -216,6 +217,7 @@ const FRAME_CHECK_FILES = [
   ["scripts", "check-frame.mjs"],
   ["scripts", "support", "frame-rules.mjs"],
   ["scripts", "support", "core-profile.mjs"],
+  ["scripts", "support", "notifications.mjs"],
 ].map((parts) => path.join(root, ...parts));
 const isFrameCheckFile = (f) => FRAME_CHECK_FILES.includes(f);
 const sourceFiles = ["src", "docker", "ops", "scripts", "mcp", ".github"]
@@ -403,6 +405,7 @@ if (!IS_TEMPLATE_REPO) {
   const generated = [
     `${path.sep}src${path.sep}lib${path.sep}platform-client${path.sep}`,
     `${path.sep}src${path.sep}components${path.sep}share${path.sep}`,
+    `${path.sep}src${path.sep}lib${path.sep}notifications${path.sep}`,
     `${path.sep}node_modules${path.sep}`,
   ];
   const files = ["src", "scripts", "ops", "mcp", "docker"]
@@ -535,6 +538,7 @@ const warnings = [];
     ["src", "lib", "platform-client"],
     ["src", "components", "share"],
     ["src", "components", "app-shell"],
+    ["src", "lib", "notifications"],
     ["src", "generated"],
   ].map((parts) => path.join(root, ...parts) + path.sep);
   const globalsCss = path.join(root, "src", "app", "globals.css");
@@ -600,6 +604,34 @@ for (const finding of memoryDoorFindings({ read, exists })) fail(finding);
     .filter((f) => f.endsWith(".sh"))
     .map((f) => ({ rel: path.relative(root, f).split(path.sep).join("/"), text: readFileSync(f, "utf8") }));
   for (const finding of alertCallFindings(shellFiles)) fail(finding);
+}
+
+// 18. Internal notifications (Dev #474, docs/FRAME.md 9.7). A member is
+//     notified through the platform's ONE notification door with the shared
+//     notify(): no ntfy, no web-push, no service worker, no own call of the
+//     door, no own notification table. The bell comes with the shared frame
+//     (route, layout prop, public path, type registration at start).
+//     Rule in scripts/support/notifications.mjs, tested in
+//     tests/unit/notifications-check.test.ts.
+{
+  const manifest = exists(".beyondles-shared.json") ? readJson(".beyondles-shared.json", {}) : {};
+  const generated = (manifest.modules ?? []).map((m) => path.join(root, m.dest) + path.sep);
+  const files = ["src", "scripts", "ops", "docker"]
+    .flatMap((dir) => walk(path.join(root, dir)))
+    .filter((f) => /\.(ts|tsx|mjs|js|sh)$/.test(f))
+    .filter((f) => !isFrameCheckFile(f))
+    .filter((f) => !generated.some((d) => f.startsWith(d)))
+    .map((f) => ({ rel: path.relative(root, f).split(path.sep).join("/"), text: readFileSync(f, "utf8") }));
+  for (const finding of notificationFindings({
+    exists,
+    read,
+    files,
+    schema: read("prisma/schema.prisma"),
+    deps,
+    modules: manifest.modules ?? [],
+    isTemplateRepo: IS_TEMPLATE_REPO,
+  }))
+    fail(finding);
 }
 
 // 15. Customer surfaces (November 2026, docs/FRAME.md 9.1 and 9.6). WARNINGS

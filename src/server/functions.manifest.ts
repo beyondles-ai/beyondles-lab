@@ -221,6 +221,8 @@ export const FRAME_SERVICES: FrameServices = {
     "Person deletion, called by the platform through /api/platform/member.",
   "platform-reassign":
     "Owner hand-over, called by the platform through /api/platform/reassign-owner.",
+  "platform-notifications":
+    "Notification bell: same-origin proxy to the platform notification door, person token from the session cookie.",
 };
 
 /** Server actions that are screen mechanics, not functions. */
