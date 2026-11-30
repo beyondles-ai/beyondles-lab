@@ -37,7 +37,16 @@ Change freely (this is the product):
 - `src/app/api/v1/**` — one REST route per function, starting with
   `openMachineDoor(request, "<functionId>")`.
 - `src/lib/mcp/catalog.ts` — one tool per function, with markers.
-- `src/server/functions.manifest.ts` — every function with its three doors.
+- `src/server/functions.manifest.ts` — every function with its three doors
+  and its `area`.
+- `src/lib/areas.ts` — the Lab's areas (card #495): the groups a person
+  chooses per Beyondles key (no access, read, read and write). Customer
+  words, English and German, one sentence each.
+- `LAB_SCOPES` and `LAB_SCOPE_FLAGS` in `src/lib/scopes.ts` — the Lab's extra
+  scopes, each with `dangerous` and `grantable` decided. Nothing else in that
+  file.
+- `vocabulary` in `src/server/function-catalogue.ts`, only to add a legacy
+  scope name the Lab still checks.
 - `src/server/services/platform-export.ts`, `platform-delete.ts`,
   `platform-delete-member.ts`, `src/server/retention/registry.ts` — add every
   new table there (tests fail until you do).
@@ -55,13 +64,15 @@ Never change (this is the frame, reviewed centrally):
   `src/instrumentation.ts`, `src/lib/rbac.ts`, `src/lib/access-rules.ts`,
   `src/lib/platform-access.ts`, `src/lib/platform/**`, `src/lib/api-auth.ts`,
   `src/lib/api-keys.ts`, `src/lib/api-errors.ts`, `src/lib/service-errors.ts`,
-  `src/lib/scopes.ts`, `src/lib/rate-limit.ts`, `src/lib/actor.ts`,
+  `src/lib/scopes.ts` (except `LAB_SCOPES` and `LAB_SCOPE_FLAGS`), `src/lib/rate-limit.ts`, `src/lib/actor.ts`,
   `src/lib/audit.ts`, `src/lib/suite-usage.ts`, `src/lib/package-usage-view.ts`,
   `src/lib/subject-erasure.ts`, `src/lib/tool-door/**`, `src/lib/platform-client/**`,
   `src/lib/brain-client/**` and `src/lib/doors/**` (generated from `beyondles-ai/beyondles-shared`),
   `src/server/machine-door.ts`,
   `src/server/jobs/**` (add jobs, do not change the frame files),
   `src/app/api/platform/**`, `src/app/api/mcp/**`, `src/app/api/health/**`,
+  `src/app/api/v1/openapi.json/**`, `src/app/api/v1/functions.json/**`,
+  `src/lib/platform/function-catalogue.ts`,
   `src/app/kein-zugriff/**`, `src/components/app-shell/**` (the shared frame,
   generated from `beyondles-ai/beyondles-shared`), `src/app/(app)/layout.tsx`,
   `src/app/(app)/error.tsx`,
@@ -95,6 +106,16 @@ Never change (this is the frame, reviewed centrally):
 - **One function, three doors.** Each service export is in the manifest with
   a screen door, a REST route and an MCP tool, or a written exclusion. The
   parity test fails otherwise.
+- **Every function has an area.** `area: "<id>"` on every manifest entry,
+  from `src/lib/areas.ts`; every area has a function; no area `A` while an
+  extra scope `A:read` or `A:write` exists. The parity test
+  (`manifestProblems`) and block 18 of `check:frame` fail otherwise.
+- **Scopes.** A function needs all scopes its entry names. The one
+  substitution: in area `A`, `A:read` also satisfies `read` and `A:write`
+  satisfies `write`. `A:write` never satisfies `read`, an area scope never
+  satisfies an extra scope, and broad `read` / `write` and `*` work as
+  before. Every machine check passes the manifest entry
+  (`missingScopesFor`, `requireScope(key, FUNCTIONS[id])`).
 - **Every new tenant table** is in the export, the deletion plan, the person
   deletion plan and the retention registry. Four tests fail until it is.
 - **Jobs end with one line and an exit code** (`src/server/jobs/run-job.ts`).
@@ -145,8 +166,8 @@ Never change (this is the frame, reviewed centrally):
 5. MCP: an entry in `src/lib/mcp/catalog.ts` with `TOOL_PREFIX`, markers
    (`access`, `idempotent`, `title` de/en, `capability` when the effect leaves
    the organisation) and `scopes`.
-6. Manifest: the entry in `src/server/functions.manifest.ts` naming all
-   three doors, the scopes and the memory door (`memory`: which results it
+6. Manifest: the entry in `src/server/functions.manifest.ts` naming its
+   `area`, all three doors, the scopes and the memory door (`memory`: which results it
    writes into The Brain and whether it reads, or `excluded` with the
    reason; docs/FRAME.md 4a). A function whose objects are written there
    forgets them on every delete path.
