@@ -3,9 +3,12 @@
  * See `door-contract.md` next to this file for the rules every product's door follows.
  *
  * Everything is re-exported here. Code that ends up in a browser bundle (a key form) imports the
- * pure file it needs (`./scopes`) instead: this index also reaches `node:crypto` and `node:fs`.
+ * pure file it needs (`./scopes`, `./areas`, `./catalogue`) instead: this index also reaches
+ * `node:crypto` and `node:fs`.
  */
 export * from "./manifest";
+export * from "./areas";
+export * from "./catalogue";
 export * from "./parity";
 export * from "./exclusions";
 export * from "./openapi";

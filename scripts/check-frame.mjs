@@ -531,7 +531,10 @@ const warnings = [];
     [/\b(Language|Locale|Lang)(Switch|Switcher|Select|Selector|Toggle|Picker|Menu)\b/, "language switch: the language comes from the Suite (NEXT_LOCALE)"],
     [/\.set\(\s*(LOCALE_COOKIE|["']NEXT_LOCALE["'])/, "writes the language cookie: only the Suite does"],
   ];
+  // Generated shared code is not product UI. The doors copy is pinned byte
+  // for byte by block 5d, and its card references ("#495") are not colours.
   const generatedDirs = [
+    ["src", "lib", "doors"],
     ["src", "lib", "platform-client"],
     ["src", "components", "share"],
     ["src", "components", "app-shell"],

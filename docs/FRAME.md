@@ -1,6 +1,6 @@
 # The frame — what every Beyondles Lab guarantees
 
-Checked on: 2026-11-28
+Checked on: 2026-11-30
 
 This template is the executable form of the Lab frame. A Lab built from it
 passes `/lab-pipeline check` for everything that lives in the repo. The
@@ -360,7 +360,7 @@ test fails when it is stale. `docs/OFFEN.md` no longer lists missing doors.
 
 ### 5.3 The machine doors
 
-**The door code is the shared module `doors`** (beyondles-shared 1.5.1,
+**The door code is the shared module `doors`** (beyondles-shared, since 1.5.1, now 1.15.0,
 card #383), generated into `src/lib/doors` and never edited here: the door
 contract (`src/lib/doors/door-contract.md`: order, error codes, JSON-RPC
 mapping, credentials, scope names), manifest types, parity check and reader,
@@ -437,7 +437,7 @@ like every person.
   there, never in a Lab. That shared check does not run in the public
   template or in a Lab outside the organisation, so `check:frame` block 5d
   also pins the sha256 of every file of the copy (`scripts/support/doors-pin.mjs`,
-  doors 1.5.1). A doors sync updates that pin in the same PR.
+  doors 1.15.0). A doors sync updates that pin in the same PR.
 - The core products (The Brain, Beyondles HorAIzon, Beyondles Suite) carry the
   same doors. `node scripts/check-frame.mjs --profile core --root <product>`
   checks one of them: its `doors.config.json` names the manifest, the parity
