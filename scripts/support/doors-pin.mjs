@@ -20,12 +20,12 @@
  */
 import { createHash } from "node:crypto";
 
-export const DOORS_PIN_VERSION = "1.5.1";
+export const DOORS_PIN_VERSION = "1.15.1";
 
 export const DOORS_PINS = {
   ts: {
     "door-contract.md":
-      "28c4424eb4f2dd18eb581b95550afaeec5de8915983e616f0c0e2c935fbe5e1c",
+      "0c101aa9caddedf93f690eb6f28a87444854a8964c2568131855784029082dde",
     "door-host.ts":
       "be91d0975478660f2ec0e6f47853be0c409392e3c8e73a2995f9c6bc3f33438e",
     "exclusions.ts":
@@ -57,7 +57,7 @@ export const DOORS_PINS = {
     "tool-door/describe.ts":
       "3ce5af3c5cf2e10125017cd0bc2e42f99a1bade3f83eb7112abeab0b84f18f13",
     "tool-door/markers.ts":
-      "8b216956ca5a0a93be3da168bb4e0ed9b5d530467216774b39c4f7a4dc83d723",
+      "b26e5f4a1697dd82cbe5078747d8fe55f03245dea2c0a10564c9310d3e2f349e",
     "tool-door/obo-door.ts":
       "b3aefa1a3c8b73c1a699e9be7bd8354b9acc5e15533564288b805258ed555f35",
     "tool-door/release-gate.ts":
@@ -65,7 +65,7 @@ export const DOORS_PINS = {
   },
   "ts+.js": {
     "door-contract.md":
-      "28c4424eb4f2dd18eb581b95550afaeec5de8915983e616f0c0e2c935fbe5e1c",
+      "0c101aa9caddedf93f690eb6f28a87444854a8964c2568131855784029082dde",
     "door-host.ts":
       "be91d0975478660f2ec0e6f47853be0c409392e3c8e73a2995f9c6bc3f33438e",
     "exclusions.ts":
@@ -97,7 +97,7 @@ export const DOORS_PINS = {
     "tool-door/describe.ts":
       "7a86f3b046d2509fd3e81b5d5aabfa2aaeba745133d1cb8e0f87ce8509fc9970",
     "tool-door/markers.ts":
-      "8b216956ca5a0a93be3da168bb4e0ed9b5d530467216774b39c4f7a4dc83d723",
+      "b26e5f4a1697dd82cbe5078747d8fe55f03245dea2c0a10564c9310d3e2f349e",
     "tool-door/obo-door.ts":
       "b38a2dc79ad4b52c977c1183fee9e8ecace0224e01c61fac21861b90925befbe",
     "tool-door/release-gate.ts":
@@ -105,7 +105,7 @@ export const DOORS_PINS = {
   },
   cjs: {
     "door-contract.md":
-      "28c4424eb4f2dd18eb581b95550afaeec5de8915983e616f0c0e2c935fbe5e1c",
+      "0c101aa9caddedf93f690eb6f28a87444854a8964c2568131855784029082dde",
     "door-host.d.ts":
       "749d62875dfd7fc64c1db503f5c50aef26e1b429bc45f86aa12031c6449b9edf",
     "door-host.js":
@@ -167,9 +167,9 @@ export const DOORS_PINS = {
     "tool-door/describe.js":
       "5c901ced71c9db1705d918ec422912e164182d3f1609573bb41c337a778cabc4",
     "tool-door/markers.d.ts":
-      "d576ba5d1c74f6185207e6e8669c94bb910a340ca098b01550fce830503978ce",
+      "5826b634db44b270f3ee2bfad70144de39bd75d44cdab3ecdc7404425751840a",
     "tool-door/markers.js":
-      "5326184d2e3527795cc831b3c39686f3fe475e31b89c2723b77c38534256ae0a",
+      "e720f4e2e609a45a5883896e0661c3f359623a3fd4702d3925c0966bda02e8fb",
     "tool-door/obo-door.d.ts":
       "0a96c57c4091a93202ca64b967c5d91054523c9bb91475fadb1180b2c0250f0a",
     "tool-door/obo-door.js":

@@ -14,6 +14,7 @@ import { usePathname } from 'next/navigation';
 import { AccountChangeGuard } from './AccountChangeGuard';
 import { ShellContext } from './context';
 import { Footer } from './Footer';
+import { NotificationBell } from './NotificationBell';
 import { shellMessages } from './messages';
 import { findActiveNavItem } from './nav';
 import { parseSessionHint } from './session-hint';
@@ -30,7 +31,9 @@ export function AppShell({
   organisation,
   links,
   sessionHint,
+  sessionHintCookie,
   headerActions,
+  notifications,
   banner,
   legalBaseUrl,
   forceMobile = false,
@@ -68,6 +71,16 @@ export function AppShell({
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [drawerOpen, sidebarId]);
 
+  const bell = notifications ? (
+    <NotificationBell
+      locale={locale}
+      basePath={notifications.basePath}
+      pollMs={notifications.pollMs}
+      settingsHref={`${links.suite.replace(/\/+$/, '')}/settings/notifications`}
+      settingsInternal={product.kind === 'suite'}
+    />
+  ) : null;
+
   const toggleDrawer = useCallback(() => setDrawerOpen((open) => !open), []);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
 
@@ -104,6 +117,7 @@ export function AppShell({
               links={links}
               switching={switching}
               headerActions={headerActions}
+              bell={bell}
               messages={t}
             />
             <main className="by-app-main" id={mainId} tabIndex={-1}>
@@ -118,6 +132,7 @@ export function AppShell({
         </div>
         <AccountChangeGuard
           sessionHint={sessionHint}
+          sessionHintCookie={sessionHintCookie}
           homeHref={product.homeHref}
           switchAccountHref={switching ? links.switchAccount : null}
           locale={locale}

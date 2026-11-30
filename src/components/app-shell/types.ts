@@ -90,6 +90,14 @@ export interface ShellLinks {
   switchAccount?: string;
 }
 
+/** The notification bell of the topbar (Dev #474). */
+export interface ShellNotifications {
+  /** Same-origin base path the product mounted. Default '/api/platform-notifications'. */
+  basePath?: string;
+  /** Unread-count poll in ms. Default 60000, minimum 30000. */
+  pollMs?: number;
+}
+
 export interface AppShellProps {
   locale: ShellLocale;
   product: ShellProduct;
@@ -104,8 +112,20 @@ export interface AppShellProps {
    * guard and decides whether "Switch account" is shown.
    */
   sessionHint?: string | null;
-  /** Product slot in the topbar, left of "Back to Suite" (a bell, a help button). */
+  /**
+   * The name of the cookie `sessionHint` was read from: `sessionCookieNames(suffix).hint` of
+   * `./session-cookies`. The guard watches the cookie of this name in the browser. Missing or
+   * empty: `platform-session-hint`, the name without an environment suffix.
+   */
+  sessionHintCookie?: string | null;
+  /** Product slot in the topbar, left of "Back to Suite" (a help button). The bell is not one: see `notifications`. */
   headerActions?: ReactNode;
+  /**
+   * Turns on the notification bell: the shell renders it in the topbar, left of
+   * `headerActions`. The product mounts the shared same-origin routes first
+   * (`app/api/platform-notifications/[...path]/route.ts`). Missing or null: no bell.
+   */
+  notifications?: ShellNotifications | null;
   /** Shown above the topbar, for example the staging banner. */
   banner?: ReactNode;
   /** Origin of the legal pages. Default `https://beyondles.ai`. */
@@ -148,6 +168,8 @@ export interface NoAccessProps {
   links: NoAccessLinks;
   /** Same as on AppShell: turns on the account-change guard. */
   sessionHint?: string | null;
+  /** Same as on AppShell: the name of the cookie `sessionHint` was read from. */
+  sessionHintCookie?: string | null;
   legalBaseUrl?: string;
   forceMobile?: boolean;
 }
@@ -189,7 +211,7 @@ export interface PageStateProps {
   rows?: number;
 }
 
-export type StatusTone = 'ok' | 'run' | 'wait' | 'err';
+export type StatusTone = 'ok' | 'run' | 'wait' | 'err' | 'neutral';
 
 export interface StatusPillProps {
   tone: StatusTone;

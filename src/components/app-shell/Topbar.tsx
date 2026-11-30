@@ -2,8 +2,8 @@
 
 /**
  * The topbar: burger (phone), compact lockup (phone), breadcrumb "<product> / <page>", the
- * product's own actions, "Back to Suite ↗" (every product except the Suite) and the person
- * button with its menu.
+ * notification bell (when the host turned it on), the product's own actions, "Back to Suite ↗"
+ * (every product except the Suite) and the person button with its menu.
  */
 import type { JSX, ReactNode } from 'react';
 import { IconChevronLeft, IconMenu } from './icons';
@@ -23,6 +23,8 @@ export interface TopbarProps {
   links: ShellLinks | null;
   switching: boolean;
   headerActions?: ReactNode;
+  /** The notification bell, rendered by the shell left of the product's actions. */
+  bell?: ReactNode;
   messages: ShellMessages;
 }
 
@@ -35,6 +37,7 @@ export function Topbar({
   links,
   switching,
   headerActions,
+  bell,
   messages: t,
 }: TopbarProps): JSX.Element {
   return (
@@ -66,7 +69,12 @@ export function Topbar({
         ) : null}
       </nav>
       <span className="by-app-grow" />
-      {headerActions ? <div className="by-app-top-actions">{headerActions}</div> : null}
+      {bell || headerActions ? (
+        <div className="by-app-top-actions">
+          {bell ?? null}
+          {headerActions}
+        </div>
+      ) : null}
       {product.kind !== 'suite' ? (
         <a className="by-app-back" href={suiteUrl} target="_blank" rel="noopener" aria-label={t.backToSuiteLabel}>
           <IconChevronLeft size={16} strokeWidth={1.8} />
