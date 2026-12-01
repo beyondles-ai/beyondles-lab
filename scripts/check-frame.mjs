@@ -91,6 +91,7 @@ import { accessCodeFindings } from "./support/access-code.mjs";
 import {
   MIGRATION_BASELINE,
   baseMigrationFolders,
+  migrationBaseBranch,
   migrationFindings,
 } from "./support/migrations.mjs";
 import { deployFindings } from "./support/deploy-rules.mjs";
@@ -981,10 +982,8 @@ if (isMainModule(import.meta.url)) {
   const release = Boolean(args.release) || isReleasePullRequest();
   const ctx = createContext(root, { release });
   // Block 24 checks the migration baseline against the branch this change
-  // goes into. GITHUB_BASE_REF describes this checkout only, not a --root.
-  const base =
-    args.base ??
-    (args.root === undefined ? process.env.GITHUB_BASE_REF : undefined);
+  // goes into (a release pull request: develop; see migrationBaseBranch).
+  const base = migrationBaseBranch(args);
   if (base) ctx.migrationBase = baseMigrationFolders(root, base);
   else if (ctx.exists(MIGRATION_BASELINE))
     console.error(

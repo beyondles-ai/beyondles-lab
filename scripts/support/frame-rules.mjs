@@ -41,11 +41,17 @@ export const RETIRED_ENV = /\bPLATFORM_SSO_URL\b/;
 /** A comment line: it may NAME a rule; reading a forbidden name is the finding. */
 export const COMMENT_LINE = /^\s*(#|\/\/|\*|\/\*)/;
 
-/** Swallowed failures (lab learnings, rule 2). */
+/**
+ * Swallowed failures (lab learnings, rule 2). An empty handler in any form
+ * (`(e: unknown) => {}`, `async () => {}`) or one that returns undefined
+ * discards the failure. A fallback value the caller then checks
+ * (`res.json().catch(() => null)`, the door clients' way to read a body that
+ * may not be JSON) is handling, not swallowing, and passes.
+ */
 export const SWALLOW = [
   [/catch\s*(\([^)]*\))?\s*\{\s*\}/, "empty catch block"],
   [
-    /\.catch\(\s*(\(\s*\w*\s*\)|\w+)\s*=>\s*(\{\s*\}|undefined\s*\))/,
+    /\.catch\(\s*(?:async\s+)?(?:\([^)]*\)|\w+)\s*=>\s*(?:\{\s*\}|(?:undefined|void\s+0)\s*\))/,
     "promise error swallowed by .catch",
   ],
   [/\|\|\s*true\b/, "`|| true` hides a failed command"],
@@ -56,11 +62,12 @@ export const SWALLOW = [
  * allowed. The comment inside the catch body must state the reason as a
  * sentence. Placeholder words ("ignore", "swallow", "intentionally", "noop",
  * "fine", "error", ...) are taken out wherever they stand; what remains must
- * hold at least four distinct words of two letters or more, and at least two
- * of them outside a small list of filler words ("it", "is", "this", ...).
+ * hold at least four distinct words of two letters or more, at least two
+ * of them outside a small list of filler words ("it", "is", "this", ...),
+ * and at least two distinct words of four letters or more outside that list.
  * A to-do marker is never a reason. So "ignore it, it is fine", "We
- * intentionally swallow this error", "a b c d", "noop" or an empty comment
- * fail.
+ * intentionally swallow this error", "do nothing on failure here",
+ * "a b c d", "noop" or an empty comment fail.
  */
 const PLACEHOLDER_WORDS =
   /\b(?:ignor(?:e|es|ed|ing)|swallow(?:s|ed|ing)?|intentional(?:ly)?|deliberate(?:ly)?|on purpose|no-?op|no op|nothing|empty|silent(?:ly)?|expected|best[- ]effort|ok(?:ay)?|fine|safe|errors?|exceptions?)\b/gi;
@@ -110,7 +117,8 @@ export function isWrittenReason(comment) {
       .filter((w) => w.length >= 2),
   );
   const meaningful = [...words].filter((w) => !FILLER_WORDS.has(w));
-  return words.size >= 4 && meaningful.length >= 2;
+  const long = meaningful.filter((w) => w.length >= 4);
+  return words.size >= 4 && meaningful.length >= 2 && long.length >= 2;
 }
 
 /** The reason written in a catch body (`slice` is the raw text of the match), or null. */

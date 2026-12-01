@@ -18,6 +18,7 @@ import {
 } from "../../scripts/support/hygiene.mjs";
 import {
   baseMigrationFolders,
+  migrationBaseBranch,
   migrationFindings,
 } from "../../scripts/support/migrations.mjs";
 import { cleanLabs, ctxOf, repoRoot } from "../fixtures/check-frame/lab";
@@ -369,6 +370,36 @@ describe("block 24: migration folders", () => {
           ]),
         ),
       ).toEqual([]);
+    });
+
+    // A release pull request (develop -> main) reads develop: a pair applied
+    // on staging is on develop but not yet on main.
+    it("checks a release pull request against develop, not main", () => {
+      const env = (base: string, head: string) => ({
+        GITHUB_BASE_REF: base,
+        GITHUB_HEAD_REF: head,
+      });
+      expect(migrationBaseBranch({}, env("main", "develop"))).toBe("develop");
+      expect(migrationBaseBranch({}, env("develop", "feat/x"))).toBe("develop");
+      expect(migrationBaseBranch({}, env("main", "hotfix/x"))).toBe("main");
+      expect(migrationBaseBranch({}, {})).toBeUndefined();
+      expect(
+        migrationBaseBranch({ root: "/lab" }, env("main", "develop")),
+      ).toBeUndefined();
+      expect(
+        migrationBaseBranch({ base: "main" }, env("main", "develop")),
+      ).toBe("main");
+      const onDevelop = [...merged, "20261201090000_a", "20261201090000_b"];
+      // The pair is on develop (not on main): the release passes.
+      expect(migrationFindings(withBase(pairListed, onDevelop))).toEqual([]);
+      // A listed folder missing from develop still fails.
+      expect(
+        migrationFindings(
+          withBase(pairListed, [...merged, "20261201090000_a"]),
+        ),
+      ).toEqual([
+        "prisma/migration-baseline.json lists 20261201090000_b, which is new in this change (not on origin/develop): the baseline lists only migrations already merged (applied); give the new one the next free number and remove the line",
+      ]);
     });
 
     it("does not offer the baseline for an unlisted pair that is new in this change", () => {

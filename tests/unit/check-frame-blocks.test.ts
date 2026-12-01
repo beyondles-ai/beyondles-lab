@@ -291,6 +291,15 @@ describe("block 9: no swallowed failure", () => {
         "await server.close().catch(() => {\n  // The client is already gone, so there is nobody left to tell.\n});\n",
       "src/lib/c.ts":
         "try { x(); } catch {\n  /*\n   * Ignore: the second attempt below reports the failure with its code.\n   */\n}\n",
+      "src/lib/d.ts":
+        "p.catch((_e: unknown) => {\n  // The preview is optional; the page renders without it.\n});\n",
+      "src/lib/e.ts":
+        "p.catch(async () => {\n  // The socket closed first, so the client already left.\n});\n",
+      "src/lib/f.ts":
+        "p.catch(() => /* The cache warms again on the next request. */ undefined);\n",
+      // A fallback value the caller checks is handling, not swallowing.
+      "src/lib/g.ts":
+        'const body = await res.json().catch(() => null);\nif (!body) throw new Error("bad body");\n',
     });
     expect(findings).toEqual([]);
   });
@@ -312,6 +321,11 @@ describe("block 9: no swallowed failure", () => {
       "src/lib/i.ts": "try { x(); } catch {\n  // ignore it, it is fine\n}\n",
       "src/lib/j.ts":
         "try { x(); } catch {\n  // We intentionally swallow this error\n}\n",
+      "src/lib/k.ts": "p.catch((_e: unknown) => {});\n",
+      "src/lib/l.ts": "p.catch(async () => {});\n",
+      "src/lib/m.ts": "p.catch(() => void 0);\n",
+      "src/lib/n.ts":
+        "try { x(); } catch {\n  // do nothing on failure here\n}\n",
     });
     expect(findings.map((f: string) => f.split(" (")[0].split(";")[0])).toEqual(
       [
@@ -325,6 +339,10 @@ describe("block 9: no swallowed failure", () => {
         "src/lib/h.ts:1: empty catch block with a comment that gives no reason",
         "src/lib/i.ts:1: empty catch block with a comment that gives no reason",
         "src/lib/j.ts:1: empty catch block with a comment that gives no reason",
+        "src/lib/k.ts:1: promise error swallowed by .catch",
+        "src/lib/l.ts:1: promise error swallowed by .catch",
+        "src/lib/m.ts:1: promise error swallowed by .catch",
+        "src/lib/n.ts:1: empty catch block with a comment that gives no reason",
       ],
     );
   });

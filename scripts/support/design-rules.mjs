@@ -48,8 +48,13 @@ export const isClosedPagesSurface = (rel) =>
  *
  * Never inside the signed-in route group `src/app/(app)/`: its layout
  * requires access, so everything there is closed, whatever its name and
- * whatever PUBLIC_PATHS says. And a file that a closed page or a closed
- * component imports keeps the colour rules too (`closedImportHits`).
+ * whatever PUBLIC_PATHS says. A page or component anywhere else under
+ * src/app is out of scope only under a public path: the middleware protects
+ * every other path, so a folder or file name (`src/app/mail/page.tsx`) does
+ * not exempt it; the name rules apply there only to non-component files such
+ * as `src/app/embed.js/route.ts`. And a file that a closed page or a closed
+ * component imports, directly or through further imports, keeps the colour
+ * rules too (`closedImports`).
  *
  * Everything else under src/ keeps every colour rule.
  */
@@ -97,6 +102,10 @@ export function colourOutOfScope(publicPaths) {
     if (rel.startsWith("src/app/(app)/")) return false;
     const address = appAddressOf(rel);
     if (address !== null && isPublic(address)) return true;
+    // A page or component under src/app outside a public path is behind the
+    // login (the middleware protects every path that is not public), so a
+    // folder or file name never exempts it; only PUBLIC_PATHS decides there.
+    if (address !== null && COMPONENT_FILE.test(rel)) return false;
     const parts = rel.split("/");
     const base = parts.pop().replace(/\.[^.]+$/, "");
     if (
@@ -148,29 +157,33 @@ export function resolveImport(fromRel, spec, exists) {
  * D1, closed by imports: a file that a closed page or a closed component
  * imports is part of that page, so a name or a folder does not exempt it.
  * Returns a Map `exempt file -> the closed file that imports it`, followed
- * through further imports (a closed page -> widgets/a.tsx -> widgets/b.css).
+ * through every further import, in scope or not (a closed page -> lib/ui.ts
+ * -> mail/classes.ts, or a closed page -> widgets/a.tsx -> widgets/b.css).
  * Closed importers are the pages and components inside the colour rules:
  * `src/app/**\/*.tsx|jsx` and `src/components/**`.
  */
 export function closedImports(files, read, exists, outOfScope) {
   const pulled = new Map();
-  const inScope = (rel) => !outOfScope(rel) || pulled.has(rel);
+  const isCode = (rel) => /\.(?:[jt]sx?|mjs)$/.test(rel);
   const isClosedImporter = (rel) =>
     /\.[jt]sx?$/.test(rel) &&
-    (/^src\/app\/.*\.[jt]sx$/.test(rel) ||
-      rel.startsWith("src/components/") ||
-      pulled.has(rel));
-  let queue = files.filter((rel) => isClosedImporter(rel) && inScope(rel));
+    (/^src\/app\/.*\.[jt]sx$/.test(rel) || rel.startsWith("src/components/")) &&
+    !outOfScope(rel);
+  // origin: every reached file -> the closed file whose imports reach it.
+  const origin = new Map();
+  let queue = files.filter(isClosedImporter);
+  for (const rel of queue) origin.set(rel, rel);
   while (queue.length > 0) {
     const next = [];
     for (const importer of queue)
       for (const spec of importSpecifiers(read(importer))) {
         const target = resolveImport(importer, spec, exists);
-        if (!target || inScope(target)) continue;
-        pulled.set(target, pulled.get(importer) ?? importer);
-        next.push(target);
+        if (!target || origin.has(target)) continue;
+        origin.set(target, origin.get(importer));
+        if (outOfScope(target)) pulled.set(target, origin.get(importer));
+        if (isCode(target)) next.push(target);
       }
-    queue = next.filter((rel) => /\.[jt]sx?$/.test(rel));
+    queue = next;
   }
   return pulled;
 }

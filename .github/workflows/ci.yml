@@ -47,10 +47,14 @@ jobs:
       - name: Build
         run: npm run build
       # Block 24 reads the base branch (GITHUB_BASE_REF) to check that
-      # prisma/migration-baseline.json lists only merged migrations.
+      # prisma/migration-baseline.json lists only merged migrations; a
+      # release pull request (head develop) reads develop instead.
       - name: Base branch for the frame check
         if: github.event_name == 'pull_request'
         run: git fetch --no-tags --depth=1 origin "+refs/heads/${GITHUB_BASE_REF}:refs/remotes/origin/${GITHUB_BASE_REF}"
+      - name: Develop for the frame check of a release pull request
+        if: github.event_name == 'pull_request' && github.head_ref == 'develop'
+        run: git fetch --no-tags --depth=1 origin "+refs/heads/develop:refs/remotes/origin/develop"
       - name: Frame self-check
         run: npm run check:frame
 

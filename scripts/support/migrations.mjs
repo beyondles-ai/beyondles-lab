@@ -24,10 +24,33 @@
  * folder must already exist there, because only a merged migration can have
  * been applied. A pair that is new in this change cannot hide in the list.
  * Without a base branch (a local run) that part is left to the pull request.
+ *
+ * A release pull request (head `develop`, base `main`) reads develop instead
+ * of main: the listed folders were checked when they entered develop and are
+ * applied on staging, while main gets them only with this release. Read
+ * against main, every applied pair would look "new in this change" and the
+ * release could never pass.
  */
 import { spawnSync } from "node:child_process";
 
 export const MIGRATION_FOLDER = /^\d+_[a-z0-9_]+$/;
+
+/**
+ * The branch block 24 reads the baseline against, or undefined (local run).
+ * `--base <branch>` wins; otherwise, for this checkout only (no `--root`),
+ * the pull request's base branch, or develop when the head is develop (a
+ * release pull request).
+ *
+ * @param {{ base?: string, root?: string }} args
+ * @param {Record<string, string | undefined>} [env]
+ */
+export function migrationBaseBranch(args, env = process.env) {
+  if (args.base) return args.base;
+  if (args.root !== undefined) return undefined;
+  if (env.GITHUB_HEAD_REF === "develop" && env.GITHUB_BASE_REF)
+    return "develop";
+  return env.GITHUB_BASE_REF || undefined;
+}
 
 /**
  * The migration folders on the base branch: `{ ref, folders: Set }`, or

@@ -232,12 +232,20 @@ describe("block 13: colour rules on the closed pages only", () => {
         'const s = { color: "rgb(1,2,3)" };\n',
       "src/components/notes/note-card.tsx": 'const c = "text-zinc-500";\n',
       "src/lib/lab-nav.tsx": 'const c = "bg-[#123456]";\n',
+      // Outside (app) but not on a public path: behind the login, whatever
+      // the folder is called.
+      "src/app/mail/page.tsx":
+        'export default function P() { return <div className="bg-zinc-100" style={{ color: "#ff0000" }} />; }\n',
+      "src/app/(public)/emails/page.tsx": 'const a = "#00ff00";\n',
     });
     expect(
       findings.map((f: string) => f.split(": ").slice(0, 2).join(": ")),
     ).toEqual([
       "src/app/(app)/emails/page.tsx:1: raw hex colour",
+      "src/app/(public)/emails/page.tsx:1: raw hex colour",
       "src/app/(public)/results/page.tsx:1: inline colour function",
+      "src/app/mail/page.tsx:1: Tailwind default palette class",
+      "src/app/mail/page.tsx:1: raw hex colour",
       "src/components/notes/note-card.tsx:1: Tailwind default palette class",
       "src/lib/lab-nav.tsx:1: arbitrary colour class",
     ]);
@@ -260,6 +268,11 @@ describe("block 13: colour rules on the closed pages only", () => {
     expect(out("src/components/widgets/loader.js")).toBe(true);
     expect(out("src/components/widget.css")).toBe(true);
     expect(out("src/components/mailbox-list.tsx")).toBe(false);
+    // Under src/app only PUBLIC_PATHS decides for a page or component; the
+    // name rules still exempt a non-component file there.
+    expect(out("src/app/mail/page.tsx")).toBe(false);
+    expect(out("src/app/embed/page.tsx")).toBe(false);
+    expect(out("src/app/embed.js/route.ts")).toBe(true);
     // The signed-in group stays closed even when a public path covers it.
     expect(colourOutOfScope(["/notes"])("src/app/(app)/notes/page.tsx")).toBe(
       false,
@@ -283,6 +296,11 @@ describe("block 13: colour rules on the closed pages only", () => {
       // Not imported by a closed page: stays out of scope.
       "src/components/emails/welcome.tsx":
         'export const Welcome = () => <td style={{ color: "#222222" }} />;\n',
+      // A closed page -> an in-scope helper -> a re-export from an exempt folder.
+      "src/app/(app)/x/page.tsx":
+        'import { boxClass } from "@/lib/ui";\nexport default function P() { return <div className={boxClass} />; }\n',
+      "src/lib/ui.ts": 'export { boxClass } from "./mail/classes";\n',
+      "src/lib/mail/classes.ts": 'export const boxClass = "bg-zinc-100";\n',
     });
     expect(
       findings.map((f: string) => f.split(": ").slice(0, 2).join(": ")),
@@ -292,6 +310,7 @@ describe("block 13: colour rules on the closed pages only", () => {
       "src/components/emails/card.tsx:1: raw hex colour",
       "src/components/widgets/stat-tile.tsx:1: arbitrary colour class",
       "src/components/widgets/stat-tile.tsx:1: raw hex colour",
+      "src/lib/mail/classes.ts:1: Tailwind default palette class",
     ]);
     expect(
       findings.find((f: string) =>
@@ -300,6 +319,9 @@ describe("block 13: colour rules on the closed pages only", () => {
     ).toMatch(
       /\(src\/components\/emails\/card\.tsx is used by the closed page src\/app\/\(app\)\/page\.tsx; it keeps the colour rules\)$/,
     );
+    expect(
+      findings.find((f: string) => f.startsWith("src/lib/mail/classes.ts")),
+    ).toMatch(/is used by the closed page src\/app\/\(app\)\/x\/page\.tsx;/);
   });
 
   it("still fails a raw hex or an inline colour on a page", () => {

@@ -154,8 +154,9 @@ Never change (this is the frame, reviewed centrally):
   templates, report renderers, embeddable widgets and public pages with
   inline styles are out of scope: put them in a folder such as `emails/` or
   `embed/`, a widget script or stylesheet in `widgets/`, or a public page
-  under a public path; never a page in `src/app/(app)/`, a React component
-  named "widget", or a file a closed page imports; `docs/FRAME.md` 10.1,
+  under a public path; never a page in `src/app/(app)/` or any other page
+  under `src/app` outside a public path (a folder name does not exempt it),
+  a React component named "widget", or a file a closed page imports; `docs/FRAME.md` 10.1,
   block 13). No own "Back to
   Suite" link and no language switch: the frame and the Suite cover them.
   The sidebar lists only pages of this Lab. Block 13 of `check:frame` fails
@@ -203,7 +204,8 @@ Never change (this is the frame, reviewed centrally):
   and CI Node major (block 19). Migrations are folders with a unique leading
   number (block 24); duplicates already applied on a database are listed
   once in `prisma/migration-baseline.json`, never a new one (in a pull
-  request every listed folder must already be on the base branch). `.dockerignore` keeps dumps, backups and `.env` out of
+  request every listed folder must already be on the base branch, on
+  develop for a release pull request). `.dockerignore` keeps dumps, backups and `.env` out of
   the image (block 21). Compose services have restart, health check and a
   memory limit, ports only on `127.0.0.1` (block 23). Deploy scripts never
   use `flock -n`, a seed, `docker restart` or `git clean`, and dump only
