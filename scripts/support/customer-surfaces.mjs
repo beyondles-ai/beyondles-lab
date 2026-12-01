@@ -100,7 +100,9 @@ export function messageWarnings(label, tree) {
     if (key.split(".").some(isCostName)) out.push(`${label} "${key}": the key names cost, euro or tokens; customers never see cost, euro or token counts; rename it or keep it off the customer surfaces (docs/FRAME.md 9.1)`);
     if (typeof value !== "string") continue;
     if (COST_TEXT.test(value)) out.push(`${label} "${key}": the text shows a euro amount or tokens; customers never see cost, euro or token counts; rename it or keep it off the customer surfaces (docs/FRAME.md 9.1)`);
-    if (DASH_TEXT.test(value)) out.push(`${label} "${key}": a dash used as punctuation; write two short sentences or use a comma (docs/FRAME.md 9.6)`);
+    // An en dash between two placeholders or digits is a range, not punctuation.
+    const prose = value.replace(/([}\d])\s?–\s?(?=[{\d])/g, "$1 ");
+    if (DASH_TEXT.test(prose)) out.push(`${label} "${key}": a dash used as punctuation; write two short sentences or use a comma (docs/FRAME.md 9.6)`);
     if (ARROW_TEXT.test(value)) out.push(`${label} "${key}": an arrow in a text; say it in words (docs/FRAME.md 9.6)`);
   }
   return out;

@@ -98,7 +98,9 @@ export function notificationFindings({ exists, read, files, schema, deps, module
   if (/\bheaderActions\b[^>]*(Bell|Notification)/i.test(layout))
     fail("src/app/(app)/layout.tsx puts an own bell into headerActions: the shell renders the one bell");
 
-  if (!withoutComments(read("src/middleware.ts")).includes('"/api/platform-notifications/"'))
+  // The middleware matches public paths by prefix, so the entry may be
+  // written with or without its trailing slash, in either quote.
+  if (!/(["'])\/api\/platform-notifications\/?\1/.test(withoutComments(read("src/middleware.ts"))))
     fail('src/middleware.ts: "/api/platform-notifications/" is not a public path (the route answers 401 itself; a redirect breaks the bell)');
 
   const registers = /registerNotificationTypes\s*\(/.test(withoutComments(read("src/instrumentation.ts")));

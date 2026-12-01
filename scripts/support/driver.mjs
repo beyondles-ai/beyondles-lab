@@ -155,7 +155,9 @@ export function listFiles(root) {
 /**
  * The shared modules a Lab may declare in `.beyondles-shared.json`, each with
  * its one fixed destination. Only these folders count as generated (and are
- * left out of the code rules); any other name or dest fails block 5e.
+ * left out of the code rules); any other name or dest fails block 5e. The
+ * list follows the product modules of beyondles-shared (its README names each
+ * one with its default dest; `web-design` is for public sites, not Labs).
  */
 export const SHARED_MODULE_DESTS = {
   doors: "src/lib/doors",
@@ -164,6 +166,9 @@ export const SHARED_MODULE_DESTS = {
   "brain-client": "src/lib/brain-client",
   "share-ui": "src/components/share",
   notifications: "src/lib/notifications",
+  "advisor-chat": "src/components/advisor-chat",
+  "oauth-door": "src/lib/oauth-door",
+  "standards-client": "src/lib/standards-client",
 };
 
 /**
