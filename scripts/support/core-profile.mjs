@@ -94,16 +94,18 @@ const CONFIG_KEYS = [
 ];
 
 export const USAGE = [
-  "usage: node scripts/check-frame.mjs [--profile lab|core] [--root <folder>] [--json] [--release]",
+  "usage: node scripts/check-frame.mjs [--profile lab|core] [--root <folder>] [--json] [--release] [--base <branch>]",
   "  --profile lab   (default) a Lab built from this template; --root defaults to this repo",
   `  --profile core  a core product; --root <product folder> with a ${DOORS_CONFIG_FILE}`,
   "  --json          (profile lab) print the result of every block as JSON",
   "  --release       (profile lab) also run the release-only rules (also when GITHUB_BASE_REF=main)",
+  "  --base <branch> (profile lab) the branch this change goes into; block 24 checks the migration baseline against it (default: GITHUB_BASE_REF)",
 ].join("\n");
 
 /**
- * `{ profile, root, json?, release? }` or `{ error, usage }`. `root` is
- * absolute or undefined; `json` and `release` are only present when given.
+ * `{ profile, root, json?, release?, base? }` or `{ error, usage }`. `root`
+ * is absolute or undefined; `json`, `release` and `base` are only present
+ * when given.
  */
 export function parseFrameArgs(argv) {
   let profile = "lab";
@@ -117,13 +119,14 @@ export function parseFrameArgs(argv) {
     }
     const eq = arg.indexOf("=");
     const flag = eq === -1 ? arg : arg.slice(0, eq);
-    if (flag !== "--profile" && flag !== "--root")
+    if (flag !== "--profile" && flag !== "--root" && flag !== "--base")
       return { error: `unknown argument ${JSON.stringify(arg)}`, usage: USAGE };
     let value = eq === -1 ? argv[i + 1] : arg.slice(eq + 1);
     if (eq === -1) i += 1;
     if (value === undefined || value === "" || value.startsWith("--"))
       return { error: `${flag} needs a value`, usage: USAGE };
     if (flag === "--profile") profile = value;
+    else if (flag === "--base") flags.base = value;
     else root = path.resolve(value);
   }
   if (profile !== "lab" && profile !== "core")
@@ -138,9 +141,9 @@ export function parseFrameArgs(argv) {
     };
   if (root !== undefined && !(existsSync(root) && statSync(root).isDirectory()))
     return { error: `--root ${root} is not a folder`, usage: USAGE };
-  if (profile === "core" && (flags.json || flags.release))
+  if (profile === "core" && (flags.json || flags.release || flags.base))
     return {
-      error: "--json and --release belong to profile lab",
+      error: "--json, --release and --base belong to profile lab",
       usage: USAGE,
     };
   return { profile, root, ...flags };

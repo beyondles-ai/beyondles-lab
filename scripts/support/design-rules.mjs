@@ -38,18 +38,29 @@ export const isClosedPagesSurface = (rel) =>
  *    parallel slots taken out) lies under a public path of src/middleware.ts
  *    (`PUBLIC_PATHS`), such as a page rendered with inline styles for a
  *    visitor;
- *  - HTML mail templates, report renderers and embeddable scripts or
- *    widgets, recognised by a folder (`emails/`, `mail/`, `embed/`,
- *    `widgets/`, ...) or a file name (`widget.css`, `mail-theme.ts`,
- *    `report-render.ts`, `embed.js`, ...). Never inside the signed-in route
- *    group `src/app/(app)/`: a page there is a closed page whatever its name.
+ *  - HTML mail templates, report renderers and embeddable scripts,
+ *    recognised by a folder (`emails/`, `mail/`, `embed/`, ...) or a file
+ *    name (`mail-theme.ts`, `report-render.ts`, `embed.js`, ...);
+ *  - embeddable widget assets: a `widget`/`widgets` folder or file name
+ *    exempts only a script or stylesheet (`widget.css`, `widgets/loader.js`),
+ *    never a React component (`.tsx`, `.jsx`), because a dashboard tile is
+ *    a closed component whatever its name.
+ *
+ * Never inside the signed-in route group `src/app/(app)/`: its layout
+ * requires access, so everything there is closed, whatever its name and
+ * whatever PUBLIC_PATHS says. And a file that a closed page or a closed
+ * component imports keeps the colour rules too (`closedImportHits`).
  *
  * Everything else under src/ keeps every colour rule.
  */
 const OUT_OF_SCOPE_FOLDER =
-  /^(?:e-?mails?|mails?|mailers?|e-?mail-templates|mail-templates|embeds?|widgets?)(?:\.js)?$/i;
+  /^(?:e-?mails?|mails?|mailers?|e-?mail-templates|mail-templates|embeds?)(?:\.js)?$/i;
 const OUT_OF_SCOPE_NAME =
-  /^(?:(?:e-?mails?|mails?|mailers?|embeds?|widgets?)(?:[-_.](?:templates?|layout|theme|render|renderer|frame|html|styles?|js))?|(?:report|pdf)[-_](?:render|renderer|templates?|html|styles?))$/i;
+  /^(?:(?:e-?mails?|mails?|mailers?|embeds?)(?:[-_.](?:templates?|layout|theme|render|renderer|frame|html|styles?|js))?|(?:report|pdf)[-_](?:render|renderer|templates?|html|styles?))$/i;
+const WIDGET_FOLDER = /^widgets?(?:\.js)?$/i;
+const WIDGET_NAME =
+  /^widgets?(?:[-_.](?:templates?|layout|theme|render|renderer|frame|html|styles?|js))?$/i;
+const COMPONENT_FILE = /\.[jt]sx$/;
 
 /** The string entries of `PUBLIC_PATHS` in src/middleware.ts (comments ignored). */
 export function publicPathsOf(middleware) {
@@ -82,16 +93,86 @@ export function colourOutOfScope(publicPaths) {
           address.startsWith(p.endsWith("/") ? p : `${p}/`)),
     );
   return (rel) => {
+    // First: the signed-in layout makes everything in (app) closed.
+    if (rel.startsWith("src/app/(app)/")) return false;
     const address = appAddressOf(rel);
     if (address !== null && isPublic(address)) return true;
-    if (rel.startsWith("src/app/(app)/")) return false;
     const parts = rel.split("/");
     const base = parts.pop().replace(/\.[^.]+$/, "");
-    return (
+    if (
       parts.some((p) => OUT_OF_SCOPE_FOLDER.test(p)) ||
       OUT_OF_SCOPE_NAME.test(base)
-    );
+    )
+      return true;
+    if (COMPONENT_FILE.test(rel)) return false;
+    return parts.some((p) => WIDGET_FOLDER.test(p)) || WIDGET_NAME.test(base);
   };
+}
+
+/** The module specifiers `code` imports or re-exports (static and dynamic). */
+export function importSpecifiers(code) {
+  const out = [];
+  const text = String(code);
+  for (const m of text.matchAll(
+    /\b(?:import|export)\s+(?:type\s+)?(?:[^"'`;]*?\sfrom\s+)?["']([^"']+)["']/g,
+  ))
+    out.push(m[1]);
+  for (const m of text.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g))
+    out.push(m[1]);
+  return out;
+}
+
+const IMPORT_EXTENSIONS = [".tsx", ".ts", ".jsx", ".js", ".mjs", ".css"];
+
+/** The repo path an `@/` or relative import of `fromRel` points to, or null (a package, or no such file). */
+export function resolveImport(fromRel, spec, exists) {
+  let target;
+  if (spec.startsWith("@/")) target = `src/${spec.slice(2)}`;
+  else if (spec.startsWith("./") || spec.startsWith("../")) {
+    const parts = fromRel.split("/").slice(0, -1);
+    for (const seg of spec.split("/")) {
+      if (seg === "..") parts.pop();
+      else if (seg !== ".") parts.push(seg);
+    }
+    target = parts.join("/");
+  } else return null;
+  const candidates = [
+    target,
+    ...IMPORT_EXTENSIONS.map((e) => `${target}${e}`),
+    ...IMPORT_EXTENSIONS.map((e) => `${target}/index${e}`),
+  ];
+  return candidates.find((c) => /\.[a-z]+$/i.test(c) && exists(c)) ?? null;
+}
+
+/**
+ * D1, closed by imports: a file that a closed page or a closed component
+ * imports is part of that page, so a name or a folder does not exempt it.
+ * Returns a Map `exempt file -> the closed file that imports it`, followed
+ * through further imports (a closed page -> widgets/a.tsx -> widgets/b.css).
+ * Closed importers are the pages and components inside the colour rules:
+ * `src/app/**\/*.tsx|jsx` and `src/components/**`.
+ */
+export function closedImports(files, read, exists, outOfScope) {
+  const pulled = new Map();
+  const inScope = (rel) => !outOfScope(rel) || pulled.has(rel);
+  const isClosedImporter = (rel) =>
+    /\.[jt]sx?$/.test(rel) &&
+    (/^src\/app\/.*\.[jt]sx$/.test(rel) ||
+      rel.startsWith("src/components/") ||
+      pulled.has(rel));
+  let queue = files.filter((rel) => isClosedImporter(rel) && inScope(rel));
+  while (queue.length > 0) {
+    const next = [];
+    for (const importer of queue)
+      for (const spec of importSpecifiers(read(importer))) {
+        const target = resolveImport(importer, spec, exists);
+        if (!target || inScope(target)) continue;
+        pulled.set(target, pulled.get(importer) ?? importer);
+        next.push(target);
+      }
+    queue = next.filter((rel) => /\.[jt]sx?$/.test(rel));
+  }
+  return pulled;
 }
 
 /** A CSS mask uses black as "fully shown", not as a colour. */

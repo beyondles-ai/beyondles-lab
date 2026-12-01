@@ -945,8 +945,11 @@ handled per Lab, and is not part of the profile deletion.
   only folders that exist and share their number with another folder; a new
   folder with a listed number, or any new duplicate, still fails. The file
   is written once for the duplicates a Lab already has and never grows with
-  a new migration. It is the only exception of its kind: there is no
-  general waiver list.
+  a new migration: in a pull request (`GITHUB_BASE_REF`, or `--base
+  <branch>` locally) every listed folder must already exist on the base
+  branch, because only a merged migration can have been applied; CI fetches
+  the base branch for this. It is the only exception of its kind: there is
+  no general waiver list.
 - **Runtime pins** (block 19): `package.json` declares `engines.node` and
   `engines.npm`, and every `FROM node:<v>` in `docker/Dockerfile` and every
   `node-version:` in the workflows has the same Node major.
@@ -1598,10 +1601,15 @@ test; only the rest is review.
   carries a written reason passes** (owner decision of 2026-12-01): its body
   holds a comment that states the reason as a sentence, for example
   `// Storage is blocked in a private window; the list still works without it.`
-  The check counts at least four words after a leading placeholder is taken
-  away; "ignore", "noop", "todo", "best effort", a tool directive such as
-  `eslint-disable` or an empty comment is no reason and still fails, and so
-  does a to-do marker anywhere in the comment. `.catch(() => undefined)` has
+  The check takes placeholder words out wherever they stand ("ignore",
+  "swallow", "intentionally", "noop", "fine", "ok", "safe", "expected",
+  "nothing", "error", "exception", ...) and then needs at least four
+  distinct words of two letters or more, at least two of them outside a
+  small filler list ("it", "is", "this", "the", "we", "to", "here",
+  "anyway", "always", ...). So "ignore", "noop", "best effort", "ignore it,
+  it is fine", "We intentionally swallow this error", "a b c d", a tool
+  directive such as `eslint-disable` or an empty comment is no reason and
+  still fails, and so does a to-do marker anywhere in the comment. `.catch(() => undefined)` has
   no body for a reason: write `.catch(() => { /* reason */ })`. Why: a
   swallowed failure is a job that reports success while it did nothing; a
   written reason lets the reviewer see that the silence is intended (a
@@ -1635,13 +1643,20 @@ test; only the rest is review.
   `src/app` whose address (route groups and slots taken out) lies under a
   public path of `PUBLIC_PATHS` in `src/middleware.ts`, such as a public
   page rendered with inline styles; (b) HTML mail templates, report
-  renderers and embeddable scripts or widgets, recognised by a folder
-  (`emails/`, `mail/`, `mailer/`, `embed/`, `widgets/`, `embed.js/`) or a
-  file name (`widget.css`, `mail-theme.ts`, `email-layout.ts`,
-  `report-render.ts`, `pdf-template.ts`, `embed.js`). The name rule never
-  applies inside `src/app/(app)/`: a page there is a closed page whatever
-  its name. Mail and report code under `src/lib` and `src/server` was never
-  on the surface. A CSS mask and relative colour syntax
+  renderers and embeddable scripts, recognised by a folder (`emails/`,
+  `mail/`, `mailer/`, `embed/`, `embed.js/`) or a file name
+  (`mail-theme.ts`, `email-layout.ts`, `report-render.ts`,
+  `pdf-template.ts`, `embed.js`); (c) embeddable widget assets: a
+  `widget`/`widgets` folder or file name exempts a script or stylesheet
+  (`widget.css`, `widgets/loader.js`), never a React component (`.tsx`,
+  `.jsx`), since a dashboard tile is a closed component whatever its name.
+  Two things close the exemptions: nothing inside `src/app/(app)/` is ever
+  out of scope (its layout requires access, so a page there is closed
+  whatever its name and whatever `PUBLIC_PATHS` says), and a file that a
+  closed page or a closed component imports (`@/` or relative, followed
+  through further imports) keeps every colour rule; its finding says "is
+  used by the closed page ...". Mail and report code under `src/lib` and
+  `src/server` was never on the surface. A CSS mask and relative colour syntax
   (`oklch(from currentColor ...)`) pass. Why: every Beyondles page behind
   the login looks and behaves the same, and a group-wide loading boundary
   turns a 404 into a 200. Enforced by: check block 13.
@@ -1718,8 +1733,9 @@ test; only the rest is review.
   block 23.
 - **24 Migrations.** Section 7, with the closed baseline
   `prisma/migration-baseline.json` for duplicates that are already applied
-  (exact folder names, only folders that exist and share their number; a
-  new duplicate still fails). Why: two migrations with one number apply in
+  (exact folder names, only folders that exist and share their number,
+  only folders already on the base branch in a pull request; a new
+  duplicate still fails). Why: two migrations with one number apply in
   an order nobody chose, and renaming an applied one runs it again.
   Enforced by: check block 24.
 - **25 Token floor.** Section 4. Why: a small cap returns an empty answer

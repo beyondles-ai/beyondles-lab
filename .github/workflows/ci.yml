@@ -46,6 +46,11 @@ jobs:
         run: npm test
       - name: Build
         run: npm run build
+      # Block 24 reads the base branch (GITHUB_BASE_REF) to check that
+      # prisma/migration-baseline.json lists only merged migrations.
+      - name: Base branch for the frame check
+        if: github.event_name == 'pull_request'
+        run: git fetch --no-tags --depth=1 origin "+refs/heads/${GITHUB_BASE_REF}:refs/remotes/origin/${GITHUB_BASE_REF}"
       - name: Frame self-check
         run: npm run check:frame
 

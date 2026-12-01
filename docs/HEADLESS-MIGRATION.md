@@ -1,6 +1,6 @@
 # Adopting "headless by construction" in an existing Lab
 
-Checked on: 2026-11-30
+Checked on: 2026-12-01
 
 The template enforces since 06.10.2026 what it used to only state: every
 function exists once, in a service, and is reachable through the screen,

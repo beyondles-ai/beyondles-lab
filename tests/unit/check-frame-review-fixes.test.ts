@@ -254,8 +254,52 @@ describe("block 13: colour rules on the closed pages only", () => {
     // "/" never opens everything.
     expect(out("src/app/(app)/page.tsx")).toBe(false);
     expect(out("src/app/(app)/widgets/page.tsx")).toBe(false);
-    expect(out("src/components/widgets/frame.tsx")).toBe(true);
+    // A widget name exempts an embeddable script or stylesheet, never a component.
+    expect(out("src/components/widgets/frame.tsx")).toBe(false);
+    expect(out("src/components/dashboard/widget.tsx")).toBe(false);
+    expect(out("src/components/widgets/loader.js")).toBe(true);
+    expect(out("src/components/widget.css")).toBe(true);
     expect(out("src/components/mailbox-list.tsx")).toBe(false);
+    // The signed-in group stays closed even when a public path covers it.
+    expect(colourOutOfScope(["/notes"])("src/app/(app)/notes/page.tsx")).toBe(
+      false,
+    );
+  });
+
+  it("keeps the colour rules on dashboard widgets, a page in (app) under a public path, and an exempt file a closed page imports (D1)", () => {
+    const { findings } = block("13", {
+      ...shared,
+      "src/middleware.ts":
+        'const PUBLIC_PATHS = ["/api/health", "/notes", "/shared/"];\n',
+      "src/app/(app)/notes/page.tsx": 'const a = "#ff0000";\n',
+      "src/components/dashboard/widget.tsx":
+        'export const W = () => <div className="text-zinc-500" />;\n',
+      "src/components/widgets/stat-tile.tsx":
+        'export const T = () => <div className="bg-[#123456]" />;\n',
+      "src/app/(app)/page.tsx":
+        'import { T } from "@/components/widgets/stat-tile";\nimport { Card } from "../../components/emails/card";\nexport default function P() { return <T />; }\n',
+      "src/components/emails/card.tsx":
+        'export const Card = () => <td style={{ color: "#111111" }} />;\n',
+      // Not imported by a closed page: stays out of scope.
+      "src/components/emails/welcome.tsx":
+        'export const Welcome = () => <td style={{ color: "#222222" }} />;\n',
+    });
+    expect(
+      findings.map((f: string) => f.split(": ").slice(0, 2).join(": ")),
+    ).toEqual([
+      "src/app/(app)/notes/page.tsx:1: raw hex colour",
+      "src/components/dashboard/widget.tsx:1: Tailwind default palette class",
+      "src/components/emails/card.tsx:1: raw hex colour",
+      "src/components/widgets/stat-tile.tsx:1: arbitrary colour class",
+      "src/components/widgets/stat-tile.tsx:1: raw hex colour",
+    ]);
+    expect(
+      findings.find((f: string) =>
+        f.startsWith("src/components/emails/card.tsx"),
+      ),
+    ).toMatch(
+      /\(src\/components\/emails\/card\.tsx is used by the closed page src\/app\/\(app\)\/page\.tsx; it keeps the colour rules\)$/,
+    );
   });
 
   it("still fails a raw hex or an inline colour on a page", () => {

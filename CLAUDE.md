@@ -153,7 +153,10 @@ Never change (this is the frame, reviewed centrally):
   never `zinc-`/`slate-`/... classes, raw hex or `bg-[#...]` (HTML mail
   templates, report renderers, embeddable widgets and public pages with
   inline styles are out of scope: put them in a folder such as `emails/` or
-  `widgets/`, or under a public path; `docs/FRAME.md` 10.1, block 13). No own "Back to
+  `embed/`, a widget script or stylesheet in `widgets/`, or a public page
+  under a public path; never a page in `src/app/(app)/`, a React component
+  named "widget", or a file a closed page imports; `docs/FRAME.md` 10.1,
+  block 13). No own "Back to
   Suite" link and no language switch: the frame and the Suite cover them.
   The sidebar lists only pages of this Lab. Block 13 of `check:frame` fails
   otherwise.
@@ -199,7 +202,8 @@ Never change (this is the frame, reviewed centrally):
   downloaded (block 20). `engines` in `package.json` match the Dockerfile
   and CI Node major (block 19). Migrations are folders with a unique leading
   number (block 24); duplicates already applied on a database are listed
-  once in `prisma/migration-baseline.json`, never a new one. `.dockerignore` keeps dumps, backups and `.env` out of
+  once in `prisma/migration-baseline.json`, never a new one (in a pull
+  request every listed folder must already be on the base branch). `.dockerignore` keeps dumps, backups and `.env` out of
   the image (block 21). Compose services have restart, health check and a
   memory limit, ports only on `127.0.0.1` (block 23). Deploy scripts never
   use `flock -n`, a seed, `docker restart` or `git clean`, and dump only

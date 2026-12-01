@@ -54,12 +54,34 @@ export const SWALLOW = [
 /**
  * Owner decision D2 (2026-12-01): a catch that carries a written reason is
  * allowed. The comment inside the catch body must state the reason as a
- * sentence: at least four words once a leading placeholder ("ignore",
- * "noop", "intentionally empty", ...) is taken away, and no to-do marker.
- * "ignore", "noop", "todo", "best effort" or an empty comment is no reason.
+ * sentence. Placeholder words ("ignore", "swallow", "intentionally", "noop",
+ * "fine", "error", ...) are taken out wherever they stand; what remains must
+ * hold at least four distinct words of two letters or more, and at least two
+ * of them outside a small list of filler words ("it", "is", "this", ...).
+ * A to-do marker is never a reason. So "ignore it, it is fine", "We
+ * intentionally swallow this error", "a b c d", "noop" or an empty comment
+ * fail.
  */
-const PLACEHOLDER_LEAD =
-  /^(?:(?:ignored?|ignoring|ignore errors?|swallow(?:ed)?|noop|no-op|no op|nothing|empty|intentional(?:ly)?|on purpose|deliberately|silent(?:ly)?|expected|best[- ]effort|ok|fine|safe)\b[\s:,.;!-]*)+/i;
+const PLACEHOLDER_WORDS =
+  /\b(?:ignor(?:e|es|ed|ing)|swallow(?:s|ed|ing)?|intentional(?:ly)?|deliberate(?:ly)?|on purpose|no-?op|no op|nothing|empty|silent(?:ly)?|expected|best[- ]effort|ok(?:ay)?|fine|safe|errors?|exceptions?)\b/gi;
+const FILLER_WORDS = new Set([
+  "it",
+  "is",
+  "this",
+  "the",
+  "an",
+  "we",
+  "to",
+  "here",
+  "anyway",
+  "always",
+  "that",
+  "be",
+  "and",
+  "or",
+  "so",
+  "just",
+]);
 const TODO_MARKER = /\b(?:todo|fixme|xxx|tbd|hack)\b/i;
 const TOOL_DIRECTIVE =
   /^\s*(?:eslint-disable|eslint-enable|@ts-|prettier-ignore|istanbul|c8 )/i;
@@ -81,9 +103,14 @@ export function commentsIn(text) {
 export function isWrittenReason(comment) {
   const text = String(comment).replace(/\s+/g, " ").trim();
   if (!text || TODO_MARKER.test(text)) return false;
-  const rest = text.replace(PLACEHOLDER_LEAD, "");
-  const words = rest.match(/[\p{L}][\p{L}'’-]*/gu) ?? [];
-  return words.length >= 4;
+  const rest = text.replace(PLACEHOLDER_WORDS, " ");
+  const words = new Set(
+    (rest.match(/[\p{L}][\p{L}'’-]*/gu) ?? [])
+      .map((w) => w.toLowerCase())
+      .filter((w) => w.length >= 2),
+  );
+  const meaningful = [...words].filter((w) => !FILLER_WORDS.has(w));
+  return words.size >= 4 && meaningful.length >= 2;
 }
 
 /** The reason written in a catch body (`slice` is the raw text of the match), or null. */

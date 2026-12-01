@@ -16,7 +16,10 @@ import {
   repoHygieneFindings,
   runtimePinFindings,
 } from "../../scripts/support/hygiene.mjs";
-import { migrationFindings } from "../../scripts/support/migrations.mjs";
+import {
+  baseMigrationFolders,
+  migrationFindings,
+} from "../../scripts/support/migrations.mjs";
 import { cleanLabs, ctxOf, repoRoot } from "../fixtures/check-frame/lab";
 
 /** Blocks 12, 19 to 24 of the frame check: build, image, server and database hygiene. */
@@ -325,6 +328,110 @@ describe("block 24: migration folders", () => {
         "prisma/migration-baseline.json lists 20261029120000_add_comments, which shares its number with no other folder: the baseline holds only already-applied duplicates; remove the line",
         "prisma/migration-baseline.json lists 20260101000000_gone, which is not a folder in prisma/migrations: the baseline holds only applied folders that exist; remove the line",
       ]);
+    });
+
+    // The baseline is append-only against the base branch: only merged
+    // migrations can have been applied.
+    const withBase = (files: Record<string, string>, onBase: string[]) => {
+      return Object.assign(ctxOf(files), {
+        migrationBase: { ref: "origin/develop", folders: new Set(onBase) },
+      });
+    };
+    const pairListed = {
+      ...applied,
+      "prisma/migrations/20261201090000_a/migration.sql": "x",
+      "prisma/migrations/20261201090000_b/migration.sql": "x",
+      ...baseline([
+        "20261007120000_add_reports",
+        "20261007120000_add_tags",
+        "20261201090000_a",
+        "20261201090000_b",
+      ]),
+    };
+    const merged = [
+      "20261007120000_add_reports",
+      "20261007120000_add_tags",
+      "20261029120000_add_comments",
+    ];
+
+    it("fails a new pair listed in the baseline when the base branch does not have it", () => {
+      expect(migrationFindings(withBase(pairListed, merged))).toEqual([
+        "prisma/migration-baseline.json lists 20261201090000_a, which is new in this change (not on origin/develop): the baseline lists only migrations already merged (applied); give the new one the next free number and remove the line",
+        "prisma/migration-baseline.json lists 20261201090000_b, which is new in this change (not on origin/develop): the baseline lists only migrations already merged (applied); give the new one the next free number and remove the line",
+      ]);
+      // Both already merged: the baseline holds.
+      expect(
+        migrationFindings(
+          withBase(pairListed, [
+            ...merged,
+            "20261201090000_a",
+            "20261201090000_b",
+          ]),
+        ),
+      ).toEqual([]);
+    });
+
+    it("does not offer the baseline for an unlisted pair that is new in this change", () => {
+      const out = migrationFindings(
+        withBase(
+          {
+            ...applied,
+            ...baseline([
+              "20261007120000_add_reports",
+              "20261007120000_add_tags",
+            ]),
+            "prisma/migrations/20261201090000_a/migration.sql": "x",
+            "prisma/migrations/20261201090000_b/migration.sql": "x",
+          },
+          [...merged, "20261201090000_a"],
+        ),
+      );
+      expect(out).toEqual([
+        "prisma/migrations: 20261201090000_a and 20261201090000_b share the number 20261201090000; 20261201090000_b is new in this change (not on origin/develop), so not applied anywhere yet: rename the new folder to the next free number",
+      ]);
+    });
+
+    it("fails when the base branch cannot be read, and reads it through git ls-tree", () => {
+      const ctx = Object.assign(ctxOf(applied), {
+        migrationBase: {
+          ref: "origin/develop",
+          error: "not a valid object",
+        },
+      });
+      expect(migrationFindings(ctx)[0]).toMatch(
+        /^block 24 cannot read the migrations of the base branch origin\/develop \(not a valid object\); fetch it first/,
+      );
+      const calls: string[][] = [];
+      const run = (_cmd: string, args: string[]) => {
+        calls.push(args);
+        return args.includes("origin/develop")
+          ? {
+              status: 0,
+              stdout:
+                "prisma/migrations/0001_init/migration.sql\nprisma/migrations/migration_lock.toml\n",
+              stderr: "",
+            }
+          : { status: 128, stdout: "", stderr: "fatal: bad ref" };
+      };
+      const found = baseMigrationFolders("/lab", "refs/heads/develop", run);
+      expect(found).toEqual({
+        ref: "origin/develop",
+        folders: new Set(["0001_init"]),
+      });
+      expect(calls[0]).toEqual([
+        "-C",
+        "/lab",
+        "ls-tree",
+        "-r",
+        "--name-only",
+        "origin/develop",
+        "--",
+        "prisma/migrations",
+      ]);
+      expect(baseMigrationFolders("/lab", "main", run)).toEqual({
+        ref: "origin/main",
+        error: "fatal: bad ref",
+      });
     });
 
     it("fails a baseline of another shape (no general waiver list)", () => {

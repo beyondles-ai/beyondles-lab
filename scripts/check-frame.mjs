@@ -20,6 +20,7 @@
  *   node scripts/check-frame.mjs --root <lab>                     another Lab's folder
  *   node scripts/check-frame.mjs --root <lab> --json              the result as JSON
  *   node scripts/check-frame.mjs --release                        plus the release-only rules
+ *   node scripts/check-frame.mjs --base develop                   block 24 against the base branch
  *   node scripts/check-frame.mjs --profile core --root <product>  a core product
  *
  * With `--root` the check reads that folder and its git index (tracked files
@@ -87,7 +88,11 @@ import {
   tokenFloorFindings,
 } from "./support/door-use.mjs";
 import { accessCodeFindings } from "./support/access-code.mjs";
-import { migrationFindings } from "./support/migrations.mjs";
+import {
+  MIGRATION_BASELINE,
+  baseMigrationFolders,
+  migrationFindings,
+} from "./support/migrations.mjs";
 import { deployFindings } from "./support/deploy-rules.mjs";
 import { staffMailFindings } from "./support/staff-mail.mjs";
 import {
@@ -110,6 +115,7 @@ import {
   sha256,
 } from "./support/frame-manifest.mjs";
 import {
+  closedImports,
   colourOutOfScope,
   externalLinkHits,
   inlineColourHits,
@@ -338,14 +344,17 @@ function sharedVersions(ctx) {
           .map(([name, dest]) => `${name} -> ${dest}`)
           .join(", ")} are shared modules; take the template's file`,
     );
-  return [...unknown, ...sharedVersionFindings({
-    manifest: ctx.sharedManifest,
-    read: ctx.read,
-    exists: ctx.exists,
-    workflows: ctx
-      .under(".github/workflows", /\.ya?ml$/)
-      .map((rel) => ({ rel, text: ctx.read(rel) })),
-  })];
+  return [
+    ...unknown,
+    ...sharedVersionFindings({
+      manifest: ctx.sharedManifest,
+      read: ctx.read,
+      exists: ctx.exists,
+      workflows: ctx
+        .under(".github/workflows", /\.ya?ml$/)
+        .map((rel) => ({ rel, text: ctx.read(rel) })),
+    }),
+  ];
 }
 
 function registration(ctx) {
@@ -636,11 +645,24 @@ function design(ctx) {
   // Owner decision D1: the colour rules apply to the pages behind the login
   // and their components only; public pages, mail, report, embed and widget
   // code cannot read the Lab's stylesheet.
-  const outOfScope = colourOutOfScope(
-    publicPathsOf(ctx.read("src/middleware.ts")),
+  const exempt = colourOutOfScope(publicPathsOf(ctx.read("src/middleware.ts")));
+  const srcFiles = ctx.under("src").filter((f) => !ctx.isGenerated(f));
+  // A file that a closed page or a closed component imports keeps the
+  // colour rules, whatever its folder or name.
+  const usedByClosed = closedImports(
+    srcFiles,
+    (rel) => codeOf(ctx, rel),
+    ctx.exists,
+    exempt,
   );
+  const outOfScope = (rel) => exempt(rel) && !usedByClosed.has(rel);
+  const usedNote = (rel) =>
+    usedByClosed.has(rel)
+      ? ` (${rel} is used by the closed page ${usedByClosed.get(rel)}; it keeps the colour rules)`
+      : "";
   const colourFile = (rel) => !outOfScope(rel);
-  const onClosedPages = (rel) => isClosedPagesSurface(rel) && !outOfScope(rel);
+  const onClosedPages = (rel) =>
+    (isClosedPagesSurface(rel) || usedByClosed.has(rel)) && !outOfScope(rel);
   // [pattern, what, files it applies to, a CSS mask line passes]
   const DESIGN = [
     ...DARK_MODE,
@@ -704,7 +726,8 @@ function design(ctx) {
       for (const [pattern, what, onlyFiles, maskPasses] of DESIGN) {
         if (onlyFiles && !onlyFiles(rel)) continue;
         if (maskPasses && isMaskLine(line)) continue;
-        if (pattern.test(line)) out.push(`${rel}:${i + 1}: ${what}`);
+        if (pattern.test(line))
+          out.push(`${rel}:${i + 1}: ${what}${usedNote(rel)}`);
       }
     });
     if (onClosedPages(rel)) {
@@ -712,7 +735,7 @@ function design(ctx) {
         .map((line) => (isMaskLine(line) ? "" : line))
         .join("\n");
       for (const { n, what } of inlineColourHits(codeText))
-        out.push(`${rel}:${n}: ${what}`);
+        out.push(`${rel}:${n}: ${what}${usedNote(rel)}`);
     }
     if (/\.tsx$/.test(rel)) {
       const jsx = codeOnly(ctx.read(rel));
@@ -957,6 +980,16 @@ if (isMainModule(import.meta.url)) {
     path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const release = Boolean(args.release) || isReleasePullRequest();
   const ctx = createContext(root, { release });
+  // Block 24 checks the migration baseline against the branch this change
+  // goes into. GITHUB_BASE_REF describes this checkout only, not a --root.
+  const base =
+    args.base ??
+    (args.root === undefined ? process.env.GITHUB_BASE_REF : undefined);
+  if (base) ctx.migrationBase = baseMigrationFolders(root, base);
+  else if (ctx.exists(MIGRATION_BASELINE))
+    console.error(
+      `note: no base branch (--base <branch> or GITHUB_BASE_REF), so block 24 does not check that ${MIGRATION_BASELINE} lists only merged migrations; the pull request does`,
+    );
   const results = runBlocks(ctx, labBlocks(loadFrameManifest()));
   if (args.json) {
     console.log(jsonReport(results, ctx));

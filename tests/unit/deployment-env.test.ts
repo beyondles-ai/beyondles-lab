@@ -73,6 +73,7 @@ const NOT_IN_ENV_EXAMPLE = new Map<string, string>([
   ["NEXT_RUNTIME", "set by Next.js itself."],
   ["PORT", "set by the runtime image, locally by scripts/start.mjs."],
   ["HOSTNAME", "set by the runtime image."],
+  ["GITHUB_BASE_REF", "set by GitHub Actions on a pull request; only the frame check reads it (block 24 baseline, release rules)."],
   ["EXAMPLELAB_URL", "setting of the local MCP client (mcp/README.md), lives in the MCP config of the agent."],
   ["EXAMPLELAB_API_KEY", "setting of the local MCP client (mcp/README.md), lives in the MCP config of the agent."],
   ["EXAMPLELAB_TIMEOUT_MS", "setting of the local MCP client (mcp/README.md), lives in the MCP config of the agent."],

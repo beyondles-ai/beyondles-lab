@@ -18,8 +18,61 @@
  * hold only folders that exist and share their number with another folder;
  * a new folder with a listed number still fails. Nothing else can be waived
  * there, and no other block reads the file.
+ *
+ * The list is append-only against the base branch: with a base branch
+ * (`--base <branch>`, or GITHUB_BASE_REF in a pull request) every listed
+ * folder must already exist there, because only a merged migration can have
+ * been applied. A pair that is new in this change cannot hide in the list.
+ * Without a base branch (a local run) that part is left to the pull request.
  */
+import { spawnSync } from "node:child_process";
+
 export const MIGRATION_FOLDER = /^\d+_[a-z0-9_]+$/;
+
+/**
+ * The migration folders on the base branch: `{ ref, folders: Set }`, or
+ * `{ ref, error }` when git cannot read it. `origin/<base>` first, then
+ * `<base>` itself. `run` replaces spawnSync (tests).
+ *
+ * @param {string} root
+ * @param {string} base
+ * @param {(cmd: string, args: string[], options: { encoding: "utf8" }) => { status: number | null, stdout?: unknown, stderr?: unknown }} [run]
+ */
+export function baseMigrationFolders(root, base, run = spawnSync) {
+  const branch = base.replace(/^refs\/heads\//, "");
+  let lastError = "";
+  for (const ref of [`origin/${branch}`, branch]) {
+    const r = run(
+      "git",
+      [
+        "-C",
+        root,
+        "ls-tree",
+        "-r",
+        "--name-only",
+        ref,
+        "--",
+        "prisma/migrations",
+      ],
+      { encoding: "utf8" },
+    );
+    if (r.status === 0)
+      return {
+        ref,
+        folders: new Set(
+          String(r.stdout)
+            .split(/\r?\n/)
+            .map((l) => l.trim().split("/"))
+            .filter((parts) => parts.length >= 4)
+            .map((parts) => parts[2]),
+        ),
+      };
+    lastError = String(r.stderr ?? "")
+      .trim()
+      .split(/\r?\n/)[0];
+  }
+  return { ref: `origin/${branch}`, error: lastError || "git ls-tree failed" };
+}
 
 /** The closed list of already-applied duplicates (optional; absent = empty). */
 export const MIGRATION_BASELINE = "prisma/migration-baseline.json";
@@ -64,6 +117,13 @@ export function migrationFindings(ctx) {
   const baseline = readMigrationBaseline(ctx);
   const listed = new Set(baseline.folders);
   const out = [...baseline.problems];
+  // `ctx.migrationBase`: undefined = no base branch (local run).
+  const base = ctx.migrationBase;
+  if (base?.error)
+    out.push(
+      `block 24 cannot read the migrations of the base branch ${base.ref} (${base.error}); fetch it first (git fetch origin <base>), so the baseline can be checked against what is merged`,
+    );
+  const onBase = base?.folders ? (name) => base.folders.has(name) : null;
   const byNumber = new Map();
   for (const name of folders) {
     if (!MIGRATION_FOLDER.test(name)) {
@@ -84,6 +144,10 @@ export function migrationFindings(ctx) {
       out.push(
         `${MIGRATION_BASELINE} lists ${name}, which shares its number with no other folder: the baseline holds only already-applied duplicates; remove the line`,
       );
+    else if (onBase && !onBase(name))
+      out.push(
+        `${MIGRATION_BASELINE} lists ${name}, which is new in this change (not on ${base.ref}): the baseline lists only migrations already merged (applied); give the new one the next free number and remove the line`,
+      );
   }
   for (const [number, names] of byNumber) {
     if (names.length < 2) continue;
@@ -93,9 +157,13 @@ export function migrationFindings(ctx) {
       out.push(
         `prisma/migrations: ${unlisted.join(" and ")} take${unlisted.length === 1 ? "s" : ""} the number ${number} of the applied duplicates in ${MIGRATION_BASELINE}; a new migration takes the next free number (rename it before it is applied anywhere), the baseline is closed`,
       );
+    else if (onBase && !names.every(onBase))
+      out.push(
+        `prisma/migrations: ${names.join(" and ")} share the number ${number}; ${names.filter((n) => !onBase(n)).join(" and ")} ${names.filter((n) => !onBase(n)).length === 1 ? "is" : "are"} new in this change (not on ${base.ref}), so not applied anywhere yet: rename the new folder to the next free number`,
+      );
     else
       out.push(
-        `prisma/migrations: ${names.join(" and ")} share the number ${number}; give the newer one the next free number. Not yet applied anywhere: rename the folder. Already applied on a database: keep both and list their exact folder names in ${MIGRATION_BASELINE} (a closed list of applied duplicates; never rename an applied migration, Prisma would run it again)`,
+        `prisma/migrations: ${names.join(" and ")} share the number ${number}; give the newer one the next free number. Not yet applied anywhere: rename the folder. Both already merged and applied on a database: keep both and list their exact folder names in ${MIGRATION_BASELINE} (a closed list of applied duplicates; never rename an applied migration, Prisma would run it again)`,
       );
   }
   return out;

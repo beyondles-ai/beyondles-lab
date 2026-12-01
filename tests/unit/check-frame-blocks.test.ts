@@ -306,6 +306,12 @@ describe("block 9: no swallowed failure", () => {
       "src/lib/e.ts": "p.catch(() => { /* */ });\n",
       "src/lib/f.ts":
         "p.catch(() => undefined); // The page closes anyway, nobody waits.\n",
+      // Filler that counts to four words but states no reason.
+      "src/lib/g.ts": "try { x(); } catch {\n  // a b c d\n}\n",
+      "src/lib/h.ts": "try { x(); } catch {\n  // it it it it\n}\n",
+      "src/lib/i.ts": "try { x(); } catch {\n  // ignore it, it is fine\n}\n",
+      "src/lib/j.ts":
+        "try { x(); } catch {\n  // We intentionally swallow this error\n}\n",
     });
     expect(findings.map((f: string) => f.split(" (")[0].split(";")[0])).toEqual(
       [
@@ -315,6 +321,10 @@ describe("block 9: no swallowed failure", () => {
         "src/lib/d.ts:1: empty catch block",
         "src/lib/e.ts:1: promise error swallowed by .catch",
         "src/lib/f.ts:1: promise error swallowed by .catch",
+        "src/lib/g.ts:1: empty catch block with a comment that gives no reason",
+        "src/lib/h.ts:1: empty catch block with a comment that gives no reason",
+        "src/lib/i.ts:1: empty catch block with a comment that gives no reason",
+        "src/lib/j.ts:1: empty catch block with a comment that gives no reason",
       ],
     );
   });
