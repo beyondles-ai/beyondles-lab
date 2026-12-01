@@ -44,3 +44,20 @@ export function domId(reactId: string, suffix: string): string {
 export function currentYear(): number {
   return new Date().getFullYear();
 }
+
+/**
+ * The Suite page for notification settings. It lives at the Suite root, so it is built from the
+ * origin of `links.suite`: a Lab may point `links.suite` at the Suite toolbox ("Back to Suite"),
+ * and `/toolbox/settings/notifications` does not exist. An unparsable value keeps the older
+ * behaviour (the value without trailing slashes plus the path).
+ */
+export function notificationSettingsHref(suite: string): string {
+  const path = '/settings/notifications';
+  try {
+    const { origin } = new URL(suite);
+    if (origin !== 'null') return `${origin}${path}`;
+  } catch {
+    // fall through
+  }
+  return `${suite.replace(/\/+$/, '')}${path}`;
+}

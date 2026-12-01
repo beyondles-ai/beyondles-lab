@@ -50,7 +50,7 @@ export interface NotificationBellProps {
   locale: ShellLocale;
   /** Same-origin base path the product mounted. Default '/api/platform-notifications'. */
   basePath?: string;
-  /** Absolute Suite URL: `${links.suite}/settings/notifications`. */
+  /** Absolute Suite URL: `<origin of links.suite>/settings/notifications` (the Suite root, even when links.suite is the toolbox). */
   settingsHref: string;
   /** Same tab (the Suite itself), else a new tab. */
   settingsInternal?: boolean;

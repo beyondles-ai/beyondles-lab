@@ -21,7 +21,7 @@ import { parseSessionHint } from './session-hint';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
 import type { AppShellProps } from './types';
-import { domId, productTone } from './util';
+import { domId, notificationSettingsHref, productTone } from './util';
 
 export function AppShell({
   locale,
@@ -76,7 +76,7 @@ export function AppShell({
       locale={locale}
       basePath={notifications.basePath}
       pollMs={notifications.pollMs}
-      settingsHref={`${links.suite.replace(/\/+$/, '')}/settings/notifications`}
+      settingsHref={notificationSettingsHref(links.suite)}
       settingsInternal={product.kind === 'suite'}
     />
   ) : null;
