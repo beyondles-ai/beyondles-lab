@@ -1,11 +1,11 @@
 # Simulation before handover
 
-Checked on: 2026-10-07
+Checked on: 2026-12-01
 
-Lab learnings (Masoud, 30.09.2026, rule 13): after the deadline, 48
-simulated conversations showed that only 5 of 18 reached a reservation. No
-unit test and no hand test had shown it. Every Lab runs a simulation with a
-judge **before** handover and puts the score and the failing cases into
+Why: in an earlier Lab, simulated conversations showed after the handover
+that most of them never reached the Lab's goal, although every unit test and
+every hand test had passed. Every Lab runs a simulation with a judge
+**before** handover and puts the score and the failing cases into
 `docs/HANDOVER.md`.
 
 ## What it does
@@ -26,8 +26,8 @@ Run it by hand against staging, or against a local stack with the door set.
 
 ## Settings
 
-`SIM_LAB_URL`, `SIM_API_KEY` (a Lab API key with read + write for the test
-organisation), `SIM_ORGANISATION_ID`, `PLATFORM_API_URL`,
+`SIM_LAB_URL`, `SIM_API_KEY` (a Beyondles key from the Suite, Settings,
+Access, with read + write on this Lab for the test organisation), `SIM_ORGANISATION_ID`, `PLATFORM_API_URL`,
 `PLATFORM_API_KEY`, optional `SIM_MIN_PERCENT`. Put them in your local
 `.env`, never in a file in the repo.
 

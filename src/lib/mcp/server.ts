@@ -65,7 +65,7 @@ export interface McpServerContext {
  * Where the own base URL comes from — and why NOTHING of it comes from the
  * request. The Host header belongs to the CALLER; using it as the target of
  * the self-call would let a stranger decide where this server sends the
- * credential. Seven Labs share loopback ports on the Playground.
+ * credential. Several Labs share loopback ports on the Labs host.
  *
  * 1. `MCP_SELF_BASE_URL` if set (proxy, other network namespace).
  * 2. `http://127.0.0.1:${PORT}` — the runtime container sets PORT=3000.

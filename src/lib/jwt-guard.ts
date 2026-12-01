@@ -6,7 +6,7 @@
  * exist — if it did and were used, a compromise of this Lab could forge
  * sessions for the whole platform.
  *
- * Rule (SIDE-PROJECTS.md, "Platform door"): the secret counts ONLY together
+ * Rule (docs/FRAME.md 2, sign-in): the secret counts ONLY together
  * with `ALLOW_LOCAL_JWT=true`, and both belong to local development and CI
  * alone. A production process that finds `JWT_SECRET` without the switch
  * REFUSES TO START (`assertProductionEnvSane`, called from

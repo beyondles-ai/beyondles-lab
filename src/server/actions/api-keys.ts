@@ -12,19 +12,21 @@ import { createApiKey, revokeApiKey } from "@/server/services/api-keys";
 
 const createSchema = z.object({
   name: z.string().trim().min(1).max(80),
-  kind: z.enum(["user", "worker"]).default("user"),
 });
 
 /**
- * Only product admins manage keys. Creating one asks the platform NOW, not
- * from its 60 s cache: a key minted from a session whose token the platform
- * already refuses would be younger than the token floor and outlive it.
+ * Only product admins manage the Lab's WORKER keys. Keys for a person's
+ * programs are created in the Beyondles Suite (card #495), so this action
+ * creates worker keys only and never reads a kind from the form.
+ * Creating one asks the platform NOW, not from its 60 s cache: a key minted
+ * from a session whose token the platform already refuses would be younger
+ * than the token floor and outlive it.
  */
 export async function createApiKeyAction(formData: FormData): Promise<void> {
   const ctx = await requireFreshAccessOrNull();
   if (!ctx || !ctx.isAdmin) redirect("/kein-zugriff");
 
-  const parsed = createSchema.safeParse({ name: formData.get("name"), kind: formData.get("kind") ?? "user" });
+  const parsed = createSchema.safeParse({ name: formData.get("name") });
   // Scopes: the ticked boxes; none = read only (`normaliseKeyScopes`).
   const scopes = normaliseKeyScopes(formData.getAll("scopes"));
   if (!parsed.success) redirect("/settings?error=invalid");
@@ -32,8 +34,7 @@ export async function createApiKeyAction(formData: FormData): Promise<void> {
   const { plaintext } = await createApiKey({
     organisationId: ctx.organisationId,
     name: parsed.data.name,
-    kind: parsed.data.kind,
-    createdByUserId: ctx.session.userId,
+    kind: "worker",
     scopes,
   });
   const jar = await cookies();

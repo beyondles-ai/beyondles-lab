@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { getLocale, getTranslations } from "next-intl/server";
 
 import { PageHeader, PageState, Panel, StatusPill } from "@/components/app-shell";
-import { FIELD, DANGER_BUTTON, LABEL, SELECT } from "@/components/ui/form-classes";
+import { FIELD, DANGER_BUTTON, LABEL } from "@/components/ui/form-classes";
 import { NEW_KEY_COOKIE } from "@/lib/api-keys";
 import { ALL_SCOPES, DEFAULT_KEY_SCOPES, FULL_ACCESS, LAB_SCOPES } from "@/lib/scopes";
 import { requireAccess } from "@/lib/rbac";
@@ -13,36 +13,52 @@ import { listApiKeys } from "@/server/services/api-keys";
 import { createApiKeyAction, dismissNewKeyAction, revokeApiKeyAction } from "@/server/actions/api-keys";
 
 /**
- * Settings: API keys (machine door) and the Team notice. Who is in the
- * organisation and who may use this Lab is decided in the Suite, never here.
- * The freshly created key arrives in a one-time httpOnly flash cookie (60 s),
- * never in the address bar; it is never stored in plaintext.
+ * Settings: the note that keys for a person's programs are created in the
+ * Beyondles Suite (card #495), the Lab's WORKER keys (its scheduled jobs) and
+ * the Team notice. Who is in the organisation and who may use this Lab is
+ * decided in the Suite, never here. The freshly created key arrives in a
+ * one-time httpOnly flash cookie (60 s), never in the address bar; it is
+ * never stored in plaintext. Older personal keys stay in the list, marked,
+ * so an admin can still revoke them; no new one is created here.
  */
 export default async function SettingsPage() {
-  const { access, organisationId, isAdmin } = await requireAccess();
+  const { organisationId, isAdmin } = await requireAccess();
   if (!isAdmin) redirect("/");
   const t = await getTranslations("settings");
   const created = (await cookies()).get(NEW_KEY_COOKIE)?.value;
   const keys = await listApiKeys(organisationId);
   const suite = suiteBaseUrl(platformUrl());
   const locale = (await getLocale()) === "de" ? "de" : "en";
-  const scopeLabel = (scope: string): string =>
+  // An older full access key is replaced by its kind: a worker key by a new
+  // worker key here, any other (an older personal key of a program) by a
+  // Beyondles key from the Suite, since the Lab no longer makes personal keys.
+  const scopeLabel = (scope: string, kind = "worker"): string =>
     scope === FULL_ACCESS
-      ? t("scopeFull")
+      ? t(kind.toLowerCase() === "worker" ? "scopeFull" : "scopeFullProgram")
       : scope in LAB_SCOPES
         ? LAB_SCOPES[scope as keyof typeof LAB_SCOPES][locale]
         : t(scope === "write" ? "scopeWrite" : "scopeRead");
 
-  // The stored kind ("user", "worker") in the form's translated words; an
-  // unknown kind is shown as stored.
+  // The stored kind in plain words: new keys are always worker keys; a USER
+  // key is an older personal key from before card #495. An unknown kind is
+  // shown as stored.
   const kindLabel = (kind: string): string => {
     const k = kind.toLowerCase();
-    return k === "user" ? t("keyKindUser") : k === "worker" ? t("keyKindWorker") : k;
+    return k === "worker" ? t("keyKindWorker") : k === "user" ? t("keyKindPersonalOld") : k;
   };
 
   return (
     <div className="space-y-6">
       <PageHeader kicker={t("kicker")} title={t("title")} titleMuted={t("titleMuted")} description={t("intro")} />
+
+      <Panel title={t("programKeysTitle")}>
+        <div className="space-y-3 p-5 md:px-[22px]">
+          <p className="text-[15px] text-body">{t("programKeysNote")}</p>
+          <a className="by-app-text-link text-sm" href={`${suite}/settings/access`} target="_blank" rel="noopener">
+            {t("programKeysLink")} ↗
+          </a>
+        </div>
+      </Panel>
 
       <Panel title={t("apiKeysTitle")} count={keys.length}>
         <div className="space-y-4 p-5 md:px-[22px]">
@@ -64,13 +80,6 @@ export default async function SettingsPage() {
             <label className="block w-full md:w-auto">
               <span className={LABEL}>{t("keyName")}</span>
               <input name="name" required maxLength={80} className={FIELD} />
-            </label>
-            <label className="block w-full md:w-auto">
-              <span className={LABEL}>{t("keyKind")}</span>
-              <select name="kind" className={SELECT}>
-                <option value="user">{t("keyKindUser")}</option>
-                <option value="worker">{t("keyKindWorker")}</option>
-              </select>
             </label>
             <fieldset>
               <legend className={LABEL}>{t("keyScopes")}</legend>
@@ -116,14 +125,9 @@ export default async function SettingsPage() {
               <tbody>
                 {keys.map((key) => (
                   <tr key={key.id}>
-                    <td>
-                      {key.name}
-                      {key.createdByUserId === access.userId ? (
-                        <span className="font-normal text-muted"> · {t("ownerYou")}</span>
-                      ) : null}
-                    </td>
+                    <td>{key.name}</td>
                     <td>{kindLabel(key.kind)}</td>
-                    <td>{key.scopes.map(scopeLabel).join(", ")}</td>
+                    <td>{key.scopes.map((scope) => scopeLabel(scope, key.kind)).join(", ")}</td>
                     <td>
                       {key.revokedAt ? (
                         <StatusPill tone="wait">{t("statusRevoked")}</StatusPill>
@@ -155,8 +159,7 @@ export default async function SettingsPage() {
                     <StatusPill tone="ok">{t("statusActive")}</StatusPill>
                   )}
                   <span className="by-app-row-meta">
-                    {kindLabel(key.kind)} · {key.scopes.map(scopeLabel).join(", ")}
-                    {key.createdByUserId === access.userId ? ` · ${t("ownerYou")}` : ""}
+                    {kindLabel(key.kind)} · {key.scopes.map((scope) => scopeLabel(scope, key.kind)).join(", ")}
                   </span>
                   {key.revokedAt ? null : (
                     <form action={revokeApiKeyAction} className="col-span-2 mt-2">

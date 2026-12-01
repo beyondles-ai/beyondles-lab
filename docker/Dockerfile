@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # ---------------------------------------------------------------------------
-# ExampleLab — container build (Beyondles Lab frame, Playground server).
+# ExampleLab — container build (Beyondles Lab frame, Beyondles Labs host).
 #
 # Three targets:
 #   builder   — builds the standalone bundle (`next build`, output: "standalone")
@@ -53,6 +53,9 @@ ENV NODE_ENV=production \
 COPY --from=builder --chown=node:node /app/.next/standalone ./
 # Static files are NOT part of the standalone bundle.
 COPY --from=builder --chown=node:node /app/.next/static ./.next/static
+# public/ (icon-maskable.png and anything else served as a plain file) is not
+# part of the standalone bundle either: without it those files answer 404.
+COPY --from=builder --chown=node:node /app/public ./public
 # Translations: next-intl loads them at runtime.
 COPY --from=builder --chown=node:node /app/messages ./messages
 USER node

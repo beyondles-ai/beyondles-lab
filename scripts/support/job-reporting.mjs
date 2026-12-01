@@ -12,9 +12,13 @@
  * And the frame itself must report every run: `run-job.ts` calls
  * `deps.report(result)` unconditionally, `realJobDeps` passes `reportJobRun`.
  *
+ * Entries spread into `JOBS` from constant objects (`...INTAKE_JOBS`, here or
+ * in an imported file) count; a spread that cannot be read fails.
+ *
  * Text rules on purpose (no TypeScript parser here); the unit tests check
  * the same lists at runtime.
  */
+import { constObject, objectTopLevel, spreadParts } from "./memory-door.mjs";
 
 /** Names in the `SCHEDULED_JOBS` array of heartbeat.ts. */
 export function scheduledJobNames(heartbeatSource) {
@@ -38,14 +42,34 @@ export function framedCallNames(files) {
   return names;
 }
 
-export function jobReportingFindings({ read, files }) {
+/**
+ * Keys of `JOBS` with its spreads resolved (`...INTAKE_JOBS` from a constant
+ * object here or in an imported file): `{ names, problems }`. A spread that
+ * cannot be read is a problem, never an empty list.
+ */
+export function runnableJobNamesDeep(io, rel = JOBS_FILE) {
+  const literal = constObject(io.read(rel), "JOBS");
+  if (!literal) return { names: runnableJobNames(io.read(rel)), problems: [] };
+  const { parts, problems } = spreadParts(rel, literal, io);
+  return { names: parts.flatMap((part) => objectTopLevel(part.body).keys), problems };
+}
+
+const JOBS_FILE = "src/server/jobs/jobs.ts";
+
+/**
+ * @param {{ read: (rel: string) => string, exists?: (rel: string) => boolean, files: { rel: string, text: string }[] }} input
+ */
+export function jobReportingFindings({ read, exists, files }) {
   const findings = [];
   const heartbeat = read("src/server/jobs/heartbeat.ts");
-  const jobs = read("src/server/jobs/jobs.ts");
+  const jobs = read(JOBS_FILE);
   const runJob = read("src/server/jobs/run-job.ts");
   const scheduled = scheduledJobNames(heartbeat);
   if (scheduled.length === 0) findings.push("src/server/jobs/heartbeat.ts: SCHEDULED_JOBS lists no job (block 16 cannot read it)");
-  const runnable = new Set(runnableJobNames(jobs));
+  const io = { read, exists: exists ?? ((rel) => read(rel) !== "") };
+  const deep = runnableJobNamesDeep(io);
+  findings.push(...deep.problems);
+  const runnable = new Set(deep.names);
   const framed = framedCallNames(files);
   for (const name of scheduled) {
     if (!runnable.has(name) && !framed.has(name)) {

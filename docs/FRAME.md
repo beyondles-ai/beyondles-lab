@@ -1,11 +1,19 @@
 # The frame — what every Beyondles Lab guarantees
 
-Checked on: 2026-11-28
+Checked on: 2026-12-02
 
 This template is the executable form of the Lab frame. A Lab built from it
 passes `/lab-pipeline check` for everything that lives in the repo. The
 binding operating description is `beyondles-ci/docs/SIDE-PROJECTS.md`; where
 this file and that one disagree, that one wins and this template is updated.
+
+This file is the one rule book of the frame. Sections 1 to 9 explain the
+rules; section 10 lists every rule with its stable id, the reason, and what
+enforces it (a block of `npm run check:frame`, a test, a CI job, or the
+review). One strictness applies to every Lab, new or old: every block of the
+frame check fails, the cosmetic ones too, and there is no waiver list. The
+one closed exception is the list of migrations already applied with a
+shared number (section 7, block 24).
 
 ## 1. Identity
 
@@ -20,22 +28,79 @@ this file and that one disagree, that one wins and this template is updated.
   `NEXT_PUBLIC_APP_URL`. The platform files it in its product registry, the
   Suite reads the registry and creates the Lab's release switch (`labs`,
   `enabled = FALSE`, `stage = 'beta'`). No platform migration, no Suite
-  migration, no Suite list. **Every new Lab carries the "Beta" label** on its
-  Suite tile until Niclas releases it as production-ready (decision 28 Nov
-  2026); the label is switched under `/operator/labs`, per environment. It never blocks the start and does nothing without a platform door.
+  migration, no Suite list. **Every Lab carries the "Beta" label** on its
+  Suite tile until Beyondles releases it as production-ready (decision 28 Nov
+  2026); the label is switched under `/operator/labs`, per environment, and
+  only by Beyondles (rule R3). It never blocks the start and does nothing
+  without a platform door.
   What stays manual: the service key named exactly `LAB_KEY`, and releasing
   the Lab under `/operator/labs`. Protection and product-specific role names
   are set by a platform migration only. Fallback for a Lab that cannot
   register: the two migrations as before (platform `products`, Suite `labs`).
+- **A Lab works on its own** (rule R1). It delivers its result from start to
+  finish with its own screens, jobs and the platform door. An agent in
+  Beyondles HorAIzon may use it through the MCP door; it is never a
+  precondition. The test: an organisation without a single agent switches the
+  Lab on and gets its result.
+- **No special logic per Lab** (rule R2). Access, The Brain, the doors, jobs
+  and alerts work the same way in every Lab, through the frame files.
 
 ## 2. Sign-in: the Suite is the only login
 
-- No password form, no registration, no own session lifetime.
-- The Lab reads the cookie `platform-auth-token` and asks
+- No password form, no registration, no own session lifetime. No route named
+  `login`, `signin`, `sign-in`, `register`, `registration`, `signup`,
+  `sign-up`, `forgot-password` or `reset-password`, no `next-auth`,
+  `@auth/core`, `bcrypt`, `bcryptjs`, `argon2` or `passport-local`, no
+  `CredentialsProvider`, no `ALLOW_LOCAL_*LOGIN` setting (block 28).
+- The Lab reads the Suite's sign-in cookie (`platform-auth-token`, named per
+  environment, next item) and asks
   `GET <NEXT_PUBLIC_PLATFORM_URL>/api/auth/me` (`src/lib/auth.ts`). Each
   environment asks ITS OWN Suite. Sign-in and the gate have no production
   fallback (the middleware answers 503 and Compose refuses to start without
-  the variable); only the "back to Suite" links fall back to beyondles.ai.
+  the variable); only the "back to Suite" links fall back to beyondles.ai
+  (`DEFAULT_SUITE_URL` in `src/lib/suite-url.ts`). Block 6 fails a literal
+  `beyondles.ai/api/auth/me`, a concatenation that builds it, and a
+  production fallback such as `?? "https://beyondles.ai"` in `src/`, `mcp/`
+  and `scripts/`.
+- The cookie's name depends on the environment (card #466). Staging lives
+  under the same domain `.beyondles.ai` as production, so the staging Suite
+  adds a suffix to its session cookies: `platform-auth-token-staging`,
+  `platform-session-hint-staging`. The Lab reads the names through
+  `src/lib/session-cookies.ts` (`AUTH_COOKIE_SUFFIX`), never as a literal: in
+  the middleware, in `src/lib/auth.ts`, in every call to the Suite, and it
+  hands the hint cookie's name to the shell (`sessionHintCookie`).
+  `AUTH_COOKIE_SUFFIX` is **always the value of the Suite this environment
+  signs in against** (`NEXT_PUBLIC_PLATFORM_URL`): `staging` against the
+  staging Suite, not set against the production Suite. A Lab that looks for
+  another name than its Suite writes finds no sign-in; a malformed value
+  stops the request instead of falling back to the names of production.
+  Block 28 fails a session cookie named by hand in `src/` (a quoted
+  `platform-auth-token`, `platform-refresh-token` or `platform-session-hint`,
+  with or without a suffix, or a cookie header built in a template string);
+  comments, unit tests and `src/lib/session-cookies.ts` itself pass. Block 1
+  requires the helper and its test, block 18 pins the helper.
+- **No address from the request** (block 29). The sign-in callback base is
+  `NEXT_PUBLIC_APP_URL` only; without it the middleware answers 503 and
+  Compose refuses to start the `app` service. Code in `src/` never reads
+  `.nextUrl.origin`, `new URL(request.url).origin`, the `host`,
+  `x-forwarded-host` or `x-forwarded-proto` header, and holds no
+  `http://localhost`, `http://127.0.0.1` or `http://0.0.0.0` string literal
+  (comments are not read). An outside address that is configured or stored
+  is not request-derived and passes. The one exception is the documented
+  in-container self-call default of `src/lib/mcp/server.ts` (section 5.7). A
+  request can name any host; an address built from it sends people and
+  tokens wherever the caller wants.
+- **No login address without the platform URL.** Without
+  `NEXT_PUBLIC_PLATFORM_URL`, `loginUrl()` returns no address and
+  `requireSession` throws the configuration error; there is no fallback to
+  the production Suite.
+- **Public paths match whole segments.** The middleware's public paths
+  (`/api/health`, `/api/v1`, the icons, ...) match the path itself or a path
+  below it, never a longer name: `/api/v1x` and `/api/healthx` need a
+  session.
+- **Identity is the Suite user id** (rule R10), never an e-mail address. Ids
+  are compared lower-case. An e-mail changes and can be shared; the user id
+  cannot.
 - `organisationId` comes from the confirmed token, never from the answer body,
   never from a request. Empty or non-uuid = reject. A platform answer for a
   different organisation than the token is refused (`src/lib/rbac.ts`).
@@ -59,10 +124,29 @@ this file and that one disagree, that one wins and this template is updated.
    before every write. The local fallback context applies only while the
    platform door is NOT configured; once it is, the platform's "no" is final.
 
+- **A member row is not product access** (rule R11). The Lab's own member
+  mirror is for display only; who may use the Lab is the platform's answer of
+  level 2, asked per request.
+- **Visibility is filtered first** (rule R12): before any limit, page or
+  sort, and in every search, related-items list, count and export too. A
+  count or a "related" list that sees hidden rows leaks them.
+- **Two organisations in every service test** (rule R57). Every service
+  gets a test with a second organisation: a credential of organisation B
+  cannot read, list, count, export, change or delete a row of organisation
+  A, and a write takes `organisationId` from the actor, never from the body.
+  The template's example is the block "two organisations" in
+  `tests/unit/headless-notes.test.ts`; copy it for every object.
+
 The three files are thin layers over the shared access code in
 `src/lib/platform-client/` (generated from `beyondles-ai/beyondles-shared`,
-checked in CI, never edited here). `/api/health` reports the door in the one
-vocabulary of every product: `ok`, `local`, `unconfigured`, `off`.
+checked in CI, never edited here). A Lab never defines its own `canSee`,
+`canEdit`, `canManage`, `visibleWhere`, `chooseContainer`,
+`allowedVisibilities` or `resolvePersonAccess` outside these frame wrappers
+(block 31): copied access code was the source of most access bugs. Imports
+and calls pass, and so does a variable that holds the answer of one call
+(`const canEdit = canAdmin(...)`); every other own definition fails.
+`/api/health` reports the door in the one vocabulary of every product: `ok`,
+`local`, `unconfigured`, `off`.
 
 People without access land on `/kein-zugriff`: the shared no-access page
 (`NoAccess`, section 3a) with "Back to Suite" and, for the wrong account,
@@ -76,14 +160,16 @@ missing, the same page shows the frame with the error state instead, because
 Every page behind the login looks the same in every Beyondles product
 (design system "closed pages v1", approved 2026-10-13, card #350). The frame
 is not built here; it comes from `beyondles-ai/beyondles-shared`, module
-`app-shell`, as a generated copy in `src/components/app-shell/` (manifest
-`.beyondles-shared.json`, version 1.4.0). Never edit the copy: the CI step
-"Shared code is unchanged" fails on any difference. What a host must do is
+`app-shell`, as a generated copy in `src/components/app-shell/` (the
+version is the one line `version` in `.beyondles-shared.json`; this file
+names no number, so it cannot drift from it, and the CI step "Shared code is
+unchanged" uses the same tag). Never edit the copy: that step fails on any
+difference. What a host must do is
 in `app-shell/HOST-CONTRACT.md` in the shared repo.
 
 - **Signed-in layout** `src/app/(app)/layout.tsx` renders `AppShell`:
   sidebar (Lab name with the "LAB" tag, white, the Lab's own pages only),
-  topbar (breadcrumb, "Back to Suite ↗", person menu), organisation chip,
+  topbar (breadcrumb, notification bell, "Back to Suite ↗", person menu), organisation chip,
   slim footer (Imprint, Privacy, Terms, AI notice). Pages only fill the
   content area.
 - **Sidebar = this Lab only.** Overview, the Lab's objects, and under "Lab"
@@ -126,12 +212,18 @@ in `app-shell/HOST-CONTRACT.md` in the shared repo.
   address in `messages/de.json` (rule and allow-list in
   `scripts/support/informal-address.mjs`). The `share` namespace comes in the
   Sie variant (`.beyondles-shared.json`, `messages.de.variant: "sie"`).
+- **The same language rules everywhere a person reads** (rule R13): mails,
+  documents, PDFs, notifications and aria labels follow the formal "Sie" and
+  the wording rules of 9.6 too, and German is written with real umlauts and
+  "ß" ("für", never "fuer"). Block 7b reads the message files only, so the
+  review checks the rest.
 - **Page structure.** Every top-level page starts with `PageHeader` (kicker,
   two-tone title, one sentence, at most one primary action). Content uses
   `Panel`, `StatGrid`/`StatCard`, `StatusPill`, `PageState` and the classes
   `by-app-table`, `by-app-rows`, `by-app-btn`, `by-app-text-link`.
-- **States.** No `src/app/(app)/loading.tsx`: a group-wide loading boundary turns
-  `notFound()` into HTTP 200 instead of 404 (`check:frame` flags it). A page that
+- **States.** No `src/app/(app)/loading.tsx` and no `src/app/loading.tsx`: a
+  group-wide or root loading boundary turns `notFound()` into HTTP 200 instead
+  of 404 (`check:frame` block 13 fails on both). A page that
   needs a loading state renders `PageState variant="loading"` in its own
   `loading.tsx` next to a page that never calls `notFound()`.
   `src/app/(app)/error.tsx` ("Try again", "Contact support"),
@@ -141,20 +233,37 @@ in `app-shell/HOST-CONTRACT.md` in the shared repo.
   (a failing layout),
   empty lists with `PageState variant="empty"`.
 - **Look.** Light only: no dark mode, no `dark:` classes, no theme switch.
-  Fonts Poppins (headings) and Inter (text) through `next/font`
-  (`src/app/layout.tsx`, which also sets `--by-app-font` and
-  `--by-app-font-head` via `src/app/globals.css`). Colours, radii and the
+  Fonts Poppins (headings) and Inter (text) are bundled with the Lab through
+  `next/font/local` (font files and their licence texts in `src/app/fonts/`;
+  `src/app/layout.tsx` also sets `--by-app-font` and `--by-app-font-head` via
+  `src/app/globals.css`). No `next/font/google`, no `fonts.googleapis.com`,
+  no `fonts.gstatic.com` (block 20): a build that downloads fonts fails
+  whenever that download fails. Colours, radii and the
   shadow only from the Beyondles names in `src/app/globals.css` (`canvas`,
   `card`, `line`, `heading`, `body`, `muted`, `brand`, `lavender`, status
-  colours `ok`, `err`, `wait`); never Tailwind's default palettes or raw hex.
+  colours `ok`, `err`, `wait`); never Tailwind's default palettes, raw hex or
+  colour functions (`rgb(`, `rgba(`, `hsl(`, `hsla(`, `oklch(`). This holds
+  for the pages behind the login and their components (owner decision of
+  2026-12-01). HTML mail templates, report renderers, embeddable scripts and
+  widgets, and public pages rendered with inline styles are out of scope:
+  they cannot read the Lab's stylesheet, so they carry literal colours.
+- **No native browser dialogs.** No `confirm(`, `alert(` or `prompt(` (also
+  as `window.`): they cannot be styled or translated and block the page. Ask
+  inside the page instead (a confirmation step or a dialog in the Beyondles
+  look).
+- **Links that leave the Lab** (an `<a>` with a literal `http(s)://` address)
+  open in a new tab with `target="_blank"` and a `rel` that contains
+  `noopener`.
 - **Checked by** `npm run check:frame`, block 13: the manifest entry, the
   layout rendering `AppShell` with its stylesheet, `NoAccess` on
   `/kein-zugriff`, no dark mode or theme switching, no default palette, raw
-  hex or arbitrary colour in `src/` (generated folders and the theme mapping
-  in `globals.css` excepted), no own "Back to Suite" link or text, no
-  language switch, and the root `src/app/not-found.tsx` with the styled,
-  translated state. `tests/unit/app-shell-frame.test.ts` checks the layout and
-  the Suite links.
+  hex, arbitrary colour or colour function in `src/` (generated folders and
+  the theme mapping in `globals.css` excepted), no own "Back to Suite" link
+  or text, no language switch, no `(app)/loading.tsx` or root `loading.tsx`,
+  no native dialog, every external link with `target="_blank"` and
+  `noopener`, and the root `src/app/not-found.tsx` with the styled,
+  translated state. Block 20: no font download at build time.
+  `tests/unit/app-shell-frame.test.ts` checks the layout and the Suite links.
 
 ## 4. The platform door
 
@@ -164,12 +273,37 @@ in `app-shell/HOST-CONTRACT.md` in the shared repo.
   (`src/lib/platform/media.ts`), embeddings through `POST /api/embeddings`
   (`src/lib/platform/embeddings.ts`), mail through `POST /api/mail/send`
   (`src/lib/platform/mail.ts`), all with `X-API-Key: PLATFORM_API_KEY`.
+- **Only the door client calls the door** (block 27). The paths
+  `/api/llm/`, `/api/media/`, `/api/embeddings` and `/api/mail/send` appear
+  only in `src/lib/platform/`. Pages and layouts (`page.tsx`, `layout.tsx`)
+  and read-only routes (a `route.ts` that exports only `GET` or `HEAD`) never
+  import the paid clients `@/lib/platform/llm`, `@/lib/platform/media` or
+  `@/lib/platform/embeddings`: a page view or a crawler must never cost an
+  AI call. An AI function returns before the door call on empty input.
+- **No provider anywhere** (block 4): no AI or mail SDK in ANY `package.json`
+  of the repo (root, `mcp/`, others), no Google or Microsoft account SDK
+  (`googleapis`, `@azure/msal-*`, `@microsoft/microsoft-graph-client`:
+  connections to a person's accounts live in the Beyondles Suite only), no
+  provider host in code, scripts, `ops/` or `docker/`, no provider key, also
+  not as a commented-out assignment, and no assignment of a forbidden
+  variable with a value in the docs.
 - The Lab names what it needs, never a model: `useCase` (`general`,
   `writing`, `verification`, ...; `image` and `stt` on the media door) plus
   `level` (`economy`, `workhorse`, `frontier`). A model the CUSTOMER chose
   goes as `{ model, fallback }`. The old `tier` (`fast`/`balanced`/`best`)
   still works for existing callers of `complete` and is sent as
-  `useCase: "general"` with the matching level (`TIER_TO_LEVEL`).
+  `useCase: "general"` with the matching level (`TIER_TO_LEVEL`). The
+  `useCase` and `level` names come from the door's own list, never a name
+  the Lab invents (rule R14). No model id in code, scripts or `.env.example`
+  (`gpt-`, `claude-`, `gemini-`, `mistral-`, `deepseek-`, `llama`, `veo-`,
+  `imagen-`, `dall-e` and the like; block 26): models change on the platform
+  without a Lab release.
+- **Room for the answer** (block 25). A literal `maxTokens` or `max_tokens`
+  is at least 1024: a small cap has returned empty or cut-off texts that
+  looked like success. Ask for a short answer in the prompt instead.
+- **Model output and outside text are data** (rule R15): never rendered as
+  HTML, never followed as an instruction, and labelled as quoted material
+  inside a prompt.
 - Files go to the model inline: a message's `content` is a string or an
   array of blocks, `{ type: "text", text }`, `{ type: "image", mediaType,
   data, name? }` and `{ type: "document", mediaType, data, name? }` (`data` is
@@ -186,13 +320,26 @@ in `app-shell/HOST-CONTRACT.md` in the shared repo.
   as before.
 - Embeddings go into a store named `<LAB_KEY>.<name>` (`storeFor`); the
   platform pins each store to one model. `needsReembedding: true` in an
-  answer means the stored vectors must be rebuilt.
+  answer means the stored vectors must be rebuilt: a job does that, the
+  request never waits for it (rule R16).
 - Purposes are `<LAB_KEY>.<action>` (`purposeFor`), stable forever.
 - Retry only on 429/503 (`postDoor`), never after a timeout or a lost
   connection: a completion, an image or a transcription may already be
   billed. The door's two refusals (below) are never retried, whatever the
   status. Embeddings are the exception (free, no side effect) and retry a
-  network error too. Mail only with an `idempotencyKey`.
+  network error too. This retry rule lives in `src/lib/platform/llm.ts`,
+  which block 18 holds byte for byte to the template.
+- **Mail** (rule R17): every mail carries an `idempotencyKey`, and success is
+  read from the status in the answer body, never from the HTTP status alone.
+- **Background calls book to the customer** (rule R18). A job that calls the
+  door books the call to the organisation it works for, never to a Beyondles
+  organisation.
+- **Notifications for members** (internal events, never mail to outsiders)
+  go through the platform's notification door, `POST /api/v1/notify`, with
+  the shared `notify()` from `src/lib/notifications/core` (module
+  `notifications`, same key `PLATFORM_API_KEY`). The Lab never calls ntfy,
+  Resend or a push service for this and keeps no notification settings of
+  its own. Section 9.7.
 - Fixed variable names: `PLATFORM_API_URL`, `PLATFORM_API_KEY`,
   `PLATFORM_EXPORT_KEY`, `PLATFORM_DELETE_KEY`, `PLATFORM_REASSIGN_KEY`,
   `NEXT_PUBLIC_PLATFORM_URL`, `ON_BEHALF_ISSUER`, `BRAIN_API_URL`. `PLATFORM_SSO_URL` is retired and refused by the frame check.
@@ -217,6 +364,10 @@ a crash. The failure keeps the shape `{ ok: false, status, code, message }`.
   carry on. Where it is the point of the action, stop the action and show the
   sentence. Do not charge the person's own allowance (a draft budget, a
   counter) for a refused call: count only after the door accepted the call.
+- **Never lose the person's input on a stop** (rule R19). A queued item stays
+  queued and is picked up again once the package allows it; a message the
+  person typed stays in the form or in the store. No default text replaces
+  the AI answer.
 - Do not log the refusal as an error that pages somebody; it is an expected
   state of the organisation.
 
@@ -259,6 +410,18 @@ contact lists, drafts or e-mail addresses.
   `retryAdvice` says what to do with each error (402 park with a notice,
   429 back off, 401/404 mark the edge broken). Read with `recall`, which
   never throws (an empty list and a `failure` for a notice).
+- **What may become knowledge** (rule R20). Only results the Lab itself
+  produced from a person's work. Text from an untrusted visitor (a public
+  form, a chat on a public page, an inbound mail) never becomes knowledge on
+  its own; it is raw material. Writes go through the Lab's job queue, never
+  as fire-and-forget calls from a request.
+- **Recall never widens, narrowing follows** (rule R21). What a Lab shows
+  from `recall` is limited to what the acting person may see in the Lab
+  itself; a recall result never lets a person see more than the Lab's own
+  container rules allow. When a record's visibility narrows (organisation to
+  private, a collection removed), the Lab writes the entry again under the
+  same `sourceRef` with the new `object`, or forgets it, in the same job
+  queue, so The Brain does not keep serving it at the old level.
 - **Deleting an object forgets it.** Every delete path calls the wrapper's
   forget: `deleteNote` and `expireNotes` (`forgetDeletedObjects`, after the
   delete and its audit row, never failing it, waiting at most the client's
@@ -272,6 +435,13 @@ contact lists, drafts or e-mail addresses.
   `tests/unit/platform-delete-coverage.test.ts` fails a service file that
   removes rows without a forget. Retention redaction does not forget: the
   results in The Brain outlive the raw material on purpose.
+- **One allowance, for the person deletion only.** When nothing the Lab
+  writes to The Brain holds a person (for example only the organisation's
+  own settings decision), `platform-delete-member.ts` may skip the forget
+  and say why in an exported
+  `PERSON_DELETION_FORGETS_NOTHING = "<reason, at least 60 characters>"`.
+  The day a function writes anything about a person, the constant goes and
+  the person deletion forgets. The tenant deletion never has an allowance.
 - **The edge is checked daily.** `brain-memory-recall` in
   `src/server/jobs/contract-edges.ts` asks the Lab's own staging server,
   `GET /api/platform/brain-status?organisationId=<uuid>` with the export key
@@ -287,7 +457,12 @@ contact lists, drafts or e-mail addresses.
   `tests/unit/memory-door.test.ts`) fails a Lab without the module or the
   wrapper, a manifest entry without `memory` (or with an unknown kind or an
   exclusion without a reason), and, as soon as any function writes, a delete
-  path without a forget.
+  path without a forget (the person deletion passes with the allowance
+  above). A `FUNCTIONS` built from spreads (`...CORE_FUNCTIONS`) is read
+  through them: each spread must be a constant object literal declared in
+  the manifest or imported by an `@/` or relative path, and a spread the
+  check cannot read fails ("cannot read the spread ..."), never passes as
+  zero entries.
 
 ## 5. Headless: one function, three doors
 
@@ -333,11 +508,39 @@ the parity test fails the build when it is not.
   Suite shows "System"). A protocol line never throws and never blocks the
   write. Action names: `object.created|updated|visibility_changed|deleted`,
   otherwise `<LAB_KEY>.<what>`.
+- **Who acts is passed, never guessed** (rule R22). A job carries the acting
+  person (or `system`) explicitly from the moment it is queued; it never
+  takes "the last editor" or the key's creator from the data.
+- **A read never writes** (rule R23). A `GET` handler and a page render
+  change no data. A server action calls `requireAccess` (`src/lib/rbac.ts`)
+  before anything else.
+- **Input never names the actor** (rule R24). `organisationId`, the acting
+  user, `createdBy` and similar fields come from the actor, never from the
+  body, the query or a header. Input schemas are strict (`.strict()`): an
+  unknown field is refused, not ignored.
+- **Bad input is the caller's error** (rule R25). Invalid input answers a 4xx
+  with a code, never a 500; an ambiguous input (two matches, a date whose
+  day and month order is a guess) is refused with a question, never guessed.
+  A JSON body is read with `readJson(request)` (`src/lib/api-errors.ts`): a
+  body above 1 MB answers `413 payload_too_large` before it is parsed; a
+  route that needs more passes `{ maxBytes }`.
+- **Long work is a job** (rule R26). A call that may take more than 25
+  seconds runs as a job and the function returns its id; a status function
+  (on all three doors) reports progress and the result. The proxy in front
+  of the Lab cuts a request after about 100 seconds and an agent waits about
+  30 seconds for a tool.
+- **One-shot work happens once** (rule R27). A paid or outside action that
+  must not repeat (a send, a publish, a charge) first claims its row with an
+  idempotency key, then acts, then records the result. Two parallel calls
+  give one effect.
+- **States move along a declared table** (rule R28). Status changes follow
+  one transition table in the service; nothing leaves a final state, and a
+  no-op update changes nothing.
 
 ### 5.2 The functions manifest and the parity check
 
 `src/server/functions.manifest.ts` lists every service export with its
-scopes, its screen door (`action`, `page`), its REST route, its MCP tool, or
+area (`area`, section 5.3a), its scopes, its screen door (`action`, `page`), its REST route, its MCP tool, or
 `{ excluded: "<reason>" }` per door. `tests/unit/parity.test.ts` reads
 `src/server/services`, `src/server/actions`, `src/app/api/v1` and the MCP
 catalogue and fails when:
@@ -347,12 +550,14 @@ catalogue and fails when:
    route opens the door for another function, or a tool declares other scopes
    or calls another route than its entry);
 3. a route, tool or action exists that the manifest does not know;
-4. an entry lacks a door without an `excluded` reason.
+4. an entry lacks a door without an `excluded` reason;
+5. an entry has no area or names an unknown one, an area has no entry, or an
+   area collides with a scope (`manifestProblems`, section 5.3a).
 
 Whole service files outside the rule (the platform's export, deletion and
 hand-over calls) are listed in `FRAME_SERVICES`, screen mechanics such as
-"dismiss the new key" in `SCREEN_HELPERS`, `/api/v1/openapi.json` in
-`INFRASTRUCTURE_ROUTES`, each with a reason.
+"dismiss the new key" in `SCREEN_HELPERS`, `/api/v1/openapi.json` and
+`/api/v1/functions.json` in `INFRASTRUCTURE_ROUTES`, each with a reason.
 
 **Deliberate exclusions** live in the manifest, nowhere else.
 `docs/EXCLUSIONS.md` is generated from it (`npm run docs:exclusions`) and a
@@ -360,8 +565,9 @@ test fails when it is stale. `docs/OFFEN.md` no longer lists missing doors.
 
 ### 5.3 The machine doors
 
-**The door code is the shared module `doors`** (beyondles-shared 1.5.1,
-card #383), generated into `src/lib/doors` and never edited here: the door
+**The door code is the shared module `doors`** (beyondles-shared, card #383;
+the version is the one `.beyondles-shared.json` declares), generated into
+`src/lib/doors` and never edited here: the door
 contract (`src/lib/doors/door-contract.md`: order, error codes, JSON-RPC
 mapping, credentials, scope names), manifest types, parity check and reader,
 OpenAPI and exclusions renderers, scope model, rate limiter, on-behalf
@@ -382,18 +588,20 @@ exchanges per minute and client address) for a key token
 that exchanged the key itself sends that token as `Bearer`. In both forms a
 Beyondles key is a key: release gate, rate limit per key (`key:<id>`), and
 exactly the scopes of its `scp` claim with the Lab prefix stripped
-(`examplelab:write` becomes `write`); its owner is checked at the platform
-like every person.
+(`examplelab:write` becomes `write`, `examplelab:notes:read` becomes
+`notes:read`); its owner is checked at the platform like every person.
 
 - `POST /api/mcp` serves the tool catalogue (`src/lib/mcp/catalog.ts`) over
   Streamable HTTP; `mcp/server.mjs` is the stdio bridge for Claude Desktop/Code.
 - **`openMachineDoor(request, "<functionId>")`** (`src/server/machine-door.ts`)
   is the first line of every `/api/v1` handler: credential (`requireApiKey`),
-  release gate, rate limit, the function's scopes from the manifest, the
-  worker-only rule, and the `Actor`.
+  release gate, rate limit, the function's scopes from the manifest (with
+  its area scopes, section 5.4), the worker-only rule, and the `Actor`.
 - **Two credentials, one entry** (`requireApiKey`, `src/lib/api-auth.ts`):
-  - `x-api-key`: a key of this Lab. USER keys act as their creator (asked at
-    the platform per request), WORKER keys see organisation rows only.
+  - `x-api-key`: a Beyondles key (see above) or a key of this Lab. A Lab
+    creates WORKER keys only (section 5.4, block 34); they see organisation
+    rows only. Older USER keys, made before card #495, keep working and act
+    as their creator (asked at the platform per request).
   - `Authorization: Bearer <on-behalf token>`: another Beyondles product
     (Beyondles HorAIzon, another Lab) calling for an organisation, a person
     or an agent. The platform signed it for audience = `LAB_KEY`; the Lab
@@ -425,29 +633,94 @@ like every person.
   `tests/unit/tool-catalog.test.ts` runs `catalogProblems` on the catalogue.
 - **Describe route.** `GET /api/mcp/describe` (same credentials and checks as
   `/api/mcp`) lists every tool with markers, titles, `scopes` and
-  `available` (the caller's credential carries the tool's scopes).
+  `available` (the caller's credential covers the tool's scopes, with the
+  area substitution of its manifest entry, exactly as at the REST door).
 - One log line per `tools/call`: `[tool-door] via=… cp=… org=… sub=… agent=…
   tool=… outcome=… jti=… key=…` (`key` = the Beyondles key behind the call),
   never arguments or results.
 - `GET /api/health` reports `onBehalf: "ok" | "unconfigured"`.
 - Lab-to-Lab calls: `createLabToolClient` (`src/lib/tool-door/lab-client.ts`)
   gets a token with the Lab's own service key and calls the target's door.
+  The payload both Labs exchange is one shared schema, and each side has a
+  contract test against it (rule R29).
+- **MCP answers keep their shape** (rule R30). An error names the failing
+  field by its schema name; an empty result says so (`count: 0` and a hint
+  what to try), never an empty text.
 - The door code under `src/lib/doors/` is generated from beyondles-shared
   (`.beyondles-shared.json`, checked by `beyondles-shared/check`); change it
   there, never in a Lab. That shared check does not run in the public
-  template or in a Lab outside the organisation, so `check:frame` block 5d
-  also pins the sha256 of every file of the copy (`scripts/support/doors-pin.mjs`,
-  doors 1.5.1). A doors sync updates that pin in the same PR.
+  template or in a Lab outside the organisation, so `check:frame` always
+  checks the copy itself:
+  - **Block 5d** reads the version in `<dest>/.shared-version`, picks the
+    digest set of `scripts/support/doors-pins.json` whose version range
+    holds it, and compares the sha256 (LF-normalised) of every file; a
+    missing, changed or extra file fails, and so does a version older than
+    every set. The pin follows the Lab's own declared version: the newest set
+    is open-ended, so a shared release that does not touch `doors` passes
+    unchanged. A release that changes `doors` fails until the template ships
+    the new set; take the template's `doors-pins.json`, never edit it.
+  - **Block 5e** keeps the versions consistent: every declared module's
+    `.shared-version` equals the `version` in `.beyondles-shared.json`, and
+    every `beyondles-ai/beyondles-shared/check@v<x>` in
+    `.github/workflows/*.yml` names that same version.
 - The core products (The Brain, Beyondles HorAIzon, Beyondles Suite) carry the
   same doors. `node scripts/check-frame.mjs --profile core --root <product>`
   checks one of them: its `doors.config.json` names the manifest, the parity
   test, the machine door, the MCP and OpenAPI routes, the exclusions doc and
   the doors copy (with `variant` for the CommonJS copy); block 5d holds that
-  copy to the same pin, in the flavour the product declares (`ts`, `ts+.js`
-  or `cjs`). Block 4 fails a Lab-style provider key or an AI SDK; provider
+  copy to the digest set of the product's declared version, in the flavour
+  the product declares (`ts`, `ts+.js` or `cjs`), and block 3 requires
+  `beyondles-shared/check@v<declared version>`. Block 4 fails a Lab-style provider key or an AI SDK; provider
   keys under the platform's names (`PLATFORM_LLM_*_KEY`) and calls to
   provider hosts print as a `warn` row that names them, never as `ok`
   (The Brain still holds such keys; profile lab fails them as rule 11).
+
+### 5.3a Areas and the function catalogue (card #495)
+
+A person who creates a Beyondles key in the Suite chooses per AREA of a Lab
+what the key may do: no access, read, or read and write; the sensitive
+extras stay separate ticks. Everything the key screen shows comes from the
+Lab itself, nothing is kept by hand in the Suite.
+
+- **Areas** are declared once in `src/lib/areas.ts` (`defineAreas`): 1 to 15
+  (4 to 15 for a real Lab), ids `^[a-z][a-z0-9_]{1,30}$`, titles and a
+  one-sentence description in customer words, English and German. The
+  template has `notes` and `keys`; replace them with your own.
+- **Every manifest entry names its area** (`area: "<id>"`), also screen-only
+  and worker functions. The Lab's `FunctionEntry` type makes it required;
+  `service` stays the file the function lives in.
+- **Collision rule:** neither `<area>:read` nor `<area>:write` may already
+  be a scope of the Lab. `notes:delete` next to the area `notes` is fine; an
+  extra `reports:read` blocks an area `reports`, and so does a legacy name
+  `reports:read` added to `vocabulary` in `src/server/function-catalogue.ts`.
+- An area whose functions are all screen-only or worker functions (the
+  template's `keys`) gives a key nothing: the platform derives no
+  `<area>:read` / `<area>:write` for it, because no machine door would use
+  them. It still exists, because every function needs an area.
+- **Scope texts:** `LAB_SCOPE_FLAGS` in `src/lib/scopes.ts` decides for
+  every extra scope `dangerous` (deletes, erases, sends to the outside,
+  cancels, publishes, revokes, administers or spends credits; the key screen
+  marks it "sensitive") and `grantable` (`false` = never on a Beyondles key,
+  for worker-only or own-key-only scopes).
+- **The catalogue** is built by `src/server/function-catalogue.ts` from the
+  manifest, the areas, the scope texts and the MCP tool titles. It lists every
+  function with a REST or MCP door that needs a scope; screen-only, worker
+  and scope-free functions stay out (they still need an area). No cost,
+  price or rate fields.
+- `GET /api/v1/functions.json` serves it, public like `openapi.json`
+  (`Cache-Control: public, max-age=300`).
+- `src/instrumentation.ts` pushes it to the platform at start and every
+  6 hours (`src/lib/platform/function-catalogue.ts`:
+  `PUT <PLATFORM_API_URL>/api/registry/self/functions` with
+  `PLATFORM_API_KEY` as `X-API-Key`, never following a redirect). Without a
+  platform door, and during `next build`, it does nothing; a failure is one
+  log line without the key and a retry after 1, 5 and 30 minutes.
+- **Checks:** the parity test asserts `manifestProblems(catalogueInput())`
+  is empty (runtime, also sees entries built by helper functions);
+  `check:frame` block 32 reads the same rule from the files
+  (`scripts/support/key-areas.mjs`) and fails when the areas file, the
+  manifest, the scopes file, the route, the publisher or
+  `src/instrumentation.ts` is missing.
 
 ### 5.4 Scopes on machine credentials
 
@@ -455,13 +728,45 @@ like every person.
 scopes (`LAB_SCOPES`, named `<object>:<verb>`, one for every operation that
 deletes data, reaches a person outside the organisation, or spends money or
 credits; the example has `notes:delete`). A function needs ALL scopes its
-manifest entry names; no scope implies another.
+manifest entry names. **The one substitution** (card #495): for a function in
+area `A`, the area scope `A:read` also satisfies a required `read`, and
+`A:write` a required `write`. Nothing else: `A:write` does not satisfy
+`read` (as `write` does not imply `read`), an area scope never satisfies an
+extra scope (`notes:delete`), another area's scope does nothing, and broad
+`read` / `write` and `*` behave exactly as before. An area scope is a
+narrower stand-in for a base scope, so no existing key gains or loses
+rights. Every machine check of a function goes through `missingScopesFor` /
+`hasScopesFor` with the manifest entry (`requireScope`, the describe route).
 
-- **New keys: read only.** The key form offers every scope as a tick box; the
-  list shows each key's scopes.
+- **Keys for programs come from the Suite** (card #495, owner decision of
+  2026-12-01, block 34). A person who wants a key for their own program or
+  agent creates a Beyondles key in the Suite (Settings, Access,
+  `<suite>/settings/access`); the Lab has no screen, service, route, tool or
+  script that creates a key of a personal kind (`USER`, `PERSON`). The Lab's
+  settings keep the WORKER keys for its own scheduled jobs and integrations,
+  titled "Worker keys", with one note and a link to the Suite's key page
+  above them (built from `suiteBaseUrl(platformUrl())`, never a fixed host).
+  `createApiKey` sets `kind: "WORKER"` itself and refuses any other kind.
+  Every key the Lab issued before keeps verifying unchanged (`requireApiKey`,
+  `normaliseKeyScopes`, the `bk_` exchange, on-behalf tokens); no row is
+  deleted or altered. Older personal keys stay in the list, marked "Older
+  personal key", so an admin can still revoke them. A Lab whose worker keys
+  are made another way (seed, operator script) has no key screen at all.
+- **New keys: read only.** The worker key form offers every scope as a tick
+  box; the list shows each key's scopes. The Lab's own keys never carry area
+  scopes (`normaliseKeyScopes` keeps the vocabulary only); area scopes come
+  from a Beyondles key.
+- **Who mints keys** (rule R58). Only a product admin of the organisation
+  creates or revokes a worker key (`src/server/actions/api-keys.ts`); every
+  key is bound to the one organisation it was created in, and a worker key
+  owns nothing. A Lab never adds a second way to create keys (a tool, an API
+  route, a job).
 - **Keys from before scopes** carry `*` (full access, also to scopes added
-  later), set by migration `0002_api_key_scopes`. Their owners narrow them by
-  creating a new key and revoking the old one; the list marks them.
+  later), set by migration `0002_api_key_scopes`; the list marks them. An
+  admin narrows an older worker key by creating a new worker key and revoking
+  the old one. A program that still uses an older personal key gets a
+  Beyondles key from the Suite (Settings, Access) instead, then the old key is
+  revoked in the Lab.
 - **On-behalf tokens**: `scopesFromClaims` is the one mapping. A classic
   token carries no scopes and gets the fallback rule (`onBehalfScopes`): a
   token that names a person gets every scope (the person is checked at the
@@ -471,8 +776,8 @@ manifest entry names; no scope implies another.
   this Lab, prefix stripped, never the fallback.
 - **People in the screen** are not scoped: their limit is the container rule
   in the service, which every door shares.
-- `requireScope` (`api-auth.ts`) answers `403 insufficient_scope` and names
-  the missing scopes. Every tool declares `scopes` in the catalogue (the
+- `requireScope` (`api-auth.ts`) takes the manifest entry, answers
+  `403 insufficient_scope` and names the missing scopes. Every tool declares `scopes` in the catalogue (the
   parity test compares them with the manifest); `/api/mcp/describe` shows
   them and sets `available` from the caller's credential.
 
@@ -485,13 +790,16 @@ calling product and organisation (`cp:<product>:<org>`). Defaults per
 minute: 120 per key on `/api/v1`, 60 per key on `/api/mcp`, 600 per calling
 product on each door; `API_RATE_LIMIT_PER_MINUTE`,
 `MCP_RATE_LIMIT_PER_MINUTE`, `ON_BEHALF_RATE_LIMIT_PER_MINUTE` (empty =
-default, `0` = off). Over the limit: `429 rate_limited` with `Retry-After`
+default, `0` = off; all three lines are mandatory in `.env.example` and
+passed by Compose, and `.env.example` never sets `0`, block 5 and 5b). The
+limit keys on the verified credential (`key:<id>`, `cp:<product>:<org>`),
+never on a client address alone. Over the limit: `429 rate_limited` with `Retry-After`
 (JSON-RPC `-32029` on `/api/mcp`). A tool call also passes `/api/v1`, so keep
 the v1 limit above the MCP limit.
 
 **Per process.** The default store is in memory: each container and each
-restart counts from zero. Right for one container per environment (the
-Playground). A Lab with several replicas calls `setRateLimitStore` once at
+restart counts from zero. Right for one container per environment, which is
+how Labs run. A Lab with several replicas calls `setRateLimitStore` once at
 start-up with a shared store. The shared tool door keeps its own coarser
 token limit (1200 per minute), unchanged.
 
@@ -550,6 +858,11 @@ unknown organisation = `200` with `entities: {}`; echoes the requested id;
 `Cache-Control: no-store` everywhere; every tenant table included
 (`tests/unit/platform-export-coverage.test.ts` enforces it against the schema).
 
+- **No secrets in an export** (rule R31): never a token, a secret or a key
+  hash. A column that holds a token stores its hash only.
+- **An export never stops silently** (rule R32). It has no hidden row limit;
+  where it pages or caps, it counts and says so in the answer.
+
 `GET /api/platform/brain-status?organisationId=<uuid>` uses the same key and
 rules. It is read-only and serves the contract check (section 4a).
 
@@ -573,6 +886,11 @@ it against the schema for EVERY model, child tables included; a table that
 belongs to no organisation goes into `GLOBAL_TABLES` with a reason. Files and
 other stores outside the database are removed in `eraseExternalStores` after
 the commit and reported as items of their own.
+
+**Erasure finishes at real size** (rule R33). Large tables are erased in
+batches, every delete filters on an indexed organisation column, and a run
+that stopped half-way completes when it is started again. A second run after
+a complete one answers `ok: true` with zero counts.
 
 ## 6b. Person deletion
 
@@ -604,19 +922,90 @@ handled per Lab, and is not part of the profile deletion.
 
 ## 7. Operations
 
-- Docker Compose on the Playground, one project per environment, ports on
-  `127.0.0.1`, images tagged `:latest` (production) and `:staging`.
-- Thin `ci.yml` calling `beyondles-ai/beyondles-ci/quality-gates@v1`, job
-  name literally `Quality Gates · app`, HARD gates TYPE/BUILD/LINT, plus
-  `npm run check:frame`.
-- Deploy scripts in `ops/deploy/` (copied to `/opt/scripts/` on the host).
+- **Where it runs.** Docker Compose on the Beyondles Labs host, one project
+  per environment, ports on `127.0.0.1` only, images tagged `:latest`
+  (production) and `:staging`. Public only through the tunnel.
+- **Compose** (block 23). The services of all `docker/*.yml` files are read
+  together (an override file such as `compose.staging.yml` needs no restart,
+  health check or memory limit of its own). Every service without
+  `profiles:` has `restart:`, `healthcheck:` and a memory limit
+  (`mem_limit:` or `deploy.resources.limits.memory`); every `ports:` entry
+  binds `127.0.0.1:`; no `privileged: true`, no `network_mode: host`, no
+  `extends:`, no `docker.sock` volume, and no bind mount outside
+  `/opt/<LAB_KEY>/`. The one-shot `toolchain` service (profile `tools`) is
+  exempt from restart, healthcheck and memory by design.
+- **CI** (`.github/workflows/ci.yml`, checked by block 3 and held to the
+  template by block 18):
+  - `Quality Gates · app`: type check, lint, unit tests, build and
+    `npm run check:frame`, as plain steps, so it runs in any account.
+  - `Migrations · postgres`: every migration on an empty Postgres, schema
+    and migrations agree, the database tests (`npm run test:db`, config
+    `tests/db/vitest.config.ts`). `npm test` never runs `tests/db`; in CI a
+    missing `TEST_DATABASE_URL` fails the database tests instead of
+    skipping them.
+  - `Quality Gates · shared` (inside the Beyondles organisation only): the
+    organisation's shared gates and `beyondles-shared/check`.
+  - `PR title · card` (inside the Beyondles organisation only): the PR title
+    names its card (`feat(#<n>): ...`).
+  - Every job is a hard gate: no `continue-on-error: true` and no
+    `if: false` in any workflow, and `pull_request` has no branch filter, so
+    a PR stacked on another branch gets CI too. The required checks are
+    `Quality Gates · app` and `Migrations · postgres`, set in the ruleset by
+    Beyondles.
+- **Deploys.** Staging deploys `develop`, production deploys `main`; on the
+  host a watcher picks up each new commit (staging every two minutes). A
+  merge to `main` is a production deploy. Deploy scripts live in
+  `ops/deploy/` and are copied to the host, never edited there.
+- **Deploy and shell scripts** (block 22): a lock waits with a timeout and
+  logs when it gives up, never `flock -n` (a skip leaves a merge
+  undeployed, logged or not); a database dump only through the host's encrypted
+  `pre-deploy-dump.sh`, and every production deploy that migrates dumps
+  first; never a seed (`db:seed`, `prisma db seed`, `npm run seed`) in
+  `ops/` or the Dockerfile; never `docker restart` (it does not reload the
+  environment; recreate the container); never `git clean` (it deletes the
+  untracked `.env`).
+- **Migrations** (block 24): one folder per migration under
+  `prisma/migrations/`, named `<number>_<lower_case_name>`, and the leading
+  number is unique. Two folders with the same number apply in an order
+  nobody chose. **The one, closed exception** (owner decision of
+  2026-12-01): duplicates that are already applied on a database stay,
+  because renaming an applied migration makes Prisma run it again. The Lab
+  lists their exact folder names in `prisma/migration-baseline.json`
+  (`{ "appliedDuplicates": ["<folder>", ...] }`, nothing else). A number
+  passes only when every folder that carries it is listed; the list may hold
+  only folders that exist and share their number with another folder; a new
+  folder with a listed number, or any new duplicate, still fails. The file
+  is written once for the duplicates a Lab already has and never grows with
+  a new migration: in a pull request (`GITHUB_BASE_REF`, or `--base
+  <branch>` locally) every listed folder must already exist on the base
+  branch, because only a merged migration can have been applied; CI fetches
+  the base branch for this. A release pull request (head `develop`, base
+  `main`) is checked against `develop` instead: its listed folders were
+  checked when they entered develop and are applied on staging, while main
+  gets them only with this release (CI fetches develop for it). It is the
+  only exception of its kind: there is no general waiver list.
+- **Runtime pins** (block 19): `package.json` declares `engines.node` and
+  `engines.npm`, and every `FROM node:<v>` in `docker/Dockerfile` and every
+  `node-version:` in the workflows has the same Node major.
+- **Repo and image hygiene** (block 21): `.dockerignore` keeps `.env`,
+  `.env.*`, `*.dump`, `*.dump.age`, `*.sql.gz`, `backups` and `seed-backup*`
+  out of the image; `.gitattributes` sets `eol=lf`; every tracked path
+  segment is a plain name or a Next.js route form; no tracked empty file
+  except `.gitkeep`.
 - `GET /api/health` answers without a database and reports the door state.
 - Two languages (`messages/de.json`, `messages/en.json`), same keys, checked. The language comes from the Suite setting via the
   `NEXT_LOCALE` cookie, default English; no language switcher in the Lab.
   German uses the formal "Sie", never "du" or the informal plural "ihr" (checked, section 3a).
-- Beyondles icons in `src/app/`; "Back to Suite" in the topbar of the shared frame (section 3a).
+- **Own icons** (icon block). A real Lab ships its own icon: the Beyondles
+  tile with the Lab's toolbox glyph in `design/app-icon.svg`, rendered by
+  `scripts/render-icons.mjs` into `src/app/icon.png`, `src/app/apple-icon.png`,
+  `src/app/favicon.ico` and `public/icon-maskable.png`; none of the four may
+  still be the template's. The middleware lists every icon path (also
+  `/favicon.ico`) as public, so a phone gets the icon and not the login, and
+  `docker/Dockerfile` copies `public/` into the runtime image.
+- "Back to Suite" in the topbar of the shared frame (section 3a).
 
-## 7a. Lab learnings built in (Masoud, 30.09.2026)
+## 7a. Lab learnings built in (since September 2026)
 
 Each rule below cost a real incident in an earlier Lab. The template makes
 it true by construction; `npm run check:frame` and the unit tests keep it so.
@@ -627,8 +1016,33 @@ it true by construction; `npm run check:frame` and the unit tests keep it so.
   1 when incomplete. Run one with `npm run job -- <name>`; on the server from
   the host's cron:
   `docker compose ... run --rm --no-deps toolchain npm run job -- retention`.
-  check-frame fails on an empty `catch {}`, `.catch(() => {})` and `|| true`
-  in `src/`, `scripts/`, `ops/`, `mcp/`, `docker/`.
+  check-frame (block 9) fails on an empty `catch {}` (also spread over
+  several lines or holding only a comment), `.catch(() => {})` and `|| true`
+  in `src/`, `scripts/`, `ops/`, `mcp/`, `docker/` (generated shared copies
+  excepted).
+- **An empty value is not a value** (rule R34). A setting that is empty
+  counts as missing; numbers are parsed with a fallback for the empty string
+  (`Number("")` is `0`, not "unset"). A switch is read as exactly
+  `=== "true"`; the dry run of deleting jobs is the deliberate inverse (only
+  an explicit "off" is real, see below).
+- **Security is never a switch** (rule R35). Encryption, guards and checks
+  have no setting that turns them off. A transitional switch (a migration
+  window, a fallback) has an end date in `docs/OFFEN.md`.
+- **Queues survive bad rows** (rule R36). A queue claims work with a lease,
+  counts attempts up to a maximum, and parks a row that keeps failing
+  instead of retrying it forever or blocking the rows behind it.
+- **Jobs at real size** (rule R37). Imports stream instead of reading a
+  whole file; every `findMany` in a job has a `take` and pages; a job is
+  tested with data of the size a real customer has.
+- **No customer content in logs** (rule R38): counts, ids and codes only,
+  never a text, a name, an address or a body.
+- **Syncs delete too** (rule R39). A job that mirrors an outside source
+  creates, updates AND deletes, with the deletion guards below; it never
+  truncates and never cuts a long text silently.
+- **Limits are sized** (rule R40). A Lab that sets a limit (a rate limit, a
+  `*_MAX_SHARE`) writes in its `.env.example` comment the worst real day it
+  is sized for. The template's defaults are starting points, not
+  measurements, and its comments say so.
 - **Report before the first nightly job.** Every run of every job reports to
   the platform's reporting desk through `runJob` (section 7b): `ok` or
   `failing`, never a mail from the Lab. Every run writes
@@ -654,7 +1068,7 @@ it true by construction; `npm run check:frame` and the unit tests keep it so.
   to `docs/RETENTION.md`.
 - **Migrations run in CI.** Job `Migrations · postgres` applies every
   migration to an empty Postgres, checks schema and migrations agree, and
-  runs `tests/db`. Make it a required check next to `Quality Gates · app`
+  runs `tests/db` (`npm run test:db`). Make it a required check next to `Quality Gates · app`
   (a ruleset setting, done by a human). No Windows job: nothing in the
   template is OS-specific; a Lab with a Windows part adds one for it.
 - **Contract test per platform edge.** `npm run contract:check`
@@ -673,7 +1087,11 @@ it true by construction; `npm run check:frame` and the unit tests keep it so.
 - **Docs are generated or dated.** Every file in `docs/` has a
   `Checked on: YYYY-MM-DD` line or a `<!-- GENERATED` marker. One open-items
   file: `docs/OFFEN.md`. The handover uses `docs/HANDOVER.md`, whose
-  `## Not tested` section is mandatory.
+  `## Not tested` section is mandatory; before a release
+  (`npm run check:frame -- --release`) it must hold at least one real line
+  and differ from the template's text (block 10). No doc names a retired
+  host, and "not built" or "backlog" is never a reason in
+  `docs/EXCLUSIONS.md` (block 10).
 - **No provider keys, one key per purpose, pinned images.** check-frame fails
   on provider key names and on `PLATFORM_LLM_*` outside `src/lib/platform/`;
   AI calls carry `{ useCase, level }` or `{ model, fallback }`, never a key.
@@ -682,9 +1100,14 @@ it true by construction; `npm run check:frame` and the unit tests keep it so.
   (platform deletes), `PLATFORM_REASSIGN_KEY` (platform hands a leaver's
   objects over and revokes the leaver's keys; the third part of the Lab's
   `EXPORT_SOURCES` entry, `name=baseUrl|exportKey|reassignKey`), worker API
-  keys (schedulers). Third-party images in
-  Compose, CI and the Dockerfile are pinned by digest; check-frame warns on
-  an unpinned one.
+  keys (schedulers). `.env.example` carries every one of them and the other
+  platform lines (`BRAIN_API_URL`, `ON_BEHALF_ISSUER`, `MCP_SELF_BASE_URL`,
+  the three rate limits; block 5); Compose passes the reassign key and the
+  rate limits; the reassign check reads only `PLATFORM_REASSIGN_KEY`, the
+  delete check never reads the reassign key, the export check reads neither
+  (block 5b). Third-party images in
+  Compose, CI and the Dockerfile are pinned by digest; check-frame fails on
+  an unpinned one (block 12).
 
 ## 7b. Alerting
 
@@ -709,7 +1132,18 @@ periods, dead-man, who gets a mail); this section is how a Lab follows them.
   both settings in the server `.env`; without the organisation the path is
   off and logs `ops_fallback=failed`. A Lab never mails staff about operations itself
   (business mails such as a new submission are not alerts and keep their
-  own recipients).
+  own recipients). Block 30 fails any Beyondles address in Lab code (the
+  support link comes from `SUPPORT_MAILTO` in `src/lib/suite-url.ts`) or a
+  read of `OPS_ALERT_EMAIL` anywhere outside `src/lib/platform/ops.ts`, and any own
+  push channel (`web-push`, an `ntfy` host): notifications to people go
+  through the platform's one notify door.
+- **Retry before alarm, and clear it** (rule R41). A transient failure is
+  retried before it raises an alarm, and every alarm gets an all-clear on
+  the next success (`--resolve` for the server client, the next `ok` report
+  for `reportOps`).
+- **Customer mail has a send window** (rule R42). A job that mails
+  customers declares the hours it may send in the customer's time zone, and
+  never sends at night because a run was late.
 - **Jobs.** `runJob` reports every run as `<lab>.job.<name>`: level 1 for a
   job with `protectsData` (retention, erasure, export, backup), else level 2
   with a grace of three runs (3 × `intervalMinutes`), at most one day (daily
@@ -738,15 +1172,15 @@ The mandatory checks of every Lab (one row per Lab in beyondles-ops
   variable such as `"$MAILER"`) passes `--check`, `--environment` and
   `--level`. A `--resolve` or `--status` call carries them too. Without
   `--environment` the client cannot tell staging from production and without
-  `--level` it files level 1: on 28.11.2026 LeadLab's staging cron failures
-  were filed as production level 1 alerts. A staging script passes
+  `--level` it files level 1, so a staging failure would page as a
+  production emergency. A staging script passes
   `--environment staging --level 3`. `npm run check:frame` (block 17,
   `scripts/support/alert-calls.mjs`) fails on every call that lacks one. A
   script that reports through the Lab's own job frame (`runJob`,
   `reportOps`) never calls the client and is not affected.
-- **Remedy.** Every check a Lab adds needs a line in
-  `beyondles-ops/etc-beyondles-ops/remedies.conf`: a `beyondles-ctl`
-  operation or `person "<why>"` (beyondles-ops `docs/remedies.md`). A job
+- **Remedy.** Every check a Lab adds needs a remedy entry at Beyondles (the
+  ops repository): an automatic repair operation or a person with the
+  reason. A job
   may only get a `job-run` remedy if a second run that overlaps the cron run
   is harmless: it sends nothing twice to anybody outside, charges nothing
   twice and creates no duplicate records.
@@ -769,45 +1203,40 @@ It does not write your product. Replace `Note` with your objects, keep the
 three container columns, add each function to the functions manifest with
 its route and tool (or a written exclusion), add every new tenant table to
 the export. `npm run check:frame` and the unit
-tests tell you when you drifted.
+tests tell you when you drifted. A real Lab that still carries an unchanged
+example file of the template fails block 8: replace `Note` with your objects
+or delete it.
+
+It never needs a Lab to edit a frame file to get green. When a frame file
+truly blocks you, write the reason into `docs/OFFEN.md` and stop; the fix
+goes into the template and reaches every Lab from there.
 
 ## 9. What the customer sees (learnings of November 2026)
 
-Each rule below comes from a real case in a running Lab (mostly AdvisorLab,
-the reference for every point). Sections 1 to 8 keep their numbers; these
-are new.
+Each rule below comes from a real case in a running Lab. Sections 1 to 8
+keep their numbers; these are new.
 
-### 9.1 Usage: one percentage of the package, never money or tokens
+### 9.1 Usage: shown only in the Suite, never money or tokens
 
-Decision of the company (2026-11-20): Beyondles sells business software at
-one total price. AI cost is not passed through and never displayed.
+Decision of the company (2026-11-20, sharpened 2026-11-30): Beyondles sells
+business software at one total price. AI cost is not passed through and
+never displayed, and usage of the package is shown in one place only: the
+Beyondles Suite.
 
-- A Lab shows usage ONLY on its start page, as the ONE percentage it gets
-  from the Suite: `GET <suite>/api/platform/usage-status` with the caller's
-  Suite cookie (`src/lib/suite-usage.ts`, `fetchSuiteUsage`; 4 s time limit,
-  answers cached one minute per token, failures never cached).
-- Three outcomes, kept apart: `ok` (show the percentage), `hidden` (401/403:
-  the Suite shows the figure to owners and admins only; an unlimited package
-  has no percentage), `unavailable` (no answer, an error, an unreadable body).
-  A failed call is shown as "not available", NEVER as 0 %.
-- The answer carries `periodStart` and `periodEnd` (the organisation's
-  BILLING period, ISO, end exclusive). They are carried through; the tile
-  names the billing period and its last day, never a "month"
-  (`src/lib/package-usage-view.ts`, texts `dashboard.usage*`).
-- The template's start page (`src/app/(app)/page.tsx`) has the tile as its
-  default element. Keep it there and nowhere else.
+- A Lab shows NO usage figure: no percentage, no meter, no tile. Usage,
+  package and limits are the Suite's to show. A Lab never calls the Suite's
+  usage endpoint (`/api/platform/usage-status`).
 - No cost, no token count and no euro amount on any screen, in any `/api/v1`
   answer or in any MCP tool result. Internal cost booking and caps the
   customer sets (a daily ceiling, a maximum answer length) may stay.
 - Refusals of the AI door because the package is used up: section 4.1.
-- **Checked by** `npm run check:frame`, block 15, as WARNINGS: a field of the
+- **Checked by** `npm run check:frame`, block 15, which FAILS: a field of the
   three doors (`src/server/schemas`, `src/app/api/v1`, `src/lib/mcp`) or a
-  message key named like cost, euro, cents or token counts, and a message
-  text with a euro amount or tokens (rule in
+  message key named like cost, euro, cents or token counts, a message text
+  with a euro amount or tokens, and any use of the Suite usage endpoint or of
+  the removed usage helpers in `src/` (rule in
   `scripts/support/customer-surfaces.mjs`). Names of caps (`max...`,
-  `...Limit`, `budget...`) are not flagged. A warning, not an error, because
-  a Lab whose product is about money (personnel cost, postage, funding)
-  names it legitimately; a human decides each one.
+  `...Limit`, `budget...`) are not flagged.
 
 ### 9.2 Show only what is released
 
@@ -850,6 +1279,13 @@ one total price. AI cost is not passed through and never displayed.
   itself, so nothing calls it yet.
 - Mail is deliberately NOT gated by the package stop: a booking confirmation
   must arrive even while AI is paused.
+- **Links in mails act only on POST** (rule R43). A confirm or unsubscribe
+  link opens a page on `GET` that says what will happen and acts only when
+  the person presses the button (`POST`). Mail scanners open every link; a
+  `GET` that acts confirms or unsubscribes people who never clicked.
+- **Mail language** (rule R44): the person's stored language setting, else
+  the language of the request that caused the mail, else English. Counts in
+  texts use ICU plurals, never "1 items".
 - For the Suite to show the mail-domain section for the Lab, its key must be
   in `SENDING_LAB_KEYS` (beyondles-suite `lib/admin-settings-nav.ts`).
 - Reference: AdvisorLab `settings.sender.email` (PR #206).
@@ -898,8 +1334,14 @@ Wording (every customer text, German and English, in `messages/`):
 - German uses the formal "Sie" (3a). Short everyday sentences. No IT
   jargon: say what is meant ("the address of the page", not "URL").
 - No dash as punctuation (" – ", " — ", " - " between words): two sentences
-  or a comma. No arrows ("→", "->") in prose: say it in words.
+  or a comma. An en dash between two placeholders or digits ("{from} – {to}",
+  "9–17") is a range and allowed. No arrows ("→", "->") in prose: say it in words.
 - English alongside German, same keys, same meaning.
+- **No raw server sentence** (rule R45). A screen never shows
+  `error.message` or a text that came from the server or the door; it maps
+  the error code to a message in `messages/`.
+- **Dates and counts** (rule R46). Dates and times show in the
+  organisation's time zone; counts use ICU plurals in both languages.
 
 States (every page):
 
@@ -912,6 +1354,684 @@ States (every page):
 - A group of permissions is offered as plain levels (for example "View",
   "Edit", "Manage") with the details on demand, not as a wall of tick boxes.
 - Lists show only what the organisation has (9.2).
-- **Checked by** `npm run check:frame`, block 15, as WARNINGS: a dash used as
-  punctuation or an arrow in a message text. The rest is the review
+- **Forms keep what was typed** (rule R47). On an error the input stays in
+  the form; a button shows that it is working and is disabled meanwhile, so
+  a double click sends once.
+- **Checked by** `npm run check:frame`, block 15, which FAILS: a dash used
+  as punctuation or an arrow in a message text. The rest is the review
   checklist in `docs/BUILDING.md`, section 2.
+
+### 9.7 Notifications for members (Dev #474, 2026-11-30)
+
+Decision of the company: ONE notification system for the whole platform. An
+internal event of a Lab ("something happened that a signed-in member should
+know") goes through the platform's notification door. The person sees it in
+ONE bell, the same in every product and Lab, and sets everything in ONE place:
+the Suite profile, area "Notifications" (channels e-mail and browser push per
+product and type, quiet hours, one extra notification address). The contract
+is platform-api `docs/notify.md`, Part B.
+
+What belongs here, and what never does:
+
+- **Through the door:** internal events for signed-in members of the
+  organisation (a job failed, a connection broke, something waits for your
+  approval, an import finished).
+- **Never through the door:** anything for people outside the organisation
+  (guests, signers, subscribers, visitors, leads, the customer's customers,
+  see 9.3), system mails (sign-in, verification, security, invitations,
+  contract documents, organisation deletion, package used up), operator and
+  staff alerts (the reporting desk, 7b), mails to an address configured on an
+  object (an owner copy address), and anything with an attachment.
+
+The pieces the template brings (the frame owns them, a Lab does not edit
+them):
+
+- **The shared module** `notifications`, generated into
+  `src/lib/notifications/` (`core`: `notify()`, `notifyDedupeKey()`,
+  `checkNotificationChannels()`, `registerNotificationTypes()`; `next`: the
+  route factory). Never edited here.
+- **The bell.** `src/app/(app)/layout.tsx` passes `notifications={{}}` to
+  `AppShell`, which renders the bell in the topbar. A Lab never builds a bell,
+  a badge or an inbox page of its own and never puts one into `headerActions`.
+- **The route** `src/app/api/platform-notifications/[...path]/route.ts`: a
+  same-origin proxy (the browser never calls the platform). It reads the
+  person's token with the Lab's own reader (`getAuthToken`), so a product key
+  alone never reads someone's inbox. The settings routes are not mounted: they
+  exist in the Suite only, and the bell links to them. `src/middleware.ts`
+  lists the path as public, because the route answers 401 itself and a redirect
+  to the Suite login would break the bell's background fetch. It is a frame
+  service in the functions manifest, not a function of the Lab.
+- **The type list** `src/lib/notification-types.ts`: ONE file with every type
+  the Lab sends. It carries `definitionVersion` and `definitionHash`; a change
+  raises the version by 1 and `npm run notifications:hash` rewrites the hash
+  (`tests/unit/notification-types.test.ts` fails otherwise). The hash also changes
+  with `npm run rename`, because the type keys carry the Lab key: run the
+  script once after it. The list is registered at the door on every start of
+  the web process (`src/instrumentation.ts`, never the worker route); a send
+  with a type that is not registered is refused. The template ships one
+  placeholder type (group `example`); a real Lab replaces it, `check:frame`
+  fails a Lab that still has it. It lives next to `src/lib/` and not in
+  `src/lib/notifications/`, because the sync owns that folder and deletes
+  every file in it that is not part of the module.
+  A Lab with no internal member event deletes the list, its test and the
+  registration in one commit (the type list must have at least one type); the
+  bell stays. The registration is the block `if (process.env.NEXT_RUNTIME ===
+  "nodejs") { ... registerNotificationTypes ... }` at the end of
+  `src/instrumentation.ts`. This is the ONE edit of a frame file that
+  `CLAUDE.md` section 1 allows; deleting only the file breaks the build (the
+  dynamic import) and block 33 of `check:frame`.
+
+The rules for a sender:
+
+1. **Only through `notify()`.** Never your own `fetch` to the door, never ntfy
+   (the operator's channel), never `web-push`, never a service worker (browser
+   push lives on the Suite origin only), never Resend or `sendMail` for an
+   internal member event.
+2. **Always a `dedupeKey`**, built from the event with `notifyDedupeKey()`, from
+   ids only: `"<object id>:<event>[:<occurrence>]"`, never from the time of
+   sending, names or free text. The door delivers the same key at most once per
+   person for 90 days, so a retry is harmless.
+3. **Both languages.** `texts: { en: { title, body }, de: { title, body } }`,
+   plain text, German with "Sie". The sender never knows the person's language
+   and never picks a channel.
+4. **Recipient = a Suite user id** and the organisation that OWNS THE OBJECT of
+   the event. A person without a Suite user id is skipped before the call (log a
+   line), never guessed, never replaced by the whole organisation. An
+   organisation recipient names the roles `owner` and `admin` only.
+5. **A link** is an absolute https address of a Beyondles product (usually a page
+   of this Lab). Links to the connections workshop (`apilab`) are refused; link
+   to the Suite page `/connections`. No secrets, codes or tokens in texts or
+   links (`sensitive` is refused for people).
+6. **A failure of the door never breaks the business action.** `notify()` never
+   throws and returns a result. The action goes on. A sender whose event was
+   retried before (a job that throws and runs again) keeps that retry for
+   `unavailable` and `rate_limited` and sends again with the SAME key;
+   `invalid` and `refused` are bugs: log, do not retry. Add a test "door 503,
+   the event is retried, not lost".
+7. **New types start bell only** (`email: false, webpush: false`). The door
+   refuses `email: true` unless the type was an e-mail before and is on its own
+   reviewed list; `webpush` is always false.
+8. **Name types after the event** (`<lab>.<area>.<name>`): `contentlab.publish.failed`
+   is right, `contentlab.publish.failed-3-times` is wrong.
+9. **No notification settings in the Lab.** No switch screen, no per-person
+   e-mail flag, no quiet hours, no extra address. A link to the Suite settings
+   is the most a Lab may show. A switch that decides whether a FEATURE runs at
+   all (organisation level) stays; the person's choice of channel does not.
+10. **Staff is not a member.** Operational alerts go to the reporting desk (7b).
+
+Checked by `npm run check:frame` block 33 (rule in
+`scripts/support/notifications.mjs`, tests in
+`tests/unit/notifications-check.test.ts`): the mandatory files, the shared
+module in the manifest, `notifications` on `AppShell`, the public path, the
+registration at start, the route without settings routes; and findings for
+ntfy, `web-push`, a service worker or push subscription, an own call of
+`/api/v1/notify`, a prisma model that looks like an own notification, inbox or
+push-subscription table, and the template's example group in a real Lab.
+`tests/unit/notification-types.test.ts` holds the type list (hash, names, texts,
+bell-only defaults) and checks that every type a Lab sends is registered and
+every registered type is sent; `tests/unit/notifications.test.ts` holds the bell
+wiring and the route.
+
+### 9.8 Consent and cookies
+
+- **Consent lives on the server** (rule R48). Where an action needs a
+  person's consent (a newsletter, a recording, a data transfer), the Lab
+  stores the consent with its time and text version on the server and reads
+  it before the action; a retry keeps it. A tick box that only exists on the
+  screen proves nothing later.
+- **No extra cookies** (rule R49). Public pages of a Lab set no cookie that
+  is not strictly necessary; the Lab itself reads the Suite's sign-in cookie
+  and `NEXT_LOCALE` and sets no tracking or analytics cookie.
+
+## 10. The rule book: every rule, its reason, what enforces it
+
+Ids never change and are never reused. A block id is the block of
+`scripts/check-frame.mjs`; an `R` id is a rule that a test, a CI job or the
+review enforces. A rule that a script can decide belongs in a block or a
+test; only the rest is review.
+
+**How the frame check works.**
+
+- A frame file changes only by copying the template's version of it. A Lab
+  that needs something else writes it into `docs/OFFEN.md`; the change is
+  made in the template and reaches every Lab from there.
+- Every block prints one line: `[<id>] ok`, `[<id>] FAIL (<n>)` with its
+  findings, or `[<id>] skipped: <reason>`. "Skipped" is never "passed": the
+  last line is `Frame check passed.` or names every skipped block
+  (`Frame check passed (skipped: 8, 10b).` in the template repo), and
+  `Frame check FAILED:` when a block fails. A block that crashes counts as
+  failed. Exit code 0 = passed, 1 = at least one finding, 2 = wrong usage.
+- Run the newest check against any Lab from a fresh checkout of the
+  template: `node <template>/scripts/check-frame.mjs --root <lab>`. The
+  check compares the Lab with its OWN data files (`doors-pins.json`,
+  `frame-manifest.json` next to the running script), so a fresh template
+  measures the Lab against the newest frame. Add `--json` for a
+  machine-readable result
+  (`{ root, profile, git, release, passed, blocks: [{ id, title, status, findings, reason }] }`)
+  and `--release` (or run it in a PR to `main`, `GITHUB_BASE_REF=main`) for
+  the release-only rules.
+- When `--root` is the top of a git checkout, only files tracked by git are
+  scanned (a new file counts once it is staged); a folder that is not a git
+  checkout is scanned as a whole tree and the run says so in a note line.
+- Only two blocks may skip: 8 in the template repo itself, and 10b in the
+  template repo or outside a release check. The driver enforces it: a skip
+  from any other block is a FAIL, and `--json` lists the skipped blocks in
+  `skipped` (`passed` is true only when every other block is ok). The
+  template repo is recognised by its repository (`GITHUB_REPOSITORY` in CI,
+  else the git remote `origin`), never by an unrenamed `package.json`: a Lab
+  that keeps the template's name runs block 8 and fails it.
+- The check never follows a symlink: a tracked symlink fails block 2, and
+  every read refuses a path whose real location is outside the Lab.
+
+### 10.1 Blocks of `npm run check:frame`
+
+- **0 Driver.** Runs every block, prints its status, `--root`, `--json`,
+  `--release`; scans only files tracked by git when `--root` is a git
+  checkout (an ignored local `.env` does not fail, a committed one does),
+  else the whole tree with a note. Why: a check that stops at the first
+  finding or counts a skipped block as passed hides failures. Enforced by:
+  `tests/unit/check-frame-*.test.ts`.
+- **1 Mandatory files.** Every frame file exists and is not empty, including
+  `src/lib/lab.ts`, `src/lib/scopes.ts`, `src/lib/rate-limit.ts`,
+  `src/lib/platform/customer-mail.ts`, `src/lib/subject-erasure.ts`,
+  `src/lib/platform-reassign-auth.ts`, `src/app/api/v1/openapi.json/route.ts`,
+  `tests/unit/platform-export-coverage.test.ts`, `tests/unit/scopes.test.ts`,
+  `tests/unit/deployment-env.test.ts`, `public/icon-maskable.png` and the
+  licences of the bundled fonts (`src/app/fonts/OFL-Inter.txt`,
+  `src/app/fonts/OFL-Poppins.txt`), the key areas and the function
+  catalogue (`src/lib/areas.ts`, `src/server/function-catalogue.ts`,
+  `src/lib/platform/function-catalogue.ts`,
+  `src/app/api/v1/functions.json/route.ts` and their two tests), the cookie
+  helper `src/lib/session-cookies.ts` with its test, and the bell's route
+  `src/app/api/platform-notifications/[...path]/route.ts` with
+  `tests/unit/notifications.test.ts`. `ops/cron/expire-notes.sh` is
+  required only while `prisma/schema.prisma` still has the Notes example (a
+  `model Note` or a table mapped to `notes`; owner decision of 2026-12-01):
+  the example's expiry job needs its scheduled caller, a Lab without notes
+  needs neither. `src/lib/notification-types.ts` is not
+  in the list: a Lab without member events deletes it (block 33). The list
+  never contains
+  `src/app/(app)/loading.tsx` (block 13 forbids it). Why: a missing or empty
+  frame file switches off the guarantee it carries without any test
+  noticing. Enforced by: check block 1.
+- **2 Forbidden files and the repo root.** No `ecosystem.config.js`, no
+  tracked `.env`, `.env.local` or other `.env*` file except `.env.example`;
+  only known files and common tool settings at the repo root
+  (`*.config.{ts,mjs,js,cjs,json}`, `tsconfig*.json`, `components.json`,
+  `.nvmrc`, `.npmrc`, `.editorconfig`; tracked files only, so an ignored
+  local file does not fail); a document at the root belongs in `docs/`; no
+  tracked symlink. Why: secrets never go into git, an unknown root file is
+  clutter or a shell mishap (block 21 catches the mishap names), and a
+  symlink can point the check at a file outside the Lab. Enforced by: check
+  block 2.
+- **3 CI.** `ci.yml` has the job `Quality Gates · app` with type check, lint,
+  unit tests, build and `check:frame` as commands of its `run:` steps
+  (arguments and `&&` chains count, an `echo` does not), and the job
+  `migrations`; it calls the
+  shared quality gates; `pull_request` has no branch filter; no workflow has
+  `continue-on-error: true` or `if: false`. Core products name
+  `beyondles-shared/check@v<declared version>`. Why: a soft or filtered gate
+  lets failing code merge. Enforced by: check block 3.
+- **4 No provider.** No AI or mail SDK and no Google or Microsoft account SDK
+  in any `package.json`; no provider key or mail setting, also commented out
+  as an assignment; no retired variable; no provider host in code, scripts,
+  `ops/` or `docker/`; Compose never passes `JWT_SECRET` or
+  `ALLOW_LOCAL_JWT` (also in list syntax); `start` never uses `next start`.
+  Why: AI, mail and connections go
+  through the platform, which holds the keys, caps the cost and keeps the
+  audit. Enforced by: check block 4.
+- **5 Platform variables.** `.env.example` has the lines
+  `NEXT_PUBLIC_PLATFORM_URL=`, `NEXT_PUBLIC_APP_URL=`, `PLATFORM_API_URL=`,
+  `PLATFORM_API_KEY=`, `PLATFORM_EXPORT_KEY=`, `PLATFORM_DELETE_KEY=`,
+  `PLATFORM_REASSIGN_KEY=`, `BRAIN_API_URL=`, `ON_BEHALF_ISSUER=`,
+  `MCP_SELF_BASE_URL=` and the three rate limits, never with `0`, and never
+  `JWT_SECRET` or `ALLOW_LOCAL_JWT`. Why: a server set up from the example
+  gets every key it needs and no development switch. Enforced by: check
+  block 5.
+- **5b One key per purpose.** Compose passes `PLATFORM_DELETE_KEY`,
+  `PLATFORM_REASSIGN_KEY` and the three rate limits; the delete check never
+  reads the export or reassign key, the reassign check reads only its own,
+  the export check reads neither; `organisation/route.ts` exports `DELETE`.
+  Why: a key that falls back to another lets one leaked key do three jobs.
+  Enforced by: check block 5b.
+- **5c One on-behalf verifier.** `src/lib/platform/on-behalf.ts` is exactly
+  the re-export of the shared verifier. Why: a second verifier checks tokens
+  differently from every other product. Enforced by: check block 5c.
+- **5d Doors copy pinned.** `src/lib/doors` equals the digest set of its own
+  declared version in `scripts/support/doors-pins.json` (section 5.3). Why:
+  the shared drift check does not run outside the organisation; this one
+  always does. Enforced by: check block 5d.
+- **5e Shared versions consistent.** Every module's `.shared-version`, the
+  manifest version and every `beyondles-shared/check@v<x>` agree, and the
+  manifest declares only the known modules at their fixed destinations
+  (doors, app-shell, platform-client, brain-client, share-ui,
+  notifications, advisor-chat, oauth-door, standards-client; the product
+  modules of beyondles-shared with their default destinations). Only those
+  folders count as generated and are left out of the code rules. Why: a Lab
+  half on one version and half on another passes each check alone and
+  breaks at run time, and an invented module would hide the Lab's own code
+  from every rule. Enforced by: check block 5e.
+- **6 No production Suite in code.** No literal or concatenated
+  `beyondles.ai/api/auth/me` and no `?? "https://beyondles.ai"` fallback in
+  `src/`, `mcp/`, `scripts/`. Why: a staging Lab must never sign in against
+  production. Enforced by: check block 6.
+- **6b Self-registration.** `src/instrumentation.ts` calls
+  `registerInBackground()` and `register.ts` posts to `/api/registry/self`.
+  Why: without it the Suite never lists the Lab. Enforced by: check block 6b.
+- **7 Both languages.** `messages/de.json` and `messages/en.json` have the
+  same keys and no empty text. Why: a missing key shows a raw key to a
+  customer, an empty text shows nothing. Enforced by: check block 7 (keys
+  and empty texts) and `tests/unit/locale.test.ts`.
+- **7b Formal German.** No "du" or informal plural in `messages/de.json`.
+  Why: the whole platform addresses customers with "Sie". Enforced by: check
+  block 7b and `tests/unit/i18n.test.ts`.
+- **8 Renamed and example replaced.** A real Lab carries no `examplelab` or
+  `ExampleLab` outside the generated shared copies, and no template example
+  file with its unchanged template content, none of the four icons is still the
+  template's and `design/app-icon.svg` no longer holds the template
+  placeholder. Why: leftovers ship the template's demo object and icon to
+  customers. Enforced by: check block 8 (skipped in the template repo).
+- **9 No swallowed failure.** No empty `catch`, no `.catch(() => {})`,
+  `.catch((e: unknown) => {})`, `.catch(async () => {})`,
+  `.catch(() => undefined)` or `.catch(() => void 0)`, no `|| true` in `src/`, `scripts/`, `ops/`,
+  `mcp/`, `docker/` (generated shared copies excepted). **A catch that
+  carries a written reason passes** (owner decision of 2026-12-01): its body
+  holds a comment that states the reason as a sentence, for example
+  `// Storage is blocked in a private window; the list still works without it.`
+  The check takes placeholder words out wherever they stand ("ignore",
+  "swallow", "intentionally", "noop", "fine", "ok", "safe", "expected",
+  "nothing", "error", "exception", ...) and then needs at least four
+  distinct words of two letters or more, at least two of them outside a
+  small filler list ("it", "is", "this", "the", "we", "to", "here",
+  "anyway", "always", ...), and at least two distinct words of four letters
+  or more outside that list. So "ignore", "noop", "best effort", "ignore it,
+  it is fine", "We intentionally swallow this error", "do nothing on
+  failure here", "a b c d", a tool
+  directive such as `eslint-disable` or an empty comment is no reason and
+  still fails, and so does a to-do marker anywhere in the comment. `.catch(() => undefined)` has
+  no body for a reason: write `.catch(() => { /* reason */ })` (a comment
+  right before the returned value, `.catch(() => /* reason */ null)`, counts
+  too; one after the call does not). A fallback value the caller then
+  checks, such as `res.json().catch(() => null)` for a body that may not be
+  JSON, is handling and passes. Why: a
+  swallowed failure is a job that reports success while it did nothing; a
+  written reason lets the reviewer see that the silence is intended (a
+  storage write in a private window, a cleanup after the client left).
+  Enforced by: check block 9 (rule in `scripts/support/frame-rules.mjs`,
+  `catchReason`).
+- **10, 10b, 10c, 10d Docs.** Four blocks. (10) every file in `docs/` is
+  generated or has `Checked on: YYYY-MM-DD`, `docs/OFFEN.md` is the one
+  open-items file and `docs/HANDOVER.md` has `## Not tested`; (10b, release
+  check of a real Lab only) that section holds at least one line `- ...` and
+  differs from the template's text; (10c) no doc, `README.md`, `CLAUDE.md`,
+  `AGENTS.md`, `.env.example`, file under `ops/` or `docker/` or the rename
+  script names a server that is not a Lab host (the exact phrases are kept
+  in the check as digests; a single word alone passes); (10d) no reason in
+  `docs/EXCLUSIONS.md` says "not built" or "backlog". Why: an undated doc
+  lies after the next change, an empty "Not tested" claims everything was
+  tested, and an exclusion is a decision, not a to-do. Enforced by: check
+  blocks 10, 10b, 10c and 10d.
+- **11 No model keys in the Lab.** No `PLATFORM_LLM_*` setting outside
+  `src/lib/platform/`. Why: model choice and keys live on the platform.
+  Enforced by: check block 11.
+- **12 Pinned images.** Third-party images in the Dockerfile, Compose and CI
+  are pinned by digest. Why: a moving tag changes the image under a running
+  Lab. Enforced by: check block 12.
+- **13 Closed-pages design.** Section 3a. The colour rules apply only to
+  the pages behind the login and their components (owner decision of
+  2026-12-01). Raw hex and inline colour functions fail on the closed-pages
+  surface (`src/app/**/*.tsx`, `src/components/**`, every stylesheet under
+  `src/`); Tailwind palette classes and values and arbitrary colour classes
+  fail anywhere in `src/`. Out of scope, read by the check: (a) a file under
+  `src/app` whose address (route groups and slots taken out) lies under a
+  public path of `PUBLIC_PATHS` in `src/middleware.ts`, such as a public
+  page rendered with inline styles; (b) HTML mail templates, report
+  renderers and embeddable scripts, recognised by a folder (`emails/`,
+  `mail/`, `mailer/`, `embed/`, `embed.js/`) or a file name
+  (`mail-theme.ts`, `email-layout.ts`, `report-render.ts`,
+  `pdf-template.ts`, `embed.js`); (c) embeddable widget assets: a
+  `widget`/`widgets` folder or file name exempts a script or stylesheet
+  (`widget.css`, `widgets/loader.js`), never a React component (`.tsx`,
+  `.jsx`), since a dashboard tile is a closed component whatever its name.
+  Three things close the exemptions: nothing inside `src/app/(app)/` is ever
+  out of scope (its layout requires access, so a page there is closed
+  whatever its name and whatever `PUBLIC_PATHS` says); a page or component
+  anywhere else under `src/app` is out of scope only under a public path,
+  never by its folder or file name (the middleware protects every other
+  path, so `src/app/mail/page.tsx` is a closed page; the names in (b) and
+  (c) exempt only non-component files there, such as
+  `src/app/embed.js/route.ts`); and a file that a closed page or a closed
+  component imports (`@/` or relative, followed through every further
+  import, also through an in-scope helper that re-exports it) keeps every
+  colour rule; its finding says "is used by the closed page ...". Only
+  imports that can carry a colour to a page count: a type-only import or
+  re-export (`import type`, `export type`) is not followed, and the walk
+  never enters server code (a file under `src/server/`, a file that starts
+  with "use server", a file that imports "server-only"), so a mail template
+  behind a server action stays out of scope. A server helper that returns
+  class names to a page is a review finding. Mail and report code under
+  `src/lib` and `src/server` was never on the surface. A CSS mask and
+  relative colour syntax (`oklch(from currentColor ...)`) pass; a mask
+  declaration is read as one unit up to its `;`, so black on the
+  continuation lines of a multi-line gradient passes, also in a custom
+  property that a mask declaration reads with `var(--name)` and no visible
+  declaration reads. A `dark:` class is `dark:` followed by a utility; an
+  object key `dark: "#..."` is no class. Why: every Beyondles page behind
+  the login looks and behaves the same, and a group-wide loading boundary
+  turns a 404 into a 200. Enforced by: check block 13.
+- **14 Memory door.** The shared Brain client and the wrapper exist, every
+  manifest entry declares `memory`, and once a function writes, every delete
+  path forgets (section 4a). Why: a deleted record must not live on as
+  knowledge. Enforced by: check block 14.
+- **15 Customer surfaces.** No token count and no cost, euro or cents name
+  tied to usage, AI, model, credit, door or platform on the three doors and
+  in the messages, no message text with a token count or a euro amount of AI
+  use (the customer's own business money, such as an event budget, passes),
+  no dash as punctuation and no arrow in message
+  texts, no use of the Suite usage endpoint or the removed usage helpers
+  (section 9.1, 9.6). Why: customers never see money or costs, and usage is
+  shown only in the Suite. Enforced by: check block 15.
+- **16 Jobs report.** Every scheduled job runs through the job frame and
+  reports to the reporting desk (section 7b). Why: a job nobody hears from
+  fails unnoticed. Keys spread into `JOBS` (`...INTAKE_JOBS`) from a
+  constant object, here or in an imported file, count; a spread the check
+  cannot read fails. Enforced by: check block 16 and `tests/unit/jobs.test.ts`.
+- **17 Alert client calls.** Every call of the server alert client passes
+  `--check`, `--environment` and `--level` (section 7b). Why: without them a
+  staging failure pages as a production emergency. Enforced by: check
+  block 17.
+- **18 Frame integrity.** Every file listed in
+  `scripts/support/frame-manifest.json` exists and matches the template's
+  digest after the Lab's name is normalised (the auth, access, door, job,
+  alert and erasure frame files, the frame routes and pages, the three
+  workflows, the two door-contract probes `src/server/jobs/contract-edges.ts`
+  and `scripts/simulate.ts`, `scripts/rename-lab.mjs`, the frame check
+  itself with every `scripts/support/*.mjs` and `doors-pins.json`, and
+  `LICENSE`). Not in the list, each for a reason written in
+  `scripts/support/frame-manifest.mjs`: `src/middleware.ts` and
+  `src/lib/api-errors.ts` (no extension point yet for public paths and error
+  codes), `src/lib/scopes.ts` (the Lab's scopes), `src/lib/access-rules.ts`
+  (typed on the Lab's own model), `src/lib/audit.ts` (the Lab's default
+  object type), `src/lib/platform/access.ts` (the Lab's object types),
+  `src/lib/platform/memory.ts` (the Lab's memory reference prefixes),
+  `src/server/jobs/heartbeat.ts` (the Lab's scheduled jobs), `docker/`,
+  `ops/`, `.env.example`, `src/app/globals.css`, `src/lib/lab.ts`,
+  `src/lib/lab-nav.tsx` and the generated shared copies (blocks 5d, 5e).
+  `scripts/support/` holds the template's files only: an extra file there
+  fails (no rule checks that folder). The shared check release in `ci.yml`
+  (`beyondles-shared/check@v<x>`) is normalised before hashing, so a Lab on
+  another shared release keeps the same digest; block 5e keeps that release
+  one version. Also not in the list: `src/lib/areas.ts`,
+  `src/lib/notification-types.ts` (the Lab's own areas and types) and
+  `src/server/function-catalogue.ts` (its `vocabulary`). Pinned since the
+  key areas and the notification door: the cookie helper, the catalogue
+  publisher, `GET /api/v1/functions.json` and the bell's route. **The one
+  allowed edit** (section 9.7): a Lab without member events removes the
+  notification-types block from `src/instrumentation.ts`; the manifest
+  holds that file's digest with the block (and the comment above it, blank
+  lines ignored) removed as well, and block 18 accepts it only while
+  `src/lib/notification-types.ts` does not exist and nothing in the file
+  calls `registerNotificationTypes`. Any other change fails, with a message
+  that names the allowed edit.
+  These are still frame files: never change them except where the Lab fills
+  its own list, and other blocks check their rules. Why: a frame file edited
+  in one Lab needs one fix per Lab forever. Enforced by: check block 18.
+- **19 Runtime pins.** Section 7. Why: a build on another Node or npm major
+  produces another lockfile and another image. Enforced by: check block 19.
+- **20 No build-time downloads.** Section 3a. Why: a build that downloads
+  fonts fails when the download fails. Enforced by: check block 20.
+- **21 Repo hygiene.** Section 7. Why: a dump or an `.env` in the image is a
+  data leak; a stray file from a shell mishap or an empty file is a broken
+  commit. Enforced by: check block 21.
+- **22 Deploy scripts.** Section 7. Why: a silent lock skip leaves a merge
+  undeployed, a plaintext dump leaks every tenant, a seed overwrites real
+  data, `docker restart` keeps the old settings and `git clean` deletes the
+  `.env`. Enforced by: check block 22.
+- **23 Compose.** Section 7; the services of all `docker/*.yml` files are
+  read together, so an override file needs no settings of its own. Why: a service without restart, health check
+  or memory limit takes the host down with it; an open port or a socket
+  mount bypasses the tunnel and the container boundary. Enforced by: check
+  block 23.
+- **24 Migrations.** Section 7, with the closed baseline
+  `prisma/migration-baseline.json` for duplicates that are already applied
+  (exact folder names, only folders that exist and share their number,
+  only folders already on the base branch in a pull request, on develop in
+  a release pull request from develop; a new duplicate still fails). Why: two migrations with one number apply in
+  an order nobody chose, and renaming an applied one runs it again.
+  Enforced by: check block 24.
+- **25 Token floor.** Section 4. Why: a small cap returns an empty answer
+  that looks like success. Enforced by: check block 25.
+- **26 No model ids.** Section 4. A Claude id is `claude-` followed by a
+  digit or a model family name, so an element id such as `claude-access`
+  passes. Unit tests next to the code (`*.test.ts`, `*.spec.ts`) are left
+  out of blocks 25, 26, 27 and 29 (they mock the door's answer). The list of
+  models a customer may pick comes from the door at run time, and an
+  internal cost table is keyed by the door's answer: neither holds literal
+  ids. Why: the platform chooses and changes models. Enforced by: check
+  block 26.
+- **27 Door calls.** Section 4. No literal door path in `src/` or `mcp/`
+  outside the door client; a page, a layout or a GET-only route never
+  imports a paying function (`complete`, `postDoor`, `generateImage`,
+  `transcribe`, `embed`), by alias or relative path; `import type`,
+  constants and helpers such as `llmAvailable` pass. An indirect call (a page
+  calls a service that calls `complete()`) is covered by review (R23).
+  Developer tools under `scripts/` are covered by review. Why: one client
+  keeps the retry and refusal rules, and a page view never costs an AI
+  call. Enforced by: check block 27.
+- **28 No own login.** Section 2. A `register` segment under `oauth/` or
+  `.well-known/` is OAuth client registration for agents (RFC 7591), not a
+  person's sign-in, and passes. No session cookie of the Suite named by
+  hand in `src/` (section 2; comments, unit tests and
+  `src/lib/session-cookies.ts` pass). Why: the Suite is the only login, and
+  a literal name makes a staging Lab read the production cookie. Enforced
+  by: check block 28.
+- **29 No request-derived addresses.** Section 2: `.nextUrl.origin`,
+  `new URL(request.url).origin`, the `host` and `x-forwarded-*` headers
+  (read from a headers object; a form field named `host` passes) and local
+  address literals in `src/`, comments ignored; a configured or stored
+  outside address passes. For a same-origin check compare the `Origin`
+  header with `new URL(process.env.NEXT_PUBLIC_APP_URL).host`. Why: an address built from the request goes
+  wherever the caller wants. Enforced by: check block 29.
+- **30 No staff mail, no own push.** Section 7b. Why: operations go to the
+  reporting desk and notifications to the notify door, never to a mailbox
+  from a Lab. Enforced by: check block 30 (block 33 holds the rest of the
+  notification rules).
+- **31 No local access code.** Section 3: no own definition of `canSee`,
+  `canEdit`, `canManage`, `visibleWhere`, `chooseContainer`,
+  `allowedVisibilities` or `resolvePersonAccess` in `src/` outside the four
+  frame wrappers (`src/lib/access-rules.ts`, `src/lib/rbac.ts`,
+  `src/lib/platform-access.ts`, `src/lib/platform/access.ts`), as a
+  function or an arrow; a variable of one of these names fails when its
+  value compares the owner, a role or the organisation. A status or
+  capability flag (`const canEdit = post.status === "DRAFT"`), imports and
+  calls pass. Inside `src/lib/access-rules.ts` (typed on the Lab's own
+  model, so not pinned by block 18) `canSee`, `canEdit` and `canManage` are
+  only `return shared<Name>(...)`, and `visibleWhere` scopes the
+  organisation and calls the shared `visibilityWhere`. Why: copied access
+  code was the source of most access bugs. Enforced by: check block 31.
+- **32 Key areas and the function catalogue.** Section 5.3a: `src/lib/areas.ts`
+  declares 1 to 15 areas with English and German titles, every manifest
+  entry names one of them and every area has an entry, no area collides
+  with an extra scope or a legacy name in the catalogue's `vocabulary`,
+  `GET /api/v1/functions.json` serves the catalogue and
+  `src/instrumentation.ts` starts the publisher. Entries spread into
+  `FUNCTIONS` from constant objects are read too. A missing file or a spread
+  the check cannot read fails, never skips (rule in `scripts/support/key-areas.mjs`). Why: the Suite's key
+  screen shows only what the Lab publishes; a function without an area can
+  never be granted on a Beyondles key. Enforced by: check block 32 and the
+  parity test (`manifestProblems`, which also sees entries built by helper
+  functions).
+- **33 Notifications only through the notification door.** Section 9.7: the
+  shared module `notifications`, the bell's route without settings routes,
+  `notifications={{}}` on `AppShell`, the public path in the middleware
+  (`"/api/platform-notifications/"`, with or without the trailing slash) and
+  the type registration at start (or none of the type list, its test and
+  the registration); no ntfy, `web-push`, service worker or push
+  subscription, no own call of `/api/v1/notify`, no prisma model that looks
+  like an own notification, inbox or push table, and no template example
+  group in a real Lab (rule in `scripts/support/notifications.mjs`). Why:
+  one bell and one settings page for every product; a Lab's own channel
+  reaches people who switched it off. Enforced by: check block 33,
+  `tests/unit/notification-types.test.ts` and
+  `tests/unit/notifications.test.ts`.
+- **34 No personal key in the Lab.** Section 5.4 (card #495): keys for a
+  person's programs are created in the Beyondles Suite only. In `src/` and
+  `scripts/`, every `create`, `createMany` or `upsert` on a key model (a
+  Prisma model mapped to `api_keys` or `*_api_keys`, or named `...Key` with a
+  `kind` field of an enum that has `WORKER`) sets the key's own
+  `kind: "WORKER"` (or `ApiKeyKind.WORKER`); an `update` or `updateMany`
+  sets no other kind; no such call names a personal kind (`USER`,
+  `PERSON`); no raw `INSERT INTO api_keys` statement without `'WORKER'`; no screen offers a personal
+  kind (`name="kind"` with a `value="user"` or `value="person"` option).
+  Comments may name the rule (rule in `scripts/support/personal-keys.mjs`).
+  Why: the schema's default kind is the personal `USER`, and a personal key
+  made in a Lab bypasses the Suite's one key page and its areas.
+  Enforced by: check block 34,
+  `tests/unit/personal-keys-check.test.ts` (the rule) and
+  `tests/unit/keys-only-in-suite.test.ts` (the template).
+- **Icon block.** Section 7, "Own icons". The middleware lists
+  `/icon.png`, `/apple-icon.png`, `/icon-maskable.png` and `/favicon.ico` as
+  public, and `docker/Dockerfile` copies `public/` into the runtime image.
+  Why: an icon behind the login or missing from the image is a broken image.
+  Enforced by: the icon block. That the icons are the Lab's own (not the
+  template's) is a template leftover: block 8.
+
+### 10.2 Rules enforced by tests, CI jobs or the review
+
+- **R1 A Lab works on its own** (section 1). Why: a Lab that needs an agent
+  does nothing for an organisation without one. Enforced by: review (the
+  test: an organisation without agents gets the result).
+- **R2 No special logic per Lab** (section 1). Why: one logic is reviewed
+  once. Enforced by: block 18 for the frame files, review for the rest.
+- **R3 Beta until Beyondles releases the Lab** (section 1). Why: customers
+  see that a Lab is new. Enforced by: manual (Suite, `/operator/labs`).
+- **R4 "Beyondles HorAIzon" in full, never while hidden** (section 9.2).
+  Why: the product can be hidden for an organisation. Enforced by: review.
+- **R5 Only released products** (section 9.2). Why: a greyed-out product is
+  an advert the customer did not ask for. Enforced by: review.
+- **R6 Customer mail from the customer's address** (section 9.3). Why: the
+  door decides the sender, the Lab only checks the format. Enforced by:
+  `tests/unit/customer-mail.test.ts` and review.
+- **R7 Subject erasure inside the Lab** (section 9.4). Why: the customer
+  must be able to answer an erasure request. Enforced by: review;
+  `src/lib/subject-erasure.ts` is mandatory (block 1).
+- **R8 Knowledge the Lab writes is readable in the Lab** (section 9.5). Why:
+  the customer must see what an AI feature knows. Enforced by: review.
+- **R9 States and confirmations** (section 9.6). Why: a page without loading,
+  error, empty and no-access states, or a delete without a question, loses
+  people and data. Enforced by: review (`docs/BUILDING.md`, section 2).
+- **R10 Identity is the Suite user id** (section 2). Why: e-mail addresses
+  change and can be shared. Enforced by: review.
+- **R11 A member row is not product access** (section 3). Why: the platform
+  decides access per request. Enforced by: review.
+- **R12 Visibility filtered first** (section 3). Why: counts, search and
+  related lists leak hidden rows. Enforced by: review and tests per object.
+- **R13 Language rules in mails, documents, aria labels** (section 3a). Why:
+  block 7b reads only the message files. Enforced by: review.
+- **R14 `useCase` and `level` from the door's list** (section 4). Why: an
+  invented name is refused or routed wrongly. Enforced by: review.
+- **R15 Model output and outside text are data** (section 4). Why: they can
+  carry markup and instructions from strangers. Enforced by: review.
+- **R16 Re-embedding is a job** (section 4). Why: rebuilding vectors inside
+  a request times out. Enforced by: review.
+- **R17 Mail idempotency and body status** (section 4). Why: a repeated
+  call must not send twice, and a 200 can carry a refusal. Enforced by:
+  review.
+- **R18 Jobs book to the customer** (section 4). Why: usage must land on the
+  organisation it belongs to. Enforced by: review.
+- **R19 No lost input on a package stop** (section 4.1). Why: a stop is a
+  state, not a failure. Enforced by: review.
+- **R20 Untrusted text never becomes knowledge** (section 4a). Why: a
+  stranger could write into the organisation's knowledge. Enforced by:
+  review.
+- **R21 Recall never widens, narrowing follows** (section 4a). Why: The
+  Brain must not show what the Lab hides. Enforced by: review.
+- **R22 The actor is passed** (section 5.1). Why: a guessed actor writes the
+  wrong audit line and checks the wrong rights. Enforced by: review.
+- **R23 A read never writes** (section 5.1). Why: crawlers and prefetches
+  call every `GET`. Enforced by: review.
+- **R24 Input never names the actor** (section 5.1). Why: a body field can
+  name anybody. Enforced by: review.
+- **R25 Bad input answers 4xx, ambiguity is refused** (section 5.1). Why: a
+  500 hides the caller's mistake and a guess stores wrong data. Enforced by:
+  review.
+- **R26 Long work is a job** (section 5.1). Why: the proxy and the agents
+  cut long requests. Enforced by: review.
+- **R27 One-shot work happens once** (section 5.1). Why: a retry or a double
+  click must not send or charge twice. Enforced by: review.
+- **R28 Declared state transitions** (section 5.1). Why: a status that moves
+  backwards repeats work that was done. Enforced by: review.
+- **R29 Lab-to-Lab payloads share one schema** (section 5.3). Why: two
+  copies of a contract drift apart. Enforced by: tests in both Labs.
+- **R30 MCP answers keep their shape** (section 5.3). Why: an agent cannot
+  fix a call whose error does not name the field. Enforced by: review.
+- **R31 No secrets in an export** (section 6). Why: an export leaves the
+  Lab. Enforced by: review.
+- **R32 No silent export limit** (section 6). Why: a cut export looks
+  complete. Enforced by: review.
+- **R33 Erasure batched, indexed, resumable** (section 6a). Why: one slow
+  Lab blocks every organisation deletion. Enforced by:
+  `tests/unit/platform-delete*.test.ts` and review.
+- **R34 An empty value is not a value** (section 7a). Why: `Number("")` is
+  `0`, and a switch read loosely turns itself on. Enforced by: review.
+- **R35 Security is never a switch; transitional switches end** (section
+  7a). Why: a switch that turns a guard off will be turned off. Enforced by:
+  review.
+- **R36 Queues survive bad rows** (section 7a). Why: one poison row blocks
+  every row behind it. Enforced by: review.
+- **R37 Jobs at real size** (section 7a). Why: a job that reads everything
+  at once runs out of memory on a real customer. Enforced by: review.
+- **R38 No customer content in logs** (section 7a). Why: logs are kept
+  longer and read by more people than the data. Enforced by: review.
+- **R39 Syncs delete too** (section 7a). Why: a mirror that only adds keeps
+  data the source deleted. Enforced by: review.
+- **R40 Limits are sized** (section 7a). Why: a limit nobody sized is hit on
+  the first busy day. Enforced by: review.
+- **R41 Retry before alarm, then all-clear** (section 7b). Why: alarms for
+  blips and alarms that never clear train people to ignore them. Enforced
+  by: review.
+- **R42 Customer mail has a send window** (section 7b). Why: a late run
+  must not mail customers at night. Enforced by: review.
+- **R43 Mail links act only on POST** (section 9.3). Why: mail scanners open
+  every link. Enforced by: review.
+- **R44 Mail language** (section 9.3). Why: a mail in the wrong language is
+  not read. Enforced by: review.
+- **R45 No raw server sentence on a screen** (section 9.6). Why: it is
+  English, technical, and can carry amounts. Enforced by: review.
+- **R46 Dates in the organisation's time zone, ICU plurals** (section 9.6).
+  Why: a date in the server's zone is a wrong date. Enforced by: review.
+- **R47 Forms keep input, buttons show progress** (section 9.6). Why: lost
+  input and double sends are the most common complaints. Enforced by:
+  review.
+- **R48 Consent on the server** (section 9.8). Why: only stored consent is
+  evidence. Enforced by: review.
+- **R49 No extra cookies** (section 9.8). Why: a non-essential cookie needs
+  a banner. Enforced by: review.
+- **R50 One function, three doors** (section 5.2). Why: a function an agent
+  cannot reach does not exist for the agent. Enforced by:
+  `tests/unit/parity.test.ts`.
+- **R51 Every tenant table everywhere** (sections 6, 6a, 6b, 7a): export,
+  deletion plan, person plan, retention registry. Why: a forgotten table
+  keeps data after a deletion. Enforced by: the four coverage tests.
+- **R52 Every variable reaches its container** (section 7a). Why: a
+  variable the code reads but Compose does not pass is silently empty.
+  Enforced by: `tests/unit/deployment-env.test.ts`.
+- **R53 Every scheduled job is listed** (section 7b). Why: an unlisted job
+  has no dead-man. Enforced by: `tests/unit/jobs.test.ts`.
+- **R54 Tool names** (section 5.3). Why: names collide across Labs without
+  the prefix. Enforced by: `tests/unit/tool-catalog.test.ts`.
+- **R55 Generated docs are fresh** (section 5.2, 7a). Why: a stale list
+  says something the code does not do. Enforced by: the tests behind
+  `npm run docs:exclusions` and `npm run docs:retention`.
+- **R56 CI jobs are required** (section 7). Why: a job that is not required
+  can be red at merge. Enforced by: the CI jobs `Quality Gates · app` and
+  `Migrations · postgres` as required checks (ruleset, set by Beyondles).
+- **R57 Two organisations in every service test** (section 3). Why: a query
+  that forgets the organisation shows one customer's data to another, and a
+  test with one organisation cannot see it. Enforced by: the example test in
+  `tests/unit/headless-notes.test.ts` for the template's object; for a
+  Lab's own objects, review.
+- **R58 Only a product admin mints keys** (section 5.4). Why: a key is a
+  standing credential of the organisation; a second way to create one
+  bypasses the admin check. Enforced by: review; that a Lab creates no
+  personal key at all is block 34.

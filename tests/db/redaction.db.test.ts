@@ -1,15 +1,18 @@
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { testDatabaseUrl } from "./database-url";
+
 /**
  * Runs against a REAL, migrated Postgres (CI job "Migrations · postgres", or
- * locally with TEST_DATABASE_URL pointing at a throw-away database). Skipped
- * otherwise, so `npm test` stays offline.
+ * locally with TEST_DATABASE_URL pointing at a throw-away database), through
+ * `npm run test:db`. Skipped locally without the variable; in CI a missing
+ * variable fails (tests/db/database-url.ts). `npm test` never runs it.
  *
  * Proves the retention promise at the place it matters: after redaction, a
  * retried UPDATE with the old personal values is refused by the database.
  */
-const url = process.env.TEST_DATABASE_URL;
+const url = testDatabaseUrl();
 
 describe.skipIf(!url)("redaction against the real database", () => {
   const client = new Client({ connectionString: url });

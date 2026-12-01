@@ -15,19 +15,38 @@
  *     `{ excluded: "<reason>" }`. Kinds are fact, decision, event, task, text.
  *  4. When any function writes, every delete path calls forget: the tenant
  *     deletion, the person deletion, and every service file of a writing
- *     function that deletes rows.
+ *     function that deletes rows. The person deletion alone may instead
+ *     export `PERSON_DELETION_FORGETS_NOTHING` with a written reason (at
+ *     least 60 characters) when no Brain entry holds a person.
+ *
+ * `FUNCTIONS` may be built from spreads (`...CORE_FUNCTIONS`) of constant
+ * objects in other files; each is read, and one that cannot be read fails.
  *
  * Text only, no TypeScript import: the frame check runs with plain Node.
  * The manifest scanner skips strings and comments, so a route path such as
  * `/api/v1/notes/{noteId}` is no brace.
  */
 
+import { resolveImport } from "./design-rules.mjs";
+
 export const MEMORY_KINDS = ["fact", "decision", "event", "task", "text"];
 
 const MANIFEST = "src/server/functions.manifest.ts";
 const WRAPPER = "src/lib/platform/memory.ts";
 const CLIENT_DEST = "src/lib/brain-client";
-const DELETE_PATHS = ["src/server/services/platform-delete.ts", "src/server/services/platform-delete-member.ts"];
+const PERSON_DELETE_PATH = "src/server/services/platform-delete-member.ts";
+const DELETE_PATHS = ["src/server/services/platform-delete.ts", PERSON_DELETE_PATH];
+
+/**
+ * The one allowance of rule 4, for the person deletion only: when nothing the
+ * Lab writes to The Brain is about a person, the file says so in an exported
+ * `PERSON_DELETION_FORGETS_NOTHING = "<reason>"` of at least 60 characters.
+ * The tenant deletion never has an allowance.
+ */
+export function personDeletionForgetsNothing(source) {
+  const m = /^\s*export\s+const\s+PERSON_DELETION_FORGETS_NOTHING\b[^=]*=\s*(["'`])([\s\S]*?)\1/m.exec(code(source));
+  return Boolean(m && m[2].trim().length >= 60);
+}
 /** The wrapper's forget functions (src/lib/platform/memory.ts). */
 const FORGET_CALL = /\b(forgetMemory|forgetMemoryMany|forgetDeletedObjects)\s*\(/;
 /** A statement that removes rows. */
@@ -157,8 +176,146 @@ export function objectEntries(body) {
   return entries;
 }
 
+/**
+ * The top level of an object literal: its keys (plain or quoted, any value)
+ * and the names it spreads in (`...NAME`). `body` includes the braces.
+ */
+export function objectTopLevel(body) {
+  const keys = [];
+  const spreads = [];
+  let depth = 0;
+  for (let i = 0; i < body.length; ) {
+    const after = skipComment(body, i);
+    if (after !== i) {
+      i = after;
+      continue;
+    }
+    const c = body[i];
+    if (c === '"' || c === "'" || c === "`") {
+      const end = skipString(body, i);
+      if (depth === 1 && c !== "`" && /^\s*:/.test(body.slice(end))) keys.push(body.slice(i + 1, end - 1));
+      i = end;
+      continue;
+    }
+    if (c === "{" || c === "[" || c === "(") depth += 1;
+    else if (c === "}" || c === "]" || c === ")") depth -= 1;
+    else if (depth === 1 && body.startsWith("...", i)) {
+      const name = /^\.\.\.\s*([A-Za-z_$][\w$]*)/.exec(body.slice(i));
+      spreads.push(name && !/^\s*[.([]/.test(body.slice(i + name[0].length)) ? name[1] : null);
+      i += 3;
+      continue;
+    } else if (depth === 1 && /[A-Za-z_$]/.test(c) && !/[\w$.]/.test(body[i - 1] ?? "")) {
+      const name = /^[A-Za-z_$][\w$]*/.exec(body.slice(i))[0];
+      if (/^\s*:/.test(body.slice(i + name.length))) keys.push(name);
+      i += name.length;
+      continue;
+    }
+    i += 1;
+  }
+  return { keys, spreads };
+}
+
+/** `src` with every comment blanked to spaces (newlines kept), strings untouched. */
+function blankComments(src) {
+  let out = "";
+  for (let i = 0; i < src.length; ) {
+    const after = skipComment(src, i);
+    if (after !== i) {
+      out += src.slice(i, after).replace(/[^\n]/g, " ");
+      i = after;
+      continue;
+    }
+    const c = src[i];
+    if (c === '"' || c === "'" || c === "`") {
+      const end = skipString(src, i);
+      out += src.slice(i, end);
+      i = end;
+      continue;
+    }
+    out += c;
+    i += 1;
+  }
+  return out;
+}
+
+/**
+ * The object literal of `const NAME = { ... }` in `source` (exported or not,
+ * with a type), or null. Only a real statement counts: comments are blanked
+ * first, and the `const` starts a statement.
+ */
+export function constObject(source, name) {
+  const text = blankComments(source);
+  const at = new RegExp(`(?:^|[;{}])\\s*(?:export\\s+)?const\\s+${name}\\b[^;]*?=\\s*(?=\\{)`).exec(text);
+  return at ? balancedObject(text, at.index + at[0].length) : null;
+}
+
+/** `{ spec, imported }` of the value import that brings `name` into `source`, or null. */
+function importOf(source, name) {
+  for (const m of source.matchAll(/\bimport\s+(?!type\s)\{([^}]*)\}\s*from\s*["']([^"']+)["']/g))
+    for (const part of m[1].split(",")) {
+      const [imported, local = imported] = part.trim().replace(/^type\s+/, "").split(/\s+as\s+/);
+      if (local === name && !/^type\s/.test(part.trim())) return { spec: m[2], imported };
+    }
+  return null;
+}
+
+/**
+ * Where a constant object comes from: `{ rel, body }` for a `const NAME =
+ * { ... }` in `rel` itself or in the file its `@/` or relative import names
+ * (followed through re-imports), or null.
+ */
+export function resolveConstObject(rel, name, io, depth = 0) {
+  if (depth > 20 || !io.exists(rel)) return null;
+  const source = io.read(rel);
+  const local = constObject(source, name);
+  if (local) return { rel, body: local };
+  const imp = importOf(source, name);
+  if (!imp) return null;
+  const target = resolveImport(rel, imp.spec, io.exists);
+  return target ? resolveConstObject(target, imp.imported, io, depth + 1) : null;
+}
+
+/**
+ * An object literal with its spreads resolved: `{ parts: [{ rel, body }],
+ * problems: string[] }`, one part per literal (the given one first), each
+ * spread `...NAME` read from its constant (cycle-safe). A spread that is no
+ * readable constant object is a problem, never zero entries.
+ */
+export function spreadParts(rel, body, io, seen = new Set()) {
+  const parts = [{ rel, body }];
+  const problems = [];
+  for (const name of objectTopLevel(body).spreads) {
+    const found = name ? resolveConstObject(rel, name, io) : null;
+    if (!found) {
+      problems.push(
+        `${rel}: cannot read the spread ...${name ?? "(expression)"} (spread only a constant object literal, declared here or imported by an @/ or relative path)`,
+      );
+      continue;
+    }
+    const key = `${found.rel}#${found.body.length}#${name}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const sub = spreadParts(found.rel, found.body, io, seen);
+    parts.push(...sub.parts);
+    problems.push(...sub.problems);
+  }
+  return { parts, problems };
+}
+
+/**
+ * The entries of `FUNCTIONS` in the manifest with its spreads resolved:
+ * `{ entries: [{ name, props, rel }], problems, found }`.
+ */
+export function manifestEntries(io, manifestRel = MANIFEST) {
+  const literal = functionsLiteral(io.read(manifestRel));
+  if (!literal) return { entries: [], problems: [], found: false };
+  const { parts, problems } = spreadParts(manifestRel, literal, io);
+  const entries = parts.flatMap((part) => objectEntries(part.body).map((e) => ({ ...e, rel: part.rel })));
+  return { entries, problems, found: true };
+}
+
 /** The text of `export const FUNCTIONS = { ... }`, or null. */
-function functionsLiteral(manifest) {
+export function functionsLiteral(manifest) {
   const at = /export\s+const\s+FUNCTIONS\b[^=]*=\s*/.exec(manifest);
   if (!at) return null;
   return balancedObject(manifest, at.index + at[0].length);
@@ -180,10 +337,10 @@ function stringList(text) {
  * What one `memory` value declares: `{ kind: "excluded" | "door" | "invalid",
  * writes: string[], problem?: string }`.
  */
-export function readMemoryDoor(value, manifest) {
+export function readMemoryDoor(value, manifest, resolve = (name) => constantObject(manifest, name)) {
   let text = value.trim();
   if (/^[A-Za-z_$][\w$]*$/.test(text)) {
-    const resolved = constantObject(manifest, text);
+    const resolved = resolve(text);
     if (!resolved) return { kind: "invalid", writes: [], problem: `names ${text}, which is no object constant in the manifest` };
     text = resolved;
   }
@@ -239,13 +396,13 @@ export function memoryDoorFindings(io) {
     return findings;
   }
   const manifest = io.read(MANIFEST);
-  const literal = functionsLiteral(manifest);
-  if (!literal) {
+  const { entries, problems, found } = manifestEntries(io);
+  if (!found) {
     fail(`${MANIFEST} has no "export const FUNCTIONS = { ... }"`);
     return findings;
   }
-  const entries = objectEntries(literal);
-  if (entries.length === 0) fail(`${MANIFEST}: FUNCTIONS lists no function`);
+  problems.forEach(fail);
+  if (entries.length === 0 && problems.length === 0) fail(`${MANIFEST}: FUNCTIONS lists no function`);
   const writingServices = new Set();
   for (const entry of entries) {
     const value = entry.props.get("memory");
@@ -253,7 +410,7 @@ export function memoryDoorFindings(io) {
       fail(`${MANIFEST}: ${entry.name} declares no memory door (memory: { writes, reads } or { excluded: "<reason>" })`);
       continue;
     }
-    const door = readMemoryDoor(value, manifest);
+    const door = readMemoryDoor(value, manifest, (name) => resolveConstObject(entry.rel, name, io)?.body ?? null);
     if (door.kind === "invalid") fail(`${MANIFEST}: ${entry.name}.memory ${door.problem}`);
     if (door.writes.length > 0) {
       const service = /^["'`]([^"'`]+)["'`]$/.exec(entry.props.get("service") ?? "")?.[1];
@@ -264,7 +421,8 @@ export function memoryDoorFindings(io) {
   // 4. Writes need forgets on every delete path.
   if (writingServices.size > 0) {
     for (const rel of DELETE_PATHS) {
-      if (io.exists(rel) && !FORGET_CALL.test(code(io.read(rel))))
+      if (rel === PERSON_DELETE_PATH && io.exists(rel) && personDeletionForgetsNothing(io.read(rel))) continue;
+      if (io.exists(rel) &&!FORGET_CALL.test(code(io.read(rel))))
         fail(`${rel} deletes without forgetting in The Brain (call forgetMemory/forgetMemoryMany from ${WRAPPER})`);
     }
     for (const rel of writingServices) {

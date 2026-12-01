@@ -139,8 +139,11 @@ export async function registerInBackground(
       log(
         `[${LAB_KEY}] could not register at the platform registry (0 UNEXPECTED: ${err instanceof Error ? err.message : "unknown"}).`,
       );
-    } catch {
-      /* ignore */
+    } catch (logError) {
+      // The injected logger itself failed: the console is the last place left.
+      console.error(
+        `[${LAB_KEY}] could not register at the platform registry, and the logger failed: ${logError instanceof Error ? logError.message : "unknown"}`,
+      );
     }
     return null;
   }

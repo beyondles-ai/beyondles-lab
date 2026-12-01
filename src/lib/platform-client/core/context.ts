@@ -44,9 +44,11 @@ import {
   type MeOptions,
   type MeResult,
   type OrgRole,
+  type OrgSettingsAnswer,
   type ProductRole,
   type TtlCache,
   type TtlCacheOptions,
+  type UserContextOptions,
 } from "./types";
 
 /* -------------------------------------------------------------------------------- cache */
@@ -347,6 +349,7 @@ export function createAccessClient<T extends string>(
   };
   const meCache = createTtlCache<MeResult<T>>(cacheOptions);
   const machineCache = createTtlCache<MachineAnswer<T>>(cacheOptions);
+  const settingsCache = createTtlCache<OrgSettingsAnswer>(cacheOptions);
   const logged = new Set<string>();
   const timeoutMs = options.timeoutMs ?? CONTEXT_TIMEOUT_MS;
   const query = `?product=${options.product.productKey}`;
@@ -454,7 +457,11 @@ export function createAccessClient<T extends string>(
     return { status: "unavailable", reason: "http", httpStatus: reply.status };
   }
 
-  async function userContext(organisationId: string, userId: string): Promise<MachineAnswer<T>> {
+  async function userContext(
+    organisationId: string,
+    userId: string,
+    contextOptions?: UserContextOptions,
+  ): Promise<MachineAnswer<T>> {
     // Order: ids, door, cache, request.
     const org = typeof organisationId === "string" ? organisationId.trim() : "";
     const user = typeof userId === "string" ? userId.trim() : "";
@@ -466,8 +473,11 @@ export function createAccessClient<T extends string>(
     // One entry per person, not per key: the answer does not depend on the key. Both parts
     // are encoded, so no pair of ids can be mistaken for another pair.
     const key = `${encodeURIComponent(org.toLowerCase())}:${encodeURIComponent(user.toLowerCase())}`;
-    const cached = machineCache.get(key);
-    if (cached !== undefined) return copyMachineAnswer(cached);
+    // `fresh` skips the READ only, as for `me`: the new answer is stored as usual.
+    if (contextOptions?.fresh !== true) {
+      const cached = machineCache.get(key);
+      if (cached !== undefined) return copyMachineAnswer(cached);
+    }
 
     const sentAt = now();
     // No token: a product that keeps a session token to send it again later has built a
@@ -557,11 +567,75 @@ export function createAccessClient<T extends string>(
     return { status: "unavailable", reason: "http", httpStatus: reply.status };
   }
 
+  /**
+   * The organisation's sharing settings (audit labs#21), for a worker key that has no person.
+   * Same rules as above: a readable answer is cached, "could not ask" never is.
+   */
+  async function orgSettings(organisationId: string): Promise<OrgSettingsAnswer> {
+    try {
+      const org = typeof organisationId === "string" ? organisationId.trim() : "";
+      if (org === "") return { status: "unavailable", reason: "unreadable" };
+
+      const door = options.door();
+      if (door === null) return { status: "unavailable", reason: "not-configured" };
+
+      const key = encodeURIComponent(org.toLowerCase());
+      const cached = settingsCache.get(key);
+      if (cached !== undefined) return { ...cached };
+
+      const sentAt = now();
+      const reply = await platformFetch({
+        door,
+        method: "GET",
+        path: `/api/access/orgs/${encodeURIComponent(org)}/settings${query}`,
+        timeoutMs,
+        fetch: options.fetch,
+      });
+
+      if (reply.kind === "network") {
+        logOnce(
+          "settings-unreachable",
+          "the platform did not answer the organisation-settings route. Worker keys may not share with the whole organisation until it does.",
+        );
+        return { status: "unavailable", reason: "network" };
+      }
+      if (!isSuccessStatus(reply.status)) {
+        logOnce(
+          `settings-http-${reply.status}`,
+          `the platform answered the organisation-settings route with HTTP ${reply.status}.`,
+        );
+        return { status: "unavailable", reason: "http", httpStatus: reply.status };
+      }
+      const data = reply.data;
+      if (
+        !isRecord(data) ||
+        typeof data.membersMayShareOrg !== "boolean" ||
+        typeof data.membersMayCreateCollections !== "boolean"
+      ) {
+        logOnce(
+          "settings-bad-response",
+          "the platform answered the organisation-settings route with a body this build cannot read.",
+        );
+        return { status: "unavailable", reason: "unreadable" };
+      }
+      const answer: OrgSettingsAnswer = {
+        status: "answer",
+        membersMayShareOrg: data.membersMayShareOrg,
+        membersMayCreateCollections: data.membersMayCreateCollections,
+      };
+      settingsCache.set(key, answer, sentAt);
+      return { ...answer };
+    } catch {
+      return { status: "unavailable", reason: "network" };
+    }
+  }
+
   function clear(): void {
     meCache.clear();
     machineCache.clear();
+    settingsCache.clear();
     logged.clear();
   }
 
-  return { me, userContext, clear };
+  return { me, userContext, orgSettings, clear };
 }

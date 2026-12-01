@@ -61,14 +61,11 @@ export function isOrganisationAdmin(orgRole: string | null | undefined): boolean
 }
 
 /**
- * Absolute URL of this Lab's start page ("/"): the configured app URL, or the
- * address the request came in on. `null` when neither is known.
+ * Absolute URL of this Lab's start page ("/"): the configured app URL
+ * (NEXT_PUBLIC_APP_URL), or `null` when it is not set. Never derived from
+ * the request's Host or X-Forwarded-* headers: the caller controls those.
  */
-export function appStartUrl(appUrl: string | null | undefined, host: string | null, proto: string | null): string | null {
+export function appStartUrl(appUrl: string | null | undefined): string | null {
   const configured = (appUrl ?? "").trim().replace(/\/+$/, "");
-  if (configured) return `${configured}/`;
-  const cleanHost = (host ?? "").split(",")[0].trim();
-  if (!cleanHost || !/^[a-z0-9.-]+(:\d+)?$/i.test(cleanHost)) return null;
-  const scheme = (proto ?? "").split(",")[0].trim() === "http" ? "http" : "https";
-  return `${scheme}://${cleanHost}/`;
+  return configured ? `${configured}/` : null;
 }

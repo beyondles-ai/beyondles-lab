@@ -1,3 +1,4 @@
+import { manifestProblems, type FunctionCatalogueInput } from "./catalogue";
 import type { FrameServices, FunctionEntry, InfrastructureRoutes, ScreenHelpers } from "./manifest";
 
 /**
@@ -171,4 +172,24 @@ export function parityProblems(manifest: ParityManifest, found: ParitySources): 
     if (!knownActions.has(action)) problems.push(`(iii) action ${action} is not in the functions manifest`);
   }
   return problems;
+}
+
+/**
+ * The areas rule of card #495 in one line of a product's parity test:
+ *
+ *   it("every function has an area and the catalogue is valid", () => {
+ *     assertNoManifestProblems(catalogueInput());
+ *   });
+ *
+ * Throws one error that lists every line of `manifestProblems` (a function without an area or
+ * with an unknown one, an area without a function, the collision rule, missing texts, undeclared
+ * scopes, ...). Kept apart from `parityProblems` on purpose: the parity check of the doors stays
+ * exactly as it was, so a product that has not declared its areas yet keeps compiling; it fails
+ * here, in its own test, as soon as it calls this.
+ */
+export function assertNoManifestProblems(input: FunctionCatalogueInput): void {
+  const problems = manifestProblems(input);
+  if (problems.length > 0) {
+    throw new Error(`The functions manifest is not ready for the function catalogue (#495):\n- ${problems.join("\n- ")}`);
+  }
 }

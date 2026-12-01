@@ -4,7 +4,9 @@ Two ways in, one tool catalogue:
 
 - **HTTP** — `POST https://examplelab.beyondles.ai/api/mcp`. Stateless, JSON answers.
   Two credentials, never both in one request (`400 ambiguous_credential`):
-  - `x-api-key: examplelab_…` — a key created in the Lab's settings.
+  - `x-api-key: bk_…` — a Beyondles key, created by a person in the Beyondles
+    Suite (Settings, Access). Keys for programs are made there only; the Lab's
+    own settings make worker keys for its scheduled jobs.
   - `Authorization: Bearer <on-behalf token>` — what Beyondles HorAIzon and
     other Labs use. The platform issues the token (`POST /api/on-behalf/token`
     with the caller's own service key, `audience: "examplelab"`); it lives five
@@ -18,7 +20,7 @@ Two ways in, one tool catalogue:
 
 ```bash
 cd mcp && npm ci
-EXAMPLELAB_URL=https://examplelab.beyondles.ai EXAMPLELAB_API_KEY=examplelab_… node server.mjs --list
+EXAMPLELAB_URL=https://examplelab.beyondles.ai EXAMPLELAB_API_KEY=bk_… node server.mjs --list
 ```
 
 `--list` prints the tool names and is at the same time the proof that address
@@ -32,7 +34,7 @@ Claude Desktop / Claude Code configuration:
     "examplelab": {
       "command": "node",
       "args": ["/path/to/examplelab/mcp/server.mjs"],
-      "env": { "EXAMPLELAB_URL": "https://examplelab.beyondles.ai", "EXAMPLELAB_API_KEY": "examplelab_…" }
+      "env": { "EXAMPLELAB_URL": "https://examplelab.beyondles.ai", "EXAMPLELAB_API_KEY": "bk_…" }
     }
   }
 }
@@ -46,7 +48,7 @@ lists every tool with its title (German and English), what it does (`access`:
 credential covers it (`available`):
 
 ```bash
-curl -s https://examplelab.beyondles.ai/api/mcp/describe -H "x-api-key: examplelab_…" \
+curl -s https://examplelab.beyondles.ai/api/mcp/describe -H "x-api-key: bk_…" \
   | jq -r '.tools[] | "\(.name) \(.access)"'
 ```
 

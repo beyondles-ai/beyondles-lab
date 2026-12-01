@@ -68,8 +68,20 @@ export function toolErrorText(
   status: number,
   code: string,
   message: string,
+  fields?: { path: string; message: string }[],
 ): string {
-  return `${code} (HTTP ${status}): ${message}`;
+  const base = `${code} (HTTP ${status}): ${message}`;
+  if (!fields || fields.length === 0) return base;
+  const list = fields.map((f) => `${f.path}: ${f.message}`).join("; ");
+  return `${base} Fields: ${list}`;
+}
+
+function fieldList(value: unknown): { path: string; message: string }[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.filter(
+    (f): f is { path: string; message: string } =>
+      typeof f?.path === "string" && typeof f?.message === "string",
+  );
 }
 
 function toolError(text: string): ToolErrorResult {
@@ -84,12 +96,35 @@ export function toToolResult(error: unknown): ToolErrorResult {
         SERVICE_ERROR_STATUS[error.code],
         toApiError(error).code,
         error.message,
+        error.fields,
       ),
     );
   }
   if (error instanceof ApiError)
-    return toolError(toolErrorText(error.status, error.code, error.message));
+    return toolError(
+      toolErrorText(error.status, error.code, error.message, error.fields),
+    );
   return toolError(toolErrorText(500, "internal_error", "Unexpected error."));
+}
+
+type ErrorEnvelope = {
+  error?: { code?: unknown; message?: unknown; fields?: unknown };
+};
+
+/**
+ * The `{ error: { code, message, fields } }` envelope of an answer body, or
+ * `null` when the body is no JSON (a proxy page, an empty answer): the caller
+ * then reports the raw body as `http_error`.
+ */
+function parseErrorEnvelope(body: string): ErrorEnvelope | null {
+  if (!body.trim()) return null;
+  try {
+    const parsed: unknown = JSON.parse(body);
+    return parsed && typeof parsed === "object" ? (parsed as ErrorEnvelope) : null;
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
 }
 
 /** The default wiring: the tool called `/api/v1` and got an error answer. */
@@ -97,20 +132,19 @@ export function toolErrorFromHttp(
   status: number,
   body: string,
 ): ToolErrorResult {
-  try {
-    const parsed = JSON.parse(body) as {
-      error?: { code?: unknown; message?: unknown };
-    };
-    if (
-      typeof parsed.error?.code === "string" &&
-      typeof parsed.error.message === "string"
-    ) {
-      return toolError(
-        toolErrorText(status, parsed.error.code, parsed.error.message),
-      );
-    }
-  } catch {
-    // not the envelope: fall through
+  const parsed = parseErrorEnvelope(body);
+  if (
+    typeof parsed?.error?.code === "string" &&
+    typeof parsed.error.message === "string"
+  ) {
+    return toolError(
+      toolErrorText(
+        status,
+        parsed.error.code,
+        parsed.error.message,
+        fieldList(parsed.error.fields),
+      ),
+    );
   }
   const short = body.length > 500 ? `${body.slice(0, 500)}…` : body;
   return toolError(

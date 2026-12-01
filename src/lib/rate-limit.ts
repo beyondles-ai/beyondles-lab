@@ -38,7 +38,7 @@ export {
  *
  * PER PROCESS. The default store lives in memory: two containers or a
  * restart each count from zero. That is acceptable for one container per
- * environment (the Playground setup). A Lab that runs several replicas
+ * environment (the Labs host setup). A Lab that runs several replicas
  * replaces the store once at start-up with `setRateLimitStore` (Redis,
  * Postgres).
  */

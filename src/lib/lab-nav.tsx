@@ -20,8 +20,9 @@ export async function labNavGroups(isAdmin: boolean): Promise<NavGroup[]> {
       ],
     },
   ];
-  // Settings of this Lab (API keys) are for its admins only; the page checks
-  // again on its own.
+  // Settings of this Lab (worker keys, the note that keys for programs are
+  // made in the Suite) are for its admins only; the page checks again on its
+  // own.
   if (isAdmin) {
     groups.push({
       label: t("groupLab"),

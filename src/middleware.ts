@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { platformCookieName } from "@/lib/session-cookies";
 
 /**
  * Upstream sign-in check. It only checks WHETHER a Suite cookie is present
@@ -25,13 +26,31 @@ const PUBLIC_PATHS = [
    * hand-over = PLATFORM_REASSIGN_KEY).
    */
   "/api/platform/",
+  /**
+   * Notification bell (same-origin proxy to the platform's notification door).
+   * The route reads the session cookie itself and answers 401 without one;
+   * a redirect to the Suite login would break the bell's background fetch.
+   */
+  "/api/platform-notifications/",
 ];
+
+/**
+ * Public by whole path segments: "/api/health" opens "/api/health" and
+ * "/api/health/..." but never "/api/healthx". An entry ending in "/" opens
+ * everything below it.
+ */
+export function isPublicPath(pathname: string): boolean {
+  return PUBLIC_PATHS.some((path) => pathname === path || pathname.startsWith(path.endsWith("/") ? path : `${path}/`));
+}
 
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  if (PUBLIC_PATHS.some((path) => pathname.startsWith(path))) return NextResponse.next();
+  if (isPublicPath(pathname)) return NextResponse.next();
 
-  if (request.cookies.get("platform-auth-token")?.value) {
+  // The Suite cookie of THIS environment (card #466, `src/lib/session-cookies.ts`):
+  // with a suffix set, the production cookie arrives under its own name and is
+  // no sign-in here.
+  if (request.cookies.get(platformCookieName())?.value) {
     // The cookie may still hold an expired or revoked token. Pass the page on
     // so `rbac.requireSession` can send the person back here after signing
     // in. Always overwritten: a value sent by the client is never trusted.
@@ -46,7 +65,13 @@ export function middleware(request: NextRequest) {
   if (!platformUrl) {
     return new NextResponse("NEXT_PUBLIC_PLATFORM_URL is not configured.", { status: 503 });
   }
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim() || request.nextUrl.origin;
+  // The callback goes to this environment's configured address only, never
+  // to the address the request claims (Host and X-Forwarded-* are set by the
+  // caller). Without it there is no safe place to come back to.
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, "");
+  if (!appUrl) {
+    return new NextResponse("NEXT_PUBLIC_APP_URL is not configured.", { status: 503 });
+  }
   const callbackUrl = encodeURIComponent(`${appUrl}${pathname}`);
   return NextResponse.redirect(`${platformUrl}/login?callbackUrl=${callbackUrl}`);
 }

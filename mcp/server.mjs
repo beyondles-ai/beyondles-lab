@@ -12,10 +12,11 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
  * `${EXAMPLELAB_URL}/api/mcp` with the key from `EXAMPLELAB_API_KEY`.
  *
  * Why it exists: Claude Desktop and Claude Code speak MCP over stdio, not
- * over an address. HorAIzon takes the HTTP address directly.
+ * over an address. Beyondles HorAIzon takes the HTTP address directly.
  *
  *   EXAMPLELAB_URL         base URL of the instance (default http://localhost:3390)
- *   EXAMPLELAB_API_KEY     required; key from Settings → API keys
+ *   EXAMPLELAB_API_KEY     required; a Beyondles key from the Beyondles Suite
+ *                          (Settings, Access: `bk_…`)
  *   EXAMPLELAB_TIMEOUT_MS  per call, default 15000
  *
  * stdout belongs to the transport. Everything for humans goes to stderr.
@@ -28,7 +29,7 @@ const ENDPOINT = `${API_URL}/api/mcp`;
 const LIST_ONLY = process.argv.includes("--list");
 
 if (!API_KEY) {
-  process.stderr.write("[examplelab-mcp] EXAMPLELAB_API_KEY is not set. Create a key under Settings.\n");
+  process.stderr.write("[examplelab-mcp] EXAMPLELAB_API_KEY is not set. Create a Beyondles key in the Beyondles Suite (Settings, Access).\n");
   process.exit(1);
 }
 

@@ -4,8 +4,8 @@
  *   npm run simulate              # 20 runs
  *   npm run simulate -- 48        # N runs
  *
- * Settings: SIM_LAB_URL (running Lab), SIM_API_KEY (a Lab API key with
- * read + write), SIM_ORGANISATION_ID, PLATFORM_API_URL + PLATFORM_API_KEY
+ * Settings: SIM_LAB_URL (running Lab), SIM_API_KEY (a Beyondles key from the Suite,
+ * Settings, Access, with read + write on this Lab), SIM_ORGANISATION_ID, PLATFORM_API_URL + PLATFORM_API_KEY
  * (the door the judge runs through). Exit 1 when a setting is missing or
  * the score is below SIM_MIN_PERCENT (default 90).
  */

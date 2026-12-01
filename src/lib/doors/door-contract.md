@@ -33,8 +33,18 @@ or a tool declares other scopes or calls another route), (iii) a route, tool or 
 the manifest does not know, (iv) a door is missing without a reason.
 
 **Generated, never hand-written.** `docs/EXCLUSIONS.md` (`renderExclusions`, staleness test with
-`staleExclusions`) and the OpenAPI document of the REST door (`buildOpenApi`, served next to the
-REST door as `openapi.json`).
+`staleExclusions`), the OpenAPI document of the REST door (`buildOpenApi`, served next to the
+REST door as `openapi.json`) and the function catalogue (`buildFunctionCatalogue`, section 7).
+
+**Areas (card #495).** Each product declares an ordered list of 1 to 15 AREAS in customer words
+(`defineAreas` in `areas.ts`: `{ id, title: { en, de }, description? }`, id `^[a-z][a-z0-9_]{1,30}$`,
+never `read` or `write`), and every manifest entry names its area (`area: "<id>"`; `service` stays
+the code location). The parity test also runs `assertNoManifestProblems(...)` (`parity.ts`, the
+checks of `manifestProblems` in `catalogue.ts`): the build fails for a function without an area or
+with an unknown one, an area without a function, a bad id, a missing `en` or `de`, a required scope
+that is not declared, and the **collision rule**: neither `<area>:read` nor `<area>:write` may be a
+scope name the product already has (base, extra, fine or legacy). An extra like `contacts:delete`
+next to an area `contacts` is fine.
 
 ## 2. One door call per handler
 
@@ -58,9 +68,21 @@ does, in this order and nothing else before it:
    A Beyondles key counts as a key in every form, under `key:<the key claim>` with the key limits;
    `onBehalfRateSubject` (`tool-door/obo-door.ts`) gives the subject of a verified token. Only a
    classic token counts per `cp:<product>:<org>`.
-4. **Scopes** (`scopes.ts`): the credential must carry EVERY scope of the function's manifest entry;
-   no scope implies another. `403 insufficient_scope`, naming the missing scopes. A worker-triggered
-   function (`trigger: "worker"`) accepts only a WORKER key of the product: `403 worker_only`.
+4. **Scopes** (`scopes.ts`): the credential must carry EVERY scope of the function's manifest entry,
+   checked with `missingScopesFor(granted, entry)`. One substitution and no other (card #495): for a
+   function in area `A` (`entry.area`), a required `read` is also satisfied by the area scope
+   `A:read`, a required `write` by `A:write`, and only when that verb is one of the product's BASE
+   scopes (in Beyondles HorAIzon, base `read` and `tasks:write`, `write` is an extra, so
+   `approvals:write` stands in for nothing; such a product calls its scope model's bound
+   `SCOPES.missingScopesFor(granted, entry)` or passes its base as the third argument).
+   `A:write` does not satisfy `read`; an area scope never
+   satisfies an extra or fine scope (`mail:send`, `people:write`, `manage`); another area's scope
+   does nothing; broad `read` / `write` and `*` behave as before. So an area scope is a narrower
+   stand-in for a base scope, and no existing key gains or loses a right. `403 insufficient_scope`,
+   naming the missing scopes. A worker-triggered function (`trigger: "worker"`) accepts only a
+   WORKER key of the product: `403 worker_only`. Every place that checks a function's scopes for a
+   machine caller (the REST door, the MCP `describe` availability, an MCP-side check) uses
+   `missingScopesFor` / `hasScopesFor`, so the doors agree.
 5. **Actor**: who acts and through which door, handed to the service. The service does the
    permission check, the write and the audit line, the same for every door.
 
@@ -103,7 +125,10 @@ without a person (organisation or collection agent) gets read and write only. `o
 alone answers NO scopes for a token that carries `scp`.
 
 **Scope names**: `<product>:<verb>` or `<product>:<object>:<verb>`, lower case
-(`brain:read`, `suite:members:write`, `horaizon:tasks:write`, `contentlab:write`). An `scp` entry
+(`brain:read`, `suite:members:write`, `horaizon:tasks:write`, `contentlab:write`). Area scopes are
+`<product>:<area>:read` and `<product>:<area>:write` on a Beyondles key, `<area>:read` /
+`<area>:write` inside a product in the unprefixed form; they exist only where the product's base
+scopes contain `read` / `write`, and only as section 2.4 says. An `scp` entry
 matches `^[a-z0-9_]{2,40}:[a-z0-9_:-]{1,60}$`; a token carries at most 64. A product declares its
 vocabulary once (`defineScopes`) and its manifest and MCP catalogue use the same names. The Lab
 template's unprefixed names (`read`, `write`, `notes:delete`) are the transition form.
@@ -162,10 +187,83 @@ A refusal before the tools run is a JSON-RPC error with the HTTP status of the R
 | 503 | -32003 | credential cannot be checked right now, `not_configured` |
 | other | -32603 | internal error |
 
-## 6. What stays in the product
+## 6. OAuth access tokens (since 1.8.0)
+
+A product that carries the `oauth-door` module (claude.ai and Claude Desktop as custom connectors)
+accepts a third form of `Authorization: Bearer`: an OAuth ACCESS token its own OAuth door issued
+after a person consented.
+
+- **Telling it apart.** A Bearer that is NOT an on-behalf token (not a compact JWS) and has the
+  product's access prefix (`<access>_<64 hex>`, e.g. `lla_` in LeadLab) is checked by
+  `verifyBearer` of `oauth-door/bearer.ts`: found by its sha256, kind ACCESS (a REFRESH token is
+  refused), not revoked, not expired; `lastUsedAt` is touched. A Bearer with neither form is `401`.
+  `x-api-key` and a Bearer together stay `400 ambiguous_credential`.
+- **Who it acts as.** The person of the grant (`userId`) in the organisation of the grant
+  (`organisationId`), with the product's FULL scopes, exactly like a USER key of that person: the
+  person's own rights are applied by the access context, the platform is asked about the person per
+  request with the product's cache, and a person without access is `401`/`403` as for a key. Release
+  gate and rate limit count it as a key (`key:<token id>`).
+- **Discovery.** Every `401` of `/api/mcp` (and of `/api/v1` when the product offers the door there)
+  carries `WWW-Authenticate: Bearer resource_metadata="<issuer>/.well-known/oauth-protected-resource"`
+  (`unauthorizedResponse` / `wwwAuthenticate`), with `error="invalid_token"` when a token was
+  presented. The issuer is the product's public URL, never the Host header.
+- **Lifetimes.** ACCESS 1 hour, REFRESH 30 days with rotation; a replayed refresh token or a code
+  redeemed twice revokes every token of that client for that person (the chain). The person can
+  revoke in the product's settings; the token is dead at the next call.
+- **The endpoints** (`/.well-known/oauth-authorization-server`, `/.well-known/oauth-protected-resource`,
+  `/oauth/register`, `/oauth/authorize`, `/oauth/token`, `/oauth/revoke`) are infrastructure, not
+  functions of the product: they appear in the manifest's infrastructure routes with a reason, not in
+  the parity check. What the product must provide is in `oauth-door/HOST-CONTRACT.md`.
+
+## 7. The function catalogue (since 1.16.0, card #495)
+
+Every product describes its functions for the key screen of the Beyondles Suite, generated from
+its manifest, its areas and its scope texts (`catalogue.ts`), never kept by hand anywhere else:
+
+- `buildFunctionCatalogue({ product, name, functions, areas, baseScopes, scopes, vocabulary, toolTitles?, toolName? })`
+  makes the document (version 1: product, name, base scopes, areas, the non-base scopes with
+  `dangerous` and `grantable`, and every function with a REST door or a tool that needs a scope,
+  with its area, title, required scopes, method and path, tool). Short scope names, no costs.
+  `dangerous` is set by hand (default `false`) on scopes that delete, erase, send to the outside,
+  cancel, publish, revoke, administer or spend credits; `grantable: false` keeps a scope off
+  Beyondles keys altogether (owner decisions, worker-only or own-key-only scopes).
+  `vocabulary` is the scope model's `ALL_SCOPES` (plus legacy names still on keys): every name in
+  it must be a base scope or listed in `scopes`, and the collision rule checks it too, so an extra
+  that only a service checks (HR Lab `people:write`) still blocks the area `people`. No id, area id,
+  scope name, tool name or product key may be a name of the JavaScript object prototype
+  (`constructor`, `__proto__`; `isObjectPrototypeName`).
+- `GET /api/v1/functions.json` serves it with the same exposure as `openapi.json` (no credential,
+  `Cache-Control: public, max-age=300`; `functionCatalogueResponse`). The route is an
+  infrastructure route of the manifest (`FUNCTION_CATALOGUE_INFRASTRUCTURE_ROUTE`).
+- At process start and every 6 hours the product pushes it to
+  `PUT <PLATFORM_API_URL>/api/registry/self/functions` with its service key as `X-API-Key`
+  (`startFunctionCataloguePublisher`): nothing without a URL or a key (local, CI, build), never
+  during `next build` (the publisher itself returns at `NEXT_PHASE=phase-production-build`),
+  never blocking or crashing the start, one log line without secrets per failure, retries after
+  1, 5 and 30 minutes. An address that is not http(s) logs one line and publishes nothing. The
+  push never follows a redirect (a 3xx is a refusal), so the key reaches no other host.
+- `parseFunctionCatalogue` is the strict reader (unknown fields dropped; at most 600 functions,
+  15 areas, 64 scopes, 300 characters per text, 1 MB; output sorted like the builder's: areas as
+  declared, scopes by name, functions by area position then id). The platform validates every push
+  with its port of it; `tests/fixtures/function-catalogue.v1.json` is the shared example both sides
+  accept, and `tests/fixtures/function-catalogue.v1.invalid.json` lists one document per rule that
+  both sides must refuse.
+
+The platform derives from the stored catalogue which names a Beyondles key may carry for the
+product: `<product>:<area>:read` only when `read` is in the catalogue's `baseScopes`, and
+`<product>:<area>:write` only when `write` is; keys already stored are never re-validated or
+changed. **Release gate for every product release that declares areas:** before it, a read-only
+query on the platform's active keys must show that no stored key already carries
+`<product>:<area>:read` or `<product>:<area>:write` for one of the new area ids (the platform used
+to accept such Lab names by their shape, and they granted nothing until now). Any hit: rename the
+area, or the owner decides per key. The result belongs in the release PR.
+
+## 8. What stays in the product
 
 The door call itself (`openMachineDoor`), the key store of a product that still has its own keys,
 the actor, the access context from the platform, the error envelope and the HTTP framework glue.
 The `doors` module gives the shared parts: manifest types, parity check and readers, OpenAPI,
-exclusions, scopes, rate limiter, on-behalf verification and client, tool markers, describe, call
-log, the on-behalf part of the door and the Lab release gate.
+exclusions, scopes (with the area substitution), areas, the function catalogue (builder, checks,
+parser, publisher), rate limiter, on-behalf verification and client, tool markers, describe, call
+log, the on-behalf part of the door and the Lab release gate. The product keeps its area list, its
+scope texts and the two wiring points of section 7 (the route and the start-up call).

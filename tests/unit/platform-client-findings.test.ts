@@ -211,6 +211,34 @@ describe("[B17] the Suite gate reason 'organisation' is passed through", () => {
   });
 });
 
+describe("[labs#21] a WORKER key follows the organisation's membersMayShareOrg", () => {
+  const workerKey = { ...userKey, createdByUserId: null, kind: "worker" as const };
+  const settings = (membersMayShareOrg: boolean) =>
+    envelope({ membersMayShareOrg, membersMayCreateCollections: true });
+
+  it("setting off: the worker may not choose the whole organisation", async () => {
+    fetchMock.mockImplementation(async (url: string) =>
+      String(url).includes("/settings") ? settings(false) : json({}, 500),
+    );
+    const result = await getApiKeyAccessContext(workerKey);
+    expect(result).toMatchObject({ ok: true, context: { membersMayShareOrg: false, source: "worker-key" } });
+  });
+
+  it("setting on: the worker may", async () => {
+    fetchMock.mockImplementation(async (url: string) =>
+      String(url).includes("/settings") ? settings(true) : json({}, 500),
+    );
+    const result = await getApiKeyAccessContext(workerKey);
+    expect(result).toMatchObject({ ok: true, context: { membersMayShareOrg: true } });
+  });
+
+  it("platform unreadable: fail closed", async () => {
+    fetchMock.mockImplementation(async () => unreadable());
+    const result = await getApiKeyAccessContext(workerKey);
+    expect(result).toMatchObject({ ok: true, context: { membersMayShareOrg: false } });
+  });
+});
+
 describe("[P3] API keys act as their creator, checked per call", () => {
   it("a USER key without a creator is refused, never served as a worker", async () => {
     const result = await getApiKeyAccessContext({ ...userKey, createdByUserId: null });

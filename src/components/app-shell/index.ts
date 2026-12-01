@@ -6,21 +6,26 @@
  *
  * This barrel is safe in a Next server component (the client blocks arrive as references).
  * Plain Node code (a route test, a script) imports the pure modules directly instead:
- * `./session-hint`, `./nav`, `./messages`.
+ * `./session-hint`, `./session-cookies`, `./nav`, `./messages`, `./notifications`.
  */
 export { AppShell } from './AppShell';
 export { NoAccess } from './NoAccess';
 export { PageHeader } from './PageHeader';
 export { PageState } from './PageState';
 export { StatusPill } from './StatusPill';
+export { PublicFooter, poweredByName } from './PublicFooter';
+export type { PublicFooterProps } from './PublicFooter';
 export { StatCard, StatGrid } from './StatCard';
 export { Panel } from './Panel';
 export { AccountChangeGuard } from './AccountChangeGuard';
+export { NotificationBell } from './NotificationBell';
+export type { NotificationBellProps } from './NotificationBell';
 export type { AccountChangeGuardProps } from './AccountChangeGuard';
 export { BeyondlesMark } from './BeyondlesMark';
 export type { BeyondlesMarkProps } from './BeyondlesMark';
 export {
   IconAlert,
+  IconBell,
   IconBolt,
   IconBook,
   IconCalendar,
@@ -56,7 +61,25 @@ export {
   readSessionHintCookie,
 } from './session-hint';
 export type { SessionHint, SessionHintComparison } from './session-hint';
+export { environmentCookieName, sessionCookieNames } from './session-cookies';
+export type { SessionCookieNames } from './session-cookies';
 export { SHELL_MESSAGES, fillMessage, shellMessages } from './messages';
+export {
+  NOTIFICATIONS_BASE_PATH,
+  NOTIFICATIONS_MIN_POLL_MS,
+  NOTIFICATIONS_PAGE_SIZE,
+  NOTIFICATIONS_POLL_MS,
+  fetchNotificationInbox,
+  fetchUnreadCount,
+  formatNotificationTime,
+  formatUnreadBadge,
+  isAllowedNotificationLink,
+  linkOpensInSameTab,
+  markAllNotificationsRead,
+  markNotificationRead,
+  notificationPollMs,
+} from './notifications';
+export type { NotificationCallResult, NotificationItem, NotificationPage, NotificationPriority } from './notifications';
 export type { ShellMessages } from './messages';
 export type {
   AppShellProps,
@@ -72,6 +95,7 @@ export type {
   ProductTone,
   ShellLinks,
   ShellLocale,
+  ShellNotifications,
   ShellOrganisation,
   ShellProduct,
   ShellUser,

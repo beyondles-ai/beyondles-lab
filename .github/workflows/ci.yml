@@ -5,9 +5,11 @@ name: CI Gates
 # it too. Job `shared` adds the organisation's shared gates and only exists
 # inside beyondles-ai. Bump @v1 there to pick up gate changes.
 
+# Every pull request gets the gates, whatever its base: a stacked PR (base is
+# another feature branch) is reviewed and merged too, so a branch filter here
+# would let it through without CI.
 on:
   pull_request:
-    branches: [develop, main]
   push:
     branches: [develop]
   workflow_dispatch:
@@ -44,6 +46,15 @@ jobs:
         run: npm test
       - name: Build
         run: npm run build
+      # Block 24 reads the base branch (GITHUB_BASE_REF) to check that
+      # prisma/migration-baseline.json lists only merged migrations; a
+      # release pull request (head develop) reads develop instead.
+      - name: Base branch for the frame check
+        if: github.event_name == 'pull_request'
+        run: git fetch --no-tags --depth=1 origin "+refs/heads/${GITHUB_BASE_REF}:refs/remotes/origin/${GITHUB_BASE_REF}"
+      - name: Develop for the frame check of a release pull request
+        if: github.event_name == 'pull_request' && github.head_ref == 'develop'
+        run: git fetch --no-tags --depth=1 origin "+refs/heads/develop:refs/remotes/origin/develop"
       - name: Frame self-check
         run: npm run check:frame
 
@@ -85,9 +96,34 @@ jobs:
             JWT_SECRET=build-only-placeholder
             ALLOW_LOCAL_JWT=true
       - name: Shared code is unchanged
-        uses: beyondles-ai/beyondles-shared/check@v1.5.1
+        uses: beyondles-ai/beyondles-shared/check@v1.16.3
 
-  # Lab learnings (Masoud, 30.09.2026, rule 6): migrations had never run on a
+  # Inside beyondles-ai only (external builders have no cards): the PR title
+  # names its type and the card, e.g. "feat(#123): ..." or "fix(notes #123): ...".
+  # Release and merge PRs and Dependabot are exempt. Plain shell, no action;
+  # the title reaches the shell through an environment variable, never
+  # through an expression inside the script.
+  title:
+    name: PR title · card
+    if: github.event_name == 'pull_request' && github.repository_owner == 'beyondles-ai' && github.repository != 'beyondles-ai/beyondles-lab'
+    runs-on: ubuntu-latest
+    env:
+      TITLE: ${{ github.event.pull_request.title }}
+      AUTHOR: ${{ github.event.pull_request.user.login }}
+    steps:
+      - name: Title names type and card
+        run: |
+          if [ "$AUTHOR" = "dependabot[bot]" ]; then echo "Dependabot: exempt"; exit 0; fi
+          case "$TITLE" in Release*|Merge*) echo "release or merge PR: exempt"; exit 0;; esac
+          pattern='^(feat|fix|chore|docs|refactor|test|ci|build|perf|revert)(\([^)]*#[0-9]+[^)]*\))?!?: .+'
+          if printf '%s' "$TITLE" | grep -Eq "$pattern" && printf '%s' "$TITLE" | grep -Eq '#[0-9]+'; then
+            echo "PR title ok: $TITLE"
+          else
+            echo "PR title must look like 'feat(#123): what changed' (type, card number, colon): $TITLE"
+            exit 1
+          fi
+
+  # Lab learnings (2026-09-30, rule 6): migrations had never run on a
   # database at merge time. This job applies every migration to a real,
   # empty Postgres and runs the database tests (tests/db) against it. Add it
   # as a required check in the branch ruleset next to "Quality Gates · app".
@@ -121,4 +157,4 @@ jobs:
       - name: Schema and migrations agree
         run: npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
       - name: Database tests
-        run: npx vitest run tests/db
+        run: npm run test:db

@@ -1,18 +1,20 @@
 #!/bin/bash
 # ---------------------------------------------------------------------------
-# Production deploy for EXAMPLELAB (main -> :__PROD_PORT__) on the Playground.
-# Called by the production watcher (playground-production-auto-deploy.sh) and
-# usable by hand. Allowed for: root, dev-* users (docker group is enough).
+# Production deploy for EXAMPLELAB (main -> :__PROD_PORT__) on the Beyondles
+# Labs host. The host's production watcher runs it when `main` moves, so a
+# merge to `main` IS a production deploy. Run by that watcher or by an
+# operator with the deploy role; never started by hand while a watcher exists.
 # NO seed here, ever.
 #
 # Install: copy to /opt/scripts/examplelab-production-deploy.sh, replace
-# __PROD_PORT__, chmod 750.
+# __PROD_PORT__, chmod 750. The watcher's cron line goes through the host's
+# shared build lock (one image build on the host at a time).
 #
 # Safety dumps (docs/RETENTION.md): every deploy dumps ALL tenants before the
 # migration. Tenant/member deletion and retention only erase the live
 # database, so the dumps are encrypted, private and age out. The deploy does
-# not write them itself: it calls the shared script of the Labs server,
-# /opt/scripts/pre-deploy-dump.sh (source: beyondles-ci ops/playground), the
+# not write them itself: it calls the shared script of the Labs host,
+# /opt/scripts/pre-deploy-dump.sh (maintained centrally by Beyondles), the
 # one place for every Lab:
 #  - encrypted only (age, public recipient of the server backups; the server
 #    cannot read its own dumps). No plaintext fallback: without encryption the
@@ -97,7 +99,7 @@ done
 [ "$("${COMPOSE[@]}" ps postgres --format '{{.Health}}')" = "healthy" ] || { say "postgres not healthy"; exit 1; }
 
 say "[safety dump before migrations]"
-# Encrypted, private, age-limited: one place for every Lab (Core #131).
+# Encrypted, private, age-limited: one shared script for every Lab.
 # No plaintext fallback: without encryption the deploy stops here.
 PRE_DEPLOY_DUMP_MAX_DAYS="$DUMP_MAX_DAYS" /opt/scripts/pre-deploy-dump.sh dump "$BACKUPS" -- \
   docker exec examplelab-production-postgres-1 pg_dump -U examplelab -d examplelab -Fc

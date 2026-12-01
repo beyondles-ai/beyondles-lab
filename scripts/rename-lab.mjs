@@ -82,16 +82,23 @@ for (const file of walk(root)) {
 console.log(`\n${changed} file(s) updated for "${name}" ("${displayName}").`);
 console.log(`
 Still yours to do (the template cannot know these):
-  1. Ports: pick the next free pair on the Playground (SIDE-PROJECTS.md port
-     map) and replace the dev port 3390 in ALL of: package.json ("dev"),
+  1. Ports: take the next free pair from the Beyondles port map of the Labs
+     host and replace the dev port 3390 in ALL of: package.json ("dev"),
      scripts/start.mjs, src/lib/mcp/server.ts, mcp/server.mjs, README.md and
      the APP_PORT default in docker/docker-compose.yml. Two Labs on the same
      dev port let the MCP self-call hit the wrong Lab with your key.
   2. The one sentence in README.md that says what this Lab does.
   3. Replace the example object "Note" (prisma/schema.prisma, src/server,
      src/app/(app)/notes, src/lib/mcp/catalog.ts) with your own objects.
-     Keep the three container columns and the export coverage test.
+     Keep the three container columns and the export coverage test. With
+     the Note model gone, ops/cron/expire-notes.sh may go too.
+  3b. Notifications: replace the placeholder type in
+     src/lib/notification-types.ts with your own events (or delete the file,
+     its registration in src/instrumentation.ts and
+     tests/unit/notification-types.test.ts if the Lab has none), then run
+     \`npm run notifications:hash\` (the type keys carry the Lab key, so the
+     committed hash changes with the rename).
   4. Register the Lab: Suite labs row (enabled = FALSE, stage = 'beta'), platform
-     service key + export key in Bitwarden, EXPORT_SOURCES on the platform.
+     service key + export key in the secret store, EXPORT_SOURCES on the platform.
   Then: npm install && npm run check:frame
 `);
