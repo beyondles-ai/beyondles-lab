@@ -71,7 +71,7 @@
     "kicker": "Lab",
     "title": "Einstellungen.",
     "titleMuted": "Worker-Schlüssel und Team.",
-    "intro": "Die Worker-Schlüssel des Labs, wo Sie Schlüssel für Ihre Programme erstellen und wo Ihr Team verwaltet wird.",
+    "intro": "Die Worker-Schlüssel des Labs, ein Hinweis zu Schlüsseln für Ihre Programme und wo Ihr Team verwaltet wird.",
     "apiKeysTitle": "Worker-Schlüssel",
     "programKeysTitle": "Schlüssel für Ihre Programme",
     "programKeysNote": "Schlüssel für Ihre Programme erstellen Sie in der Beyondles Suite.",
@@ -98,7 +98,8 @@
     "teamLink": "Beyondles Suite öffnen",
     "scopeRead": "Lesen",
     "scopeWrite": "Anlegen und ändern",
-    "scopeFull": "Voller Zugriff (älterer Schlüssel, bitte ersetzen)"
+    "scopeFull": "Voller Zugriff (älterer Schlüssel: legen Sie einen neuen Worker-Schlüssel an und widerrufen Sie dann diesen)",
+    "scopeFullProgram": "Voller Zugriff (älterer Schlüssel: geben Sie dem Programm einen Beyondles-Schlüssel aus der Suite und widerrufen Sie dann diesen)"
   },
   "noAccess": {
     "titleUnreachable": "ExampleLab ist gerade geschlossen",

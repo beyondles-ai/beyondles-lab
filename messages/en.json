@@ -71,7 +71,7 @@
     "kicker": "Lab",
     "title": "Settings.",
     "titleMuted": "Worker keys and team.",
-    "intro": "The Lab's worker keys, where keys for your programs are made, and where your team is managed.",
+    "intro": "The Lab's worker keys, a note on keys for your programs, and where your team is managed.",
     "apiKeysTitle": "Worker keys",
     "programKeysTitle": "Keys for your programs",
     "programKeysNote": "Keys for your programs are created in the Beyondles Suite.",
@@ -98,7 +98,8 @@
     "teamLink": "Open the Beyondles Suite",
     "scopeRead": "Read",
     "scopeWrite": "Create and change",
-    "scopeFull": "Full access (older key, please replace)"
+    "scopeFull": "Full access (older key: create a new worker key, then revoke this one)",
+    "scopeFullProgram": "Full access (older key: give the program a Beyondles key from the Suite, then revoke this one)"
   },
   "noAccess": {
     "titleUnreachable": "ExampleLab is closed for a moment",

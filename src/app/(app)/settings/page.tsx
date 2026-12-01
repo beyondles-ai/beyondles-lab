@@ -29,9 +29,12 @@ export default async function SettingsPage() {
   const keys = await listApiKeys(organisationId);
   const suite = suiteBaseUrl(platformUrl());
   const locale = (await getLocale()) === "de" ? "de" : "en";
-  const scopeLabel = (scope: string): string =>
+  // An older full access key is replaced by its kind: a worker key by a new
+  // worker key here, any other (an older personal key of a program) by a
+  // Beyondles key from the Suite, since the Lab no longer makes personal keys.
+  const scopeLabel = (scope: string, kind = "worker"): string =>
     scope === FULL_ACCESS
-      ? t("scopeFull")
+      ? t(kind.toLowerCase() === "worker" ? "scopeFull" : "scopeFullProgram")
       : scope in LAB_SCOPES
         ? LAB_SCOPES[scope as keyof typeof LAB_SCOPES][locale]
         : t(scope === "write" ? "scopeWrite" : "scopeRead");
@@ -124,7 +127,7 @@ export default async function SettingsPage() {
                   <tr key={key.id}>
                     <td>{key.name}</td>
                     <td>{kindLabel(key.kind)}</td>
-                    <td>{key.scopes.map(scopeLabel).join(", ")}</td>
+                    <td>{key.scopes.map((scope) => scopeLabel(scope, key.kind)).join(", ")}</td>
                     <td>
                       {key.revokedAt ? (
                         <StatusPill tone="wait">{t("statusRevoked")}</StatusPill>
@@ -156,7 +159,7 @@ export default async function SettingsPage() {
                     <StatusPill tone="ok">{t("statusActive")}</StatusPill>
                   )}
                   <span className="by-app-row-meta">
-                    {kindLabel(key.kind)} · {key.scopes.map(scopeLabel).join(", ")}
+                    {kindLabel(key.kind)} · {key.scopes.map((scope) => scopeLabel(scope, key.kind)).join(", ")}
                   </span>
                   {key.revokedAt ? null : (
                     <form action={revokeApiKeyAction} className="col-span-2 mt-2">

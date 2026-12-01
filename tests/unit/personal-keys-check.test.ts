@@ -156,6 +156,126 @@ describe("personal key rule (check-frame block 34)", () => {
     expect(run({ "src/server/services/api-keys.ts": text })).toEqual([]);
   });
 
+  it("fails an upsert whose update takes the kind from the caller", () => {
+    const out = run({
+      "src/server/services/keys.ts":
+        'await db.apiKey.upsert({ where: { id }, create: { kind: "WORKER" }, update: { kind: input.kind } });',
+    });
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatch(/keys\.ts:1: .*does not set kind "WORKER"/);
+  });
+
+  it("fails an update that turns a worker key into another kind", () => {
+    const out = run({
+      "src/server/services/keys.ts": [
+        "await db.apiKey.update({ where: { id }, data: { kind: input.kind } });",
+        'await db.apiKey.updateMany({ where: { id }, data: { kind: "USER" } });',
+      ].join("\n"),
+    });
+    expect(out).toHaveLength(2);
+    expect(out[0]).toMatch(/keys\.ts:1: .*does not set kind "WORKER"/);
+    expect(out[1]).toMatch(/keys\.ts:2: .*personal kind/);
+  });
+
+  it("passes an update that does not touch the kind (revoke, last used)", () => {
+    expect(
+      run({
+        "src/server/services/keys.ts": [
+          "await db.apiKey.updateMany({ where: { id }, data: { revokedAt: new Date() } });",
+          "await db.apiKey.update({ where: { id }, data: { lastUsedAt: new Date() } });",
+        ].join("\n"),
+      }),
+    ).toEqual([]);
+  });
+
+  it("lets a where or select name a kind (revoking older personal keys writes no kind)", () => {
+    expect(
+      run({
+        "src/server/services/keys.ts": [
+          'await db.apiKey.updateMany({ where: { kind: "USER" }, data: { revokedAt: new Date() } });',
+          'await db.apiKey.create({ data: { kind: "WORKER" }, select: { id: true, kind: true } });',
+        ].join("\n"),
+      }),
+    ).toEqual([]);
+  });
+
+  it("fails the bracket accessor form too", () => {
+    const out = run({
+      "src/server/services/keys.ts":
+        'await db["apiKey"].create({ data: { name: "x" } });',
+    });
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatch(/keys\.ts:1: .*does not set kind "WORKER"/);
+  });
+
+  it('does not accept a nested "WORKER" in place of the key\'s own kind', () => {
+    const out = run({
+      "src/server/services/keys.ts": [
+        'await db.apiKey.create({ data: { kind: k, meta: { kind: "WORKER" } } });',
+        'await db.apiKey.create({ data: { name, meta: { kind: "WORKER" } } });',
+      ].join("\n"),
+    });
+    expect(out).toHaveLength(2);
+    expect(out[0]).toMatch(/keys\.ts:1: /);
+    expect(out[1]).toMatch(/keys\.ts:2: .*does not set kind "WORKER"/);
+  });
+
+  it("accepts the Prisma enum form ApiKeyKind.WORKER", () => {
+    const text = WORKER_CREATE.replace(
+      'kind: "WORKER",',
+      "kind: ApiKeyKind.WORKER,",
+    );
+    expect(run({ "src/server/services/api-keys.ts": text })).toEqual([]);
+  });
+
+  it("checks every element of a createMany array", () => {
+    const out = run({
+      "src/server/services/keys.ts":
+        'await db.apiKey.createMany({ data: [{ kind: "WORKER" }, { name: "y" }] });',
+    });
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatch(/does not set kind "WORKER"/);
+  });
+
+  it("does not treat every model named ...Key as a key model", () => {
+    const schema = [
+      SCHEMA,
+      "model IdempotencyKey {",
+      "  key String @id",
+      "}",
+      "model PushKey {",
+      "  id String @id",
+      '  @@map("push_keys")',
+      "}",
+    ].join("\n");
+    expect(apiKeyAccessors(schema)).toEqual(["apiKey"]);
+    expect(
+      run(
+        {
+          "src/server/services/idem.ts":
+            "await db.idempotencyKey.create({ data: { key } });\nawait db.pushKey.create({ data: { id } });",
+        },
+        schema,
+      ),
+    ).toEqual([]);
+  });
+
+  it("reads raw SQL over the whole statement, schema-qualified tables included", () => {
+    const multiLine = [
+      "await db.$executeRaw`",
+      "  INSERT INTO api_keys (id, key_hash, kind)",
+      "  VALUES (${id}, ${hash}, 'WORKER')",
+      "`;",
+    ].join("\n");
+    expect(run({ "src/server/services/keys.ts": multiLine })).toEqual([]);
+    const qualified = run({
+      "src/server/services/keys.ts":
+        'await db.$executeRaw`INSERT INTO "lab"."api_keys" (id, key_hash) VALUES (${id}, ${hash})`;',
+    });
+    expect(qualified).toHaveLength(1);
+    expect(qualified[0]).toMatch(/raw SQL/);
+  });
+
   it("does not mix up other models that have a kind", () => {
     expect(
       run({

@@ -180,6 +180,32 @@ describe("the settings screen", () => {
     }
   });
 
+  it("never says that keys for programs are made on this page", () => {
+    const en = messages("en").settings;
+    const de = messages("de").settings;
+    expect(en.intro).toBe(
+      "The Lab's worker keys, a note on keys for your programs, and where your team is managed.",
+    );
+    expect(de.intro).toBe(
+      "Die Worker-Schlüssel des Labs, ein Hinweis zu Schlüsseln für Ihre Programme und wo Ihr Team verwaltet wird.",
+    );
+  });
+
+  it("tells how to replace an older full access key by its kind (a program goes to the Suite)", () => {
+    const en = messages("en").settings;
+    const de = messages("de").settings;
+    // A worker key is replaced here, a program's older personal key by a
+    // Beyondles key from the Suite: the Lab no longer makes personal keys.
+    expect(en.scopeFull).toMatch(/new worker key/);
+    expect(de.scopeFull).toMatch(/neuen Worker-Schlüssel/);
+    expect(en.scopeFullProgram).toMatch(/Beyondles key from the Suite/);
+    expect(de.scopeFullProgram).toMatch(/Beyondles-Schlüssel aus der Suite/);
+    expect(page).toMatch(/"scopeFullProgram"/);
+    const frame = read("docs/FRAME.md");
+    expect(frame).not.toMatch(/Their owners narrow them by/);
+    expect(frame).toMatch(/Beyondles key from the Suite \(Settings, Access\)/);
+  });
+
   it('explains worker keys in plain words, the keys named (never a bare German "Sie")', () => {
     const en = messages("en").settings;
     const de = messages("de").settings;
@@ -210,6 +236,11 @@ describe("docs and the stdio bridge send people to the Suite for program keys", 
     expect(read("docs/FRAME.md")).toMatch(
       /\*\*34 No personal key in the Lab\.\*\*/,
     );
+    // The block 34 entry names both test files that hold it.
+    const entry = read("docs/FRAME.md").split("**34 No personal key")[1] ?? "";
+    const enforced = entry.slice(0, entry.indexOf("\n- **"));
+    expect(enforced).toMatch(/tests\/unit\/keys-only-in-suite\.test\.ts/);
+    expect(enforced).toMatch(/tests\/unit\/personal-keys-check\.test\.ts/);
     expect(read("CLAUDE.md")).toMatch(/block 34/i);
     expect(read("AGENTS.md")).toMatch(/block 34/i);
     expect(read("docs/BUILDING.md")).toMatch(/Keys for programs/);

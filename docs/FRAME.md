@@ -750,8 +750,11 @@ rights. Every machine check of a function goes through `missingScopesFor` /
   owns nothing. A Lab never adds a second way to create keys (a tool, an API
   route, a job).
 - **Keys from before scopes** carry `*` (full access, also to scopes added
-  later), set by migration `0002_api_key_scopes`. Their owners narrow them by
-  creating a new key and revoking the old one; the list marks them.
+  later), set by migration `0002_api_key_scopes`; the list marks them. An
+  admin narrows an older worker key by creating a new worker key and revoking
+  the old one. A program that still uses an older personal key gets a
+  Beyondles key from the Suite (Settings, Access) instead, then the old key is
+  revoked in the Lab.
 - **On-behalf tokens**: `scopesFromClaims` is the one mapping. A classic
   token carries no scopes and gets the fallback rule (`onBehalfScopes`): a
   token that names a person gets every scope (the person is checked at the
@@ -1845,15 +1848,18 @@ test; only the rest is review.
 - **34 No personal key in the Lab.** Section 5.4 (card #495): keys for a
   person's programs are created in the Beyondles Suite only. In `src/` and
   `scripts/`, every `create`, `createMany` or `upsert` on a key model (a
-  Prisma model named `...Key` or mapped to `api_keys`) sets the literal
-  `kind: "WORKER"` and names no personal kind (`USER`, `PERSON`); no raw
-  `INSERT INTO api_keys` without `'WORKER'`; no screen offers a personal
+  Prisma model mapped to `api_keys` or `*_api_keys`, or named `...Key` with a
+  `kind` field of an enum that has `WORKER`) sets the key's own
+  `kind: "WORKER"` (or `ApiKeyKind.WORKER`); an `update` or `updateMany`
+  sets no other kind; no such call names a personal kind (`USER`,
+  `PERSON`); no raw `INSERT INTO api_keys` statement without `'WORKER'`; no screen offers a personal
   kind (`name="kind"` with a `value="user"` or `value="person"` option).
   Comments may name the rule (rule in `scripts/support/personal-keys.mjs`).
   Why: the schema's default kind is the personal `USER`, and a personal key
   made in a Lab bypasses the Suite's one key page and its areas.
-  Enforced by: check block 34 and
-  `tests/unit/keys-only-in-suite.test.ts`.
+  Enforced by: check block 34,
+  `tests/unit/personal-keys-check.test.ts` (the rule) and
+  `tests/unit/keys-only-in-suite.test.ts` (the template).
 - **Icon block.** Section 7, "Own icons". The middleware lists
   `/icon.png`, `/apple-icon.png`, `/icon-maskable.png` and `/favicon.ico` as
   public, and `docker/Dockerfile` copies `public/` into the runtime image.
