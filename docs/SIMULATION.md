@@ -1,11 +1,11 @@
 # Simulation before handover
 
-Checked on: 2026-10-07
+Checked on: 2026-11-30
 
-Lab learnings (Masoud, 30.09.2026, rule 13): after the deadline, 48
-simulated conversations showed that only 5 of 18 reached a reservation. No
-unit test and no hand test had shown it. Every Lab runs a simulation with a
-judge **before** handover and puts the score and the failing cases into
+Why: in an earlier Lab, simulated conversations showed after the handover
+that most of them never reached the Lab's goal, although every unit test and
+every hand test had passed. Every Lab runs a simulation with a judge
+**before** handover and puts the score and the failing cases into
 `docs/HANDOVER.md`.
 
 ## What it does

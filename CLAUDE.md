@@ -68,8 +68,7 @@ Never change (this is the frame, reviewed centrally):
   `src/lib/platform-access.ts`, `src/lib/platform/**`, `src/lib/api-auth.ts`,
   `src/lib/api-keys.ts`, `src/lib/api-errors.ts`, `src/lib/service-errors.ts`,
   `src/lib/scopes.ts` (except `LAB_SCOPES` and `LAB_SCOPE_FLAGS`), `src/lib/rate-limit.ts`, `src/lib/actor.ts`,
-  `src/lib/audit.ts`, `src/lib/suite-usage.ts`, `src/lib/package-usage-view.ts`,
-  `src/lib/subject-erasure.ts`, `src/lib/tool-door/**`, `src/lib/platform-client/**`,
+  `src/lib/audit.ts`, `src/lib/subject-erasure.ts`, `src/lib/tool-door/**`, `src/lib/platform-client/**`,
   `src/lib/brain-client/**`, `src/lib/doors/**` and `src/lib/notifications/**`
   (generated from `beyondles-ai/beyondles-shared`), `src/app/api/platform-notifications/**`,
   `src/server/machine-door.ts`,
@@ -81,17 +80,23 @@ Never change (this is the frame, reviewed centrally):
   generated from `beyondles-ai/beyondles-shared`), `src/app/(app)/layout.tsx`,
   `src/app/(app)/error.tsx`,
   `src/app/(app)/not-found.tsx`, `src/app/not-found.tsx`, `src/app/error.tsx`,
-  `src/lib/frame.ts`, `src/lib/suite-url.ts`, the theme mapping in
+  `src/lib/frame.ts`, `src/lib/suite-url.ts`, `src/lib/session-cookies.ts`, the theme mapping in
   `src/app/globals.css`, `scripts/check-frame.mjs`, `scripts/rename-lab.mjs`,
   `.github/workflows/ci.yml`, `docker/**`, `ops/**`, `.env.example` (add your
   own variables below the frame block, never remove a frame variable).
+- A subset of these files is checked byte for byte against the template
+  (block 18 of `check:frame`, list in `scripts/support/frame-manifest.json`);
+  the rest is reviewed. Either way, a frame file changes only by taking the
+  template's version.
 - **One allowed edit in a frame file:** a Lab with no internal member event
   removes the notification-types block from `src/instrumentation.ts` (the
   `if (process.env.NEXT_RUNTIME === "nodejs") { ... registerNotificationTypes ... }`
   block), together with `src/lib/notification-types.ts` and
   `tests/unit/notification-types.test.ts`, all three in one commit
-  (`docs/FRAME.md` 9.7). Deleting only the file breaks the build and block 19
-  of `check:frame`. Nothing else in `src/instrumentation.ts` changes.
+  (`docs/FRAME.md` 9.7). Deleting only the file breaks the build and block 33
+  of `check:frame`. Remove the comment lines right above the block too.
+  Block 18 accepts exactly this edit while `src/lib/notification-types.ts`
+  does not exist; nothing else in `src/instrumentation.ts` changes.
 - If a frame file truly blocks you, write the reason in `docs/OFFEN.md` and
   stop. Do not patch around it.
 
@@ -120,7 +125,7 @@ Never change (this is the frame, reviewed centrally):
 - **Every function has an area.** `area: "<id>"` on every manifest entry,
   from `src/lib/areas.ts`; every area has a function; no area `A` while an
   extra scope `A:read` or `A:write` exists. The parity test
-  (`manifestProblems`) and block 18 of `check:frame` fail otherwise.
+  (`manifestProblems`) and block 32 of `check:frame` fail otherwise.
 - **Scopes.** A function needs all scopes its entry names. The one
   substitution: in area `A`, `A:read` also satisfies `read` and `A:write`
   satisfies `write`. `A:write` never satisfies `read`, an area scope never
@@ -130,7 +135,8 @@ Never change (this is the frame, reviewed centrally):
 - **Every new tenant table** is in the export, the deletion plan, the person
   deletion plan and the retention registry. Four tests fail until it is.
 - **Jobs end with one line and an exit code** (`src/server/jobs/run-job.ts`).
-  No empty `catch`, no `|| true`. Anything that deletes stops on empty input
+  No empty `catch` (a catch may stay silent only with a comment that states
+  the reason as a sentence; "ignore" or "noop" is no reason), no `|| true`. Anything that deletes stops on empty input
   and on more than 10 % of a table, and is a dry run unless told otherwise.
   Every run reports to the platform's reporting desk through the frame; a
   scheduled job is in `SCHEDULED_JOBS` with its `intervalMinutes` (block 16
@@ -144,7 +150,14 @@ Never change (this is the frame, reviewed centrally):
   `prefers-color-scheme`, no `next-themes`. Colours only from the Beyondles
   names in `src/app/globals.css` (`text-heading`, `text-body`, `text-muted`,
   `bg-canvas`, `bg-card`, `border-line`, `bg-lavender`, `text-err`, ...),
-  never `zinc-`/`slate-`/... classes, raw hex or `bg-[#...]`. No own "Back to
+  never `zinc-`/`slate-`/... classes, raw hex or `bg-[#...]` (HTML mail
+  templates, report renderers, embeddable widgets and public pages with
+  inline styles are out of scope: put them in a folder such as `emails/` or
+  `embed/`, a widget script or stylesheet in `widgets/`, or a public page
+  under a public path; never a page in `src/app/(app)/` or any other page
+  under `src/app` outside a public path (a folder name does not exempt it),
+  a React component named "widget", or a file a closed page imports; `docs/FRAME.md` 10.1,
+  block 13). No own "Back to
   Suite" link and no language switch: the frame and the Suite cover them.
   The sidebar lists only pages of this Lab. Block 13 of `check:frame` fails
   otherwise.
@@ -160,18 +173,46 @@ Never change (this is the frame, reviewed centrally):
   shows. New types start bell only. A failed `notify()` never breaks the action.
   Mail to people outside the organisation and system mails stay mails (section
   "What the customer sees"). After changing the list: raise `definitionVersion`
-  and run `npm run notifications:hash`. Block 19 of `check:frame` fails the
+  and run `npm run notifications:hash`. Block 33 of `check:frame` fails the
   direct channels and the own tables.
-- **What the customer sees** (`docs/FRAME.md`, section 9). Usage only as
-  the package percentage tile on the start page, never cost, euro or token
+- **What the customer sees** (`docs/FRAME.md`, section 9). No usage figure
+  in the Lab: usage is shown only in the Suite. Never cost, euro or token
   counts on a screen, in `/api/v1` or in an MCP result. Only products the
   organisation has; "Beyondles HorAIzon" in full and never while hidden.
   Mail to the customer's customers through `sendCustomerMail` (own sender
   address, never `strictFrom`). Visitor or contact data: erasure inside the
   Lab with `mayEraseSubjectData`, counts-only audit. No dashes or arrows in
   texts; every page has loading, error, empty and no-access states; ask
-  before anything destructive. Block 15 of `check:frame` warns; the
+  before anything destructive. Block 15 of `check:frame` fails; the
   checklist in `docs/BUILDING.md` covers the rest.
+- **AI door.** Calls to `/api/llm`, `/api/media`, `/api/embeddings` and
+  `/api/mail/send` only from `src/lib/platform/`; pages, layouts and
+  read-only routes never import the paid clients (block 27). A literal
+  `maxTokens` is at least 1024 (block 25). No model id anywhere (block 26).
+- **No own login.** No login, registration or password route, no auth or
+  password library, no session cookie of the Suite named by hand: read it
+  with `platformCookieName()` / `sessionCookies()` from
+  `src/lib/session-cookies.ts` (block 28). No address taken from the request: no
+  `.nextUrl.origin`, no `host` header, no `localhost` literal in `src/`
+  (block 29). No production Suite address as a fallback (block 6).
+- **No staff mail, no own push.** Alerts go through the frame's reporting
+  desk, never a mail to a Beyondles address; no `web-push` (block 30).
+- **No own access code.** Never define `canSee`, `canEdit`, `visibleWhere`
+  or `chooseContainer` yourself; import them (block 31).
+- **Build and deploy.** Fonts are bundled through `next/font/local`, never
+  downloaded (block 20). `engines` in `package.json` match the Dockerfile
+  and CI Node major (block 19). Migrations are folders with a unique leading
+  number (block 24); duplicates already applied on a database are listed
+  once in `prisma/migration-baseline.json`, never a new one (in a pull
+  request every listed folder must already be on the base branch, on
+  develop for a release pull request). `.dockerignore` keeps dumps, backups and `.env` out of
+  the image (block 21). Compose services have restart, health check and a
+  memory limit, ports only on `127.0.0.1` (block 23). Deploy scripts never
+  use `flock -n`, a seed, `docker restart` or `git clean`, and dump only
+  through the host's encrypted script (block 22).
+- **One strictness.** Every block of `check:frame` fails, the cosmetic ones
+  too; there is no waiver list. The full rule book with reasons is
+  `docs/FRAME.md`, section 10.
 - **Docs are dated.** Every file in `docs/` carries `Checked on: YYYY-MM-DD`
   (today's date when you touch it) or is generated.
 - **Secrets never in git.** `.env` is ignored; `.env.example` has names only.
@@ -210,6 +251,7 @@ npm test
 npm run build
 npm run docs:exclusions && npm run docs:retention
 npm run simulate -- 20      # needs the platform door; skip locally without it
+npm run check:frame -- --release   # before a release: "Not tested" filled
 ```
 
 Fill `docs/HANDOVER.md` completely, especially **Not tested** (an empty

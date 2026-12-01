@@ -25,7 +25,7 @@
  *
  *   1   the config is valid and every named file is there
  *   2   no environment file is tracked by git
- *   3   CI runs the shared quality gates and the shared check at the pinned version
+ *   3   CI runs the shared quality gates and the shared check at the declared version
  *   4   no AI provider SDK or Lab-style provider key (ANTHROPIC_API_KEY and the
  *       like) in the code, .env examples and Compose files. Provider keys
  *       under the platform's names (PLATFORM_LLM_*_KEY) and calls to provider
@@ -35,11 +35,11 @@
  *       not counted: the AI review gate of beyondles-ci reads its own secret
  *       there, and the row names those lines as exempt.
  *   5c  the machine door builds its door with createOboDoor from the shared copy
- *   5d  the shared copy is byte for byte the pinned doors version (DOORS_PIN_VERSION) and declared as such
+ *   5d  the shared copy is byte for byte the doors set of its declared version
  *   6   no hard-coded Suite address for /api/auth/me
  *   7   every messages/ folder has the same keys in de.json and en.json
  *   8   the manifest is not empty and the exclusions doc is current
- *   12  third-party images pinned by digest (warning, as in profile lab)
+ *   12  third-party images pinned by digest (a warning here; profile lab fails it)
  *   13  the shared frame app-shell is declared, light only
  *
  * Blocks 5, 5b, 6b and 14 are Lab mechanics (sign-in variables, the Lab's
@@ -55,7 +55,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 
-import { DOORS_PIN_VERSION, doorsPinFindings } from "./doors-pin.mjs";
+import { doorsPinFindings } from "./doors-pin.mjs";
 import {
   AI_PROVIDER_ENV,
   AI_PROVIDER_HOST,
@@ -94,26 +94,39 @@ const CONFIG_KEYS = [
 ];
 
 export const USAGE = [
-  "usage: node scripts/check-frame.mjs [--profile lab|core] [--root <folder>]",
+  "usage: node scripts/check-frame.mjs [--profile lab|core] [--root <folder>] [--json] [--release] [--base <branch>]",
   "  --profile lab   (default) a Lab built from this template; --root defaults to this repo",
   `  --profile core  a core product; --root <product folder> with a ${DOORS_CONFIG_FILE}`,
+  "  --json          (profile lab) print the result of every block as JSON",
+  "  --release       (profile lab) also run the release-only rules (also when GITHUB_BASE_REF=main)",
+  "  --base <branch> (profile lab) the branch this change goes into; block 24 checks the migration baseline against it (default: GITHUB_BASE_REF)",
 ].join("\n");
 
-/** `{ profile, root }` or `{ error, usage }`. `root` is absolute or undefined. */
+/**
+ * `{ profile, root, json?, release?, base? }` or `{ error, usage }`. `root`
+ * is absolute or undefined; `json`, `release` and `base` are only present
+ * when given.
+ */
 export function parseFrameArgs(argv) {
   let profile = "lab";
   let root;
+  const flags = {};
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
+    if (arg === "--json" || arg === "--release") {
+      flags[arg.slice(2)] = true;
+      continue;
+    }
     const eq = arg.indexOf("=");
     const flag = eq === -1 ? arg : arg.slice(0, eq);
-    if (flag !== "--profile" && flag !== "--root")
+    if (flag !== "--profile" && flag !== "--root" && flag !== "--base")
       return { error: `unknown argument ${JSON.stringify(arg)}`, usage: USAGE };
     let value = eq === -1 ? argv[i + 1] : arg.slice(eq + 1);
     if (eq === -1) i += 1;
     if (value === undefined || value === "" || value.startsWith("--"))
       return { error: `${flag} needs a value`, usage: USAGE };
     if (flag === "--profile") profile = value;
+    else if (flag === "--base") flags.base = value;
     else root = path.resolve(value);
   }
   if (profile !== "lab" && profile !== "core")
@@ -128,7 +141,12 @@ export function parseFrameArgs(argv) {
     };
   if (root !== undefined && !(existsSync(root) && statSync(root).isDirectory()))
     return { error: `--root ${root} is not a folder`, usage: USAGE };
-  return { profile, root };
+  if (profile === "core" && (flags.json || flags.release || flags.base))
+    return {
+      error: "--json, --release and --base belong to profile lab",
+      usage: USAGE,
+    };
+  return { profile, root, ...flags };
 }
 
 /** Why a configured path is not acceptable, or null. */
@@ -702,6 +720,20 @@ export function coreProfileReport(root) {
 
   const shared = sharedManifests(io);
   const generated = generatedDirs(shared.found);
+  // The shared version the product declares for its copy of doors: the pin
+  // (block 5d) and the shared check step (block 3) follow it.
+  const doorsManifest =
+    shared.found.find(({ dir, data }) =>
+      (data.modules ?? []).some(
+        (m) =>
+          m.name === "doors" &&
+          (dir ? `${dir}/${m.dest}` : m.dest) === config.sharedCopy,
+      ),
+    ) ?? shared.found[0];
+  const declaredVersion =
+    typeof doorsManifest?.data?.version === "string"
+      ? doorsManifest.data.version
+      : "(none declared)";
   const allFiles = io.list();
   const inGenerated = (rel) => generated.some((dir) => isUnder(rel, dir));
   /** Product source: no tests, docs, CI, environment files or generated copies. */
@@ -790,17 +822,17 @@ export function coreProfileReport(root) {
       );
       if (checks.length === 0)
         out.push(
-          `no workflow runs beyondles-ai/beyondles-shared/check@v${DOORS_PIN_VERSION}`,
+          `no workflow runs beyondles-ai/beyondles-shared/check@v${declaredVersion}`,
         );
       for (const { rel, ref } of checks)
-        if (ref !== `v${DOORS_PIN_VERSION}`)
+        if (ref !== `v${declaredVersion}`)
           out.push(
-            `${rel} runs beyondles-shared/check@${ref}, the pinned version is v${DOORS_PIN_VERSION}`,
+            `${rel} runs beyondles-shared/check@${ref}, the declared shared version is v${declaredVersion}`,
           );
       failBlock(
         "3",
         out,
-        `quality-gates@v1 and ${checks.length} shared check step${checks.length === 1 ? "" : "s"} at v${DOORS_PIN_VERSION}`,
+        `quality-gates@v1 and ${checks.length} shared check step${checks.length === 1 ? "" : "s"} at v${declaredVersion}`,
       );
     }
   }
@@ -954,9 +986,12 @@ export function coreProfileReport(root) {
         `no .beyondles-shared.json declares the module doors with dest ${config.sharedCopy}`,
       );
     else {
-      if (match.data.version !== DOORS_PIN_VERSION)
+      const copyVersion = io.exists(`${config.sharedCopy}/.shared-version`)
+        ? io.read(`${config.sharedCopy}/.shared-version`).trim()
+        : "";
+      if (copyVersion && match.data.version !== copyVersion)
         out.push(
-          `${match.file} declares version ${JSON.stringify(match.data.version)}, the pinned version is ${DOORS_PIN_VERSION}`,
+          `${match.file} declares version ${JSON.stringify(match.data.version)}, ${config.sharedCopy}/.shared-version says ${copyVersion}: sync again`,
         );
       if ((match.module.variant ?? undefined) !== (config.variant ?? undefined))
         out.push(
@@ -969,7 +1004,7 @@ export function coreProfileReport(root) {
     failBlock(
       "5d",
       out,
-      `${config.sharedCopy} is doors ${DOORS_PIN_VERSION} (${flavour}), byte for byte`,
+      `${config.sharedCopy} is doors ${declaredVersion} (${flavour}), byte for byte`,
     );
   }
 
@@ -1146,7 +1181,7 @@ export function coreProfileReport(root) {
     "no PLATFORM_LLM_* setting",
   );
 
-  // 12. Third-party images pinned by digest (a warning, as in profile lab).
+  // 12. Third-party images pinned by digest (a warning here; profile lab fails it).
   {
     const dockerfiles = runtime.filter((rel) =>
       /(^|\/)Dockerfile[^/]*$/.test(rel),
@@ -1190,7 +1225,7 @@ export function coreProfileReport(root) {
         row(
           "12",
           "warn",
-          `${unpinned.length} third-party image${unpinned.length === 1 ? "" : "s"} not pinned by digest (a warning in both profiles)`,
+          `${unpinned.length} third-party image${unpinned.length === 1 ? "" : "s"} not pinned by digest (a warning in the core profile; profile lab fails it)`,
         );
       } else row("12", "ok", "third-party images pinned by digest");
     }

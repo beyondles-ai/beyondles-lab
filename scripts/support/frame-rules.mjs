@@ -41,15 +41,91 @@ export const RETIRED_ENV = /\bPLATFORM_SSO_URL\b/;
 /** A comment line: it may NAME a rule; reading a forbidden name is the finding. */
 export const COMMENT_LINE = /^\s*(#|\/\/|\*|\/\*)/;
 
-/** Swallowed failures (lab learnings, rule 2). */
+/**
+ * Swallowed failures (lab learnings, rule 2). An empty handler in any form
+ * (`(e: unknown) => {}`, `async () => {}`) or one that returns undefined
+ * discards the failure. A fallback value the caller then checks
+ * (`res.json().catch(() => null)`, the door clients' way to read a body that
+ * may not be JSON) is handling, not swallowing, and passes.
+ */
 export const SWALLOW = [
   [/catch\s*(\([^)]*\))?\s*\{\s*\}/, "empty catch block"],
   [
-    /\.catch\(\s*(\(\s*\w*\s*\)|\w+)\s*=>\s*(\{\s*\}|undefined\s*\))/,
+    /\.catch\(\s*(?:async\s+)?(?:\([^)]*\)|\w+)\s*=>\s*(?:\{\s*\}|(?:undefined|void\s+0)\s*\))/,
     "promise error swallowed by .catch",
   ],
   [/\|\|\s*true\b/, "`|| true` hides a failed command"],
 ];
+
+/**
+ * Owner decision D2 (2026-12-01): a catch that carries a written reason is
+ * allowed. The comment inside the catch body must state the reason as a
+ * sentence. Placeholder words ("ignore", "swallow", "intentionally", "noop",
+ * "fine", "error", ...) are taken out wherever they stand; what remains must
+ * hold at least four distinct words of two letters or more, at least two
+ * of them outside a small list of filler words ("it", "is", "this", ...),
+ * and at least two distinct words of four letters or more outside that list.
+ * A to-do marker is never a reason. So "ignore it, it is fine", "We
+ * intentionally swallow this error", "do nothing on failure here",
+ * "a b c d", "noop" or an empty comment fail.
+ */
+const PLACEHOLDER_WORDS =
+  /\b(?:ignor(?:e|es|ed|ing)|swallow(?:s|ed|ing)?|intentional(?:ly)?|deliberate(?:ly)?|on purpose|no-?op|no op|nothing|empty|silent(?:ly)?|expected|best[- ]effort|ok(?:ay)?|fine|safe|errors?|exceptions?)\b/gi;
+const FILLER_WORDS = new Set([
+  "it",
+  "is",
+  "this",
+  "the",
+  "an",
+  "we",
+  "to",
+  "here",
+  "anyway",
+  "always",
+  "that",
+  "be",
+  "and",
+  "or",
+  "so",
+  "just",
+]);
+const TODO_MARKER = /\b(?:todo|fixme|xxx|tbd|hack)\b/i;
+const TOOL_DIRECTIVE =
+  /^\s*(?:eslint-disable|eslint-enable|@ts-|prettier-ignore|istanbul|c8 )/i;
+
+/** The comments of `text` (line and block comments), each trimmed, tool directives left out. */
+export function commentsIn(text) {
+  return [...String(text).matchAll(/\/\/([^\n]*)|\/\*([\s\S]*?)\*\//g)]
+    .map((m) =>
+      (m[1] ?? m[2] ?? "")
+        .split("\n")
+        .map((l) => l.replace(/^\s*\*+\s?/, "").trim())
+        .join(" ")
+        .trim(),
+    )
+    .filter((c) => c && !TOOL_DIRECTIVE.test(c));
+}
+
+/** Is `comment` a written reason (a sentence), not a placeholder? */
+export function isWrittenReason(comment) {
+  const text = String(comment).replace(/\s+/g, " ").trim();
+  if (!text || TODO_MARKER.test(text)) return false;
+  const rest = text.replace(PLACEHOLDER_WORDS, " ");
+  const words = new Set(
+    (rest.match(/[\p{L}][\p{L}'’-]*/gu) ?? [])
+      .map((w) => w.toLowerCase())
+      .filter((w) => w.length >= 2),
+  );
+  const meaningful = [...words].filter((w) => !FILLER_WORDS.has(w));
+  const long = meaningful.filter((w) => w.length >= 4);
+  return words.size >= 4 && meaningful.length >= 2 && long.length >= 2;
+}
+
+/** The reason written in a catch body (`slice` is the raw text of the match), or null. */
+export function catchReason(slice) {
+  const text = commentsIn(slice).join(" ");
+  return isWrittenReason(text) ? text : null;
+}
 
 /** Light only, no dark mode (closed-pages design, card #350). */
 export const DARK_MODE = [

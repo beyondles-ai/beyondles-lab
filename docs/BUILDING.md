@@ -1,6 +1,6 @@
 # Building a Lab from this template — the guide for people
 
-Checked on: 2026-11-30
+Checked on: 2026-12-01
 
 This is the path from "I want a Lab" to "my Lab is live in the Beyondles
 Suite", for anyone outside Beyondles who builds one. Beyondles developers use
@@ -13,7 +13,9 @@ A Lab is a web tool that lives inside the Beyondles ecosystem. Your users sign
 in through the Beyondles Suite, the Lab appears as a tile in the Suite's
 Toolbox, AI and mail go through the Beyondles platform (no provider keys in
 your code), and every function of your Lab is available to Beyondles HorAIzon
-agents as a tool. All of that is already wired in this template. You build the
+agents as a tool. The Lab still does its own work: an organisation without
+a single agent switches it on and gets its result. All of that is already
+wired in this template. You build the
 product: your data, your screens, your functions. `docs/FRAME.md` says what
 the frame guarantees and what it expects of you.
 
@@ -95,12 +97,22 @@ publishes its function catalogue by itself (`GET /api/v1/functions.json` and
 a push to the platform at start); you write nothing for the Suite.
 
 Keep these green at every step: `npm run check:frame`, `npm test`,
-`npm run build`. Every message names the rule and the file.
+`npm run build`. Every message names the rule and the file. Every block of
+`check:frame` fails, the cosmetic ones too; `docs/FRAME.md`, section 10,
+lists each rule with its reason.
+
+Your data model is complete:
+
+- A setting exists in the API, in the form, and in both create and edit;
+  nothing can be set in one place and not in the other.
+- Every object you can create, you can also change and delete or archive,
+  on all three doors. An object that may never change (an audit row, a
+  signed record) is the exception; write why into `docs/HANDOVER.md`.
 
 ### Checklist for every screen (docs/FRAME.md, section 9)
 
 Go through it for each page before you call it done. `check:frame` block 15
-warns about some of it; the rest is read by the reviewer.
+fails on some of it; the rest is read by the reviewer.
 
 - [ ] German texts say "Sie", in short everyday sentences, without IT words.
       English next to it, same keys.
@@ -117,8 +129,15 @@ warns about some of it; the rest is read by the reviewer.
       product, not even greyed out. "Beyondles HorAIzon" is written in full
       and never named while it is hidden for the organisation.
 - [ ] No cost, euro amount or token count on any screen, in `/api/v1` or in
-      an MCP result. Usage appears once, on the start page, as the package
-      percentage from the Suite (the template's tile).
+      an MCP result.
+- [ ] No usage figure in the Lab. Usage, package and limits are shown only
+      in the Suite.
+- [ ] Error texts come from `messages/`, never the server's own sentence.
+      Dates show in the organisation's time zone, counts with proper plurals.
+- [ ] A form keeps what was typed when it fails, and its button shows
+      progress, so a double click sends once.
+- [ ] Lists that are cut off say so and offer "more"; nothing stops
+      silently.
 - [ ] Mail to your customer's customers: the optional sender address with
       its hint, sent through `sendCustomerMail` (never `strictFrom`).
 - [ ] Events a signed-in member should know (a job failed, a connection
@@ -131,20 +150,56 @@ warns about some of it; the rest is read by the reviewer.
       all three doors, with an audit line of counts only.
 - [ ] Knowledge your Lab writes into The Brain that The Brain does not show:
       the customer can read it inside the Lab.
-- [ ] Looked at in a 1440 px and a 390 px wide window.
+- [ ] Looked at in a 1440 px and a 390 px wide window, every page, every
+      state.
+
+## 2a. Tests that prove something
+
+A green test suite is only worth what its tests check. These rules come
+from tests that were green while the Lab was broken.
+
+- **Fixed time.** A test that depends on "now" sets the clock with fake
+  timers (`vi.useFakeTimers`, `vi.setSystemTime`). No date in a test may
+  expire: a test that turns red next month by itself is broken today.
+- **The real guard.** A test of an access check, a deletion guard or a
+  release gate runs the real code. Mock only the network edge (the platform,
+  The Brain), never the guard you claim to test.
+- **A bug fix starts with a failing test.** Write the test that shows the
+  bug, see it fail, then fix the code and see it pass.
+- **Measure before you set a limit.** A time limit or a size limit is set
+  from a measurement on realistic data, never guessed.
+- **Every guard fails closed, and a test proves it.** For each guard
+  (release gate, key check, captcha, quota), one test removes its setting
+  and expects a refusal, never an open door.
+- **Lists at size.** A list with more rows than its page shows "more"
+  instead of stopping silently; test it with more rows than one page.
+- **Two organisations.** Every service gets a test with a second
+  organisation: a credential of organisation B reads, lists, counts,
+  exports, changes and deletes nothing of organisation A, and a write takes
+  the organisation from the actor, never from the body (FRAME.md rule R57;
+  copy the "two organisations" block of `tests/unit/headless-notes.test.ts`).
+- **No agent needed.** One test runs the Lab's core action for an
+  organisation that has no agent in Beyondles HorAIzon and gets the result
+  (a Lab works on its own). Name it in `docs/HANDOVER.md`.
 
 ## 3. Before you submit
 
-- Replace the example object `Note` with your own objects, or delete it.
+- Replace the example object `Note` with your own objects, or delete it
+  (`check:frame` block 8 fails on an unchanged template example file).
+  With the `Note` model gone, delete its scheduled caller
+  `ops/cron/expire-notes.sh` too; block 1 requires it only while
+  `prisma/schema.prisma` still has the Notes example.
 - Fill `docs/HANDOVER.md` completely. The **Not tested** section is read
-  first by the reviewer.
+  first by the reviewer; `npm run check:frame -- --release` fails while it
+  is still the template's text.
 - Agree retention periods for every table with personal data with the
   people whose data it is, and put them into `src/server/retention/registry.ts`.
 - Make sure the repository contains no secret, no customer data and no
   password (also not in `docs/`).
 - Tag the commit you submit and push the tag
-  (`git tag submit-1 && git push --tags`). Wait until the CI job
-  `Quality Gates · app` is green on exactly that commit.
+  (`git tag submit-1 && git push --tags`). Wait until the CI jobs
+  `Quality Gates · app` and `Migrations · postgres` are green on exactly
+  that commit.
 
 ## 4. Submit
 

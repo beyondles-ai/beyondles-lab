@@ -12,7 +12,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
  * `${EXAMPLELAB_URL}/api/mcp` with the key from `EXAMPLELAB_API_KEY`.
  *
  * Why it exists: Claude Desktop and Claude Code speak MCP over stdio, not
- * over an address. HorAIzon takes the HTTP address directly.
+ * over an address. Beyondles HorAIzon takes the HTTP address directly.
  *
  *   EXAMPLELAB_URL         base URL of the instance (default http://localhost:3390)
  *   EXAMPLELAB_API_KEY     required; key from Settings → API keys

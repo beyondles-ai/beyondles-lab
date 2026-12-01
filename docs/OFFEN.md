@@ -1,6 +1,6 @@
 # Open items
 
-Checked on: 2026-11-22
+Checked on: 2026-12-01
 
 What is deliberately not finished. Every entry says WHY, so the next person
 can decide instead of guessing. Remove entries when done.
@@ -50,8 +50,8 @@ can decide instead of guessing. Remove entries when done.
   keys when the platform reports the organisation lost the product.
 - **Only the unit tests cover the frame.** No tests reach the route
   handlers themselves (export route, v1 routes, middleware) or the
-  platform-context parsing with a fake platform. The Playground proof
-  covered them once by hand; a Lab that changes them needs its own tests.
+  platform-context parsing with a fake platform. A manual run on a host
+  covered them once; a Lab that changes them needs its own tests.
 
 - **Collections in the UI.** The access rules understand `COLLECTION`
   visibility (platform collections). The example form uses the shared
@@ -67,8 +67,11 @@ can decide instead of guessing. Remove entries when done.
   the platform). Writing them (`PUT/DELETE /api/access/objects/...`) is not
   in the template; copy LeadLab's `src/lib/platform/protocol.ts` and its
   share route when a Lab needs the dialog.
-- **E2E tests.** Unit tests only. LeadLab's Playwright setup
-  (`tests/e2e`, `.github/workflows/e2e.yml`) is the pattern.
+- **E2E tests.** Unit tests only: the template has no end-to-end job and no
+  click test on staging, and nothing in BUILDING or FRAME promises one. An
+  automated click test on staging needs a test sign-in that is still an
+  open decision. LeadLab's Playwright setup (`tests/e2e`,
+  `.github/workflows/e2e.yml`) is the pattern for a Lab that adds one.
 - **Stale organisation in the token.** Known platform-wide weakness: the
   organisation uuid is a snapshot of the login moment (see SIDE-PROJECTS.md,
   "Stale organisation"). Not fixable in a Lab.
@@ -89,11 +92,26 @@ can decide instead of guessing. Remove entries when done.
   have no caller, route, tool or screen here (docs/FRAME.md 9.3, 9.4). A Lab
   that needs them builds the function on all three doors with them;
   AdvisorLab is the worked example.
-- **Block 15 of `check:frame` only warns.** Cost names, euro amounts, token
-  counts, dashes and arrows are printed as warnings, never failures: Labs
-  whose product is about money (personnel cost, postage, funding) name it
-  legitimately (docs/FRAME.md 9.1, 9.6). Turn a rule into a failure once the
-  existing Labs are clean.
+- **A deep health check needs a key.** `/api/health` checks the settings,
+  not the platform, The Brain or the door, so a stale key still answers
+  `ok`. A deep mode that calls all three must not be public (every hit would
+  cost a call and invite load); it needs a key or a private route and a
+  validate call at the platform. Not built.
+- **Extension points for public paths and error codes.** A Lab adds its own
+  public paths in `src/middleware.ts` and its own error codes in
+  `src/lib/api-errors.ts`. Until both have a separate file a Lab fills (open
+  template PR #37 does it for the public paths; the error codes have none
+  yet), these two frame files are reviewed instead of checked byte for byte
+  (block 18).
+- **Cron lines are written by hand.** Each scheduled job in `SCHEDULED_JOBS`
+  needs its cron line on the host. Generating the lines from the list (and a
+  test that the generated file is current) would remove a step that is
+  forgotten; not built.
+- **The shared notification route reads the request's own address.** The
+  generated `src/lib/notifications/next/routes.ts` (module `notifications`)
+  compares the `Origin` header with the request URL and the `Host` header
+  for its same-origin check. Block 29 does not read generated shared code;
+  the fix (compare with `NEXT_PUBLIC_APP_URL`) belongs in a shared release.
 
 Deliberately missing doors are NOT listed here: they live in the functions
 manifest and `docs/EXCLUSIONS.md`.

@@ -1,5 +1,5 @@
 # ---------------------------------------------------------------------------
-# ExampleLab — Compose stack (Playground server, Beyondles Lab frame).
+# ExampleLab — Compose stack (Beyondles Labs host, Beyondles Lab frame).
 #
 # ONE stack = ONE environment. Production and staging are TWO separate Compose
 # projects with their own .env (COMPOSE_PROJECT_NAME, APP_PORT, own
@@ -62,7 +62,9 @@ services:
       # Sign-in and level 1 (release switch): the Suite of THIS environment.
       # Staging https://suite-staging.beyondles.ai, production https://beyondles.ai.
       NEXT_PUBLIC_PLATFORM_URL: ${NEXT_PUBLIC_PLATFORM_URL:?NEXT_PUBLIC_PLATFORM_URL missing in .env}
-      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-}
+      # This environment's own public address: the login callback goes here
+      # and nowhere else (never the Host header of a request).
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:?NEXT_PUBLIC_APP_URL missing in .env}
       # Card #466: suffix of the Suite's session cookies (src/lib/session-cookies.ts).
       # Staging lives under the same domain `.beyondles.ai` as production; with
       # `staging` the Lab reads `platform-auth-token-staging` instead of the
@@ -130,6 +132,10 @@ services:
       - tools
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-examplelab}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-examplelab}
+      DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-}
+      # The Suite of THIS environment: the job code shares the door with the
+      # app (src/lib/platform/door.ts), so it sees the same configuration.
+      NEXT_PUBLIC_PLATFORM_URL: ${NEXT_PUBLIC_PLATFORM_URL:?NEXT_PUBLIC_PLATFORM_URL missing in .env}
       PLATFORM_API_URL: ${PLATFORM_API_URL:-}
       PLATFORM_API_KEY: ${PLATFORM_API_KEY:-}
       # Jobs that write to or forget in The Brain run here too.

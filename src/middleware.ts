@@ -34,9 +34,18 @@ const PUBLIC_PATHS = [
   "/api/platform-notifications/",
 ];
 
+/**
+ * Public by whole path segments: "/api/health" opens "/api/health" and
+ * "/api/health/..." but never "/api/healthx". An entry ending in "/" opens
+ * everything below it.
+ */
+export function isPublicPath(pathname: string): boolean {
+  return PUBLIC_PATHS.some((path) => pathname === path || pathname.startsWith(path.endsWith("/") ? path : `${path}/`));
+}
+
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  if (PUBLIC_PATHS.some((path) => pathname.startsWith(path))) return NextResponse.next();
+  if (isPublicPath(pathname)) return NextResponse.next();
 
   // The Suite cookie of THIS environment (card #466, `src/lib/session-cookies.ts`):
   // with a suffix set, the production cookie arrives under its own name and is
@@ -56,7 +65,13 @@ export function middleware(request: NextRequest) {
   if (!platformUrl) {
     return new NextResponse("NEXT_PUBLIC_PLATFORM_URL is not configured.", { status: 503 });
   }
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim() || request.nextUrl.origin;
+  // The callback goes to this environment's configured address only, never
+  // to the address the request claims (Host and X-Forwarded-* are set by the
+  // caller). Without it there is no safe place to come back to.
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, "");
+  if (!appUrl) {
+    return new NextResponse("NEXT_PUBLIC_APP_URL is not configured.", { status: 503 });
+  }
   const callbackUrl = encodeURIComponent(`${appUrl}${pathname}`);
   return NextResponse.redirect(`${platformUrl}/login?callbackUrl=${callbackUrl}`);
 }

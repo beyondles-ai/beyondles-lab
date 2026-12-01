@@ -64,9 +64,15 @@ const NO_GATE: LabGate = { allowed: false, reason: "blocked", lab: null };
  * the Suite sends the person back there after signing in, the same
  * `callbackUrl` the middleware builds for a missing cookie. A value that is
  * not a plain local path ("//host", "/\host") is ignored.
+ *
+ * No production fallback (docs/FRAME.md 2): without NEXT_PUBLIC_PLATFORM_URL
+ * there is no Suite to send anybody to, and the answer is `null`. Callers
+ * show the configuration error instead, like the middleware's 503.
  */
-export function loginUrl(returnPath?: string | null, appBase?: string | null): string {
-  const login = `${platformUrl() ?? "https://beyondles.ai"}/login`;
+export function loginUrl(returnPath?: string | null, appBase?: string | null): string | null {
+  const suite = platformUrl();
+  if (!suite) return null;
+  const login = `${suite}/login`;
   const base = appBase?.trim().replace(/\/+$/, "");
   if (!base || !returnPath || !/^\/(?![/\\])/.test(returnPath)) return login;
   return `${login}?callbackUrl=${encodeURIComponent(`${base}${returnPath}`)}`;
@@ -74,17 +80,15 @@ export function loginUrl(returnPath?: string | null, appBase?: string | null): s
 
 /**
  * The Lab page and base URL of the current request, for the login callback.
- * The middleware sets `x-lab-pathname` (overwriting any client value);
- * outside a request there are no headers and the login stays plain.
+ * The middleware sets `x-lab-pathname` (overwriting any client value). The
+ * base is the configured NEXT_PUBLIC_APP_URL only, never the Host or
+ * X-Forwarded-* headers of the request. Outside a request there are no
+ * headers and the login stays plain.
  */
 async function requestReturnTarget(): Promise<{ path: string | null; base: string | null }> {
+  const base = appStartUrl(process.env.NEXT_PUBLIC_APP_URL);
   try {
     const head = await headers();
-    const base = appStartUrl(
-      process.env.NEXT_PUBLIC_APP_URL,
-      head.get("x-forwarded-host") ?? head.get("host"),
-      head.get("x-forwarded-proto"),
-    );
     return { path: head.get("x-lab-pathname"), base };
   } catch {
     return { path: null, base: null };
@@ -96,7 +100,9 @@ export async function requireSession(): Promise<PlatformSession> {
   const session = await getSession();
   if (!session) {
     const target = await requestReturnTarget();
-    redirect(loginUrl(target.path, target.base));
+    const login = loginUrl(target.path, target.base);
+    if (!login) throw new Error("NEXT_PUBLIC_PLATFORM_URL is not configured: there is no Suite login to send the person to.");
+    redirect(login);
   }
   return session;
 }

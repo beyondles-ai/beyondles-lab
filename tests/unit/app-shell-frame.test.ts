@@ -142,10 +142,10 @@ describe("suite links", () => {
 
   it("sends the person back to the Lab's start page after switching accounts", () => {
     expect(switchAccountUrl("https://beyondles.ai", null)).toBe("https://beyondles.ai/accounts");
-    expect(appStartUrl("https://examplelab.beyondles.ai/", null, null)).toBe("https://examplelab.beyondles.ai/");
-    expect(appStartUrl("", "localhost:3390", "http")).toBe("http://localhost:3390/");
-    expect(appStartUrl(undefined, "examplelab.beyondles.ai", null)).toBe("https://examplelab.beyondles.ai/");
-    expect(appStartUrl(undefined, "evil.example/<script>", "https")).toBeNull();
-    expect(appStartUrl(undefined, null, null)).toBeNull();
+    expect(appStartUrl("https://examplelab.beyondles.ai/")).toBe("https://examplelab.beyondles.ai/");
+    expect(appStartUrl("https://examplelab.beyondles.ai")).toBe("https://examplelab.beyondles.ai/");
+    // Only the configured address: never the request's Host header.
+    expect(appStartUrl("")).toBeNull();
+    expect(appStartUrl(undefined)).toBeNull();
   });
 });

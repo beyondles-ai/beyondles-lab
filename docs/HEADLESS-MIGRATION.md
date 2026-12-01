@@ -1,6 +1,6 @@
 # Adopting "headless by construction" in an existing Lab
 
-Checked on: 2026-11-30
+Checked on: 2026-12-01
 
 The template enforces since 06.10.2026 what it used to only state: every
 function exists once, in a service, and is reachable through the screen,
@@ -16,11 +16,14 @@ protocol client to call.
 ## 1. Copy the new files (no behaviour change yet)
 
 Since card #383 the door code is the shared module `doors` of
-beyondles-shared (1.5.1 or later). First declare it in
-`.beyondles-shared.json` as `{ "name": "doors", "dest": "src/lib/doors" }`,
-run `node <beyondles-shared checkout>/sync/sync.mjs --target <this Lab>` and
-raise the `beyondles-shared/check` step in `.github/workflows/ci.yml` to the
-same version. Several of the files below are then thin wrappers around that
+beyondles-shared. First declare it in `.beyondles-shared.json` as
+`{ "name": "doors", "dest": "src/lib/doors" }`, run
+`node <beyondles-shared checkout of the tag>/sync/sync.mjs --target <this Lab>`
+and set the `beyondles-shared/check` step in `.github/workflows/ci.yml` to
+the same version as the manifest (`check:frame` block 5e fails otherwise).
+Take the template's `scripts/support/doors-pins.json` with the frame check;
+block 5d compares the copy with the digests of the version the Lab declares,
+and a Lab never edits that file. Several of the files below are then thin wrappers around that
 copy (they keep the import paths); copy them as they are, together with
 `src/lib/tool-door/host.ts` (the settings the shared code reads) and
 `src/lib/tool-door/key-exchange.ts` (Beyondles keys sent as `x-api-key`).
@@ -56,14 +59,15 @@ In an existing German file keep writing German comments.
 
 Create `src/server/functions.manifest.ts` (template shape) and list every
 exported service function with its action or page, route and tool. Where a
-door is missing today, write it down instead of building it now:
-`mcp: { excluded: "Not built yet (backlog, <date>)" }`. Then copy
+door is missing today, build it in the same branch before the PR merges
+(step 8 says how): "not built" and "backlog" are not reasons, and
+`check:frame` block 10 fails an exclusion that says so. An exclusion is only
+for a door that must not exist, with the real reason. Then copy
 `tests/unit/parity.test.ts`, replace its fixture-independent expectations
 (the route list) with the Lab's, and run it until it is green. Run
 `npm run docs:exclusions` and commit `docs/EXCLUSIONS.md`; delete the
-door lists from `docs/OFFEN.md`. From now on drift fails the build, and the
-gaps are visible in one generated file (LeadLab: the 14 routes without a tool
-show up here).
+door lists from `docs/OFFEN.md`. From now on drift fails the build, and
+every deliberate exclusion is visible in one generated file.
 
 ## 3. Scopes on keys, without breaking a single key
 
@@ -73,8 +77,8 @@ show up here).
    access) and then sets the default to `read` for new keys.
 2. `api-auth.ts`: select `scopes`, return them on the key context, map tokens
    with `onBehalfScopes`, add `requireScope` (template diff of
-   `src/lib/api-auth.ts`). Delete the Lab's own scope model (SignatureLab,
-   BookingLab, SummarizeLab) after mapping its names onto `LAB_SCOPES`: a key
+   `src/lib/api-auth.ts`). Delete the Lab's own scope model, if it has one,
+   after mapping its names onto `LAB_SCOPES`: a key
    that had the old "send" right gets the new extra scope in the same
    migration (`UPDATE api_keys SET scopes = ... WHERE ...`).
 3. Settings: tick boxes for the scopes on create, scopes in the key list
@@ -85,8 +89,8 @@ show up here).
 
 Wire `enforceRateLimit` into `requireApiKey` as in the template (after the
 key row is found, after the token is verified). Add the three variables to
-`docker/docker-compose.yml` and `.env.example`. Delete the Lab's own limiter
-(BookingLab, AdvisorLab) once the template's covers the same paths; if the
+`docker/docker-compose.yml` and `.env.example`. Delete the Lab's own limiter,
+if it has one, once the template's covers the same paths; if the
 Lab runs more than one replica, plug its shared store into
 `setRateLimitStore`.
 
@@ -157,12 +161,11 @@ On beyondles-shared 1.16.0 or later:
 - Every route calls `openMachineDoor(request, "<functionId>")` first; the
   parity test checks the id.
 - Every tool declares `scopes` equal to its manifest entry.
-- Fill the backlog exclusions from step 2 with real tools, or turn them into
-  real reasons.
+- Every door missing in step 2 is built here, before that PR merges.
 - Move cron-style triggers to `/api/v1/worker/<job>` with `trigger: "worker"`;
   point the scheduler at the new path, then delete the old one.
-- MCP wiring: keep "tool calls `/api/v1`" (template default). BookingLab's
-  direct service calls are allowed if each tool uses `openMachineDoor` and
+- MCP wiring: keep "tool calls `/api/v1`" (template default). Direct service
+  calls from a tool are allowed if each tool uses `openMachineDoor` and
   `toToolResult` (docs/FRAME.md 5.7). AdvisorLab's "screen calls `/api/v1`"
   stays allowed.
 - Add `src/app/api/v1/openapi.json/route.ts` and list it in
@@ -174,5 +177,9 @@ On beyondles-shared 1.16.0 or later:
 
 `npm run typecheck && npm run lint && npm test && npm run build && npm run check:frame`.
 The frame check now also requires the manifest, the machine door, the parity
-test and `docs/EXCLUSIONS.md`, and (block 18) the areas, an area on every
-function, the catalogue route and the publisher.
+test, `docs/EXCLUSIONS.md` and (block 32) the areas, an area on every
+function, the catalogue route and the publisher. Run the newest check of the
+template against the Lab as well
+(`node <template>/scripts/check-frame.mjs --root <this Lab>`): the same
+strictness applies to every Lab, without a waiver list (docs/FRAME.md,
+section 10).

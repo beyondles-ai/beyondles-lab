@@ -5,7 +5,7 @@
  * (`manifestProblems(catalogueInput())` must be empty), which also sees
  * entries built by helper functions.
  *
- * Used by `npm run check:frame` (block 18) and by
+ * Used by `npm run check:frame` (block 32) and by
  * tests/unit/key-areas.test.ts, so both read the same rule:
  *
  *  1. `src/lib/areas.ts` declares the areas with `defineAreas([...])`: 1 to

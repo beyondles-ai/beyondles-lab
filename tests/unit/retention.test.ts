@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
-const noteCount = vi.fn(async (_args?: unknown) => 0);
+const noteCount = vi.fn<(args?: unknown) => Promise<number>>(async () => 0);
 vi.mock("@/lib/db", () => ({ db: { note: { count: (args?: unknown) => noteCount(args) } } }));
 
 import { TENANT_TABLES } from "@/server/services/platform-export";

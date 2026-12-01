@@ -26,3 +26,10 @@ next-env.d.ts
 /logs
 *.log
 npm-debug.log*
+
+# database dumps and backups hold every tenant's data: never in git
+*.dump
+*.dump.age
+*.sql.gz
+/backups/
+seed-backup*

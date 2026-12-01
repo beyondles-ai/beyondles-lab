@@ -1,7 +1,7 @@
 #!/bin/bash
 # ---------------------------------------------------------------------------
 # Poll-based auto-deploy for EXAMPLELAB STAGING (develop -> :__STAGING_PORT__)
-# on the Playground server. Cron runs this every 2 minutes; silent when idle.
+# on the Beyondles Labs host. Cron runs this every 2 minutes; silent when idle.
 # NO `git clean` (the untracked .env lives at the repo root). NO seed, ever.
 #
 # The alert client needs --check, --environment and --level on EVERY call
@@ -9,7 +9,9 @@
 # production level 1 alert. This is staging, so level 3.
 #
 # Install: copy to /opt/scripts/examplelab-staging-auto-deploy.sh, replace
-# __STAGING_PORT__, chmod 750, add to /etc/cron.d/beyondles-autodeploy.
+# __STAGING_PORT__, chmod 750, add to /etc/cron.d/beyondles-autodeploy. The
+# cron line runs it through the host's shared build lock (one image build on
+# the host at a time), never directly.
 # ---------------------------------------------------------------------------
 set -u
 # Set to 1 only when staging is proven to run the current origin/develop: after
@@ -49,8 +51,10 @@ LOCK="/tmp/examplelab-staging-autodeploy.lock"
 MARK="/var/lib/beyondles-autodeploy/examplelab-staging-deployed"
 mkdir -p "$(dirname "$MARK")" || exit 1
 
+# A lock waits (with a time limit) and says when it gives up; it never skips a
+# tick silently: a run that is still busy is a fact the log has to show.
 exec 9>"$LOCK"
-flock -n 9 || exit 0
+flock -w 100 9 || { echo "[$(date '+%F %T')] previous run still holds the lock, skipped" >>"$LOG"; exit 0; }
 
 [ -d "$REPO/.git" ] || exit 0
 cd "$REPO" || exit 1

@@ -1,0 +1,256 @@
+/**
+ * Additions to block 13 of the frame check (closed-pages design, docs/FRAME.md 3a):
+ *
+ *  - inline colour functions (rgb(), rgba(), hsl(), hsla(), oklch()) outside
+ *    the theme mapping of globals.css: colours only from the Beyondles names
+ *  - native browser dialogs (alert, confirm, prompt) in a page: unstyled,
+ *    English-only, blocking; use the frame's dialog components
+ *  - a link to an outside address (`<a href="https://...">`) opens a new tab
+ *    with rel="noopener" (the Lab stays open and the other site cannot reach
+ *    back into it)
+ *
+ * Every function takes the code of one file (comments already blanked, line
+ * numbers kept) and returns `[{ n, what }]`.
+ */
+const lineOf = (text, index) => text.slice(0, index).split("\n").length;
+
+/** A colour function with a literal colour; relative syntax (`oklch(from currentColor ...)`) has none. */
+export const INLINE_COLOUR = /(?<![\w-])(rgba?|hsla?|oklch)\((?!\s*from\b)/;
+
+/**
+ * The closed-pages surface, where colours come only from the Beyondles names:
+ * the pages and components (`src/app/**\/*.tsx`, `src/components/**`) and
+ * every stylesheet under src/. Mail and public HTML renderers (src/lib,
+ * src/server) must carry literal colours, because mail clients do not read
+ * CSS variables; the raw hex and inline colour rules leave them alone.
+ */
+export const isClosedPagesSurface = (rel) =>
+  /^src\/app\/.*\.[jt]sx$/.test(rel) ||
+  /^src\/components\//.test(rel) ||
+  /^src\/.*\.css$/.test(rel);
+
+/**
+ * Owner decision D1 (2026-12-01): the colour rules of block 13 apply only to
+ * the pages behind the login and their components. Out of scope, because
+ * they cannot read the Lab's stylesheet:
+ *
+ *  - public pages: a file under src/app whose address (route groups and
+ *    parallel slots taken out) lies under a public path of src/middleware.ts
+ *    (`PUBLIC_PATHS`), such as a page rendered with inline styles for a
+ *    visitor;
+ *  - HTML mail templates, report renderers and embeddable scripts,
+ *    recognised by a folder (`emails/`, `mail/`, `embed/`, ...) or a file
+ *    name (`mail-theme.ts`, `report-render.ts`, `embed.js`, ...);
+ *  - embeddable widget assets: a `widget`/`widgets` folder or file name
+ *    exempts only a script or stylesheet (`widget.css`, `widgets/loader.js`),
+ *    never a React component (`.tsx`, `.jsx`), because a dashboard tile is
+ *    a closed component whatever its name.
+ *
+ * Never inside the signed-in route group `src/app/(app)/`: its layout
+ * requires access, so everything there is closed, whatever its name and
+ * whatever PUBLIC_PATHS says. A page or component anywhere else under
+ * src/app is out of scope only under a public path: the middleware protects
+ * every other path, so a folder or file name (`src/app/mail/page.tsx`) does
+ * not exempt it; the name rules apply there only to non-component files such
+ * as `src/app/embed.js/route.ts`. And a file that a closed page or a closed
+ * component imports, directly or through further imports, keeps the colour
+ * rules too (`closedImports`).
+ *
+ * Everything else under src/ keeps every colour rule.
+ */
+const OUT_OF_SCOPE_FOLDER =
+  /^(?:e-?mails?|mails?|mailers?|e-?mail-templates|mail-templates|embeds?)(?:\.js)?$/i;
+const OUT_OF_SCOPE_NAME =
+  /^(?:(?:e-?mails?|mails?|mailers?|embeds?)(?:[-_.](?:templates?|layout|theme|render|renderer|frame|html|styles?|js))?|(?:report|pdf)[-_](?:render|renderer|templates?|html|styles?))$/i;
+const WIDGET_FOLDER = /^widgets?(?:\.js)?$/i;
+const WIDGET_NAME =
+  /^widgets?(?:[-_.](?:templates?|layout|theme|render|renderer|frame|html|styles?|js))?$/i;
+const COMPONENT_FILE = /\.[jt]sx$/;
+
+/** The string entries of `PUBLIC_PATHS` in src/middleware.ts (comments ignored). */
+export function publicPathsOf(middleware) {
+  const text = String(middleware)
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:])\/\/.*$/gm, "$1");
+  const list = /\bPUBLIC_PATHS\b[^=]*=\s*\[([\s\S]*?)\]/.exec(text);
+  if (!list) return [];
+  return [...list[1].matchAll(/["'`](\/[^"'`]*)["'`]/g)].map((m) => m[1]);
+}
+
+/** The address of a file under src/app (its folder, route groups and slots taken out), or null. */
+export function appAddressOf(rel) {
+  if (!rel.startsWith("src/app/")) return null;
+  const segments = rel
+    .slice("src/app/".length)
+    .split("/")
+    .slice(0, -1)
+    .filter((s) => !/^\(.*\)$/.test(s) && !s.startsWith("@"));
+  return `/${segments.join("/")}`;
+}
+
+/** `(rel) => true` for a file outside the colour rules (see above). */
+export function colourOutOfScope(publicPaths) {
+  const isPublic = (address) =>
+    publicPaths.some(
+      (p) =>
+        p !== "/" &&
+        (address === p.replace(/\/+$/, "") ||
+          address.startsWith(p.endsWith("/") ? p : `${p}/`)),
+    );
+  return (rel) => {
+    // First: the signed-in layout makes everything in (app) closed.
+    if (rel.startsWith("src/app/(app)/")) return false;
+    const address = appAddressOf(rel);
+    if (address !== null && isPublic(address)) return true;
+    // A page or component under src/app outside a public path is behind the
+    // login (the middleware protects every path that is not public), so a
+    // folder or file name never exempts it; only PUBLIC_PATHS decides there.
+    if (address !== null && COMPONENT_FILE.test(rel)) return false;
+    const parts = rel.split("/");
+    const base = parts.pop().replace(/\.[^.]+$/, "");
+    if (
+      parts.some((p) => OUT_OF_SCOPE_FOLDER.test(p)) ||
+      OUT_OF_SCOPE_NAME.test(base)
+    )
+      return true;
+    if (COMPONENT_FILE.test(rel)) return false;
+    return parts.some((p) => WIDGET_FOLDER.test(p)) || WIDGET_NAME.test(base);
+  };
+}
+
+/** The module specifiers `code` imports or re-exports (static and dynamic). */
+export function importSpecifiers(code) {
+  const out = [];
+  const text = String(code);
+  for (const m of text.matchAll(
+    /\b(?:import|export)\s+(?:type\s+)?(?:[^"'`;]*?\sfrom\s+)?["']([^"']+)["']/g,
+  ))
+    out.push(m[1]);
+  for (const m of text.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g))
+    out.push(m[1]);
+  return out;
+}
+
+const IMPORT_EXTENSIONS = [".tsx", ".ts", ".jsx", ".js", ".mjs", ".css"];
+
+/** The repo path an `@/` or relative import of `fromRel` points to, or null (a package, or no such file). */
+export function resolveImport(fromRel, spec, exists) {
+  let target;
+  if (spec.startsWith("@/")) target = `src/${spec.slice(2)}`;
+  else if (spec.startsWith("./") || spec.startsWith("../")) {
+    const parts = fromRel.split("/").slice(0, -1);
+    for (const seg of spec.split("/")) {
+      if (seg === "..") parts.pop();
+      else if (seg !== ".") parts.push(seg);
+    }
+    target = parts.join("/");
+  } else return null;
+  const candidates = [
+    target,
+    ...IMPORT_EXTENSIONS.map((e) => `${target}${e}`),
+    ...IMPORT_EXTENSIONS.map((e) => `${target}/index${e}`),
+  ];
+  return candidates.find((c) => /\.[a-z]+$/i.test(c) && exists(c)) ?? null;
+}
+
+/**
+ * D1, closed by imports: a file that a closed page or a closed component
+ * imports is part of that page, so a name or a folder does not exempt it.
+ * Returns a Map `exempt file -> the closed file that imports it`, followed
+ * through every further import, in scope or not (a closed page -> lib/ui.ts
+ * -> mail/classes.ts, or a closed page -> widgets/a.tsx -> widgets/b.css).
+ * Closed importers are the pages and components inside the colour rules:
+ * `src/app/**\/*.tsx|jsx` and `src/components/**`.
+ */
+export function closedImports(files, read, exists, outOfScope) {
+  const pulled = new Map();
+  const isCode = (rel) => /\.(?:[jt]sx?|mjs)$/.test(rel);
+  const isClosedImporter = (rel) =>
+    /\.[jt]sx?$/.test(rel) &&
+    (/^src\/app\/.*\.[jt]sx$/.test(rel) || rel.startsWith("src/components/")) &&
+    !outOfScope(rel);
+  // origin: every reached file -> the closed file whose imports reach it.
+  const origin = new Map();
+  let queue = files.filter(isClosedImporter);
+  for (const rel of queue) origin.set(rel, rel);
+  while (queue.length > 0) {
+    const next = [];
+    for (const importer of queue)
+      for (const spec of importSpecifiers(read(importer))) {
+        const target = resolveImport(importer, spec, exists);
+        if (!target || origin.has(target)) continue;
+        origin.set(target, origin.get(importer));
+        if (outOfScope(target)) pulled.set(target, origin.get(importer));
+        if (isCode(target)) next.push(target);
+      }
+    queue = next;
+  }
+  return pulled;
+}
+
+/** A CSS mask uses black as "fully shown", not as a colour. */
+export const isMaskLine = (line) => /\bmask(-image|-composite)?\s*:/.test(line);
+
+export function inlineColourHits(code) {
+  const out = [];
+  code.split("\n").forEach((line, i) => {
+    if (INLINE_COLOUR.test(line))
+      out.push({
+        n: i + 1,
+        what: "inline colour function: use the Beyondles names from src/app/globals.css",
+      });
+  });
+  return out;
+}
+
+const DIALOG =
+  /(?<![\w.$])(confirm|alert|prompt)\s*\(|\bwindow\.(confirm|alert|prompt)\s*\(/;
+
+export function nativeDialogHits(code) {
+  const out = [];
+  code.split("\n").forEach((line, i) => {
+    // An import or a function declaration with that name is not a call.
+    if (/^\s*(import|export\s+(async\s+)?function|function)\b/.test(line))
+      return;
+    if (DIALOG.test(line))
+      out.push({
+        n: i + 1,
+        what: "native browser dialog (alert, confirm, prompt): ask in the page with the frame's components, in both languages",
+      });
+  });
+  return out;
+}
+
+/** The text of the JSX opening tag that starts at `start` (`<a ...>`), braces and quotes respected. */
+function openingTag(code, start) {
+  let depth = 0;
+  let quote = null;
+  for (let i = start + 1; i < code.length; i += 1) {
+    const c = code[i];
+    if (quote) {
+      if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'" || c === "`") quote = c;
+    else if (c === "{") depth += 1;
+    else if (c === "}") depth -= 1;
+    else if (c === ">" && depth === 0) return code.slice(start, i + 1);
+  }
+  return code.slice(start);
+}
+
+export function externalLinkHits(code) {
+  const out = [];
+  for (const m of code.matchAll(/<a(?=[\s>])/g)) {
+    const tag = openingTag(code, m.index);
+    if (!/\bhref\s*=\s*\{?\s*["'`]https?:\/\//.test(tag)) continue;
+    const blank = /\btarget\s*=\s*\{?\s*["'`]_blank["'`]/.test(tag);
+    const rel = /\brel\s*=\s*\{?\s*["'`][^"'`]*\bnoopener\b/.test(tag);
+    if (!blank || !rel)
+      out.push({
+        n: lineOf(code, m.index),
+        what: 'a link to an outside address needs target="_blank" and rel="noopener noreferrer"',
+      });
+  }
+  return out;
+}

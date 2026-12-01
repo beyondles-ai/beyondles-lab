@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -19,16 +19,25 @@ import { PRE_DEPLOY_DUMP_MAX_DAYS } from "@/server/retention/registry";
 
 const root = path.resolve(__dirname, "..", "..");
 
-function appEnvironmentBlock(): string {
+/** The `environment:` block of one Compose service. */
+function serviceEnvironmentBlock(service: string): string {
   const text = readFileSync(path.join(root, "docker", "docker-compose.yml"), "utf8");
-  const start = text.indexOf("\n  app:");
-  expect(start, "service `app` not found in docker-compose.yml").toBeGreaterThan(-1);
+  const start = text.indexOf(`\n  ${service}:`);
+  expect(start, `service \`${service}\` not found in docker-compose.yml`).toBeGreaterThan(-1);
   const rest = text.slice(start + 1);
-  const end = rest.search(/\n {2}[a-z][a-z0-9_-]*:\n/);
+  const end = rest.search(/\n {2}[a-z][a-z0-9_-]*:\n|\n[a-z][a-z0-9_-]*:\n/);
   const block = end === -1 ? rest : rest.slice(0, end);
   const envStart = block.indexOf("environment:");
-  expect(envStart, "`app` has no environment block").toBeGreaterThan(-1);
+  expect(envStart, `\`${service}\` has no environment block`).toBeGreaterThan(-1);
   return block.slice(envStart);
+}
+
+function appEnvironmentBlock(): string {
+  return serviceEnvironmentBlock("app");
+}
+
+function passes(block: string, name: string): boolean {
+  return new RegExp(`^\\s+${name}:`, "m").test(block);
 }
 
 /** Variables the code reads that DELIBERATELY do not go into the container. */
@@ -41,25 +50,90 @@ const NOT_IN_CONTAINER = new Map<string, string>([
   ["HOSTNAME", "set by the runtime image."],
 ]);
 
-function variablesRead(): string[] {
+/**
+ * Variables read by code that runs in the `toolchain` container (jobs from
+ * the host's cron) and that DELIBERATELY are not passed to it.
+ */
+const NOT_IN_TOOLCHAIN = new Map<string, string>([
+  ["NODE_ENV", "set by the image; jobs do not switch on it."],
+  ["JWT_SECRET", "must never be on a server."],
+  ["ALLOW_LOCAL_JWT", "the switch for CI and local development only."],
+  ["NEXT_PUBLIC_APP_URL", "read only at app start by the registry call (src/lib/platform/register.ts), never by a job."],
+  ["PLATFORM_EXPORT_KEY", "read by the contract check only (src/server/jobs/contract-edges.ts), which runs in GitHub Actions with repo secrets."],
+  ["CONTRACT_ORGANISATION_ID", "contract check only (GitHub Actions secret)."],
+  ["CONTRACT_LAB_URL", "contract check only (GitHub Actions secret)."],
+]);
+
+/**
+ * Variables read in this repo that are no setting of the Lab's servers and
+ * so are not in `.env.example`.
+ */
+const NOT_IN_ENV_EXAMPLE = new Map<string, string>([
+  ["NODE_ENV", "set by the runtime."],
+  ["NEXT_RUNTIME", "set by Next.js itself."],
+  ["PORT", "set by the runtime image, locally by scripts/start.mjs."],
+  ["HOSTNAME", "set by the runtime image."],
+  ["GITHUB_BASE_REF", "set by GitHub Actions on a pull request; only the frame check reads it (block 24 baseline, release rules)."],
+  ["EXAMPLELAB_URL", "setting of the local MCP client (mcp/README.md), lives in the MCP config of the agent."],
+  ["EXAMPLELAB_API_KEY", "setting of the local MCP client (mcp/README.md), lives in the MCP config of the agent."],
+  ["EXAMPLELAB_TIMEOUT_MS", "setting of the local MCP client (mcp/README.md), lives in the MCP config of the agent."],
+]);
+
+function sourceFiles(rel: string, pattern: RegExp, skip: string[] = []): string[] {
+  const start = path.join(root, rel);
   const files: string[] = [];
   const collect = (dir: string) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
+      const relative = path.relative(root, full).split(path.sep).join("/");
+      if (entry.name === "node_modules" || skip.some((s) => relative === s || relative.startsWith(`${s}/`))) continue;
       if (entry.isDirectory()) collect(full);
-      else if (/\.(ts|tsx)$/.test(entry.name)) files.push(full);
+      else if (pattern.test(entry.name)) files.push(full);
     }
   };
-  collect(path.join(root, "src"));
+  if (statSync(start).isDirectory()) collect(start);
+  else files.push(start);
+  return files;
+}
 
+/**
+ * Names read as `process.env.NAME` and, with `envParameter`, also as
+ * `env.NAME` (functions that take the environment as a parameter, default
+ * `process.env`).
+ */
+function namesRead(files: string[], envParameter = false): string[] {
   const names = new Set<string>();
+  const pattern = envParameter ? /(?:process\.env|\benv)\.([A-Z][A-Z0-9_]*)/g : /process\.env\.([A-Z][A-Z0-9_]*)/g;
   for (const file of files) {
     const content = readFileSync(file, "utf8")
       .replace(/\/\*[\s\S]*?\*\//g, "")
       .replace(/(^|[^:])\/\/.*$/gm, "$1");
-    for (const hit of content.matchAll(/process\.env\.([A-Z][A-Z0-9_]*)/g)) names.add(hit[1]);
+    for (const hit of content.matchAll(pattern)) names.add(hit[1]);
   }
   return [...names].sort();
+}
+
+function variablesRead(): string[] {
+  return namesRead(sourceFiles("src", /\.(ts|tsx)$/));
+}
+
+/** Everything in the repo that reads the environment: the app, the scripts, the MCP client. */
+function variablesReadAnywhere(): string[] {
+  return namesRead([
+    ...sourceFiles("src", /\.(ts|tsx)$/),
+    ...sourceFiles("scripts", /\.(ts|mjs|js)$/, ["scripts/support"]),
+    ...sourceFiles("mcp", /\.(ts|mjs|js)$/),
+  ]);
+}
+
+/** Code that runs in the `toolchain` container: the jobs and what they use. */
+const TOOLCHAIN_CODE = ["src/server/jobs", "src/server/retention", "src/lib/platform", "src/lib/db.ts", "scripts/run-job.ts"];
+
+function variablesReadByJobs(): string[] {
+  return namesRead(
+    TOOLCHAIN_CODE.map((rel) => sourceFiles(rel, /\.(ts|tsx)$/)).flat(),
+    true,
+  );
 }
 
 describe("docker-compose passes every variable the code reads", () => {
@@ -68,28 +142,38 @@ describe("docker-compose passes every variable the code reads", () => {
     expect(read).toContain("PLATFORM_API_URL");
     expect(read).toContain("PLATFORM_API_KEY");
     expect(read).toContain("NEXT_PUBLIC_PLATFORM_URL");
+    expect(variablesReadByJobs()).toContain("BRAIN_API_URL");
   });
 
   it("no variable read by the code is missing in the container", () => {
     const env = appEnvironmentBlock();
-    const missing = variablesRead().filter(
-      (name) => !NOT_IN_CONTAINER.has(name) && !new RegExp(`^\\s+${name}:`, "m").test(env),
-    );
+    const missing = variablesRead().filter((name) => !NOT_IN_CONTAINER.has(name) && !passes(env, name));
     expect(missing, `read by the code but not passed to service app: ${missing.join(", ")}`).toEqual([]);
   });
 
-  it("no forbidden variable is passed to the container", () => {
-    const env = appEnvironmentBlock();
-    for (const name of ["JWT_SECRET", "ALLOW_LOCAL_JWT", "PLATFORM_SSO_URL"]) {
-      expect(new RegExp(`^\\s+${name}:`, "m").test(env), `${name} must not be in docker-compose.yml`).toBe(false);
+  it("no variable read by a job is missing in the toolchain container", () => {
+    const env = serviceEnvironmentBlock("toolchain");
+    const missing = variablesReadByJobs().filter((name) => !NOT_IN_TOOLCHAIN.has(name) && !passes(env, name));
+    expect(missing, `read by job code but not passed to service toolchain: ${missing.join(", ")}`).toEqual([]);
+  });
+
+  it("both containers exist: the app and the toolchain that runs migrations and jobs", () => {
+    expect(appEnvironmentBlock()).toContain("DATABASE_URL:");
+    expect(serviceEnvironmentBlock("toolchain")).toContain("DATABASE_URL:");
+  });
+
+  it("no forbidden variable is passed to either container", () => {
+    for (const service of ["app", "toolchain"]) {
+      const env = serviceEnvironmentBlock(service);
+      for (const name of ["JWT_SECRET", "ALLOW_LOCAL_JWT", "PLATFORM_SSO_URL"]) {
+        expect(passes(env, name), `${name} must not be passed to ${service} in docker-compose.yml`).toBe(false);
+      }
     }
   });
 
-  it("every variable read by the code is explained in .env.example", () => {
+  it("every variable read in src, scripts and mcp is explained in .env.example", () => {
     const example = readFileSync(path.join(root, ".env.example"), "utf8");
-    const missing = variablesRead().filter(
-      (name) => !["NODE_ENV", "NEXT_RUNTIME", "PORT", "HOSTNAME"].includes(name) && !example.includes(name),
-    );
+    const missing = variablesReadAnywhere().filter((name) => !NOT_IN_ENV_EXAMPLE.has(name) && !example.includes(name));
     expect(missing, `not explained in .env.example: ${missing.join(", ")}`).toEqual([]);
   });
 });
@@ -109,8 +193,8 @@ describe("poolMax", () => {
  * the live database, so these dumps must be closed to "other" users of the
  * host, must age out on a fixed clock and must be named in docs/RETENTION.md.
  * The script does not write the dump itself: it calls the shared script of
- * the Labs server (/opt/scripts/pre-deploy-dump.sh, beyondles-ci), which
- * encrypts, closes folder and file and has no plaintext fallback (Core #131).
+ * the Labs host (/opt/scripts/pre-deploy-dump.sh, maintained centrally), which
+ * encrypts, closes folder and file and has no plaintext fallback.
  */
 describe("pre-deploy safety dumps", () => {
   const script = () => readFileSync(path.join(root, "ops", "deploy", "production-deploy.sh"), "utf8");

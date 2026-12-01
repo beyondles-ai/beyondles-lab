@@ -33,11 +33,16 @@ Short form:
 - Every function: one service, three doors (screen, REST, MCP), one manifest entry
   with its `area` from `src/lib/areas.ts` (card #495). An area scope
   (`<area>:read`, `<area>:write`) stands in for `read` / `write` in its own
-  area only, never for an extra scope; `check:frame` block 18 and the parity
+  area only, never for an extra scope; `check:frame` block 32 and the parity
   test fail a function without an area.
 - Every new tenant table: export, deletion plans, retention registry.
-- What the customer sees follows `docs/FRAME.md` section 9: usage only as the
-  package percentage on the start page (never cost, euro or tokens), only
-  released products, mail in the customer's name, erasure inside the Lab,
-  no dashes or arrows in texts, every page with all its states.
+- What the customer sees follows `docs/FRAME.md` section 9: no usage figure
+  in the Lab (usage is shown only in the Suite), never cost, euro or tokens,
+  only released products, mail in the customer's name, erasure inside the
+  Lab, no dashes or arrows in texts, every page with all its states.
+- AI door calls only from `src/lib/platform/`, `maxTokens` at least 1024, no
+  model ids, no own login, no address taken from the request, no staff mail,
+  no own access code, bundled fonts, unique migration numbers.
+- One strictness: every block of `check:frame` fails, there is no waiver
+  list. The rule book with reasons is `docs/FRAME.md`, section 10.
 - `npm run check:frame && npm test && npm run build` must be green before "done".

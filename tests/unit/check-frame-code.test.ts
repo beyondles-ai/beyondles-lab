@@ -1,0 +1,479 @@
+import { afterEach, describe, expect, it } from "vitest";
+
+import { accessCodeFindings } from "../../scripts/support/access-code.mjs";
+import {
+  requestAddressFindings,
+  suiteAddressFindings,
+} from "../../scripts/support/addresses.mjs";
+import { usageInLabFindings } from "../../scripts/support/customer-surfaces.mjs";
+import {
+  doorCallFindings,
+  exportedMethods,
+  modelIdFindings,
+  tokenFloorFindings,
+} from "../../scripts/support/door-use.mjs";
+import {
+  ownLoginFindings,
+  providerFindings,
+} from "../../scripts/support/providers.mjs";
+import { staffMailFindings } from "../../scripts/support/staff-mail.mjs";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+import { cleanLabs, ctxOf, repoRoot } from "../fixtures/check-frame/lab";
+
+/**
+ * The code rules of the frame check: blocks 4, 6, 15 (usage), 25 to 31. Each
+ * rule has a passing and a failing fixture; findings name file and line.
+ */
+
+afterEach(cleanLabs);
+
+describe("block 4: no provider, mail or connection SDK, key or host", () => {
+  const base = {
+    "package.json": JSON.stringify({
+      name: "x",
+      scripts: { start: "node scripts/start.mjs" },
+      dependencies: { next: "15" },
+    }),
+  };
+
+  it("passes clean files and prose that only names a variable", () => {
+    expect(
+      providerFindings(
+        ctxOf({
+          ...base,
+          "mcp/package.json": JSON.stringify({
+            dependencies: { "@modelcontextprotocol/sdk": "1" },
+          }),
+          ".env.example":
+            "# No provider key (OPENAI_API_KEY, RESEND_API_KEY) in a Lab, ever.\nPLATFORM_API_URL=\n",
+          "docs/BUILDING.md": "Never set OPENAI_API_KEY in a Lab.\n",
+          "src/lib/x.ts": 'export const a = "https://api.beyondles.ai";\n',
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("fails an SDK in mcp/package.json and a connection SDK anywhere", () => {
+    const out = providerFindings(
+      ctxOf({
+        ...base,
+        "mcp/package.json": JSON.stringify({ dependencies: { openai: "4" } }),
+        "tools/package.json": JSON.stringify({
+          devDependencies: { googleapis: "1" },
+        }),
+      }),
+    );
+    expect(out).toEqual([
+      expect.stringMatching(
+        /^mcp\/package\.json: provider or mail SDK "openai"/,
+      ),
+      expect.stringMatching(
+        /^tools\/package\.json: connection SDK "googleapis"; connections .* live in the Beyondles Suite only/,
+      ),
+    ]);
+  });
+
+  it("fails a commented-out assignment, a provider host and compose list syntax", () => {
+    const out = providerFindings(
+      ctxOf({
+        ...base,
+        ".env.example": "PLATFORM_API_URL=\n# OPENAI_API_KEY=sk-test\n",
+        "src/server/x.ts": 'await fetch("https://api.openai.com/v1/chat");\n',
+        "docker/docker-compose.yml":
+          "services:\n  app:\n    environment:\n      - JWT_SECRET=x\n",
+      }),
+    );
+    expect(out).toEqual([
+      ".env.example:2: commented-out assignment of OPENAI_API_KEY; delete the line, a Lab never holds that setting",
+      expect.stringMatching(
+        /^src\/server\/x\.ts:1: calls a provider host directly/,
+      ),
+      expect.stringMatching(
+        /^docker\/docker-compose\.yml:4: passes JWT_SECRET to the container/,
+      ),
+    ]);
+  });
+
+  it("fails a value for a forbidden variable in the docs", () => {
+    expect(
+      providerFindings(
+        ctxOf({ ...base, "README.md": "```\nRESEND_API_KEY=re_123\n```\n" }),
+      ),
+    ).toEqual([
+      "README.md:2: shows a value for RESEND_API_KEY; docs name provider settings only to forbid them",
+    ]);
+  });
+});
+
+describe("block 28: no own login", () => {
+  it("passes the no-access page, dev login and OAuth client registration", () => {
+    expect(
+      ownLoginFindings(
+        ctxOf({
+          "src/app/kein-zugriff/page.tsx": "x",
+          "scripts/dev-login.mjs": "process.env.ALLOW_LOCAL_JWT;\n",
+          "src/app/oauth/register/route.ts":
+            "export async function POST() {}\n",
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("fails a login route, a password library, CredentialsProvider and a local login switch", () => {
+    const out = ownLoginFindings(
+      ctxOf({
+        "src/app/(public)/login/page.tsx": "export default function P() {}\n",
+        "package.json": JSON.stringify({ dependencies: { bcryptjs: "2" } }),
+        "src/lib/auth-extra.ts": "CredentialsProvider({});\n",
+        ".env.example": "ALLOW_LOCAL_PASSWORD_LOGIN=true\n",
+      }),
+    );
+    expect(out).toEqual([
+      expect.stringMatching(
+        /^src\/app\/\(public\)\/login: an own sign-in or registration route/,
+      ),
+      expect.stringMatching(
+        /^package\.json: "bcryptjs" is an own sign-in or password library/,
+      ),
+      expect.stringMatching(/^src\/lib\/auth-extra\.ts:1: CredentialsProvider/),
+      expect.stringMatching(/^\.env\.example:1: a switch for a local login/),
+    ]);
+  });
+});
+
+describe("block 6: no hard-coded Suite address", () => {
+  it("passes the named back-to-Suite constant and an address from the setting", () => {
+    expect(
+      suiteAddressFindings(
+        ctxOf({
+          "src/lib/suite-url.ts":
+            'export const DEFAULT_SUITE_URL = "https://beyondles.ai";\n',
+          "src/lib/auth.ts":
+            "const base = process.env.NEXT_PUBLIC_PLATFORM_URL;\n// never https://beyondles.ai/api/auth/me\n",
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("fails the literal, a concatenation and a production fallback, also in .mjs", () => {
+    const out = suiteAddressFindings(
+      ctxOf({
+        "src/lib/a.ts": 'fetch("https://beyondles.ai/api/auth/me");\n',
+        "scripts/b.mjs": 'const u = "https://beyondles.ai" + "/api/auth/me";\n',
+        "src/lib/rbac.ts":
+          'return `${platformUrl() ?? "https://beyondles.ai"}/login`;\n',
+      }),
+    );
+    expect(out).toEqual([
+      expect.stringMatching(/^src\/lib\/a\.ts:1: hard-codes the Suite address/),
+      expect.stringMatching(
+        /^src\/lib\/rbac\.ts:1: falls back to the production Suite/,
+      ),
+      expect.stringMatching(/^scripts\/b\.mjs:1: hard-codes the Suite address/),
+    ]);
+  });
+});
+
+describe("block 29: no request-derived or local addresses", () => {
+  it("passes the MCP self-call default, a configured origin and an outside address", () => {
+    expect(
+      requestAddressFindings(
+        ctxOf({
+          "src/lib/mcp/server.ts": 'return "http://127.0.0.1:3390";\n',
+          "src/lib/a.ts":
+            "const o = new URL(process.env.NEXT_PUBLIC_APP_URL!).origin;\nconst s = new URL(record.sourceUrl).origin;\n",
+          "src/app/api/v1/search/route.ts":
+            'const host = url.searchParams.get("host");\nconst h2 = form.get("host");\n',
+          "src/lib/stream-request.test.ts":
+            'const r = new Request("http://localhost:3000/x");\n',
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("fails nextUrl.origin, new URL(request.url).origin, the Host header and a localhost literal", () => {
+    const out = requestAddressFindings(
+      ctxOf({
+        "src/middleware.ts":
+          "const base = request.nextUrl.origin;\nconst b = new URL(request.url).origin;\n",
+        "src/lib/frame.ts": 'const host = h.get("x-forwarded-host");\n',
+        "src/server/jobs/send.ts":
+          'const app = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";\n',
+      }),
+    );
+    expect(out.map((f: string) => f.split(";")[0])).toEqual([
+      "src/lib/frame.ts:1: reads the Host or X-Forwarded-* header",
+      "src/middleware.ts:1: builds an address from the request (nextUrl.origin)",
+      "src/middleware.ts:2: builds an address from the request (new URL(request.url).origin)",
+      "src/server/jobs/send.ts:1: a localhost address in code",
+    ]);
+  });
+});
+
+describe("block 25: token floor", () => {
+  it("passes 1024 and more", () => {
+    expect(
+      tokenFloorFindings(
+        ctxOf({
+          "src/server/a.ts":
+            "complete({ maxTokens: 1024 });\ncomplete({ max_tokens: 4_000 });\n",
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("fails a cap below 1024", () => {
+    expect(
+      tokenFloorFindings(
+        ctxOf({ "src/server/jobs/simulation.ts": "\n  maxTokens: 200,\n" }),
+      ),
+    ).toEqual([
+      expect.stringMatching(
+        /^src\/server\/jobs\/simulation\.ts:2: maxTokens: 200 is below 1024/,
+      ),
+    ]);
+  });
+});
+
+describe("block 26: no model ids", () => {
+  it("passes useCase and level, an HTML id and the speech stack", () => {
+    expect(
+      modelIdFindings(
+        ctxOf({
+          "src/a.ts": 'complete({ useCase: "writing", level: "standard" });\n',
+          "src/b.tsx": '<Card id="claude-access" />\n',
+          "src/c.ts": 'const model = "whisper-large-v3";\n',
+          "src/server/advisor/engine.test.ts":
+            'mockDoor({ ok: true, model: "claude-haiku-4-5" });\n',
+          ".env.example":
+            "# A model like gpt-4o is chosen by the platform\nPLATFORM_API_URL=\n",
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("fails a model id in code and as a setting", () => {
+    const out = modelIdFindings(
+      ctxOf({
+        "src/a.ts": 'model: "claude-sonnet-4-6",\n',
+        ".env.example": "INSIGHT_MODEL=gpt-4o-mini\n",
+      }),
+    );
+    expect(out).toEqual([
+      expect.stringMatching(/^src\/a\.ts:1: a model id in code/),
+      expect.stringMatching(/^\.env\.example:1: a model id as a setting/),
+    ]);
+  });
+});
+
+describe("block 27: door calls only from the door client", () => {
+  it("passes the door client, the frame's probes, a POST route and a page that reads state", () => {
+    expect(
+      doorCallFindings(
+        ctxOf({
+          "src/lib/platform/llm.ts": "fetch(`${base}/api/llm/complete`);\n",
+          "src/server/jobs/contract-edges.ts":
+            "url: `${u}/api/llm/complete`,\n",
+          "src/app/api/v1/drafts/route.ts":
+            'import { complete } from "@/lib/platform/llm";\nexport async function GET() {}\nexport async function POST() {}\n',
+          "src/app/(app)/page.tsx":
+            'import { readDoorConfig } from "@/lib/platform/door";\n',
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("fails a direct path, a page importing llm and a GET-only route importing media", () => {
+    const out = doorCallFindings(
+      ctxOf({
+        "src/server/services/x.ts":
+          "await fetch(`${door}/api/mail/send`, {});\n",
+        "src/app/(app)/drafts/page.tsx":
+          'import { complete } from "@/lib/platform/llm";\n',
+        "src/app/api/v1/images/route.ts":
+          'import { generateImage } from "@/lib/platform/media";\nexport const GET = async () => null;\n',
+        "src/app/(app)/campaigns/page.tsx":
+          'import { llmAvailable } from "../../../lib/platform/llm";\nimport { complete } from "../../../lib/platform/llm";\n',
+      }),
+    );
+    expect(out).toEqual([
+      expect.stringMatching(
+        /^src\/server\/services\/x\.ts:1: calls the platform door path directly/,
+      ),
+      expect.stringMatching(
+        /^src\/app\/\(app\)\/campaigns\/page\.tsx: a page or layout imports a paid door module/,
+      ),
+      expect.stringMatching(
+        /^src\/app\/\(app\)\/drafts\/page\.tsx: a page or layout imports a paid door module/,
+      ),
+      expect.stringMatching(
+        /^src\/app\/api\/v1\/images\/route\.ts: a GET-only route imports a paid door module/,
+      ),
+    ]);
+  });
+
+  it("passes a page that imports only a helper or a type, a developer fake door and a unit test (real Lab constructs)", () => {
+    expect(
+      doorCallFindings(
+        ctxOf({
+          "src/app/(app)/campaigns/[campaignId]/page.tsx":
+            'import { llmAvailable, LLM_MAX_FILE_BYTES } from "@/lib/platform/llm";\nimport type { LlmResult } from "@/lib/platform/llm";\n',
+          "src/app/(app)/x/page.tsx":
+            'import { aiRefusalCode, type LlmMessage } from "@/lib/platform/llm";\n',
+          "scripts/dev-fake-platform.mjs":
+            'app.post("/api/llm/complete", reply);\n',
+          "src/server/advisor/engine.test.ts":
+            'mock("/api/llm/complete", { model: "x" });\n',
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("reads exported handlers in all three forms", () => {
+    expect(
+      [
+        ...exportedMethods(
+          "export async function GET() {}\nexport const HEAD = 1;\nexport { handler as POST };",
+        ),
+      ].sort(),
+    ).toEqual(["GET", "HEAD", "POST"]);
+  });
+});
+
+describe("block 30: no staff mail, no own push", () => {
+  it("passes the frame's emergency path", () => {
+    expect(
+      staffMailFindings(
+        ctxOf({
+          "src/lib/platform/ops.ts":
+            'const to = process.env.OPS_ALERT_EMAIL ?? "alerts@beyondles.ai";\n',
+          "src/lib/suite-url.ts":
+            'export const SUPPORT_MAILTO = "mailto:support@beyondles.ai";\n',
+          "src/server/mail.ts": 'const from = "noreply@example.com";\n',
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("fails a staff address, the emergency setting, web-push and ntfy", () => {
+    const out = staffMailFindings(
+      ctxOf({
+        "package.json": JSON.stringify({ dependencies: { "web-push": "3" } }),
+        "src/server/services/x.ts":
+          'sendMail({ to: "alerts@beyondles.ai" });\nconst a = process.env.OPS_ALERT_EMAIL;\nfetch("https://ntfy.sh/topic");\n',
+      }),
+    );
+    expect(out).toEqual([
+      expect.stringMatching(/^package\.json: depends on web-push/),
+      expect.stringMatching(
+        /^src\/server\/services\/x\.ts:1: names a Beyondles address/,
+      ),
+      expect.stringMatching(
+        /^src\/server\/services\/x\.ts:2: reads the emergency address setting/,
+      ),
+      expect.stringMatching(
+        /^src\/server\/services\/x\.ts:3: pushes through ntfy/,
+      ),
+    ]);
+  });
+});
+
+describe("block 31: no local access code", () => {
+  it("passes imports, calls, the wrappers and a variable holding one shared answer", () => {
+    expect(
+      accessCodeFindings(
+        ctxOf({
+          "src/server/services/x.ts":
+            'import { canEdit } from "@/lib/access-rules";\nif (!canEdit(ctx, "note", row)) throw e;\n',
+          "src/lib/access-rules.ts": readFileSync(
+            path.join(repoRoot, "src", "lib", "access-rules.ts"),
+            "utf8",
+          ),
+          "src/app/(app)/settings/page.tsx":
+            'const canEdit = canAdmin("settings:write");\n',
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("passes a status or capability flag that is not an access decision (real Lab constructs)", () => {
+    expect(
+      accessCodeFindings(
+        ctxOf({
+          "src/app/(app)/posts/[id]/page.tsx":
+            'const canEdit = pub.status === "SCHEDULED";\nconst canManage = true;\n',
+          "src/app/(app)/publications/page.tsx":
+            'const canEdit = publication.capability !== "viewer";\nconst canSee =\n  postStatus === "DRAFT" || postStatus === "FAILED";\n',
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("fails own access code inside the access-rules wrapper", () => {
+    const template = readFileSync(
+      path.join(repoRoot, "src", "lib", "access-rules.ts"),
+      "utf8",
+    );
+    const out = accessCodeFindings(
+      ctxOf({
+        "src/lib/access-rules.ts": template.replace(
+          "return sharedCanEdit(ctx, type, row);",
+          "return row.ownerUserId === ctx.userId;",
+        ),
+      }),
+    );
+    expect(out).toEqual([
+      expect.stringMatching(
+        /^src\/lib\/access-rules\.ts:\d+: canEdit must be only `return sharedCanEdit\(\.\.\.\)`/,
+      ),
+    ]);
+  });
+
+  it("fails an own definition, also as an arrow or a comparison", () => {
+    const out = accessCodeFindings(
+      ctxOf({
+        "src/server/services/x.ts":
+          "export function canEdit(ctx: Ctx) { return true; }\n",
+        "src/app/api/share/route.ts":
+          "const canManage =\n  object.ownerUserId === ctx.access.userId;\n",
+        "src/lib/container.ts":
+          "export const chooseContainer = (ctx: Ctx) => null;\n",
+      }),
+    );
+    expect(out.map((f: string) => f.split(";")[0])).toEqual([
+      "src/app/api/share/route.ts:1: defines its own canManage",
+      "src/lib/container.ts:1: defines its own chooseContainer",
+      "src/server/services/x.ts:1: defines its own canEdit",
+    ]);
+  });
+});
+
+describe("block 15: no usage figure in a Lab", () => {
+  it("passes a start page without usage and a comment that names the rule", () => {
+    expect(
+      usageInLabFindings([
+        {
+          rel: "src/app/(app)/page.tsx",
+          text: "// no fetchSuiteUsage here: usage lives in the Suite\nexport default function P() {}\n",
+        },
+      ]),
+    ).toEqual([]);
+  });
+
+  it("fails the tile, the fetch and the import", () => {
+    const out = usageInLabFindings([
+      {
+        rel: "src/app/(app)/page.tsx",
+        text: 'import { fetchSuiteUsage } from "@/lib/suite-usage";\nconst tile = packageUsageTile(u);\nfetch("/api/platform/usage-status");\n',
+      },
+    ]);
+    expect(out.map((f: string) => f.split(";")[0])).toEqual([
+      "src/app/(app)/page.tsx:1: fetches the Suite's usage (fetchSuiteUsage)",
+      "src/app/(app)/page.tsx:1: imports the usage view (suite-usage / package-usage-view)",
+      "src/app/(app)/page.tsx:2: renders a usage tile (packageUsageTile)",
+      "src/app/(app)/page.tsx:3: calls the Suite's usage endpoint (/api/platform/usage-status)",
+    ]);
+  });
+});

@@ -1,0 +1,112 @@
+/**
+ * Block 22 of the frame check: deploy and shell scripts (docs/FRAME.md 7).
+ *
+ * Read on every tracked `*.sh` under ops/, docker/ and scripts/ and on
+ * docker/Dockerfile, after joining backslash-continued lines and dropping
+ * comment lines:
+ *
+ *   flock -n / --nonblock    a lock that skips silently hides a deploy that never ran;
+ *                            wait with a timeout (flock -w <s>) and log when giving up
+ *   pg_dump / mysqldump      only through the host's encrypted pre-deploy-dump.sh
+ *                            (the same joined line calls it); a plain dump lies
+ *                            unencrypted on the host
+ *   production migrate       every ops/deploy/*production*.sh that runs `migrate
+ *                            deploy` dumps first (`pre-deploy-dump.sh dump` before it)
+ *   seed                     ops/** and the Dockerfile never seed (db:seed, prisma db
+ *                            seed, npm run seed): a seed on a server writes demo data
+ *                            into a customer database
+ *   docker restart           ops/** never restarts a container: a restart keeps the old
+ *                            environment; `up -d` recreates it with the new one
+ *   git clean                ops/** never runs git clean: it deletes the untracked .env
+ */
+
+/** `[{ line, n }]`: continued lines joined (n = first line), comment lines dropped. */
+export function joinedLines(text) {
+  const raw = String(text).replace(/\r\n/g, "\n").split("\n");
+  const out = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    if (/^\s*#/.test(raw[i])) continue;
+    const start = i + 1;
+    let line = raw[i];
+    while (/\\\s*$/.test(line) && i + 1 < raw.length) {
+      i += 1;
+      line = line.replace(/\\\s*$/, " ") + (/^\s*#/.test(raw[i]) ? "" : raw[i]);
+    }
+    out.push({ line, n: start });
+  }
+  return out;
+}
+
+/** Does a joined line run flock without waiting? */
+export function nonBlockingFlock(line) {
+  for (const m of line.matchAll(/\bflock\b([^|;&]*)/g)) {
+    const tokens = m[1].trim().split(/\s+/);
+    if (
+      tokens.some(
+        (t) =>
+          t === "-n" ||
+          t === "--nonblock" ||
+          t === "--nb" ||
+          /^-[a-zA-Z]*n[a-zA-Z]*$/.test(t),
+      )
+    )
+      return true;
+  }
+  return false;
+}
+
+const DUMP = /\b(pg_dump|pg_dumpall|mysqldump)\b/;
+const SEED = /\bdb:seed\b|\bprisma\s+db\s+seed\b|\bnpm\s+run\s+seed\b/;
+const RESTART = /(^|\s)restart(\s|$)/;
+const DOCKERISH = /\bdocker\b|COMPOSE/;
+const GIT_CLEAN = /\bgit\s+clean\b/;
+
+export function deployFindings(ctx) {
+  const files = ["ops", "docker", "scripts"]
+    .flatMap((d) => ctx.under(d, /\.sh$/))
+    .concat(
+      ctx.files.includes("docker/Dockerfile") ? ["docker/Dockerfile"] : [],
+    );
+  const out = [];
+  for (const rel of [...new Set(files)]) {
+    const lines = joinedLines(ctx.read(rel));
+    const inOps = rel.startsWith("ops/");
+    for (const { line, n } of lines) {
+      if (nonBlockingFlock(line))
+        out.push(
+          `${rel}:${n}: flock without waiting skips silently; use flock -w <seconds> and log the skip (e.g. || { echo "... still locked, skipped" >>"$LOG"; exit 0; })`,
+        );
+      if (DUMP.test(line) && !/pre-deploy-dump\.sh/.test(line))
+        out.push(
+          `${rel}:${n}: a database dump outside pre-deploy-dump.sh; dump only through the host's encrypted /opt/scripts/pre-deploy-dump.sh dump <dir> -- <dump command>`,
+        );
+      if ((inOps || rel === "docker/Dockerfile") && SEED.test(line))
+        out.push(
+          `${rel}:${n}: seeds a database; servers never seed (demo data would land in a customer database)`,
+        );
+      if (inOps && RESTART.test(line) && DOCKERISH.test(line))
+        out.push(
+          `${rel}:${n}: restarts a container; a restart keeps the old environment. Use "docker compose ... up -d <service>"`,
+        );
+      if (inOps && GIT_CLEAN.test(line))
+        out.push(
+          `${rel}:${n}: git clean deletes the untracked .env of the server; never run it in a deploy script`,
+        );
+    }
+    if (/^ops\/deploy\/[^/]*production[^/]*\.sh$/.test(rel)) {
+      const migrate = lines.find(({ line }) =>
+        /\bmigrate\s+deploy\b/.test(line),
+      );
+      if (migrate) {
+        const dump = lines.find(({ line }) =>
+          /pre-deploy-dump\.sh\s+dump\b/.test(line),
+        );
+        if (!dump || dump.n > migrate.n)
+          out.push(
+            `${rel}:${migrate.n}: migrate deploy without a pre-deploy dump before it; call /opt/scripts/pre-deploy-dump.sh dump first`,
+          );
+      }
+    }
+  }
+  return out;
+}

@@ -11,7 +11,8 @@ export default defineConfig({
     environment: "node",
     globals: true,
     include: ["tests/**/*.{test,spec}.ts", "src/**/*.{test,spec}.ts"],
-    exclude: ["node_modules", ".next", "mcp"],
+    // tests/db needs a real database: `npm run test:db` (tests/db/vitest.config.ts).
+    exclude: ["node_modules", ".next", "mcp", "tests/db/**"],
   },
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
