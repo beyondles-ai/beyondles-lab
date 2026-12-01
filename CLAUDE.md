@@ -132,6 +132,14 @@ Never change (this is the frame, reviewed centrally):
   satisfies an extra scope, and broad `read` / `write` and `*` work as
   before. Every machine check passes the manifest entry
   (`missingScopesFor`, `requireScope(key, FUNCTIONS[id])`).
+- **Keys for programs come from the Suite** (card #495). A person creates a
+  key for their own program or agent in the Beyondles Suite (Settings,
+  Access), never in the Lab. Never build a screen, service, route, tool or
+  script that creates a key of a personal kind (`USER`, `PERSON`); every key
+  the Lab creates is `kind: "WORKER"`, for its own scheduled jobs, made by a
+  product admin in the Lab's settings under "Worker keys" with the note and
+  Suite link above. Never break the verification of existing keys. Block 34
+  of `check:frame` fails otherwise (`docs/FRAME.md` 5.4).
 - **Every new tenant table** is in the export, the deletion plan, the person
   deletion plan and the retention registry. Four tests fail until it is.
 - **Jobs end with one line and an exit code** (`src/server/jobs/run-job.ts`).

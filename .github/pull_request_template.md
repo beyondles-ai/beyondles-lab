@@ -25,6 +25,7 @@
 - [ ] Every new UI action also exists under `/api/v1` and as an MCP tool
 - [ ] Every new function names its `area` (`src/lib/areas.ts`); every new extra scope has `dangerous` and `grantable` decided in `LAB_SCOPE_FLAGS`
 - [ ] Scope checks of a function pass the manifest entry (`missingScopesFor`): an area scope stands in for `read` / `write` in its own area only, never for an extra scope
+- [ ] No screen, service or script creates a personal key: keys for programs come from the Beyondles Suite, the Lab makes worker keys only (block 34)
 - [ ] Every new tenant table appears in `GET /api/platform/export` (the coverage test enforces this)
 - [ ] `messages/de.json` and `messages/en.json` have the same keys
 - [ ] Every new job runs through `runJob` (it reports to the desk); a new scheduled job is in `SCHEDULED_JOBS` with its `intervalMinutes`

@@ -35,6 +35,10 @@ Short form:
   (`<area>:read`, `<area>:write`) stands in for `read` / `write` in its own
   area only, never for an extra scope; `check:frame` block 32 and the parity
   test fail a function without an area.
+- Keys for a person's programs are created in the Beyondles Suite only (card
+  #495). The Lab creates WORKER keys only, for its own scheduled jobs; no
+  screen, service or script makes a personal key (`check:frame` block 34,
+  `docs/FRAME.md` 5.4).
 - Every new tenant table: export, deletion plans, retention registry.
 - What the customer sees follows `docs/FRAME.md` section 9: no usage figure
   in the Lab (usage is shown only in the Suite), never cost, euro or tokens,

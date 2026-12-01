@@ -1,6 +1,6 @@
 # Simulation before handover
 
-Checked on: 2026-11-30
+Checked on: 2026-12-01
 
 Why: in an earlier Lab, simulated conversations showed after the handover
 that most of them never reached the Lab's goal, although every unit test and
@@ -26,8 +26,8 @@ Run it by hand against staging, or against a local stack with the door set.
 
 ## Settings
 
-`SIM_LAB_URL`, `SIM_API_KEY` (a Lab API key with read + write for the test
-organisation), `SIM_ORGANISATION_ID`, `PLATFORM_API_URL`,
+`SIM_LAB_URL`, `SIM_API_KEY` (a Beyondles key from the Suite, Settings,
+Access, with read + write on this Lab for the test organisation), `SIM_ORGANISATION_ID`, `PLATFORM_API_URL`,
 `PLATFORM_API_KEY`, optional `SIM_MIN_PERCENT`. Put them in your local
 `.env`, never in a file in the repo.
 

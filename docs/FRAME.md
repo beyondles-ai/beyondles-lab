@@ -586,8 +586,10 @@ exactly the scopes of its `scp` claim with the Lab prefix stripped
   release gate, rate limit, the function's scopes from the manifest (with
   its area scopes, section 5.4), the worker-only rule, and the `Actor`.
 - **Two credentials, one entry** (`requireApiKey`, `src/lib/api-auth.ts`):
-  - `x-api-key`: a key of this Lab. USER keys act as their creator (asked at
-    the platform per request), WORKER keys see organisation rows only.
+  - `x-api-key`: a Beyondles key (see above) or a key of this Lab. A Lab
+    creates WORKER keys only (section 5.4, block 34); they see organisation
+    rows only. Older USER keys, made before card #495, keep working and act
+    as their creator (asked at the platform per request).
   - `Authorization: Bearer <on-behalf token>`: another Beyondles product
     (Beyondles HorAIzon, another Lab) calling for an organisation, a person
     or an agent. The platform signed it for audience = `LAB_KEY`; the Lab
@@ -724,18 +726,35 @@ narrower stand-in for a base scope, so no existing key gains or loses
 rights. Every machine check of a function goes through `missingScopesFor` /
 `hasScopesFor` with the manifest entry (`requireScope`, the describe route).
 
-- **New keys: read only.** The key form offers every scope as a tick box; the
-  list shows each key's scopes. The Lab's own keys never carry area scopes
-  (`normaliseKeyScopes` keeps the vocabulary only); area scopes come from a
-  Beyondles key.
+- **Keys for programs come from the Suite** (card #495, owner decision of
+  2026-12-01, block 34). A person who wants a key for their own program or
+  agent creates a Beyondles key in the Suite (Settings, Access,
+  `<suite>/settings/access`); the Lab has no screen, service, route, tool or
+  script that creates a key of a personal kind (`USER`, `PERSON`). The Lab's
+  settings keep the WORKER keys for its own scheduled jobs and integrations,
+  titled "Worker keys", with one note and a link to the Suite's key page
+  above them (built from `suiteBaseUrl(platformUrl())`, never a fixed host).
+  `createApiKey` sets `kind: "WORKER"` itself and refuses any other kind.
+  Every key the Lab issued before keeps verifying unchanged (`requireApiKey`,
+  `normaliseKeyScopes`, the `bk_` exchange, on-behalf tokens); no row is
+  deleted or altered. Older personal keys stay in the list, marked "Older
+  personal key", so an admin can still revoke them. A Lab whose worker keys
+  are made another way (seed, operator script) has no key screen at all.
+- **New keys: read only.** The worker key form offers every scope as a tick
+  box; the list shows each key's scopes. The Lab's own keys never carry area
+  scopes (`normaliseKeyScopes` keeps the vocabulary only); area scopes come
+  from a Beyondles key.
 - **Who mints keys** (rule R58). Only a product admin of the organisation
-  creates or revokes a key, a worker key included
-  (`src/server/actions/api-keys.ts`); every key is bound to the one
-  organisation it was created in, and a worker key owns nothing. A Lab never
-  adds a second way to create keys (a tool, an API route, a job).
+  creates or revokes a worker key (`src/server/actions/api-keys.ts`); every
+  key is bound to the one organisation it was created in, and a worker key
+  owns nothing. A Lab never adds a second way to create keys (a tool, an API
+  route, a job).
 - **Keys from before scopes** carry `*` (full access, also to scopes added
-  later), set by migration `0002_api_key_scopes`. Their owners narrow them by
-  creating a new key and revoking the old one; the list marks them.
+  later), set by migration `0002_api_key_scopes`; the list marks them. An
+  admin narrows an older worker key by creating a new worker key and revoking
+  the old one. A program that still uses an older personal key gets a
+  Beyondles key from the Suite (Settings, Access) instead, then the old key is
+  revoked in the Lab.
 - **On-behalf tokens**: `scopesFromClaims` is the one mapping. A classic
   token carries no scopes and gets the fallback rule (`onBehalfScopes`): a
   token that names a person gets every scope (the person is checked at the
@@ -1826,6 +1845,21 @@ test; only the rest is review.
   reaches people who switched it off. Enforced by: check block 33,
   `tests/unit/notification-types.test.ts` and
   `tests/unit/notifications.test.ts`.
+- **34 No personal key in the Lab.** Section 5.4 (card #495): keys for a
+  person's programs are created in the Beyondles Suite only. In `src/` and
+  `scripts/`, every `create`, `createMany` or `upsert` on a key model (a
+  Prisma model mapped to `api_keys` or `*_api_keys`, or named `...Key` with a
+  `kind` field of an enum that has `WORKER`) sets the key's own
+  `kind: "WORKER"` (or `ApiKeyKind.WORKER`); an `update` or `updateMany`
+  sets no other kind; no such call names a personal kind (`USER`,
+  `PERSON`); no raw `INSERT INTO api_keys` statement without `'WORKER'`; no screen offers a personal
+  kind (`name="kind"` with a `value="user"` or `value="person"` option).
+  Comments may name the rule (rule in `scripts/support/personal-keys.mjs`).
+  Why: the schema's default kind is the personal `USER`, and a personal key
+  made in a Lab bypasses the Suite's one key page and its areas.
+  Enforced by: check block 34,
+  `tests/unit/personal-keys-check.test.ts` (the rule) and
+  `tests/unit/keys-only-in-suite.test.ts` (the template).
 - **Icon block.** Section 7, "Own icons". The middleware lists
   `/icon.png`, `/apple-icon.png`, `/icon-maskable.png` and `/favicon.ico` as
   public, and `docker/Dockerfile` copies `public/` into the runtime image.
@@ -1970,4 +2004,5 @@ test; only the rest is review.
   Lab's own objects, review.
 - **R58 Only a product admin mints keys** (section 5.4). Why: a key is a
   standing credential of the organisation; a second way to create one
-  bypasses the admin check. Enforced by: review.
+  bypasses the admin check. Enforced by: review; that a Lab creates no
+  personal key at all is block 34.
