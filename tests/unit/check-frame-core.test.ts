@@ -757,7 +757,13 @@ describe("the command line", () => {
 
   it("keeps the lab profile as the default", () => {
     expect(existsSync(path.join(repoRoot, "doors.config.json"))).toBe(false);
-    const run = spawnSync(process.execPath, [script], { encoding: "utf8" });
+    // In CI the unit tests run before the base branch is fetched. This test
+    // is about the default profile, so it runs without the pull request
+    // variables that switch on the base-branch comparison of block 24.
+    const env = { ...process.env };
+    delete env.GITHUB_BASE_REF;
+    delete env.GITHUB_HEAD_REF;
+    const run = spawnSync(process.execPath, [script], { encoding: "utf8", env });
     expect(run.status).toBe(0);
     // The template skips the real-Lab blocks (8, 10b) and names them.
     expect(run.stdout).toContain("Frame check passed (skipped: 8, 10b).");
