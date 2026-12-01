@@ -957,8 +957,8 @@ handled per Lab, and is not part of the profile deletion.
   merge to `main` is a production deploy. Deploy scripts live in
   `ops/deploy/` and are copied to the host, never edited there.
 - **Deploy and shell scripts** (block 22): a lock waits with a timeout and
-  logs when it gives up, never `flock -n` (a silent skip leaves a merge
-  undeployed); a database dump only through the host's encrypted
+  logs when it gives up, never a silent `flock -n` (a silent skip leaves a merge
+  undeployed; `flock -n` passes only when the `||` branch echoes or logs the skip); a database dump only through the host's encrypted
   `pre-deploy-dump.sh`, and every production deploy that migrates dumps
   first; never a seed (`db:seed`, `prisma db seed`, `npm run seed`) in
   `ops/` or the Dockerfile; never `docker restart` (it does not reload the
@@ -1334,7 +1334,8 @@ Wording (every customer text, German and English, in `messages/`):
 - German uses the formal "Sie" (3a). Short everyday sentences. No IT
   jargon: say what is meant ("the address of the page", not "URL").
 - No dash as punctuation (" – ", " — ", " - " between words): two sentences
-  or a comma. No arrows ("→", "->") in prose: say it in words.
+  or a comma. An en dash between two placeholders or digits ("{from} – {to}",
+  "9–17") is a range and allowed. No arrows ("→", "->") in prose: say it in words.
 - English alongside German, same keys, same meaning.
 - **No raw server sentence** (rule R45). A screen never shows
   `error.message` or a text that came from the server or the door; it maps

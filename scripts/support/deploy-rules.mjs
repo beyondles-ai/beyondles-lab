@@ -49,8 +49,13 @@ export function nonBlockingFlock(line) {
           t === "--nb" ||
           /^-[a-zA-Z]*n[a-zA-Z]*$/.test(t),
       )
-    )
+    ) {
+      // A skip that is written to the log is no silent skip: the failure
+      // branch after `||` echoes, prints or logs.
+      const rest = line.slice(m.index + m[0].length);
+      if (/^\s*\|\|\s*\{?[^}]*\b(echo|printf|log|logger)\b/.test(rest)) continue;
       return true;
+    }
   }
   return false;
 }

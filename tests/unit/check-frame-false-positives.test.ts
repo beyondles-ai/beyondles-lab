@@ -5,10 +5,11 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { labBlocks } from "../../scripts/check-frame.mjs";
 import { maskLineIndexes } from "../../scripts/support/design-rules.mjs";
+import { nonBlockingFlock } from "../../scripts/support/deploy-rules.mjs";
 import { runBlocks, SHARED_MODULE_DESTS } from "../../scripts/support/driver.mjs";
 import { jobReportingFindings } from "../../scripts/support/job-reporting.mjs";
 import { keyAreaFindings } from "../../scripts/support/key-areas.mjs";
-import { memoryDoorFindings } from "../../scripts/support/memory-door.mjs";
+import { constObject, memoryDoorFindings } from "../../scripts/support/memory-door.mjs";
 import { notificationFindings } from "../../scripts/support/notifications.mjs";
 import { cleanLabs, ctxOf, repoRoot } from "../fixtures/check-frame/lab";
 
@@ -390,5 +391,85 @@ describe("F7: the public path of the notification door", () => {
       '// "/api/platform-notifications/"\nconst PUBLIC_PATHS = [];',
     ])
       expect(run(m)).toEqual([expect.stringContaining("is not a public path")]);
+  });
+});
+
+/**
+ * Review round on the F1 to F7 fixes: holes the narrowed rules opened, and
+ * further false positives on real Labs. Neutral fixtures only.
+ */
+describe("review: dark variants that start with a digit, * or @", () => {
+  it("fails dark:*:, dark:2xl: and dark:@lg: classes", () => {
+    const { findings } = block("13", {
+      "src/components/d.tsx":
+        'export const A = () => <p className="dark:*:bg-canvas" />;\nexport const B = () => <p className="dark:2xl:bg-canvas" />;\nexport const C = () => <p className="dark:@lg:bg-canvas" />;\n',
+    });
+    expect(findings.map((f: string) => f.split(": ")[0])).toEqual([
+      "src/components/d.tsx:1",
+      "src/components/d.tsx:2",
+      "src/components/d.tsx:3",
+    ]);
+  });
+
+  it("passes the variant switched off, still fails a real dark variant", () => {
+    expect(
+      block("13", { "src/app/off.css": "@custom-variant dark (&:not(*));\n" }).findings,
+    ).toEqual([]);
+    expect(
+      block("13", { "src/app/on.css": "@custom-variant dark (&:where(.dark, .dark *));\n" }).findings,
+    ).toEqual([expect.stringMatching(/^src\/app\/on\.css:1: dark variant/)]);
+  });
+});
+
+describe("review: a mask variable that a visible custom property carries on", () => {
+  it("fails the raw hex when another custom property paints it", () => {
+    const css = ".fade {\n  --c: #123456;\n  mask-image: linear-gradient(var(--c), transparent);\n  --bg: var(--c);\n  background: var(--bg);\n}\n";
+    expect(maskLineIndexes(css).has(1)).toBe(false);
+    expect(block("13", { "src/app/fade.css": css }).findings).toEqual([
+      expect.stringMatching(/^src\/app\/fade\.css:2: /),
+    ]);
+  });
+});
+
+describe("review: a stylesheet behind server code still reaches the page", () => {
+  it("follows the stylesheet import out of a server-only module", () => {
+    const { findings } = block("13", {
+      "src/components/use.tsx":
+        'import { send } from "@/lib/mail/sender";\nexport const U = () => <p>{String(send)}</p>;\n',
+      "src/lib/mail/sender.ts": 'import "server-only";\nimport "./theme.css";\nimport { HEAD } from "./layout";\nexport const send = () => HEAD;\n',
+      "src/lib/mail/theme.css": "body { background: #123456; }\n",
+      "src/lib/mail/layout.ts": 'export const HEAD = `<td style="background:#0b1f3a">`;\n',
+    });
+    expect(findings).toEqual([
+      expect.stringMatching(/^src\/lib\/mail\/theme\.css:1: raw hex.*src\/components\/use\.tsx/),
+    ]);
+  });
+});
+
+describe("review: a commented-out constant does not hide the real spread", () => {
+  it("reads the real constant after a comment that names it", () => {
+    const src = '// Earlier draft: const EXTRA = {};\n/* const EXTRA = { x: {} } */\nexport const EXTRA = {\n  ghostFn: { area: "none" },\n};\n';
+    expect(constObject(src, "EXTRA")).toContain("ghostFn");
+    expect(constObject('const s = "const EXTRA = {}";\n', "EXTRA")).toBeNull();
+  });
+});
+
+describe("review: an en dash range in messages", () => {
+  const messages = (value: string) => ({
+    "messages/en.json": JSON.stringify({ a: { range: value } }),
+    "messages/de.json": JSON.stringify({ a: { range: value } }),
+  });
+  it("passes a range between placeholders or digits, still fails a dash as punctuation", () => {
+    expect(block("15", messages("Event {day} – {end}, 9–17")).findings).toEqual([]);
+    expect(block("15", messages("Saved – all good")).findings).toHaveLength(2);
+  });
+});
+
+describe("review: flock -n with a logged skip", () => {
+  it("passes a skip that is logged, still fails a silent one", () => {
+    expect(nonBlockingFlock('flock -n 9 || { echo "already running"; exit 1; }')).toBe(false);
+    expect(nonBlockingFlock('flock -n 9 || { log "skipped"; exit 0; }')).toBe(false);
+    expect(nonBlockingFlock("flock -n 9 || exit 0")).toBe(true);
+    expect(nonBlockingFlock("if ! flock -n 9; then exit 0; fi")).toBe(true);
   });
 });

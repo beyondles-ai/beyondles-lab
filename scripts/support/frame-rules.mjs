@@ -129,12 +129,14 @@ export function catchReason(slice) {
 
 /** Light only, no dark mode (closed-pages design, card #350). */
 export const DARK_MODE = [
-  // A utility follows the colon (`dark:bg-x`, `dark:!x`, `dark:[...]`,
-  // `dark:-mt-1`); an object key (`dark: "#000"`, `dark: {`) is no class.
-  [/(^|[\s"'`{(])dark:(?=[a-z[!-])/, "dark: class (light only, no dark mode)"],
+  // Anything that follows the colon directly is a variant (`dark:bg-x`,
+  // `dark:*:x`, `dark:2xl:x`, `dark:@lg:x`); only an object key, where a
+  // space, a quote or a brace follows (`dark: "#000"`, `dark: {`), is no class.
+  [/(^|[\s"'`{(])dark:(?![\s"'`{,}]|$)/, "dark: class (light only, no dark mode)"],
   [/prefers-color-scheme/, "prefers-color-scheme (light only)"],
   [/color-scheme:\s*dark/, "color-scheme: dark (light only)"],
-  [/@custom-variant\s+dark/, "dark variant (light only)"],
+  // `@custom-variant dark (&:not(*));` switches the variant off: it matches nothing.
+  [/@custom-variant\s+dark(?!\s*\(\s*&:not\(\s*\*\s*\)\s*\)\s*;)/, "dark variant (light only)"],
   [
     /next-themes|\bThemeProvider\b|\buseTheme\b/,
     "theme switching (light only)",

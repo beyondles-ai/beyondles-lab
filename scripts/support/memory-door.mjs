@@ -215,10 +215,38 @@ export function objectTopLevel(body) {
   return { keys, spreads };
 }
 
-/** The object literal of `const NAME = { ... }` in `source` (exported or not, with a type), or null. */
+/** `src` with every comment blanked to spaces (newlines kept), strings untouched. */
+function blankComments(src) {
+  let out = "";
+  for (let i = 0; i < src.length; ) {
+    const after = skipComment(src, i);
+    if (after !== i) {
+      out += src.slice(i, after).replace(/[^\n]/g, " ");
+      i = after;
+      continue;
+    }
+    const c = src[i];
+    if (c === '"' || c === "'" || c === "`") {
+      const end = skipString(src, i);
+      out += src.slice(i, end);
+      i = end;
+      continue;
+    }
+    out += c;
+    i += 1;
+  }
+  return out;
+}
+
+/**
+ * The object literal of `const NAME = { ... }` in `source` (exported or not,
+ * with a type), or null. Only a real statement counts: comments are blanked
+ * first, and the `const` starts a statement.
+ */
 export function constObject(source, name) {
-  const at = new RegExp(`\\bconst\\s+${name}\\b[^;]*?=\\s*(?=\\{)`).exec(source);
-  return at ? balancedObject(source, at.index + at[0].length) : null;
+  const text = blankComments(source);
+  const at = new RegExp(`(?:^|[;{}])\\s*(?:export\\s+)?const\\s+${name}\\b[^;]*?=\\s*(?=\\{)`).exec(text);
+  return at ? balancedObject(text, at.index + at[0].length) : null;
 }
 
 /** `{ spec, imported }` of the value import that brings `name` into `source`, or null. */

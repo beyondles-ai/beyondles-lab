@@ -167,7 +167,8 @@ export function resolveImport(fromRel, spec, exists) {
  * `src/app/**\/*.tsx|jsx` and `src/components/**`.
  *
  * Only imports that can carry a colour to a page count: a type-only import
- * is not followed, and the walk never enters server code (`isServerCode`).
+ * is not followed, and the walk follows only stylesheet imports out of server
+ * code (`isServerCode`).
  * A mail template behind a server action never reaches the page; a server
  * helper that returns class names is a review finding.
  */
@@ -180,6 +181,9 @@ export function closedImports(files, read, exists, outOfScope) {
     !outOfScope(rel);
   // origin: every reached file -> the closed file whose imports reach it.
   const origin = new Map();
+  // Server code reached from a page: its own code is not followed, but a
+  // stylesheet it imports still ships with the page.
+  const server = new Set();
   let queue = files.filter(isClosedImporter);
   for (const rel of queue) origin.set(rel, rel);
   while (queue.length > 0) {
@@ -188,7 +192,13 @@ export function closedImports(files, read, exists, outOfScope) {
       for (const spec of importSpecifiers(read(importer), { values: true })) {
         const target = resolveImport(importer, spec, exists);
         if (!target || origin.has(target)) continue;
-        if (isCode(target) && isServerCode(target, read(target))) continue;
+        if (server.has(importer) && isCode(target)) continue;
+        if (isCode(target) && isServerCode(target, read(target))) {
+          origin.set(target, origin.get(importer));
+          server.add(target);
+          next.push(target);
+          continue;
+        }
         origin.set(target, origin.get(importer));
         if (outOfScope(target)) pulled.set(target, origin.get(importer));
         if (isCode(target)) next.push(target);
@@ -201,7 +211,8 @@ export function closedImports(files, read, exists, outOfScope) {
 /**
  * Server code: a file under `src/server/`, a file whose first statement is
  * "use server", or a file that imports "server-only". It runs on the server
- * and hands a page data, never a stylesheet or a class list of its own.
+ * and hands a page data, never a class list of its own; a stylesheet it
+ * imports is still followed (`closedImports`).
  */
 export function isServerCode(rel, code) {
   if (rel.startsWith("src/server/")) return true;
@@ -243,6 +254,17 @@ export function maskLineIndexes(css) {
       .filter((d) => !isCustom(d) && !MASK_PROPERTY.test(d.prop))
       .flatMap((d) => d.reads),
   );
+  // A custom property a visible custom property reads is painted too.
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const d of decls)
+      if (isCustom(d) && visible.has(d.prop))
+        for (const name of d.reads)
+          if (!visible.has(name)) {
+            visible.add(name);
+            grew = true;
+          }
+  }
   const masked = new Set();
   for (let grew = true; grew; ) {
     grew = false;
