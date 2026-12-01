@@ -118,14 +118,18 @@ export function colourOutOfScope(publicPaths) {
   };
 }
 
-/** The module specifiers `code` imports or re-exports (static and dynamic). */
-export function importSpecifiers(code) {
+/**
+ * The module specifiers `code` imports or re-exports (static and dynamic).
+ * With `{ values: true }` a type-only import or re-export (`import type`,
+ * `export type`) is left out: it is erased at build and carries nothing.
+ */
+export function importSpecifiers(code, { values = false } = {}) {
   const out = [];
   const text = String(code);
   for (const m of text.matchAll(
-    /\b(?:import|export)\s+(?:type\s+)?(?:[^"'`;]*?\sfrom\s+)?["']([^"']+)["']/g,
+    /\b(?:import|export)\s+(type\s+)?(?:[^"'`;]*?\sfrom\s+)?["']([^"']+)["']/g,
   ))
-    out.push(m[1]);
+    if (!(values && m[1])) out.push(m[2]);
   for (const m of text.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g))
     out.push(m[1]);
   return out;
@@ -161,6 +165,11 @@ export function resolveImport(fromRel, spec, exists) {
  * -> mail/classes.ts, or a closed page -> widgets/a.tsx -> widgets/b.css).
  * Closed importers are the pages and components inside the colour rules:
  * `src/app/**\/*.tsx|jsx` and `src/components/**`.
+ *
+ * Only imports that can carry a colour to a page count: a type-only import
+ * is not followed, and the walk never enters server code (`isServerCode`).
+ * A mail template behind a server action never reaches the page; a server
+ * helper that returns class names is a review finding.
  */
 export function closedImports(files, read, exists, outOfScope) {
   const pulled = new Map();
@@ -176,9 +185,10 @@ export function closedImports(files, read, exists, outOfScope) {
   while (queue.length > 0) {
     const next = [];
     for (const importer of queue)
-      for (const spec of importSpecifiers(read(importer))) {
+      for (const spec of importSpecifiers(read(importer), { values: true })) {
         const target = resolveImport(importer, spec, exists);
         if (!target || origin.has(target)) continue;
+        if (isCode(target) && isServerCode(target, read(target))) continue;
         origin.set(target, origin.get(importer));
         if (outOfScope(target)) pulled.set(target, origin.get(importer));
         if (isCode(target)) next.push(target);
@@ -188,8 +198,70 @@ export function closedImports(files, read, exists, outOfScope) {
   return pulled;
 }
 
+/**
+ * Server code: a file under `src/server/`, a file whose first statement is
+ * "use server", or a file that imports "server-only". It runs on the server
+ * and hands a page data, never a stylesheet or a class list of its own.
+ */
+export function isServerCode(rel, code) {
+  if (rel.startsWith("src/server/")) return true;
+  const text = String(code);
+  return (
+    /^\s*["']use server["']/.test(text) ||
+    /^\s*import\s+["']server-only["']/m.test(text)
+  );
+}
+
 /** A CSS mask uses black as "fully shown", not as a colour. */
 export const isMaskLine = (line) => /\bmask(-image|-composite)?\s*:/.test(line);
+
+const MASK_PROPERTY = /^(?:-webkit-)?mask(?:-image|-composite)?$/;
+
+/**
+ * The 0-based line indexes of a stylesheet that belong to a mask
+ * declaration, each declaration read as one unit up to its `;` (a
+ * `linear-gradient(` may span lines). A mask declaration is `mask`,
+ * `mask-image` or `mask-composite` (also with `-webkit-`), or a custom
+ * property that a mask declaration reads with `var(--name)` and no visible
+ * declaration reads. Black in a mask is alpha, never a visible colour.
+ */
+export function maskLineIndexes(css) {
+  const text = String(css);
+  const decls = [];
+  for (const m of text.matchAll(
+    /(?<![\w-])(--[\w-]+|-?[a-zA-Z][\w-]*)\s*:([^;{}]*)/g,
+  ))
+    decls.push({
+      prop: m[1],
+      reads: [...m[2].matchAll(/var\(\s*(--[\w-]+)/g)].map((v) => v[1]),
+      start: m.index,
+      end: m.index + m[0].length,
+    });
+  const isCustom = (d) => d.prop.startsWith("--");
+  const visible = new Set(
+    decls
+      .filter((d) => !isCustom(d) && !MASK_PROPERTY.test(d.prop))
+      .flatMap((d) => d.reads),
+  );
+  const masked = new Set();
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const d of decls) {
+      if (!MASK_PROPERTY.test(d.prop) && !masked.has(d.prop)) continue;
+      for (const name of d.reads)
+        if (!visible.has(name) && !masked.has(name)) {
+          masked.add(name);
+          grew = true;
+        }
+    }
+  }
+  const lineAt = (i) => text.slice(0, i).split("\n").length - 1;
+  const lines = new Set();
+  for (const d of decls)
+    if (MASK_PROPERTY.test(d.prop) || (isCustom(d) && masked.has(d.prop)))
+      for (let n = lineAt(d.start); n <= lineAt(d.end); n += 1) lines.add(n);
+  return lines;
+}
 
 export function inlineColourHits(code) {
   const out = [];

@@ -123,6 +123,7 @@ import {
   inlineColourHits,
   isClosedPagesSurface,
   isMaskLine,
+  maskLineIndexes,
   nativeDialogHits,
   publicPathsOf,
 } from "./support/design-rules.mjs";
@@ -724,17 +725,22 @@ function design(ctx) {
     const lines = text
       .split("\n")
       .map((line) => (/^\s*(\/\/|\*|\/\*)/.test(line) ? "" : line));
+    // A mask declaration in a stylesheet may span lines (a gradient).
+    const masks = rel.endsWith(".css")
+      ? maskLineIndexes(lines.join("\n"))
+      : new Set();
+    const isMask = (line, i) => isMaskLine(line) || masks.has(i);
     lines.forEach((line, i) => {
       for (const [pattern, what, onlyFiles, maskPasses] of DESIGN) {
         if (onlyFiles && !onlyFiles(rel)) continue;
-        if (maskPasses && isMaskLine(line)) continue;
+        if (maskPasses && isMask(line, i)) continue;
         if (pattern.test(line))
           out.push(`${rel}:${i + 1}: ${what}${usedNote(rel)}`);
       }
     });
     if (onClosedPages(rel)) {
       const codeText = lines
-        .map((line) => (isMaskLine(line) ? "" : line))
+        .map((line, i) => (isMask(line, i) ? "" : line))
         .join("\n");
       for (const { n, what } of inlineColourHits(codeText))
         out.push(`${rel}:${n}: ${what}${usedNote(rel)}`);
@@ -792,7 +798,7 @@ function jobReporting(ctx) {
   const files = ["src", "scripts"]
     .flatMap((d) => ctx.under(d, /\.(ts|tsx|mjs)$/))
     .map((rel) => ({ rel, text: ctx.read(rel) }));
-  return jobReportingFindings({ read: ctx.read, files });
+  return jobReportingFindings({ read: ctx.read, exists: ctx.exists, files });
 }
 
 function alertCalls(ctx) {

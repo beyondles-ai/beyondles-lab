@@ -129,7 +129,9 @@ export function catchReason(slice) {
 
 /** Light only, no dark mode (closed-pages design, card #350). */
 export const DARK_MODE = [
-  [/(^|[\s"'`{(])dark:/, "dark: class (light only, no dark mode)"],
+  // A utility follows the colon (`dark:bg-x`, `dark:!x`, `dark:[...]`,
+  // `dark:-mt-1`); an object key (`dark: "#000"`, `dark: {`) is no class.
+  [/(^|[\s"'`{(])dark:(?=[a-z[!-])/, "dark: class (light only, no dark mode)"],
   [/prefers-color-scheme/, "prefers-color-scheme (light only)"],
   [/color-scheme:\s*dark/, "color-scheme: dark (light only)"],
   [/@custom-variant\s+dark/, "dark variant (light only)"],
