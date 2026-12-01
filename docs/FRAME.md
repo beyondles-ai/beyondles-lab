@@ -1,6 +1,6 @@
 # The frame — what every Beyondles Lab guarantees
 
-Checked on: 2026-12-01
+Checked on: 2026-12-02
 
 This template is the executable form of the Lab frame. A Lab built from it
 passes `/lab-pipeline check` for everything that lives in the repo. The
@@ -435,6 +435,13 @@ contact lists, drafts or e-mail addresses.
   `tests/unit/platform-delete-coverage.test.ts` fails a service file that
   removes rows without a forget. Retention redaction does not forget: the
   results in The Brain outlive the raw material on purpose.
+- **One allowance, for the person deletion only.** When nothing the Lab
+  writes to The Brain holds a person (for example only the organisation's
+  own settings decision), `platform-delete-member.ts` may skip the forget
+  and say why in an exported
+  `PERSON_DELETION_FORGETS_NOTHING = "<reason, at least 60 characters>"`.
+  The day a function writes anything about a person, the constant goes and
+  the person deletion forgets. The tenant deletion never has an allowance.
 - **The edge is checked daily.** `brain-memory-recall` in
   `src/server/jobs/contract-edges.ts` asks the Lab's own staging server,
   `GET /api/platform/brain-status?organisationId=<uuid>` with the export key
@@ -450,7 +457,12 @@ contact lists, drafts or e-mail addresses.
   `tests/unit/memory-door.test.ts`) fails a Lab without the module or the
   wrapper, a manifest entry without `memory` (or with an unknown kind or an
   exclusion without a reason), and, as soon as any function writes, a delete
-  path without a forget.
+  path without a forget (the person deletion passes with the allowance
+  above). A `FUNCTIONS` built from spreads (`...CORE_FUNCTIONS`) is read
+  through them: each spread must be a constant object literal declared in
+  the manifest or imported by an `@/` or relative path, and a spread the
+  check cannot read fails ("cannot read the spread ..."), never passes as
+  zero entries.
 
 ## 5. Headless: one function, three doors
 
@@ -1592,7 +1604,8 @@ test; only the rest is review.
   manifest version and every `beyondles-shared/check@v<x>` agree, and the
   manifest declares only the known modules at their fixed destinations
   (doors, app-shell, platform-client, brain-client, share-ui,
-  notifications). Only those
+  notifications, advisor-chat, oauth-door, standards-client; the product
+  modules of beyondles-shared with their default destinations). Only those
   folders count as generated and are left out of the code rules. Why: a Lab
   half on one version and half on another passes each check alone and
   breaks at run time, and an invented module would hide the Lab's own code
@@ -1689,9 +1702,20 @@ test; only the rest is review.
   `src/app/embed.js/route.ts`); and a file that a closed page or a closed
   component imports (`@/` or relative, followed through every further
   import, also through an in-scope helper that re-exports it) keeps every
-  colour rule; its finding says "is used by the closed page ...". Mail and report code under `src/lib` and
-  `src/server` was never on the surface. A CSS mask and relative colour syntax
-  (`oklch(from currentColor ...)`) pass. Why: every Beyondles page behind
+  colour rule; its finding says "is used by the closed page ...". Only
+  imports that can carry a colour to a page count: a type-only import or
+  re-export (`import type`, `export type`) is not followed, and the walk
+  never enters server code (a file under `src/server/`, a file that starts
+  with "use server", a file that imports "server-only"), so a mail template
+  behind a server action stays out of scope. A server helper that returns
+  class names to a page is a review finding. Mail and report code under
+  `src/lib` and `src/server` was never on the surface. A CSS mask and
+  relative colour syntax (`oklch(from currentColor ...)`) pass; a mask
+  declaration is read as one unit up to its `;`, so black on the
+  continuation lines of a multi-line gradient passes, also in a custom
+  property that a mask declaration reads with `var(--name)` and no visible
+  declaration reads. A `dark:` class is `dark:` followed by a utility; an
+  object key `dark: "#..."` is no class. Why: every Beyondles page behind
   the login looks and behaves the same, and a group-wide loading boundary
   turns a 404 into a 200. Enforced by: check block 13.
 - **14 Memory door.** The shared Brain client and the wrapper exist, every
@@ -1708,7 +1732,9 @@ test; only the rest is review.
   shown only in the Suite. Enforced by: check block 15.
 - **16 Jobs report.** Every scheduled job runs through the job frame and
   reports to the reporting desk (section 7b). Why: a job nobody hears from
-  fails unnoticed. Enforced by: check block 16 and `tests/unit/jobs.test.ts`.
+  fails unnoticed. Keys spread into `JOBS` (`...INTAKE_JOBS`) from a
+  constant object, here or in an imported file, count; a spread the check
+  cannot read fails. Enforced by: check block 16 and `tests/unit/jobs.test.ts`.
 - **17 Alert client calls.** Every call of the server alert client passes
   `--check`, `--environment` and `--level` (section 7b). Why: without them a
   staging failure pages as a production emergency. Enforced by: check
@@ -1827,15 +1853,17 @@ test; only the rest is review.
   entry names one of them and every area has an entry, no area collides
   with an extra scope or a legacy name in the catalogue's `vocabulary`,
   `GET /api/v1/functions.json` serves the catalogue and
-  `src/instrumentation.ts` starts the publisher. A missing file fails, never
-  skips (rule in `scripts/support/key-areas.mjs`). Why: the Suite's key
+  `src/instrumentation.ts` starts the publisher. Entries spread into
+  `FUNCTIONS` from constant objects are read too. A missing file or a spread
+  the check cannot read fails, never skips (rule in `scripts/support/key-areas.mjs`). Why: the Suite's key
   screen shows only what the Lab publishes; a function without an area can
   never be granted on a Beyondles key. Enforced by: check block 32 and the
   parity test (`manifestProblems`, which also sees entries built by helper
   functions).
 - **33 Notifications only through the notification door.** Section 9.7: the
   shared module `notifications`, the bell's route without settings routes,
-  `notifications={{}}` on `AppShell`, the public path in the middleware and
+  `notifications={{}}` on `AppShell`, the public path in the middleware
+  (`"/api/platform-notifications/"`, with or without the trailing slash) and
   the type registration at start (or none of the type list, its test and
   the registration); no ntfy, `web-push`, service worker or push
   subscription, no own call of `/api/v1/notify`, no prisma model that looks
