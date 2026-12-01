@@ -957,8 +957,8 @@ handled per Lab, and is not part of the profile deletion.
   merge to `main` is a production deploy. Deploy scripts live in
   `ops/deploy/` and are copied to the host, never edited there.
 - **Deploy and shell scripts** (block 22): a lock waits with a timeout and
-  logs when it gives up, never a silent `flock -n` (a silent skip leaves a merge
-  undeployed; `flock -n` passes only when the `||` branch echoes or logs the skip); a database dump only through the host's encrypted
+  logs when it gives up, never `flock -n` (a skip leaves a merge
+  undeployed, logged or not); a database dump only through the host's encrypted
   `pre-deploy-dump.sh`, and every production deploy that migrates dumps
   first; never a seed (`db:seed`, `prisma db seed`, `npm run seed`) in
   `ops/` or the Dockerfile; never `docker restart` (it does not reload the

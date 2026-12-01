@@ -465,10 +465,10 @@ describe("review: an en dash range in messages", () => {
   });
 });
 
-describe("review: flock -n with a logged skip", () => {
-  it("passes a skip that is logged, still fails a silent one", () => {
-    expect(nonBlockingFlock('flock -n 9 || { echo "already running"; exit 1; }')).toBe(false);
-    expect(nonBlockingFlock('flock -n 9 || { log "skipped"; exit 0; }')).toBe(false);
+describe("flock -n never passes", () => {
+  it("fails a skip whether it is logged or silent", () => {
+    expect(nonBlockingFlock('flock -n 9 || { echo "already running"; exit 1; }')).toBe(true);
+    expect(nonBlockingFlock('flock -n 9 || { log "skipped"; exit 0; }')).toBe(true);
     expect(nonBlockingFlock("flock -n 9 || exit 0")).toBe(true);
     expect(nonBlockingFlock("if ! flock -n 9; then exit 0; fi")).toBe(true);
   });

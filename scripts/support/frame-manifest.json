@@ -14,7 +14,7 @@
     "scripts/support/ci-rules.mjs": "33ad5b8a0507c67cff1773dadb061726ee2f3f1dcefbdf332e7365d7a82b9dee",
     "scripts/support/core-profile.mjs": "1015bf63c31a4f3518be8e4aaf05373303aa3a074b047f0b7095a1dc9049a88e",
     "scripts/support/customer-surfaces.mjs": "228868a43ef08daa86ce8eb1d2f61985295867487e888327b04dc3fd02a63310",
-    "scripts/support/deploy-rules.mjs": "2751dcc8295b378daa2b8461147c991baba20d6d5c637ea17a420bbbfe6a14e9",
+    "scripts/support/deploy-rules.mjs": "c7220fc96db2f8c47fa34ad58be4d1e4d7f538aa4dba27e5ee6ec273aa13c0c6",
     "scripts/support/design-rules.mjs": "c39d226a5eac088d8a26d135dfdfac0f9f8fae80da6611f2551300bb093de479",
     "scripts/support/docs-rules.mjs": "0802938f9e2ed007b5bed6ee2e664c7929cc0c78025837653e674c511f019373",
     "scripts/support/door-use.mjs": "a548718c55f61e14ec6aab7a5a3521e01a095013a7be6b1ffc515de32d719a9c",
