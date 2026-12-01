@@ -10,6 +10,8 @@ export default defineConfig({
   test: {
     environment: "node",
     globals: true,
+    // CI pull request variables never reach a check started by a test.
+    setupFiles: ["tests/support/ci-env.ts"],
     include: ["tests/**/*.{test,spec}.ts", "src/**/*.{test,spec}.ts"],
     // tests/db needs a real database: `npm run test:db` (tests/db/vitest.config.ts).
     exclude: ["node_modules", ".next", "mcp", "tests/db/**"],
