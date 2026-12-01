@@ -59,6 +59,7 @@ import { jobReportingFindings } from "./support/job-reporting.mjs";
 import { keyAreaFindings } from "./support/key-areas.mjs";
 import { memoryDoorFindings } from "./support/memory-door.mjs";
 import { notificationFindings } from "./support/notifications.mjs";
+import { personalKeyFindings } from "./support/personal-keys.mjs";
 import { loadMessages } from "./support/messages.mjs";
 import {
   codeFilesIn,
@@ -832,6 +833,23 @@ function notifications(ctx) {
   });
 }
 
+/**
+ * Block 34: no personal key in the Lab (docs/FRAME.md 5.4, card #495). Keys
+ * for a person's programs are created in the Beyondles Suite; a Lab creates
+ * WORKER keys only. Rule in scripts/support/personal-keys.mjs.
+ */
+function personalKeys(ctx) {
+  const files = codeFilesIn(ctx, ["src", "scripts"], /\.(ts|tsx|mjs|js)$/).map(
+    (rel) => ({ rel, text: ctx.read(rel) }),
+  );
+  return personalKeyFindings({
+    files,
+    schema: ctx.exists("prisma/schema.prisma")
+      ? ctx.read("prisma/schema.prisma")
+      : "",
+  });
+}
+
 /** The md5 of the template's generic icon (fallback when the manifest has no assets). */
 const TEMPLATE_ICON_MD5 = "fef079bc613c67b840a2b602d7d704f3";
 
@@ -960,6 +978,7 @@ export function labBlocks(manifest) {
       title: "notifications only through the notification door",
       run: notifications,
     },
+    { id: "34", title: "no personal key in the Lab", run: personalKeys },
     {
       id: "icon",
       title: "app icons public and shipped",

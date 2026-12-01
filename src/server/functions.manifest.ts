@@ -81,8 +81,13 @@ export type FunctionEntry = SharedFunctionEntry<Scope, z.ZodType, AreaId> & {
   memory?: MemoryDoor;
 };
 
+/**
+ * The key functions manage the Lab's WORKER keys only (card #495): keys for a
+ * person's programs are created in the Beyondles Suite (block 34 of
+ * `npm run check:frame`).
+ */
 const KEYS_ARE_FOR_PEOPLE =
-  "Keys are managed by product admins in the screen only: a credential never mints or revokes credentials.";
+  "Worker keys are managed by product admins in the screen only: a credential never mints or revokes credentials. Keys for a person's programs are created in the Beyondles Suite.";
 
 /**
  * The example notes are raw material, and The Brain takes results only. A

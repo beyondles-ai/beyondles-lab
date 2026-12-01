@@ -12,12 +12,12 @@ Every function of this Lab is reachable through the screen, REST `/api/v1` and t
 | `countVisibleNotes` | MCP tool | A dashboard figure; agents use list_notes. |
 | `expireNotes` | screen | Scheduled job without a person; nobody clicks it. |
 | `expireNotes` | MCP tool | Worker-triggered job; an agent deletes single notes with delete_note. |
-| `listApiKeys` | REST /api/v1 | Keys are managed by product admins in the screen only: a credential never mints or revokes credentials. |
-| `listApiKeys` | MCP tool | Keys are managed by product admins in the screen only: a credential never mints or revokes credentials. |
-| `createApiKey` | REST /api/v1 | Keys are managed by product admins in the screen only: a credential never mints or revokes credentials. |
-| `createApiKey` | MCP tool | Keys are managed by product admins in the screen only: a credential never mints or revokes credentials. |
-| `revokeApiKey` | REST /api/v1 | Keys are managed by product admins in the screen only: a credential never mints or revokes credentials. |
-| `revokeApiKey` | MCP tool | Keys are managed by product admins in the screen only: a credential never mints or revokes credentials. |
+| `listApiKeys` | REST /api/v1 | Worker keys are managed by product admins in the screen only: a credential never mints or revokes credentials. Keys for a person's programs are created in the Beyondles Suite. |
+| `listApiKeys` | MCP tool | Worker keys are managed by product admins in the screen only: a credential never mints or revokes credentials. Keys for a person's programs are created in the Beyondles Suite. |
+| `createApiKey` | REST /api/v1 | Worker keys are managed by product admins in the screen only: a credential never mints or revokes credentials. Keys for a person's programs are created in the Beyondles Suite. |
+| `createApiKey` | MCP tool | Worker keys are managed by product admins in the screen only: a credential never mints or revokes credentials. Keys for a person's programs are created in the Beyondles Suite. |
+| `revokeApiKey` | REST /api/v1 | Worker keys are managed by product admins in the screen only: a credential never mints or revokes credentials. Keys for a person's programs are created in the Beyondles Suite. |
+| `revokeApiKey` | MCP tool | Worker keys are managed by product admins in the screen only: a credential never mints or revokes credentials. Keys for a person's programs are created in the Beyondles Suite. |
 
 ## Worker-triggered routes (WORKER key only, REST only)
 

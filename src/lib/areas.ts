@@ -32,10 +32,10 @@ export const AREAS = defineAreas([
   },
   {
     id: "keys",
-    title: { en: "API keys", de: "API-Schlüssel" },
+    title: { en: "Worker keys", de: "Worker-Schlüssel" },
     description: {
-      en: "The keys of this Lab. Only product admins manage them in the Lab's settings, never with a key.",
-      de: "Die Schlüssel dieses Labs. Nur Produkt-Admins verwalten sie in den Einstellungen des Labs, nie mit einem Schlüssel.",
+      en: "The Lab's own keys for its scheduled jobs. Only product admins manage them in the Lab's settings, never with a key.",
+      de: "Die eigenen Schlüssel des Labs für seine geplanten Abläufe. Nur Produkt-Admins verwalten sie in den Einstellungen des Labs, nie mit einem Schlüssel.",
     },
   },
 ] as const);

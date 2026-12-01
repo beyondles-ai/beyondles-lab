@@ -88,13 +88,22 @@ Areas: every function belongs to one area of your Lab (`src/lib/areas.ts`,
 `docs/FRAME.md`, section 5.3a). A person creating a Beyondles key in the
 Suite chooses per area "no access", "read" or "read and write". Name the
 areas in your customers' words, in English and German, one sentence each
-(the template has "Notes" and "API keys"; replace them). Give every manifest
+(the template has "Notes" and "Worker keys"; replace "Notes" with your own,
+keep "Worker keys" while the Lab has worker keys). Give every manifest
 entry its `area`, and decide for every extra scope whether it is
 `dangerous` and whether it may be on a Beyondles key (`LAB_SCOPE_FLAGS` in
 `src/lib/scopes.ts`). An area scope stands in for `read` or `write` in its
 own area only; extras such as `notes:delete` stay separate ticks. The Lab
 publishes its function catalogue by itself (`GET /api/v1/functions.json` and
 a push to the platform at start); you write nothing for the Suite.
+
+Keys for programs: a person makes a key for their own program or agent in
+the Beyondles Suite (Settings, Access), never in your Lab. Do not build a
+screen, service, route or script that creates a personal key; the Lab's
+settings keep only the worker keys its scheduled jobs need, with the note
+and the Suite link the template shows. If your Lab has no worker job,
+remove the worker key screen and the `keys` area too. Block 34 of
+`check:frame` fails a personal key (`docs/FRAME.md`, section 5.4).
 
 Keep these green at every step: `npm run check:frame`, `npm test`,
 `npm run build`. Every message names the rule and the file. Every block of
