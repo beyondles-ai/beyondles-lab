@@ -14,7 +14,9 @@
  *     text.
  *  2. Every entry of `FUNCTIONS` in `src/server/functions.manifest.ts`
  *     declares `area: "<id>"` with one of those ids, and every area has at
- *     least one entry.
+ *     least one entry. Entries spread in from constant objects in other
+ *     files (`...CORE_FUNCTIONS`) are read too; a spread that cannot be
+ *     read fails.
  *  3. Collision rule: no area id `A` with an extra scope `A:read` or
  *     `A:write` in `LAB_SCOPES` (`src/lib/scopes.ts`), nor with a legacy
  *     name the Lab adds to `vocabulary` in `src/server/function-catalogue.ts`.
@@ -28,7 +30,7 @@
  * skips silently. Text only, no TypeScript import: the frame check runs
  * with plain Node.
  */
-import { functionsLiteral, objectEntries } from "./memory-door.mjs";
+import { manifestEntries } from "./memory-door.mjs";
 
 const AREAS_FILE = "src/lib/areas.ts";
 const MANIFEST = "src/server/functions.manifest.ts";
@@ -224,8 +226,8 @@ export function keyAreaFindings(io) {
   if (!io.exists(MANIFEST))
     fail(`missing ${MANIFEST} (every function with its area, card #495)`);
   else {
-    const literal = functionsLiteral(io.read(MANIFEST));
-    const entries = literal ? objectEntries(literal) : [];
+    const { entries, problems } = manifestEntries(io, MANIFEST);
+    problems.forEach(fail);
     const used = new Set();
     for (const entry of entries) {
       const value = entry.props.get("area");
