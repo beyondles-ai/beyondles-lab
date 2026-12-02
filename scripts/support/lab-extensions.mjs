@@ -188,13 +188,31 @@ export function toolAliasFindings(files) {
   return out;
 }
 
+const LAB_FILE = "src/lib/lab.ts";
+
+/** 35g: the MCP self-call's dev fallback port equals the dev script's port. */
+export function devPortFindings(files, pkg) {
+  const why = "(docs/FRAME.md 7c, check 35g)";
+  const file = files.find((f) => f.rel === LAB_FILE);
+  if (!file) return [`missing ${LAB_FILE} ${why}`];
+  const declared = file.text.match(/export\s+const\s+LAB_DEV_PORT\s*=\s*(\d{2,5})\s*;/)?.[1];
+  if (!declared) return [`${LAB_FILE}: export const LAB_DEV_PORT = <number>; is missing ${why}`];
+  const dev = pkg?.scripts?.dev ?? "";
+  const script = dev.match(/(?:-p|--port)[\s=]+(\d{2,5})/)?.[1];
+  if (!script) return [`package.json "dev" names no port (next dev -p <port>) ${why}`];
+  if (script !== declared)
+    return [`${LAB_FILE}: LAB_DEV_PORT ${declared} differs from package.json "dev" port ${script}; the MCP self-call would hit another Lab ${why}`];
+  return [];
+}
+
 /** Block 35: every Lab extension rule. */
-export function labExtensionFindings({ files }) {
+export function labExtensionFindings({ files, pkg }) {
   return [
     ...credentialReaderFindings(files),
     ...exportFilesFindings(files),
     ...healthExtraFindings(files),
     ...publicPathFindings(files),
     ...toolAliasFindings(files),
+    ...(pkg ? devPortFindings(files, pkg) : []),
   ];
 }

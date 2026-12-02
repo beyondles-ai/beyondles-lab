@@ -891,7 +891,7 @@ function labExtensions(ctx) {
     rel,
     text: ctx.read(rel),
   }));
-  return labExtensionFindings({ files });
+  return labExtensionFindings({ files, pkg: ctx.pkg });
 }
 
 /** The md5 of the template's generic icon (fallback when the manifest has no assets). */

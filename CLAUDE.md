@@ -255,7 +255,9 @@ Never change (this is the frame, reviewed centrally):
   middleware. Stored files join the tenant export through `EXPORT_FILES`
   (`src/server/services/platform-export-files.ts`, check 35b), never through
   a route of your own. A renamed tool keeps its old name in `aliases` on
-  its catalogue entry (plain names, no own scope or area; check 35e).
+  its catalogue entry (plain names, no own scope or area; check 35e). The
+  dev port lives once in `LAB_DEV_PORT` (`src/lib/lab.ts`) and must equal
+  package.json `"dev"` (check 35g).
 - **Secrets never in git.** `.env` is ignored; `.env.example` has names only.
 
 ## 3. How to add a function (the recipe)

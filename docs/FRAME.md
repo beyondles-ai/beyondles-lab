@@ -1341,6 +1341,14 @@ literal of lowercase letters, digits and `_`, a duplicate, another tool's
 name, and any own scope or area. `tests/unit/mcp-server.test.ts`,
 `tests/unit/lab-extensions.test.ts`.
 
+**Dev port of the MCP self-call (check 35g).** Without `MCP_SELF_BASE_URL`
+and `PORT`, the MCP self-call goes to `http://127.0.0.1:<LAB_DEV_PORT>`.
+`LAB_DEV_PORT` is declared once in `src/lib/lab.ts`; after `npm run rename`
+set it to the Lab's dev port from the port map. Check 35g fails when it
+differs from the port in package.json `"dev"` (`next dev -p <port>`), is
+missing, or the dev script names no port: two Labs on one port would send
+a key to the wrong Lab. `tests/unit/lab-extensions.test.ts`.
+
 ## 8. What the frame does NOT do
 
 It does not write your product. Replace `Note` with your objects, keep the

@@ -25,3 +25,11 @@ export const API_KEY_PREFIX = `${LAB_KEY}_`;
  * prefix (rule `^[a-z][a-z0-9]{1,15}_$`).
  */
 export const TOOL_PREFIX = `${LAB_KEY}_`;
+
+/**
+ * The local dev port (`next dev -p <port>` in package.json). The MCP
+ * self-call falls back to it when neither MCP_SELF_BASE_URL nor PORT is set.
+ * Take a free port from the Labs port map after `npm run rename`; check 35g
+ * fails when this and package.json "dev" disagree.
+ */
+export const LAB_DEV_PORT = 3390;

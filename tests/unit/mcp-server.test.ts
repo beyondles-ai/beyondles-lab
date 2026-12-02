@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TOOL_DEFINITIONS, TOOL_NAMES, type ToolDefinition } from "@/lib/mcp/catalog";
+import { LAB_DEV_PORT } from "@/lib/lab";
 import { callTool, listTools, resolveSelfBaseUrl, resolveTool, type McpServerContext } from "@/lib/mcp/server";
 import { LAB_KEY } from "@/lib/lab";
 
@@ -161,7 +162,11 @@ describe("resolveSelfBaseUrl", () => {
     vi.stubEnv("PORT", "3000");
     expect(resolveSelfBaseUrl()).toBe("http://127.0.0.1:3000");
     vi.stubEnv("PORT", "");
-    expect(resolveSelfBaseUrl()).toBe("http://127.0.0.1:3390");
+    expect(resolveSelfBaseUrl()).toBe(`http://127.0.0.1:${LAB_DEV_PORT}`);
+  });
+
+  it("falls back to the one dev port declared in src/lib/lab.ts (B2)", () => {
+    expect(LAB_DEV_PORT).toBe(3390);
   });
 });
 

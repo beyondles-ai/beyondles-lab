@@ -6,7 +6,7 @@ import {
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 
-import { LAB_KEY, LAB_NAME } from "@/lib/lab";
+import { LAB_DEV_PORT, LAB_KEY, LAB_NAME } from "@/lib/lab";
 import {
   TOOLS_BY_NAME,
   TOOL_DEFINITIONS,
@@ -69,14 +69,15 @@ export interface McpServerContext {
  *
  * 1. `MCP_SELF_BASE_URL` if set (proxy, other network namespace).
  * 2. `http://127.0.0.1:${PORT}` — the runtime container sets PORT=3000.
- * 3. `http://127.0.0.1:3390` — `next dev` without PORT.
+ * 3. `http://127.0.0.1:${LAB_DEV_PORT}` — `next dev` without PORT
+ *    (`src/lib/lab.ts`, check 35g keeps it equal to package.json "dev").
  */
 export function resolveSelfBaseUrl(): string {
   const override = process.env.MCP_SELF_BASE_URL?.trim();
   if (override) return override.replace(/\/+$/, "");
   const port = process.env.PORT?.trim();
   if (port) return `http://127.0.0.1:${port}`;
-  return "http://127.0.0.1:3390";
+  return `http://127.0.0.1:${LAB_DEV_PORT}`;
 }
 
 function asText(data: unknown): CallToolResult {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { credentialReaderFindings, exportFilesFindings, healthExtraFindings, publicPathFindings, toolAliasFindings } from "../../scripts/support/lab-extensions.mjs";
+import { credentialReaderFindings, exportFilesFindings, healthExtraFindings, publicPathFindings, toolAliasFindings, devPortFindings } from "../../scripts/support/lab-extensions.mjs";
 
 describe("check 35a: one reader of the Authorization header", () => {
   it("passes the frame helper and a route that uses readCredential", () => {
@@ -138,5 +138,20 @@ describe("check 35e: legacy tool aliases", () => {
     ]);
     expect(findings.length).toBeGreaterThanOrEqual(4);
     expect(findings.every((f) => f.includes("check 35e"))).toBe(true);
+  });
+});
+
+describe("check 35g: the MCP self-call dev port equals the dev script", () => {
+  const lab = (port: string) => ({ rel: "src/lib/lab.ts", text: `export const LAB_DEV_PORT = ${port};` });
+  const pkg = { scripts: { dev: "next dev -p 3390" } };
+
+  it("passes when LAB_DEV_PORT equals the port in package.json dev", () => {
+    expect(devPortFindings([lab("3390")], pkg)).toEqual([]);
+  });
+
+  it("still fails a different port, a missing constant or a dev script without -p", () => {
+    expect(devPortFindings([lab("3391")], pkg)[0]).toContain("check 35g");
+    expect(devPortFindings([{ rel: "src/lib/lab.ts", text: "" }], pkg)[0]).toContain("check 35g");
+    expect(devPortFindings([lab("3390")], { scripts: { dev: "next dev" } })[0]).toContain("check 35g");
   });
 });
