@@ -1334,8 +1334,11 @@ Wording (every customer text, German and English, in `messages/`):
 - German uses the formal "Sie" (3a). Short everyday sentences. No IT
   jargon: say what is meant ("the address of the page", not "URL").
 - No dash as punctuation (" – ", " — ", " - " between words): two sentences
-  or a comma. An en dash between two placeholders or digits ("{from} – {to}",
-  "9–17") is a range and allowed. No arrows ("→", "->") in prose: say it in words.
+  or a comma. An en dash is a range, and allowed, only between digits, times
+  or dates ("9–17", "09:00–17:00") or between two placeholders whose names
+  form a known pair, case-insensitively: from/to, start/end, min/max, von/bis,
+  also inside a longer name ("{from} – {to}", "{startDate} – {endDate}").
+  "{name} – {type}" is punctuation and fails block 15. No arrows ("→", "->") in prose: say it in words.
 - English alongside German, same keys, same meaning.
 - **No raw server sentence** (rule R45). A screen never shows
   `error.message` or a text that came from the server or the door; it maps
