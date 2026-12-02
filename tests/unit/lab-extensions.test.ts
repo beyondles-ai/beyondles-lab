@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { credentialReaderFindings, exportFilesFindings, healthExtraFindings, publicPathFindings, toolAliasFindings, devPortFindings, customerDomainFindings, bearerVerifierFindings, labPlatformRouteFindings } from "../../scripts/support/lab-extensions.mjs";
+import { credentialReaderFindings, exportFilesFindings, healthExtraFindings, publicPathFindings, toolAliasFindings, devPortFindings, customerDomainFindings, bearerVerifierFindings, labPlatformRouteFindings, sessionStateFindings } from "../../scripts/support/lab-extensions.mjs";
 
 describe("check 35a: one reader of the Authorization header", () => {
   it("passes the frame helper and a route that uses readCredential", () => {
@@ -327,5 +327,30 @@ describe("check 35i: Lab platform routes", () => {
     expect(findings).toMatch(/other\/route\.ts: platform route not listed/);
     expect(findings).toMatch(/outside src\/app\/api\/lab-platform/);
     expect(findings).toMatch(/check 35i/);
+  });
+});
+
+describe("check 35j: an unavailable Suite is not 'signed out'", () => {
+  it("passes a Lab route that answers 503 through getSessionState, and the frame files", () => {
+    expect(
+      sessionStateFindings([
+        {
+          rel: "src/app/api/share/route.ts",
+          text: 'const s = await getSessionState(); if (s.state === "unavailable") return new Response(null, { status: 503 }); if (s.state !== "ok") return new Response(null, { status: 401 });',
+        },
+        { rel: "src/app/page.tsx", text: "const s = await getSession(); if (!s) redirect('/');" },
+        { rel: "src/lib/auth.ts", text: "export async function getSession() {} // 401" },
+        { rel: "src/app/api/x/route.ts", text: "// getSession() once answered status: 401 here" },
+      ]),
+    ).toEqual([]);
+  });
+
+  it("fails a Lab route that answers 401 from getSession() or verifySuiteToken()", () => {
+    const findings = sessionStateFindings([
+      { rel: "src/app/api/share/route.ts", text: "if (!(await getSession())) return Response.json({}, { status: 401 });" },
+      { rel: "src/lib/request-auth.ts", text: "const s = await verifySuiteToken(t); if (!s) throw new ApiError(401, 'x', 'y');" },
+    ]);
+    expect(findings).toHaveLength(2);
+    expect(findings[0]).toContain("check 35j");
   });
 });

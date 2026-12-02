@@ -6,7 +6,13 @@ import { redirect } from "next/navigation";
 
 import { resolvePersonAccess } from "@/lib/platform-client/core/decide";
 import type { AccessDenyReason, DoorState } from "@/lib/platform-client/core/types";
-import { getAuthToken, getSession, organisationDisplayName, type PlatformSession } from "@/lib/auth";
+import {
+  SessionUnavailableError,
+  getAuthToken,
+  getSessionState,
+  organisationDisplayName,
+  type PlatformSession,
+} from "@/lib/auth";
 import { db } from "@/lib/db";
 import { getLabGate, type LabGate } from "@/lib/platform-access";
 import { door, platformUrl } from "@/lib/platform/door";
@@ -98,9 +104,18 @@ async function requestReturnTarget(): Promise<{ path: string | null; base: strin
   }
 }
 
-/** The signed-in session, or a redirect to the Suite login (back to this page). */
+/**
+ * The signed-in session, or a redirect to the Suite login (back to this page).
+ * When the Suite could not be asked it throws `SessionUnavailableError`
+ * instead: the error page offers "try again", never a login loop.
+ */
 export async function requireSession(): Promise<PlatformSession> {
-  const session = await getSession();
+  const result = await getSessionState();
+  if (result.state === "unavailable") {
+    console.error("[rbac] session=unavailable: the Suite could not be asked; answering try again, not the login.");
+    throw new SessionUnavailableError();
+  }
+  const session = result.state === "ok" ? result.session : null;
   if (!session) {
     const target = await requestReturnTarget();
     const login = loginUrl(target.path, target.base);

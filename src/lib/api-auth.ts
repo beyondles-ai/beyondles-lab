@@ -442,6 +442,9 @@ async function requireRegisteredBearer(
     if (outcome.reason === "not_configured") {
       throw new ApiError(503, "not_configured", "This kind of token is not configured on this server.");
     }
+    if (outcome.reason === "unavailable") {
+      throw new ApiError(503, "token_check_unavailable", "The person of this token could not be checked right now; try again later.");
+    }
     throw new ApiError(
       401,
       "unauthorized",

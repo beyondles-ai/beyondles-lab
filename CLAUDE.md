@@ -263,7 +263,9 @@ Never change (this is the frame, reviewed centrally):
   only on the address go into `ADDRESS_PLAN` with an executor in
   `ADDRESS_EXECUTORS` (organisation and address in every `where`). A Lab key also works as `Authorization: Bearer <key>`;
   credentials are read only by `readCredential()` (`src/lib/credential.ts`,
-  check 35a), never by a route itself. A token that is not a key (the Lab's
+  check 35a), never by a route itself. A route that answers 401 reads the session with
+  `getSessionState()` / `verifySuiteTokenState()` and answers 503 when the
+  Suite is `unavailable`, never 401 (check 35j). A token that is not a key (the Lab's
   OAuth door, a forwarded Suite token) is accepted only when registered in
   `src/lib/bearer-verifiers.ts` (check 35h); it then acts as a USER key of
   its person and every scope check still runs. A caller for many

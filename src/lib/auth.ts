@@ -149,18 +149,54 @@ function cachePut(key: string, session: PlatformSession | null): void {
   });
 }
 
+/**
+ * What the Suite said about a token (Dev #496). `signed-out` is a clear
+ * answer (401, 403, foreign user, broken token); `unavailable` means the
+ * Suite could not be asked (5xx, rate limit, network error, no Suite
+ * configured). Callers never treat `unavailable` as signed out: no login
+ * redirect (the Suite login is down too) and no 401.
+ */
+export type SessionState =
+  | { state: "ok"; session: PlatformSession }
+  | { state: "signed-out" }
+  | { state: "unavailable" };
+
+const SIGNED_OUT: SessionState = { state: "signed-out" };
+const UNAVAILABLE: SessionState = { state: "unavailable" };
+
+function fromSession(session: PlatformSession | null): SessionState {
+  return session ? { state: "ok", session } : SIGNED_OUT;
+}
+
+/** Thrown by `requireSession` when the Suite could not be asked; the error pages offer "try again". */
+export class SessionUnavailableError extends Error {
+  constructor() {
+    super("The Suite could not be asked about this session; try again later.");
+    this.name = "SessionUnavailableError";
+  }
+}
+
 /** Exported for the unit test; takes a fetch so no network is needed. */
 export async function introspect(
   token: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<PlatformSession | null> {
+  const result = await introspectState(token, fetchImpl);
+  return result.state === "ok" ? result.session : null;
+}
+
+/** Like `introspect`, but says whether the Suite was unavailable. */
+export async function introspectState(
+  token: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<SessionState> {
   const key = createHash("sha256").update(token).digest("hex");
   const hit = introspectionCache.get(key);
-  if (hit && hit.validUntil > Date.now()) return hit.session;
+  if (hit && hit.validUntil > Date.now()) return fromSession(hit.session);
   if (hit) introspectionCache.delete(key);
 
   const suite = platformUrl();
-  if (!suite) return null; // no Suite configured and no local secret: nobody
+  if (!suite) return UNAVAILABLE; // no Suite configured and no local secret: nobody can be confirmed
 
   let res: Response;
   try {
@@ -170,7 +206,7 @@ export async function introspect(
       signal: AbortSignal.timeout(INTROSPECTION_TIMEOUT_MS),
     });
   } catch {
-    return null; // network error: not cached, next request tries again
+    return UNAVAILABLE; // network error: not cached, next request tries again
   }
 
   if (res.ok) {
@@ -201,27 +237,36 @@ export async function introspect(
       session = null;
     }
     cachePut(key, session);
-    return session;
+    return fromSession(session);
   }
 
   // A clear rejection (401 signed out, 403 organisation blocked) may be
   // cached; 5xx and rate limits are not.
-  if (res.status === 401 || res.status === 403) cachePut(key, null);
-  return null;
+  if (res.status === 401 || res.status === 403) {
+    cachePut(key, null);
+    return SIGNED_OUT;
+  }
+  return UNAVAILABLE;
 }
 
 // ---------------------------------------------------------------------------
 // Entry point
 // ---------------------------------------------------------------------------
 
-/** The signed-in session, or `null` when there is none. */
+/** The signed-in session, or `null` when there is none (or the Suite could not be asked). */
 export async function getSession(): Promise<PlatformSession | null> {
+  const result = await getSessionState();
+  return result.state === "ok" ? result.session : null;
+}
+
+/** Like `getSession`, but says whether the Suite was unavailable. */
+export async function getSessionState(): Promise<SessionState> {
   const token = await getAuthToken();
-  if (!token) return null;
+  if (!token) return SIGNED_OUT;
 
   const secret = localJwtSecret();
-  if (secret) return verifyLocally(token, secret);
-  return introspect(token);
+  if (secret) return fromSession(verifyLocally(token, secret));
+  return introspectState(token);
 }
 
 /**
@@ -230,11 +275,17 @@ export async function getSession(): Promise<PlatformSession | null> {
  * and audience, same introspection. Expired, revoked or foreign = `null`.
  */
 export async function verifySuiteToken(token: string): Promise<PlatformSession | null> {
+  const result = await verifySuiteTokenState(token);
+  return result.state === "ok" ? result.session : null;
+}
+
+/** Like `verifySuiteToken`, but says whether the Suite was unavailable. */
+export async function verifySuiteTokenState(token: string): Promise<SessionState> {
   const clean = token.trim();
-  if (clean === "") return null;
+  if (clean === "") return SIGNED_OUT;
   const secret = localJwtSecret();
-  if (secret) return verifyLocally(clean, secret);
-  return introspect(clean);
+  if (secret) return fromSession(verifyLocally(clean, secret));
+  return introspectState(clean);
 }
 
 /** The issuer and audience a Suite access token carries (read before routing, never trusted). */

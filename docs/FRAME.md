@@ -1426,6 +1426,20 @@ route, a bad or repeated key variable, a key variable missing in
 `.env.example`, and the key check anywhere else.
 `tests/unit/lab-platform-door.test.ts`, `tests/unit/lab-extensions.test.ts`.
 
+**Suite unavailable is not signed out (check 35j).** `getSessionState()` and
+`verifySuiteTokenState()` in `src/lib/auth.ts` answer `ok`, `signed-out` or
+`unavailable`. `unavailable` means the Suite could not be asked (5xx, rate
+limit, network error, no Suite configured); it is never cached. The frame
+acts on it the same way everywhere: `requireSession` throws
+`SessionUnavailableError` (the error page offers "try again", never a login
+loop), the notification bell answers 503 `UNAVAILABLE`, and a forwarded Suite
+token at an API door answers 503 `token_check_unavailable`. `getSession()` and
+`verifySuiteToken()` stay and still say `null` for both. A Lab file that
+answers 401 uses the state functions and answers 503 on `unavailable`; check
+35j fails a file that answers 401 from `getSession()` or `verifySuiteToken()`.
+A Lab never asks the Suite's `/api/auth/me` itself.
+`tests/unit/session-unavailable.test.ts`, `tests/unit/lab-extensions.test.ts`.
+
 **Dev port of the MCP self-call (check 35g).** Without `MCP_SELF_BASE_URL`
 and `PORT`, the MCP self-call goes to `http://127.0.0.1:<LAB_DEV_PORT>`.
 `LAB_DEV_PORT` is declared once in `src/lib/lab.ts`; after `npm run rename`

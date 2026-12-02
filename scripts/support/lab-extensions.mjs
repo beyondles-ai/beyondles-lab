@@ -44,6 +44,10 @@
  *       listed; each exported handler starts with checkLabPlatformKey(request,
  *       "<id>"); the route never opens the machine door; every key variable
  *       is LAB_PLATFORM_<NAME>_KEY, unique, and in .env.example.
+ *  35j  A Lab file that answers 401 never decides it from getSession() or
+ *       verifySuiteToken(): those say `null` for "signed out" AND for "the
+ *       Suite could not be asked". It uses getSessionState() /
+ *       verifySuiteTokenState() and answers 503 on `unavailable`.
  *
  * Text rules on purpose (no parser): comments are blanked first, so a
  * comment may NAME a rule. A finding names the file and the rule.
@@ -451,12 +455,37 @@ export function labPlatformRouteFindings(files, envExample = "") {
   return out;
 }
 
+const SESSION_FRAME = new Set([
+  "src/lib/auth.ts",
+  "src/lib/rbac.ts",
+  "src/lib/bearer-door.ts",
+  "src/lib/api-auth.ts",
+  "src/app/not-found.tsx",
+]);
+const NULL_SESSION_CALL = /\b(?:getSession|verifySuiteToken)\s*\(/;
+const ANSWERS_401 = /\bstatus\s*:\s*401\b|\(\s*401\s*,|\bstatus\s*===?\s*401\b/;
+
+/** 35j: "the Suite could not be asked" never becomes a 401. */
+export function sessionStateFindings(files) {
+  const out = [];
+  for (const { rel, text } of files) {
+    if (!rel.startsWith("src/") || SESSION_FRAME.has(rel) || GENERATED.test(rel)) continue;
+    const code = codeOnly(text);
+    if (NULL_SESSION_CALL.test(code) && ANSWERS_401.test(code))
+      out.push(
+        `${rel}: answers 401 from getSession()/verifySuiteToken(), which also say null when the Suite could not be asked; use getSessionState()/verifySuiteTokenState() and answer 503 on "unavailable" (docs/FRAME.md 7c, check 35j)`,
+      );
+  }
+  return out;
+}
+
 /** Block 35: every Lab extension rule. */
 export function labExtensionFindings({ files, pkg, envExample = "" }) {
   return [
     ...bearerVerifierFindings(files),
     ...labPlatformRouteFindings(files, envExample),
     ...credentialReaderFindings(files),
+    ...sessionStateFindings(files),
     ...exportFilesFindings(files),
     ...healthExtraFindings(files),
     ...publicPathFindings(files),
