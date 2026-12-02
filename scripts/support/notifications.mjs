@@ -47,7 +47,9 @@ const DIRECT_CHANNELS = [
     "service worker or browser push subscription: they live on the Suite origin only (docs/FRAME.md 9.7)",
   ],
   [
-    /\/api\/v1\/notify\b/,
+    // The preference store under /api/v1/notify/preferences sends nothing (a
+    // Lab may import a person's opt-outs there); every other path is the door.
+    /\/api\/v1\/notify\b(?!\/preferences(?![\w-]))/,
     "own call of the notification door: use notify() from @/lib/notifications/core, it never throws and knows the answer",
   ],
 ];

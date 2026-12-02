@@ -60,6 +60,12 @@ function entryInArea(area: string): { name: string; text: string } {
   return { name: m[1], text: m[0] };
 }
 
+/**
+ * The catalogue's vocabulary line, whatever the Lab lists there (the frame's
+ * `SCOPE_MODEL.ALL_SCOPES`, or that plus its legacy names).
+ */
+const VOCABULARY = /vocabulary:\s*(\[[^\n]*\]|[\w.]+),/;
+
 const findingsWith = (overrides: Record<string, string | null>) =>
   keyAreaFindings(repoWith(overrides)).join("\n");
 
@@ -130,8 +136,8 @@ describe("key areas rule (check:frame block 32)", () => {
   it("fails an area that collides with an extra scope", () => {
     const original = real.read(SCOPES_FILE);
     const scopes = original.replace(
-      "export const LAB_SCOPES = {",
-      `export const LAB_SCOPES = {
+      /export const LAB_SCOPES\b[^=]*=\s*\{/,
+      (opening) => `${opening}
   "${A.id}:write": {
     de: "x",
     en: "x",
@@ -188,10 +194,7 @@ describe("key areas rule (check:frame block 32)", () => {
   it("fails an area that collides with a legacy name in the catalogue's vocabulary", () => {
     const catalogue = real
       .read(CATALOGUE)
-      .replace(
-        "vocabulary: SCOPE_MODEL.ALL_SCOPES,",
-        `vocabulary: [...SCOPE_MODEL.ALL_SCOPES, "${A.id}:read"],`,
-      );
+      .replace(VOCABULARY, (_line, list: string) => `vocabulary: [...${list}, "${A.id}:read"],`);
     expect(catalogue).not.toBe(real.read(CATALOGUE));
     expect(findingsWith({ [CATALOGUE]: catalogue })).toMatch(
       new RegExp(`area "${A.id}" collides with the legacy scope "${A.id}:read" in src/server/function-catalogue\.ts`),
@@ -199,10 +202,7 @@ describe("key areas rule (check:frame block 32)", () => {
     // A legacy name that is no area scope is fine.
     const harmless = real
       .read(CATALOGUE)
-      .replace(
-        "vocabulary: SCOPE_MODEL.ALL_SCOPES,",
-        `vocabulary: [...SCOPE_MODEL.ALL_SCOPES, "${A.id}:export"],`,
-      );
+      .replace(VOCABULARY, (_line, list: string) => `vocabulary: [...${list}, "${A.id}:export"],`);
     expect(keyAreaFindings(repoWith({ [CATALOGUE]: harmless }))).toEqual([]);
   });
 });

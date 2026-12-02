@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
@@ -161,7 +161,8 @@ function sourceFiles(): { rel: string; text: string }[] {
   const out: { rel: string; text: string }[] = [];
   for (const dir of [srcRoot, path.resolve(__dirname, "..", "..", "scripts")]) {
     for (const rel of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
-      if (!/\.(ts|tsx|mjs|js)$/.test(rel)) continue;
+      // A route folder may carry a file-like name (src/app/embed.js/route.ts).
+      if (!/\.(ts|tsx|mjs|js)$/.test(rel) || !statSync(path.join(dir, rel)).isFile()) continue;
       out.push({ rel, text: readFileSync(path.join(dir, rel), "utf8") });
     }
   }
@@ -291,7 +292,9 @@ describe("check:frame block 16 (every scheduled job reports)", () => {
 
   it("reads the same lists as the runtime, and this Lab passes", () => {
     expect(scheduledJobNames(read("src/server/jobs/heartbeat.ts"))).toEqual(SCHEDULED_JOBS.map((j) => j.name));
-    expect(runnableJobNames(read("src/server/jobs/jobs.ts")).length).toBeGreaterThan(0);
+    // Jobs run through JOBS, or (a queue-worker Lab) through framed runJob calls.
+    const runnable = runnableJobNames(read("src/server/jobs/jobs.ts")).length;
+    expect(runnable + framedCallNames(sourceFiles()).size).toBeGreaterThan(0);
   });
 
   it("fails a scheduled job that neither is in JOBS nor runs through runJob with realJobDeps", () => {

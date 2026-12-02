@@ -104,6 +104,13 @@ shared number (section 7, block 24).
 - `organisationId` comes from the confirmed token, never from the answer body,
   never from a request. Empty or non-uuid = reject. A platform answer for a
   different organisation than the token is refused (`src/lib/rbac.ts`).
+- **The first visit is safe under parallel requests.** A page load fires many
+  requests at once; for a new person or organisation each sees "no row" and
+  creates it, and the database refuses all but one (Prisma P2002). Every
+  create-if-missing of a mirror row (organisation, and in a Lab its user or
+  membership rows) runs through `createIfMissing()` from `src/lib/rbac.ts`:
+  a lost race counts as success, every other error is thrown. Test:
+  `tests/unit/ensure-organisation.test.ts`.
 - `JWT_SECRET` only with `ALLOW_LOCAL_JWT=true` and only in development/CI.
   A production process with `JWT_SECRET` and without the switch refuses to
   start (`src/lib/jwt-guard.ts`, `src/instrumentation.ts`); with the switch
@@ -1489,7 +1496,8 @@ Checked by `npm run check:frame` block 33 (rule in
 module in the manifest, `notifications` on `AppShell`, the public path, the
 registration at start, the route without settings routes; and findings for
 ntfy, `web-push`, a service worker or push subscription, an own call of
-`/api/v1/notify`, a prisma model that looks like an own notification, inbox or
+`/api/v1/notify` (the preference store under `/api/v1/notify/preferences`
+sends nothing and stays allowed), a prisma model that looks like an own notification, inbox or
 push-subscription table, and the template's example group in a real Lab.
 `tests/unit/notification-types.test.ts` holds the type list (hash, names, texts,
 bell-only defaults) and checks that every type a Lab sends is registered and
