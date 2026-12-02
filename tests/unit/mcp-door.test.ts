@@ -159,16 +159,16 @@ afterEach(() => {
 
 describe("requireApiKey: the token path (2.4)", () => {
   it("a person token (no agent) gets the person's view, checked at the platform", async () => {
-    const token = signToken({ aud: AUD, org: ORG, sub: USER, role: "admin", cp: "bookinglab", jti: "aaaaaaaa-aaaa-4aaa-8aaa-000000000101" });
+    const token = signToken({ aud: AUD, org: ORG, sub: USER, role: "admin", cp: "foreignlab", jti: "aaaaaaaa-aaaa-4aaa-8aaa-000000000101" });
     const key = await requireApiKey(req("/api/v1/notes", bearer(token)));
     expect(key).toMatchObject({
       organisationId: ORG,
       keyId: "obo:aaaaaaaa-aaaa-4aaa-8aaa-000000000101",
-      keyName: "bookinglab",
+      keyName: "foreignlab",
       createdByUserId: USER,
       kind: "user",
       via: "on-behalf",
-      onBehalf: { callingProduct: "bookinglab", userId: USER, role: "admin", agent: null, tokenId: "aaaaaaaa-aaaa-4aaa-8aaa-000000000101" },
+      onBehalf: { callingProduct: "foreignlab", userId: USER, role: "admin", agent: null, tokenId: "aaaaaaaa-aaaa-4aaa-8aaa-000000000101" },
     });
     expect(key.access).toMatchObject({ userId: USER, organisationId: ORG, productRole: "user", collections: [{ id: "c-sales" }] });
     expect(personCalls()).toHaveLength(1);
@@ -301,7 +301,7 @@ describe("requireApiKey: the token path (2.4)", () => {
   });
 
   it("a refused token answers 401 with the challenge", async () => {
-    const refused = await refusal(requireApiKey(req("/api/v1/notes", bearer(signToken({ aud: "bookinglab", org: ORG, sub: USER })))));
+    const refused = await refusal(requireApiKey(req("/api/v1/notes", bearer(signToken({ aud: "foreignlab", org: ORG, sub: USER })))));
     expect(refused).toMatchObject({ status: 401, code: "unauthorized" });
     expect(refused.headers["WWW-Authenticate"]).toBe('Bearer error="invalid_token"');
   });
@@ -487,7 +487,7 @@ describe("POST /api/mcp", () => {
 
   it("tools/call forwards exactly the token to the self-call and writes the log line", async () => {
     const log = vi.mocked(console.log);
-    const token = signToken({ aud: AUD, org: ORG, sub: USER, cp: "bookinglab", jti: "aaaaaaaa-aaaa-4aaa-8aaa-000000000202" });
+    const token = signToken({ aud: AUD, org: ORG, sub: USER, cp: "foreignlab", jti: "aaaaaaaa-aaaa-4aaa-8aaa-000000000202" });
     const res = await mcpRoute(
       req("/api/mcp", bearer(token), { method: "POST", body: rpc("tools/call", { name: "examplelab_list_notes", arguments: {} }) }),
     );
@@ -495,7 +495,7 @@ describe("POST /api/mcp", () => {
     const self = calls.find((c) => c.url.startsWith("http://127.0.0.1:3390/api/v1/notes"));
     expect(self?.headers).toEqual({ authorization: `Bearer ${token}` });
     expect(log.mock.calls.map((c) => String(c[0]))).toContain(
-      `[tool-door] via=on-behalf cp=bookinglab org=${ORG} sub=${USER} agent=- tool=examplelab_list_notes outcome=ok jti=aaaaaaaa-aaaa-4aaa-8aaa-000000000202 key=-`,
+      `[tool-door] via=on-behalf cp=foreignlab org=${ORG} sub=${USER} agent=- tool=examplelab_list_notes outcome=ok jti=aaaaaaaa-aaaa-4aaa-8aaa-000000000202 key=-`,
     );
   });
 
@@ -506,7 +506,7 @@ describe("POST /api/mcp", () => {
     expect(((await ambiguous.json()) as { error: { code: number } }).error.code).toBe(-32600);
 
     const wrong = await mcpRoute(
-      req("/api/mcp", bearer(signToken({ aud: "bookinglab", org: ORG })), { method: "POST", body: rpc("tools/list") }),
+      req("/api/mcp", bearer(signToken({ aud: "foreignlab", org: ORG })), { method: "POST", body: rpc("tools/list") }),
     );
     expect(wrong.status).toBe(401);
     expect(wrong.headers.get("www-authenticate")).toBe('Bearer error="invalid_token"');

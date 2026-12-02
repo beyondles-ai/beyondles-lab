@@ -20,7 +20,7 @@ import {
   NOTES_EXPIRY_CRON,
   hasNotesExample,
 } from "../../scripts/support/mandatory-files.mjs";
-import { cleanLabs, ctxOf, repoRoot } from "../fixtures/check-frame/lab";
+import { cleanLabs, ctxOf, repoRoot, TEMPLATE_KEY, TEMPLATE_NAME } from "../fixtures/check-frame/lab";
 
 /**
  * The blocks that live in scripts/check-frame.mjs itself: 1, 5, 5b, 8, 9,
@@ -33,8 +33,8 @@ afterEach(cleanLabs);
 const LAB_TS =
   'export const LAB_KEY = "samplelab";\nexport const LAB_NAME = "SampleLab";\n';
 const TEMPLATE_PKG = JSON.stringify({
-  name: "examplelab",
-  description: "ExampleLab, built from the beyondles-lab template.",
+  name: TEMPLATE_KEY,
+  description: `${TEMPLATE_NAME}, built from the beyondles-lab template.`,
 });
 const LAB_PKG = JSON.stringify({
   name: "samplelab",
@@ -168,7 +168,7 @@ describe("block 8: template leftovers", () => {
       {
         "package.json": TEMPLATE_PKG,
         "src/lib/lab.ts":
-          'export const LAB_KEY = "examplelab";\nexport const LAB_NAME = "ExampleLab";\n',
+          `export const LAB_KEY = "${TEMPLATE_KEY}";\nexport const LAB_NAME = "${TEMPLATE_NAME}";\n`,
       },
       { manifest },
     );
