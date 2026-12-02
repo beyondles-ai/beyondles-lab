@@ -223,9 +223,15 @@ in `app-shell/HOST-CONTRACT.md` in the shared repo.
   `by-app-table`, `by-app-rows`, `by-app-btn`, `by-app-text-link`.
 - **States.** No `src/app/(app)/loading.tsx` and no `src/app/loading.tsx`: a
   group-wide or root loading boundary turns `notFound()` into HTTP 200 instead
-  of 404 (`check:frame` block 13 fails on both). A page that
-  needs a loading state renders `PageState variant="loading"` in its own
-  `loading.tsx` next to a page that never calls `notFound()`.
+  of 404 (`check:frame` block 13 fails on both). The same holds for every
+  `loading.tsx` in or above a page that calls `notFound()` (block 13 fails
+  it too). The supported pattern for such a page: decide not-found and
+  redirects first, then wrap only the slow part in
+  `<Suspense fallback={<PageState variant="loading" />}>` (example:
+  `src/app/(app)/notes/[noteId]/page.tsx`). A `loading.tsx` with
+  `PageState variant="loading"` is fine next to a page (and its sub-pages)
+  that never calls `notFound()`. `tests/unit/loading-states.test.ts` guards
+  this in every Lab.
   `src/app/(app)/error.tsx` ("Try again", "Contact support"),
   `src/app/(app)/not-found.tsx` (`notFound()` inside the signed-in area),
   `src/app/not-found.tsx` (an address that matches no page: inside the frame
@@ -247,6 +253,12 @@ in `app-shell/HOST-CONTRACT.md` in the shared repo.
   2026-12-01). HTML mail templates, report renderers, embeddable scripts and
   widgets, and public pages rendered with inline styles are out of scope:
   they cannot read the Lab's stylesheet, so they carry literal colours.
+  A customer's own brand colour is data, not a UI colour: a hex literal
+  passed to `value`, `defaultValue` or `placeholder` of an
+  `<input type="color">`, or held in a constant named like
+  `DEFAULT_BRAND_COLOUR` that the file uses only in those props of an
+  `<input>`, passes block 13. A hex in `className`, `style` or any other
+  prop still fails.
 - **No native browser dialogs.** No `confirm(`, `alert(` or `prompt(` (also
   as `window.`): they cannot be styled or translated and block the page. Ask
   inside the page instead (a confirmation step or a dialog in the Beyondles
@@ -1637,8 +1649,10 @@ test; only the rest is review.
 - **7b Formal German.** No "du" or informal plural in `messages/de.json`.
   Why: the whole platform addresses customers with "Sie". Enforced by: check
   block 7b and `tests/unit/i18n.test.ts`.
-- **8 Renamed and example replaced.** A real Lab carries no `examplelab` or
-  `ExampleLab` outside the generated shared copies, and no template example
+- **8 Renamed and example replaced.** A real Lab carries no template key or
+  display name (the words `example` and `lab` written together, in any case;
+  spelled apart here so that `npm run rename` leaves this sentence naming the
+  template) outside the generated shared copies, and no template example
   file with its unchanged template content, none of the four icons is still the
   template's and `design/app-icon.svg` no longer holds the template
   placeholder. Why: leftovers ship the template's demo object and icon to

@@ -51,7 +51,7 @@ export function toApiError(error: ServiceError): ApiError {
   );
 }
 
-/** The code the screen turns into its own text (`notes.errors.<code>`); unknown errors are `internal_error`. */
+/** The code the screen turns into its own text (`<namespace>.errors.<code>`); unknown errors are `internal_error`. */
 export function actionErrorCode(error: unknown): string {
   if (error instanceof ServiceError) return error.code;
   if (error instanceof ApiError) return error.code;

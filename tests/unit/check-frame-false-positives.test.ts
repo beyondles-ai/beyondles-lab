@@ -474,3 +474,58 @@ describe("flock -n never passes", () => {
     expect(nonBlockingFlock("if ! flock -n 9; then exit 0; fi")).toBe(true);
   });
 });
+
+describe("block 13: a customer's own brand colour in a colour input is data", () => {
+  const page = (body: string) => ({ "src/app/(app)/brand/page.tsx": body });
+  const hexFindings = (body: string) =>
+    block("13", page(body)).findings.filter((f: string) => /raw hex/.test(f));
+
+  it("allows a hex passed to value, defaultValue or placeholder of <input type=\"color\">", () => {
+    const body = [
+      "export default function P({ c }: { c?: string }) {",
+      "  return (",
+      "    <form>",
+      '      <input type="color" name="a" defaultValue="#0a2540" />',
+      '      <input name="b" type="color" value={c ?? "#112233"} onChange={() => undefined} />',
+      '      <input type={"color"} placeholder="#abc" />',
+      "    </form>",
+      "  );",
+      "}",
+    ].join("\n");
+    expect(hexFindings(body)).toEqual([]);
+  });
+
+  it("allows a default brand colour constant used only in input values", () => {
+    const body = [
+      'const DEFAULT_BRAND_COLOUR = "#0a2540";',
+      "export default function P() {",
+      '  return <input type="text" name="brand" defaultValue={DEFAULT_BRAND_COLOUR} placeholder={DEFAULT_BRAND_COLOUR} />;',
+      "}",
+    ].join("\n");
+    expect(hexFindings(body)).toEqual([]);
+  });
+
+  it("still fails a hex in className, style, another prop or element, and a brand constant used elsewhere", () => {
+    const body = [
+      'const DEFAULT_BRAND_COLOUR = "#0a2540";',
+      'const DEFAULT_BRAND_COLOR = "#0b2540";',
+      "export default function P() {",
+      "  return (",
+      "    <form>",
+      '      <input type="color" className="bg-[#123456]" defaultValue="#0a2540" />',
+      '      <input type="color" style={{ color: "#654321" }} />',
+      '      <input type="color" data-x="#111111" />',
+      '      <input type="text" defaultValue="#222222" />',
+      '      <div title="#333333" />',
+      '      <input type="text" defaultValue={DEFAULT_BRAND_COLOUR} />',
+      "      <p style={{ color: DEFAULT_BRAND_COLOUR }} />",
+      "      <input type=\"text\" value={DEFAULT_BRAND_COLOR} onChange={() => undefined} />",
+      "      <span>{DEFAULT_BRAND_COLOR}</span>",
+      "    </form>",
+      "  );",
+      "}",
+    ].join("\n");
+    const lines = hexFindings(body).map((f: string) => Number(/:(\d+):/.exec(f)?.[1]));
+    expect(lines).toEqual([1, 2, 6, 7, 8, 9, 10]);
+  });
+});

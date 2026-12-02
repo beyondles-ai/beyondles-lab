@@ -193,7 +193,10 @@ Never change (this is the frame, reviewed centrally):
   Mail to the customer's customers through `sendCustomerMail` (own sender
   address, never `strictFrom`). Visitor or contact data: erasure inside the
   Lab with `mayEraseSubjectData`, counts-only audit. No dashes or arrows in
-  texts; every page has loading, error, empty and no-access states; ask
+  texts; every page has loading, error, empty and no-access states (a page
+  that calls `notFound()` has no `loading.tsx` in or above it: decide
+  not-found first, then `<Suspense fallback={<PageState variant="loading" />}>`
+  around the slow part); ask
   before anything destructive. Block 15 of `check:frame` fails; the
   checklist in `docs/BUILDING.md` covers the rest.
 - **AI door.** Calls to `/api/llm`, `/api/media`, `/api/embeddings` and

@@ -1,4 +1,4 @@
-import { getAuthToken } from "@/lib/auth";
+import { getAuthToken, getSession } from "@/lib/auth";
 import { createNotificationRoutes } from "@/lib/notifications/next/routes";
 
 /**
@@ -8,7 +8,10 @@ import { createNotificationRoutes } from "@/lib/notifications/next/routes";
  * session cookie (the Lab's own reader, `getAuthToken`) and passes the call to
  * the platform's notification door with the Lab's service key.
  *
- * The route checks the session itself and answers 401 without one, so
+ * The route forwards only after the Lab's own session check (`getSession`)
+ * passed: a forged or expired cookie gets a local 401 and the platform is
+ * never called with it next to the Lab's service key. Because the route
+ * answers 401 itself,
  * `src/middleware.ts` lists `/api/platform-notifications` as a public path (a
  * redirect to the Suite login would break a background `fetch`). Settings
  * routes are not mounted here: they exist in the Suite only, the bell links
@@ -26,18 +29,33 @@ const routes = createNotificationRoutes({
 
 type Context = { params: Promise<{ path?: string[] }> };
 
+/** 401 without a session the Lab itself accepts; no platform call. */
+async function withSession(
+  handler: (request: Request, context: Context) => Promise<Response>,
+  request: Request,
+  context: Context,
+): Promise<Response> {
+  if (!(await getSession())) {
+    return Response.json(
+      { success: false, error: { code: "UNAUTHENTICATED", message: "Sign in to see notifications." } },
+      { status: 401, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+  return handler(request, context);
+}
+
 export async function GET(request: Request, context: Context) {
-  return routes.GET(request, context);
+  return withSession(routes.GET, request, context);
 }
 
 export async function POST(request: Request, context: Context) {
-  return routes.POST(request, context);
+  return withSession(routes.POST, request, context);
 }
 
 export async function PUT(request: Request, context: Context) {
-  return routes.PUT(request, context);
+  return withSession(routes.PUT, request, context);
 }
 
 export async function DELETE(request: Request, context: Context) {
-  return routes.DELETE(request, context);
+  return withSession(routes.DELETE, request, context);
 }

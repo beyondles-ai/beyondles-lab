@@ -31,9 +31,15 @@
  * src/lib/notification-types.ts does not exist (block 33 holds the rest).
  *
  * Digests are sha256 over the text with LF line endings, after the Lab's
- * names are turned back into the template's (`LAB_NAME` -> ExampleLab,
- * `LAB_KEY` upper case -> EXAMPLELAB, `LAB_KEY` -> examplelab, whole names, longest
- * first): the inverse of `npm run rename`.
+ * names are turned back into the template's (`LAB_NAME` -> the template's
+ * display name, `LAB_KEY` upper case -> the template's key in upper case,
+ * `LAB_KEY` -> the template's key; whole names, longest first): the inverse
+ * of `npm run rename`.
+ *
+ * This file names the template's key and display name only through
+ * `TEMPLATE` (built from parts), never as a plain word: `npm run rename`
+ * would otherwise turn them into the Lab's own name in a Lab's copy, and the
+ * refusal below would name the Lab where the template is meant.
  *
  * The manifest is read next to the RUNNING check, never from `--root`: in a
  * Lab's CI it compares with the frame that Lab took; run from a fresh
@@ -232,7 +238,7 @@ export function normaliseText(text, { labKey, labName } = {}) {
     // Whole names only: a key that is the tail of a longer word must not turn
     // that word back into the template's name. Upper case is bounded by
     // upper-case letters, the key and the name by lower-case ones, so
-    // compounds such as `EXAMPLELAB_URL` or `examplelabUrl` still map.
+    // compounds such as `<KEY>_URL` or `<key>Url` still map.
     const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     for (const [from, to] of pairs) {
       const letters = from === from.toUpperCase() ? "A-Z" : "a-z";
@@ -386,7 +392,7 @@ if (isMainModule(import.meta.url)) {
   const labKey = (lab.match(/LAB_KEY\s*=\s*"([^"]+)"/) ?? [])[1];
   if (labKey !== TEMPLATE.key || !/\btemplate\b/.test(pkg.description ?? "")) {
     console.error(
-      "refused: only the template (LAB_KEY examplelab, package description names the template) writes the frame manifest; a Lab takes the template's file",
+      `refused: only the template (LAB_KEY ${TEMPLATE.key}, package description names the template) writes the frame manifest; a Lab takes the template's file`,
     );
     process.exit(1);
   }

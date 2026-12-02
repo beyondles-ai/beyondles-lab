@@ -84,6 +84,28 @@ describe("check-frame against an empty or odd Lab folder", () => {
     expect(out).not.toMatch(/missing mandatory file: src\/app\/\(app\)\/loading\.tsx/);
   });
 
+  it("flags a loading.tsx in or above a page that calls notFound(), not one beside a page that never does", () => {
+    const page404 =
+      'import { notFound } from "next/navigation";\nexport default function P() { notFound(); }\n';
+    const plain = "export default function P() { return null; }\n";
+    const loading = "export default function L() { return null; }\n";
+    const { out } = runCheck(
+      lab({
+        "package.json": '{"name":"x"}',
+        "src/app/(app)/items/loading.tsx": loading,
+        "src/app/(app)/items/[id]/page.tsx": page404,
+        "src/app/(app)/things/[id]/loading.tsx": loading,
+        "src/app/(app)/things/[id]/page.tsx": page404,
+        "src/app/(app)/reports/loading.tsx": loading,
+        "src/app/(app)/reports/page.tsx": plain,
+        "src/app/(app)/reports/[id]/page.tsx": "// notFound() only in a comment\n" + plain,
+      }),
+    );
+    expect(out).toMatch(/items\/loading\.tsx: sits in or above src\/app\/\(app\)\/items\/\[id\]\/page\.tsx/);
+    expect(out).toMatch(/things\/\[id\]\/loading\.tsx: sits in or above/);
+    expect(out).not.toMatch(/reports\/loading\.tsx/);
+  });
+
   it("ignores :root tokens and plain .ts Suite helpers, still flags real uses", () => {
     const root = lab({
       "package.json": '{"name":"x"}',
