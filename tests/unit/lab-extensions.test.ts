@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { credentialReaderFindings, healthExtraFindings, publicPathFindings } from "../../scripts/support/lab-extensions.mjs";
+import { credentialReaderFindings, exportFilesFindings, healthExtraFindings, publicPathFindings } from "../../scripts/support/lab-extensions.mjs";
 
 describe("check 35a: one reader of the Authorization header", () => {
   it("passes the frame helper and a route that uses readCredential", () => {
@@ -72,5 +72,43 @@ describe("check 35c: Lab public paths", () => {
     expect(findings).toMatch(/"\/".*root/);
     expect(findings).toMatch(/"\/b".*reason/);
     expect(findings).toMatch(/"c".*start with/);
+  });
+});
+
+describe("check 35b: Lab export files", () => {
+  const rel = "src/server/services/platform-export-files.ts";
+  it("passes the template default and a Lab that filters by organisation through its storage", () => {
+    expect(exportFilesFindings([{ rel, text: "export const EXPORT_FILES: ExportFiles = null;" }])).toEqual([]);
+    expect(
+      exportFilesFindings([
+        {
+          rel,
+          text: [
+            'import { storage } from "@/server/storage";',
+            "export const EXPORT_FILES: ExportFiles = async function* (organisationId) {",
+            "  const rows = await db.upload.findMany({ where: { organisationId } });",
+            "  for (const r of rows) yield { path: r.name, read: () => storage.read(r.key) };",
+            "};",
+          ].join("\n"),
+        },
+      ]),
+    ).toEqual([]);
+  });
+
+  it("fails a missing export, a file list without organisation filter, fs and fetch", () => {
+    expect(exportFilesFindings([{ rel, text: "export const FILES = null;" }])[0]).toContain("check 35b");
+    const findings = exportFilesFindings([
+      {
+        rel,
+        text: [
+          'import { createReadStream } from "node:fs";',
+          "export const EXPORT_FILES: ExportFiles = async function* () {",
+          "  const rows = await db.upload.findMany({});",
+          '  for (const r of rows) yield { path: r.name, read: () => fetch(r.url).then((x) => x.bytes()) };',
+          "};",
+        ].join("\n"),
+      },
+    ]);
+    expect(findings).toHaveLength(3);
   });
 });

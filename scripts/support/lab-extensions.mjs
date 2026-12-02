@@ -8,6 +8,11 @@
  *       so a Lab key sent as Bearer is recognised in exactly one place and no
  *       token reaches two verifiers.
  *
+ *  35b  src/server/services/platform-export-files.ts (Lab-owned) exports
+ *       EXPORT_FILES; when it is not null the code filters by
+ *       organisationId and reads through the Lab's storage service, never
+ *       `fs` or `fetch` in this file.
+ *
  *  35c  src/lib/public-paths.ts (Lab-owned) lists LAB_PUBLIC_PATHS as literal
  *       { path, reason } entries, no imports: each path starts with "/", is
  *       not "/" or "/api", has no wildcard, never sits at, below or above a
@@ -100,7 +105,8 @@ export function publicPathFindings(files) {
   const out = [];
   if (/^\s*import\b|\brequire\s*\(/m.test(code)) out.push(`${PUBLIC_PATHS_FILE}: imports code; the list stays a plain constant ${why}`);
   if (!/export\s+const\s+LAB_PUBLIC_PATHS\b/.test(code)) out.push(`${PUBLIC_PATHS_FILE}: does not export LAB_PUBLIC_PATHS ${why}`);
-  const listed = (code.match(/\bpath\s*:/g) ?? []).length;
+  // Count entries, not the type annotation `{ path: string; ... }`.
+  const listed = (code.match(/\bpath\s*:(?!\s*string\b)/g) ?? []).length;
   let parsed = 0;
   for (const m of code.matchAll(ENTRY)) {
     parsed += 1;
@@ -122,7 +128,32 @@ export function publicPathFindings(files) {
   return out;
 }
 
+const EXPORT_FILES_FILE = "src/server/services/platform-export-files.ts";
+
+/** 35b: Lab export files stay scoped to one organisation and go through storage. */
+export function exportFilesFindings(files) {
+  const file = files.find((f) => f.rel === EXPORT_FILES_FILE);
+  if (!file) return [];
+  const code = codeOnly(file.text);
+  const why = "(docs/FRAME.md 7c, check 35b)";
+  const out = [];
+  const decl = code.match(/export\s+const\s+EXPORT_FILES\b[^=]*=\s*([^;\n]*)/);
+  if (!decl) return [`${EXPORT_FILES_FILE}: does not export EXPORT_FILES ${why}`];
+  if (decl[1].trim() === "null") return out;
+  if (!/where\s*:\s*\{[^}]*\borganisationId\b/.test(code))
+    out.push(`${EXPORT_FILES_FILE}: EXPORT_FILES does not filter by organisationId ${why}`);
+  if (/from\s+["'`](?:node:)?fs(?:\/promises)?["'`]|require\(\s*["'`](?:node:)?fs/.test(code))
+    out.push(`${EXPORT_FILES_FILE}: reads the file system directly; use the Lab's storage service ${why}`);
+  if (/\bfetch\s*\(/.test(code)) out.push(`${EXPORT_FILES_FILE}: calls fetch directly; use the Lab's storage service ${why}`);
+  return out;
+}
+
 /** Block 35: every Lab extension rule. */
 export function labExtensionFindings({ files }) {
-  return [...credentialReaderFindings(files), ...healthExtraFindings(files), ...publicPathFindings(files)];
+  return [
+    ...credentialReaderFindings(files),
+    ...exportFilesFindings(files),
+    ...healthExtraFindings(files),
+    ...publicPathFindings(files),
+  ];
 }

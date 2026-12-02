@@ -1299,6 +1299,21 @@ a wildcard or pattern, a path at, below or above a frame path (`/api/v1`,
 without a reason. `tests/unit/public-paths.test.ts`,
 `tests/unit/lab-extensions.test.ts`.
 
+**Tenant export with files (check 35b).** A Lab that stores files sets
+`EXPORT_FILES` in the Lab-owned `src/server/services/platform-export-files.ts`
+to an async generator of `{ path, read }` for ONE organisation (default
+`null`). Only then, and only when the caller sends `Accept: application/zip`,
+`/api/platform/export` answers with a streamed ZIP (stored, ZIP64, one chunk
+in memory, `src/lib/zip-stream.ts`): `export.json` first (the same envelope as
+the JSON answer), the files under `files/`, `incomplete.json` last with
+`{ incomplete: [paths] }` for unsafe paths (traversal, absolute, control
+characters) and failed reads. Without the header the JSON answer is
+unchanged. Key and organisation checks come first, as before. Check 35b
+fails a missing `EXPORT_FILES` export, a non-null value without a
+`where: { organisationId ... }` filter, and direct `fs` or `fetch` in that
+file (read through the Lab's storage service). `tests/unit/zip-stream.test.ts`,
+`tests/unit/platform-export-zip.test.ts`, `tests/unit/lab-extensions.test.ts`.
+
 **Lab-owned health fields (check 35d).** `labHealthFields()` in the
 Lab-owned `src/lib/health-extra.ts` returns flat scalars that `/api/health`
 spreads first, so frame fields (`status`, `service`, `access`, `onBehalf`,

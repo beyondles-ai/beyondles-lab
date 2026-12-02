@@ -60,6 +60,9 @@ Change freely (this is the product):
 - `src/lib/notification-types.ts` — the notification types your Lab sends to
   members (section 2, "Notifications"); `notify()` calls at the event sites in
   `src/server/**`.
+- `src/server/services/platform-export-files.ts` — `EXPORT_FILES`, the
+  Lab's stored files for the tenant export as a streamed ZIP (filter by
+  `organisationId`, read through your storage service; check 35b).
 - `src/lib/health-extra.ts` — extra fields of the public health answer:
   state words only, synchronous, no database or network (check 35d).
 - `src/lib/public-paths.ts` — the Lab's own public paths (`{ path, reason }`,
@@ -71,7 +74,7 @@ Never change (this is the frame, reviewed centrally):
 - `src/lib/auth.ts`, `src/middleware.ts`, `src/lib/jwt-guard.ts`,
   `src/instrumentation.ts`, `src/lib/rbac.ts`, `src/lib/access-rules.ts`,
   `src/lib/platform-access.ts`, `src/lib/platform/**`, `src/lib/api-auth.ts`,
-  `src/lib/api-keys.ts`, `src/lib/credential.ts`, `src/lib/public-paths-rules.ts`, `src/lib/api-errors.ts`, `src/lib/service-errors.ts`,
+  `src/lib/api-keys.ts`, `src/lib/credential.ts`, `src/lib/public-paths-rules.ts`, `src/lib/zip-stream.ts`, `src/lib/api-errors.ts`, `src/lib/service-errors.ts`,
   `src/lib/scopes.ts` (except `LAB_SCOPES` and `LAB_SCOPE_FLAGS`), `src/lib/rate-limit.ts`, `src/lib/actor.ts`,
   `src/lib/audit.ts`, `src/lib/subject-erasure.ts`, `src/lib/tool-door/**`, `src/lib/platform-client/**`,
   `src/lib/brain-client/**`, `src/lib/doors/**` and `src/lib/notifications/**`
@@ -247,7 +250,9 @@ Never change (this is the frame, reviewed centrally):
   credentials are read only by `readCredential()` (`src/lib/credential.ts`,
   check 35a), never by a route itself. A page open without sign-in goes into
   `LAB_PUBLIC_PATHS` (`src/lib/public-paths.ts`, check 35c), never into the
-  middleware.
+  middleware. Stored files join the tenant export through `EXPORT_FILES`
+  (`src/server/services/platform-export-files.ts`, check 35b), never through
+  a route of your own.
 - **Secrets never in git.** `.env` is ignored; `.env.example` has names only.
 
 ## 3. How to add a function (the recipe)

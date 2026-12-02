@@ -1,0 +1,92 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const state = vi.hoisted(() => ({ files: null as unknown }));
+
+vi.mock("server-only", () => ({}));
+vi.mock("@/server/services/platform-export", () => ({
+  exportOrganisation: vi.fn(async (organisationId: string) => ({
+    source: "lab",
+    organisationId,
+    exportedAt: "t",
+    entities: {},
+  })),
+}));
+vi.mock("@/server/services/platform-export-files", () => ({
+  get EXPORT_FILES() {
+    return state.files;
+  },
+}));
+
+import { NextRequest } from "next/server";
+
+import { GET } from "@/app/api/platform/export/route";
+
+const ORG = "11111111-2222-3333-4444-555555555555";
+
+function request(accept?: string): NextRequest {
+  const headers: Record<string, string> = { "x-api-key": "k" };
+  if (accept) headers.accept = accept;
+  return new NextRequest(`http://lab.test/api/platform/export?organisationId=${ORG}`, { headers });
+}
+
+function names(buf: Buffer): string[] {
+  const out: string[] = [];
+  let p = buf.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+  while (p >= 0) {
+    const len = buf.readUInt16LE(p + 28);
+    out.push(buf.subarray(p + 46, p + 46 + len).toString());
+    p = buf.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]), p + 46);
+  }
+  return out;
+}
+
+describe("export route: streamed ZIP", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    state.files = null;
+  });
+
+  it("keeps the JSON answer without Accept: application/zip, even with files", async () => {
+    vi.stubEnv("PLATFORM_EXPORT_KEY", "k");
+    state.files = async function* () {};
+    const res = await GET(request());
+    expect(res.headers.get("content-type")).toContain("application/json");
+  });
+
+  it("keeps the JSON answer when the Lab has no files (EXPORT_FILES null)", async () => {
+    vi.stubEnv("PLATFORM_EXPORT_KEY", "k");
+    const res = await GET(request("application/zip"));
+    expect(res.headers.get("content-type")).toContain("application/json");
+  });
+
+  it("streams export.json first, files, then incomplete.json for unsafe or failed files", async () => {
+    vi.stubEnv("PLATFORM_EXPORT_KEY", "k");
+    const seen: string[] = [];
+    state.files = async function* (organisationId: string) {
+      seen.push(organisationId);
+      yield { path: "a.txt", read: async () => new TextEncoder().encode("A") };
+      yield { path: "../escape", read: async () => new Uint8Array(1) };
+      yield { path: "b.txt", read: async () => Promise.reject(new Error("gone")) };
+    };
+    const res = await GET(request("application/zip"));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("application/zip");
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const buf = Buffer.from(await res.arrayBuffer());
+    expect(seen).toEqual([ORG]);
+    const list = names(buf);
+    expect(list[0]).toBe("export.json");
+    expect(list).toContain("files/a.txt");
+    expect(list).not.toContain("files/../escape");
+    expect(list.at(-1)).toBe("incomplete.json");
+    const text = buf.toString("utf8");
+    expect(text).toContain('"incomplete":["../escape","b.txt"]');
+  });
+
+  it("checks the key before anything, also for a ZIP request", async () => {
+    vi.stubEnv("PLATFORM_EXPORT_KEY", "other");
+    state.files = async function* () {};
+    const res = await GET(request("application/zip"));
+    expect(res.status).toBe(401);
+  });
+});
