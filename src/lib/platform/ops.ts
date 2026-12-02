@@ -134,20 +134,26 @@ async function sendFallback(report: OpsReport, deps: ReportOpsDeps, warn: (line:
   const hour = (deps.now ?? new Date()).toISOString().slice(0, 13);
   // "<lab>.job.retention" -> "job:retention": the subject the mail door turns back into this check.
   const source = report.check.split(".").slice(1).join(":");
-  const result = await send({
-    organisationId: config.organisationId,
-    action: report.level === 1 ? "retention-alert" : "ops-alert",
-    to: [{ email: config.email }],
-    subject: `[${LAB_KEY}] ${source} failed`,
-    text: `${report.summary}
+  let result: { ok: true } | { ok: false; code: string };
+  try {
+    result = await send({
+      organisationId: config.organisationId,
+      action: report.level === 1 ? "retention-alert" : "ops-alert",
+      to: [{ email: config.email }],
+      subject: `[${LAB_KEY}] ${source} failed`,
+      text: `${report.summary}
 
 Check: ${report.check}
 Level: ${report.level}
 Lab: ${LAB_KEY}
 Time: ${hour}:00 UTC
 `,
-    idempotencyKey: `alert:${report.check}:${hour}`.slice(0, 128),
-  });
+      idempotencyKey: `alert:${report.check}:${hour}`.slice(0, 128),
+    });
+  } catch {
+    // The emergency mail is the last path; its failure is logged, never raised into the job.
+    result = { ok: false, code: "SEND_THREW" };
+  }
   if (!result.ok) {
     warn(`ops_fallback=failed check=${report.check} code=${result.code}`);
     return false;
@@ -158,7 +164,14 @@ Time: ${hour}:00 UTC
 
 /** Sends one report. `true` when the desk accepted it (202). */
 export async function reportOps(report: OpsReport, deps: ReportOpsDeps = {}): Promise<boolean> {
-  const warn = deps.warn ?? ((line: string) => console.error(line));
+  const log = deps.warn ?? ((line: string) => console.error(line));
+  const warn = (line: string): void => {
+    try {
+      log(line);
+    } catch {
+      // A broken log sink must not turn a report into a rejected promise; the result still says what happened.
+    }
+  };
   const config = readDoorConfig(deps.env);
   if (!config) {
     warn(`ops_report=failed check=${report.check} state=${report.state} code=DOOR_NOT_CONFIGURED`);

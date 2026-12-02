@@ -13,7 +13,7 @@ import {
   notTestedSection,
   sha256,
 } from "../../scripts/support/frame-manifest.mjs";
-import { cleanLabs, ctxOf, repoRoot } from "../fixtures/check-frame/lab";
+import { cleanLabs, ctxOf, repoRoot, TEMPLATE_KEY, TEMPLATE_NAME, TEMPLATE_UPPER } from "../fixtures/check-frame/lab";
 
 /**
  * Block 18: the frame files a Lab keeps byte for byte (after its rename).
@@ -23,8 +23,7 @@ import { cleanLabs, ctxOf, repoRoot } from "../fixtures/check-frame/lab";
 
 afterEach(cleanLabs);
 
-const AUTH =
-  'import { LAB_KEY } from "@/lib/lab";\n// ExampleLab signs in through the Suite.\nexport const COOKIE = "examplelab-session";\nexport const ENV = "EXAMPLELAB_URL";\n';
+const AUTH = `import { LAB_KEY } from "@/lib/lab";\n// ${TEMPLATE_NAME} signs in through the Suite.\nexport const COOKIE = "${TEMPLATE_KEY}-session";\nexport const ENV = "${TEMPLATE_UPPER}_URL";\n`;
 const manifestFor = (files: Record<string, string>) => ({
   files: Object.fromEntries(
     Object.entries(files).map(([rel, text]) => [
@@ -46,9 +45,9 @@ describe("block 18: frame integrity", () => {
   });
 
   it("passes a renamed copy (names replaced by npm run rename)", () => {
-    const renamed = AUTH.replaceAll("examplelab", "samplelab")
-      .replaceAll("ExampleLab", "SampleLab")
-      .replaceAll("EXAMPLELAB", "SAMPLELAB");
+    const renamed = AUTH.replaceAll(TEMPLATE_KEY, "samplelab")
+      .replaceAll(TEMPLATE_NAME, "SampleLab")
+      .replaceAll(TEMPLATE_UPPER, "SAMPLELAB");
     expect(
       frameIntegrityFindings(
         ctxOf({ "src/lib/lab.ts": LAB_TS, "src/lib/auth.ts": renamed }),
@@ -89,8 +88,17 @@ describe("block 18: frame integrity", () => {
   });
 });
 
+/**
+ * Only the template's own tree computes to the committed manifest: a Lab has
+ * its own example objects and icons, and block 18 checks its frame files
+ * instead. So this case runs in the template repository only.
+ */
+const IN_TEMPLATE = new RegExp(String.raw`LAB_KEY\s*=\s*"${TEMPLATE_KEY}"`).test(
+  readFileSync(path.join(repoRoot, "src", "lib", "lab.ts"), "utf8"),
+);
+
 describe("the committed manifest", () => {
-  it("equals a fresh compute over the template tree (regenerate after every frame change)", () => {
+  it.runIf(IN_TEMPLATE)("equals a fresh compute over the template tree (regenerate after every frame change)", () => {
     const supportFiles = readdirSync(
       path.join(repoRoot, "scripts", "support"),
     ).map((n) => `scripts/support/${n}`);
@@ -127,7 +135,7 @@ describe("helpers", () => {
         labKey: "samplelab",
         labName: "SampleLab",
       }),
-    ).toBe("ExampleLab examplelab EXAMPLELAB");
+    ).toBe(`${TEMPLATE_NAME} ${TEMPLATE_KEY} ${TEMPLATE_UPPER}`);
     expect(normaliseText("a\r\nb", {})).toBe("a\nb");
   });
 

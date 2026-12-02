@@ -75,3 +75,12 @@ export function runCheck(root: string, ...args: string[]) {
 export function cleanLabs() {
   while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
 }
+
+/**
+ * The template's own names, built at run time: `npm run rename` would turn a
+ * literal into the Lab's name, and block 8 reads a literal as a template
+ * leftover. Fixtures that must name the TEMPLATE use these.
+ */
+export const TEMPLATE_KEY = ["example", "lab"].join("");
+export const TEMPLATE_NAME = ["Example", "Lab"].join("");
+export const TEMPLATE_UPPER = TEMPLATE_KEY.toUpperCase();

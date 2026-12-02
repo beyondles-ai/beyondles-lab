@@ -20,6 +20,8 @@ import {
   lab,
   repoRoot,
   runCheck,
+  TEMPLATE_KEY,
+  TEMPLATE_NAME,
 } from "../fixtures/check-frame/lab";
 
 /**
@@ -284,10 +286,10 @@ describe("helpers", () => {
   it("is the template only in the template repository, never because of package.json", () => {
     const files = {
       "package.json": JSON.stringify({
-        name: "examplelab",
-        description: "ExampleLab, built from the beyondles-lab template.",
+        name: TEMPLATE_KEY,
+        description: `${TEMPLATE_NAME}, built from the beyondles-lab template.`,
       }),
-      "src/lib/lab.ts": 'export const LAB_KEY = "examplelab";\n',
+      "src/lib/lab.ts": `export const LAB_KEY = "${TEMPLATE_KEY}";\n`,
     };
     const root = lab(files);
     const ci = { GITHUB_ACTIONS: "true", GITHUB_WORKSPACE: root };

@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { MEMORY_KINDS, memoryDoorFindings, objectEntries } from "../../scripts/support/memory-door.mjs";
+import { deletesRows, MEMORY_KINDS, memoryDoorFindings, objectEntries } from "../../scripts/support/memory-door.mjs";
 import { FUNCTIONS, type MemoryDoor } from "@/server/functions.manifest";
 
 /**
@@ -115,6 +115,21 @@ describe("memory door rule (check:frame block 14)", () => {
     const commented = notes.replace(/await forgetDeletedObjects\(/g, "// forgetDeletedObjects(\n  void (");
     const findings = memoryDoorFindings(repoWith({ [MANIFEST]: listNotesWrites, "src/server/services/notes.ts": commented }));
     expect(findings.join("\n")).toMatch(/notes\.ts writes to The Brain and deletes rows, but never forgets/);
+  });
+
+  it("a storage or map delete is no row delete; every row delete still counts", () => {
+    // Not rows: a stored file, an in-memory set or map.
+    expect(deletesRows("await getStorage().delete(stamped.key);")).toBe(false);
+    expect(deletesRows("seen.delete(id);\npending.delete(key)")).toBe(false);
+    expect(deletesRows("await this.storage.delete(file.path);")).toBe(false);
+    // Rows, every spelling: still fails without a forget.
+    expect(deletesRows("await db.thing.delete({ where: { id } });")).toBe(true);
+    expect(deletesRows("await tx.thing.delete(\n  args,\n);")).toBe(true);
+    expect(deletesRows("await repo.delete({ where: { id } });")).toBe(true);
+    expect(deletesRows("await db.thing.deleteMany();")).toBe(true);
+    expect(deletesRows("await storage.deleteMany({ where: {} });")).toBe(true);
+    expect(deletesRows('await db.$executeRaw`DELETE FROM things WHERE id = ${id}`;')).toBe(true);
+    expect(deletesRows("await prisma.thing\n  .delete(args);")).toBe(true);
   });
 
   it("reads braces inside strings as text, not as structure", () => {

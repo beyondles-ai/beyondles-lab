@@ -28,7 +28,7 @@ vi.mock("@/lib/auth", () => ({
     s.organisationName?.trim() || s.organisationSlug,
 }));
 vi.mock("next/headers", () => ({ headers: async () => h.requestHeaders }));
-vi.mock("@/lib/db", () => ({ db: { organisation: { upsert: h.upsert } } }));
+vi.mock("@/lib/db", () => ({ db: { organisation: { findUnique: async () => null, upsert: h.upsert, update: vi.fn() } } }));
 vi.mock("next/navigation", () => ({
   redirect: (to: string) => {
     throw new Error(`redirect:${to}`);

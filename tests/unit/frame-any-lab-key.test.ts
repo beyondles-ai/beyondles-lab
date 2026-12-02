@@ -24,8 +24,16 @@ const RENAME_SKIPS = new Set(["rename-lab.mjs", "check-frame.mjs"]);
 
 const manifest = loadFrameManifest();
 const frameFiles = Object.keys(manifest?.files ?? {});
-const read = (rel: string) =>
+const raw = (rel: string) =>
   readFileSync(path.join(repoRoot, ...rel.split("/")), "utf8");
+// This repository's own names: the template's, or a Lab's after `npm run rename`.
+const OWN = {
+  labKey: /LAB_KEY\s*=\s*"([^"]+)"/.exec(raw("src/lib/lab.ts"))?.[1] ?? TEMPLATE_KEY,
+  labName: /LAB_NAME\s*=\s*"([^"]+)"/.exec(raw("src/lib/lab.ts"))?.[1] ?? TEMPLATE_NAME,
+};
+/** A frame file in the template's words: a Lab's own names are turned back first, as block 18 does. */
+const read = (rel: string) =>
+  OWN.labKey === TEMPLATE_KEY ? raw(rel) : normaliseText(raw(rel), OWN);
 
 /** Every word in a frame file that has the shape of a Lab name. */
 function labLikeWords(): Set<string> {

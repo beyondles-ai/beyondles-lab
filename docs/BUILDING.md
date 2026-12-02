@@ -1,6 +1,6 @@
 # Building a Lab from this template — the guide for people
 
-Checked on: 2026-12-01
+Checked on: 2026-12-02
 
 This is the path from "I want a Lab" to "my Lab is live in the Beyondles
 Suite", for anyone outside Beyondles who builds one. Beyondles developers use
@@ -198,6 +198,16 @@ from tests that were green while the Lab was broken.
   With the `Note` model gone, delete its scheduled caller
   `ops/cron/expire-notes.sh` too; block 1 requires it only while
   `prisma/schema.prisma` still has the Notes example.
+- Delete the example's own tests together with the example:
+  `tests/unit/example-notes.test.ts` (notes table, migration 0003 trigger,
+  `expire-notes` worker route, notes delete path), `tests/unit/headless-notes.test.ts`
+  and `tests/unit/notes-memory.test.ts`. Copy their cases for your own
+  objects first. Keep every other test: the frame tests (`retention`,
+  `key-areas`, `jobs`, the export and deletion coverage) read your own
+  registry, areas, jobs and schema and must pass in your Lab. Frame tests
+  that drive a door through an example function (`mcp-door`,
+  `beyondles-key-door`, `parity`, `scopes`, `memory-door`) are pointed at one
+  of your own functions, never deleted.
 - Fill `docs/HANDOVER.md` completely. The **Not tested** section is read
   first by the reviewer; `npm run check:frame -- --release` fails while it
   is still the template's text.

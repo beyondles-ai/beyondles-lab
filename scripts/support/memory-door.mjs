@@ -49,8 +49,19 @@ export function personDeletionForgetsNothing(source) {
 }
 /** The wrapper's forget functions (src/lib/platform/memory.ts). */
 const FORGET_CALL = /\b(forgetMemory|forgetMemoryMany|forgetDeletedObjects)\s*\(/;
-/** A statement that removes rows. */
-const DELETE_STATEMENT = /\.(delete|deleteMany)\s*\(|\bDELETE\s+FROM\b/i;
+/**
+ * A statement that removes rows: any `.deleteMany(`, a `.delete(` with an
+ * object argument (`{ where }`), a `.delete(` on a model of the database
+ * client (`db.`, `tx.`, `trx.`, `prisma.`, `transaction.`), or SQL `DELETE FROM`.
+ * A `.delete(key)` on a file store, a Map or a Set removes no row.
+ */
+const DELETE_STATEMENT =
+  /\.\s*deleteMany\s*\(|\.\s*delete\s*\(\s*\{|\b(?:db|tx|trx|prisma|transaction)\s*\.\s*\w+\s*\.\s*delete\s*\(|\bDELETE\s+FROM\b/i;
+
+/** True when the (comment-free) source removes rows of the database. */
+export function deletesRows(source) {
+  return DELETE_STATEMENT.test(source);
+}
 
 /** Index after the string literal that starts at `i` (quote at `i`). */
 function skipString(src, i) {

@@ -185,20 +185,32 @@ export async function requireFreshAccessOrNull(): Promise<AccessGrantedContext |
 }
 
 /**
- * Mirror row of the Suite organisation; name and slug follow the Suite. The
- * name is the display name when the Suite sent one, otherwise the slug.
+ * Mirror row of the Suite organisation; name and slug follow the Suite. A new
+ * row takes the display name (the slug when the Suite sent no name). An
+ * existing row is written only when something changed, and a real name is
+ * never replaced by the slug: without an organisation name from the Suite the
+ * name changes only while it is still a placeholder (the id or the old slug).
  */
 export async function ensureOrganisation(session: PlatformSession): Promise<void> {
-  const name = organisationDisplayName(session);
-  await db.organisation.upsert({
-    where: { id: session.organisationId },
-    create: {
-      id: session.organisationId,
-      slug: session.organisationSlug,
-      name,
-    },
-    update: { slug: session.organisationSlug, name },
-  });
+  const id = session.organisationId;
+  const slug = session.organisationSlug;
+  const existing = await db.organisation.findUnique({ where: { id } });
+  if (!existing) {
+    await db.organisation.upsert({
+      where: { id },
+      create: { id, slug, name: organisationDisplayName(session) },
+      update: {},
+    });
+    return;
+  }
+  const data: { slug?: string; name?: string } = {};
+  if (existing.slug !== slug) data.slug = slug;
+  const suiteName = session.organisationName?.trim();
+  const placeholder = existing.name === existing.id || existing.name === existing.slug;
+  const name = suiteName || (placeholder ? slug : existing.name);
+  if (name !== existing.name) data.name = name;
+  if (Object.keys(data).length === 0) return;
+  await db.organisation.update({ where: { id }, data });
 }
 
 /**

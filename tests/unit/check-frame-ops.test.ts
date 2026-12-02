@@ -21,7 +21,7 @@ import {
   migrationBaseBranch,
   migrationFindings,
 } from "../../scripts/support/migrations.mjs";
-import { cleanLabs, ctxOf, repoRoot } from "../fixtures/check-frame/lab";
+import { cleanLabs, ctxOf, repoRoot, TEMPLATE_KEY } from "../fixtures/check-frame/lab";
 
 /** Blocks 12, 19 to 24 of the frame check: build, image, server and database hygiene. */
 
@@ -196,8 +196,8 @@ describe("block 23: Compose services", () => {
           ...fromRepo(
             "docker/docker-compose.yml",
             "docker/compose.staging.yml",
+            "src/lib/lab.ts",
           ),
-          "src/lib/lab.ts": 'export const LAB_KEY = "examplelab";\n',
         }),
       ),
     ).toEqual([]);
@@ -213,13 +213,13 @@ describe("block 23: Compose services", () => {
       '    ports: ["3000:3000"]',
       "    volumes:",
       "      - /var/run/docker.sock:/var/run/docker.sock",
-      "      - /opt/examplelab/uploads:/data",
+      `      - /opt/${TEMPLATE_KEY}/uploads:/data`,
       "",
     ].join("\n");
     const out = composeFindings(
       ctxOf({
         "docker/docker-compose.yml": compose,
-        "src/lib/lab.ts": 'export const LAB_KEY = "examplelab";\n',
+        "src/lib/lab.ts": `export const LAB_KEY = "${TEMPLATE_KEY}";\n`,
       }),
     );
     expect(out.map((f: string) => f.split(";")[0])).toEqual([

@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
@@ -11,7 +11,7 @@ import { checkDeletion, parseDryRun, parseMaxShare } from "@/server/jobs/deletio
 import { findMissedJobs, HEARTBEAT_JOB, PENDING_STATUS, runHeartbeat, SCHEDULED_JOBS, type ScheduledJob } from "@/server/jobs/heartbeat";
 import { completionLine, runJob, type JobDeps, type JobResult } from "@/server/jobs/run-job";
 
-import { jobReportingFindings, runnableJobNames, scheduledJobNames } from "../../scripts/support/job-reporting.mjs";
+import { framedCallNames, jobReportingFindings, runnableJobNames, scheduledJobNames } from "../../scripts/support/job-reporting.mjs";
 
 function fakeDeps(overrides: Partial<JobDeps> = {}) {
   const lines: string[] = [];
@@ -108,6 +108,8 @@ describe("deletion guard", () => {
  */
 function workerJobNames(): string[] {
   const root = path.resolve(__dirname, "..", "..", "src", "app", "api", "v1", "worker");
+  // A Lab whose scheduler runs its jobs elsewhere (a queue worker) has no worker routes.
+  if (!existsSync(root)) return [];
   const routes = readdirSync(root, { recursive: true, encoding: "utf8" }).filter(
     (file) => path.basename(file) === "route.ts",
   );
@@ -137,16 +139,34 @@ describe("heartbeat", () => {
 
   it("watches every runnable job except itself, and every worker route", () => {
     const source = readFileSync(path.resolve(__dirname, "..", "..", "src", "server", "jobs", "jobs.ts"), "utf8");
-    const block = /export const JOBS[^{]*\{([\s\S]*?)\n\};/.exec(source)?.[1] ?? "";
-    const runnable = [...block.matchAll(/^\s+(\w+):/gm)].map((m) => m[1]).filter((n) => n !== "heartbeat");
+    const runnable = runnableJobNames(source).filter((n) => n !== "heartbeat");
     expect(runnable.length).toBeGreaterThan(0);
-    expect(SCHEDULED_JOBS.map((j) => j.name).sort()).toEqual([...runnable, ...workerJobNames()].sort());
+    const scheduled = SCHEDULED_JOBS.map((j) => j.name);
+    expect(scheduled).toEqual(expect.arrayContaining([...runnable, ...workerJobNames()]));
   });
 
-  it("finds the job name of every worker route, so a scheduled worker job cannot slip past the heartbeat", () => {
-    expect(workerJobNames()).toContain("expire-notes");
+  it("every scheduled job runs through the job frame (JOBS, a worker route or a framed runJob call)", () => {
+    // Same reading as block 16 of check:frame, so a Lab with a queue worker
+    // (runJob("<name>", ..., realJobDeps()) outside src/app/api/v1/worker/) passes.
+    const runnable = new Set(runnableJobNames(readFileSync(path.join(srcRoot, "server", "jobs", "jobs.ts"), "utf8")));
+    const framed = framedCallNames(sourceFiles());
+    const loose = SCHEDULED_JOBS.map((j) => j.name).filter((n) => !runnable.has(n) && !framed.has(n));
+    expect(loose).toEqual([]);
   });
 });
+
+const srcRoot = path.resolve(__dirname, "..", "..", "src");
+
+function sourceFiles(): { rel: string; text: string }[] {
+  const out: { rel: string; text: string }[] = [];
+  for (const dir of [srcRoot, path.resolve(__dirname, "..", "..", "scripts")]) {
+    for (const rel of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
+      if (!/\.(ts|tsx|mjs|js)$/.test(rel)) continue;
+      out.push({ rel, text: readFileSync(path.join(dir, rel), "utf8") });
+    }
+  }
+  return out;
+}
 
 describe("reporting desk", () => {
   const env = { PLATFORM_API_URL: "https://platform.beyondles.ai", PLATFORM_API_KEY: "pk_test_key_1234567890", ON_BEHALF_ISSUER: "beyondles-platform:production" };
@@ -199,6 +219,21 @@ describe("reporting desk", () => {
       "ops_fallback=failed check=examplelab.job.x code=ALERT_NOT_CONFIGURED",
       "ops_report=failed check=examplelab.job.x state=failing code=OPS_CHECK_NOT_ALLOWED_FOR_KEY",
     ]);
+  });
+
+  it("never throws even when the warn function or the emergency mail throws", async () => {
+    const warn = vi.fn(() => {
+      throw new Error("log sink down");
+    });
+    const report: OpsReport = { check: "examplelab.job.x", level: 2, graceMinutes: 30, state: "failing", summary: "x" };
+    await expect(reportOps(report, { env: {}, warn })).resolves.toBe(false);
+    const fallbackEnv = { ...env, OPS_ALERT_ORGANISATION_ID: "org-ops" };
+    const missing = vi.fn().mockResolvedValue(new Response("{}", { status: 404 }));
+    await expect(reportOps(report, { env: fallbackEnv, warn, fetchImpl: missing, sendFallback: vi.fn().mockResolvedValue({ ok: true }) })).resolves.toBe(true);
+    const quiet = vi.fn();
+    const broken = vi.fn<FallbackSend>().mockRejectedValue(new Error("mail door down"));
+    await expect(reportOps(report, { env: fallbackEnv, warn: quiet, fetchImpl: missing, sendFallback: broken })).resolves.toBe(false);
+    expect(quiet.mock.calls.map((c) => c[0])).toContain("ops_fallback=failed check=examplelab.job.x code=SEND_THREW");
   });
 });
 
