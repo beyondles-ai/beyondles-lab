@@ -62,13 +62,16 @@ Change freely (this is the product):
   `src/server/**`.
 - `src/lib/health-extra.ts` — extra fields of the public health answer:
   state words only, synchronous, no database or network (check 35d).
+- `src/lib/public-paths.ts` — the Lab's own public paths (`{ path, reason }`,
+  no imports, never at or above a frame path); each route there answers 401
+  or 404 itself, never a redirect (check 35c).
 - `README.md` (the one sentence and the product description), `docs/OFFEN.md`.
 
 Never change (this is the frame, reviewed centrally):
 - `src/lib/auth.ts`, `src/middleware.ts`, `src/lib/jwt-guard.ts`,
   `src/instrumentation.ts`, `src/lib/rbac.ts`, `src/lib/access-rules.ts`,
   `src/lib/platform-access.ts`, `src/lib/platform/**`, `src/lib/api-auth.ts`,
-  `src/lib/api-keys.ts`, `src/lib/credential.ts`, `src/lib/api-errors.ts`, `src/lib/service-errors.ts`,
+  `src/lib/api-keys.ts`, `src/lib/credential.ts`, `src/lib/public-paths-rules.ts`, `src/lib/api-errors.ts`, `src/lib/service-errors.ts`,
   `src/lib/scopes.ts` (except `LAB_SCOPES` and `LAB_SCOPE_FLAGS`), `src/lib/rate-limit.ts`, `src/lib/actor.ts`,
   `src/lib/audit.ts`, `src/lib/subject-erasure.ts`, `src/lib/tool-door/**`, `src/lib/platform-client/**`,
   `src/lib/brain-client/**`, `src/lib/doors/**` and `src/lib/notifications/**`
@@ -242,7 +245,9 @@ Never change (this is the frame, reviewed centrally):
   `MCP_ENABLED=false` in the server settings closes the MCP door without
   touching REST. A Lab key also works as `Authorization: Bearer <key>`;
   credentials are read only by `readCredential()` (`src/lib/credential.ts`,
-  check 35a), never by a route itself.
+  check 35a), never by a route itself. A page open without sign-in goes into
+  `LAB_PUBLIC_PATHS` (`src/lib/public-paths.ts`, check 35c), never into the
+  middleware.
 - **Secrets never in git.** `.env` is ignored; `.env.example` has names only.
 
 ## 3. How to add a function (the recipe)

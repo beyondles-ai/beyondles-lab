@@ -8,6 +8,11 @@
  *       so a Lab key sent as Bearer is recognised in exactly one place and no
  *       token reaches two verifiers.
  *
+ *  35c  src/lib/public-paths.ts (Lab-owned) lists LAB_PUBLIC_PATHS as literal
+ *       { path, reason } entries, no imports: each path starts with "/", is
+ *       not "/" or "/api", has no wildcard, never sits at, below or above a
+ *       frame path, and names its reason.
+ *
  *  35d  src/lib/health-extra.ts (Lab-owned, public answer) stays cheap and
  *       says only state words: it exports labHealthFields, has no async code,
  *       no fetch, no import of the database, Prisma, a door or a generated
@@ -65,7 +70,59 @@ export function healthExtraFindings(files) {
   return out;
 }
 
+const PUBLIC_PATHS_FILE = "src/lib/public-paths.ts";
+/** Frame ground: a Lab path may be neither at, below nor above one of these. */
+const RESERVED_PATHS = [
+  "/_next",
+  "/favicon.ico",
+  "/icon.png",
+  "/apple-icon.png",
+  "/icon-maskable.png",
+  "/api/health",
+  "/api/v1",
+  "/api/mcp",
+  "/api/platform",
+  "/api/platform-notifications",
+  "/kein-zugriff",
+];
+const ENTRY = /\{\s*path\s*:\s*(["'`])([^"'`]*)\1\s*,\s*reason\s*:\s*(["'`])([^"'`]*)\3\s*,?\s*\}/g;
+
+function segmentOverlap(a, b) {
+  return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+}
+
+/** 35c: the Lab's public paths stay narrow and never touch frame ground. */
+export function publicPathFindings(files) {
+  const file = files.find((f) => f.rel === PUBLIC_PATHS_FILE);
+  if (!file) return [];
+  const code = codeOnly(file.text);
+  const why = "(docs/FRAME.md 7c, check 35c)";
+  const out = [];
+  if (/^\s*import\b|\brequire\s*\(/m.test(code)) out.push(`${PUBLIC_PATHS_FILE}: imports code; the list stays a plain constant ${why}`);
+  if (!/export\s+const\s+LAB_PUBLIC_PATHS\b/.test(code)) out.push(`${PUBLIC_PATHS_FILE}: does not export LAB_PUBLIC_PATHS ${why}`);
+  const listed = (code.match(/\bpath\s*:/g) ?? []).length;
+  let parsed = 0;
+  for (const m of code.matchAll(ENTRY)) {
+    parsed += 1;
+    const path = m[2];
+    const reason = m[4].trim();
+    const name = `"${path}"`;
+    if (!path.startsWith("/")) out.push(`${PUBLIC_PATHS_FILE}: ${name} must start with "/" ${why}`);
+    else if (path === "/") out.push(`${PUBLIC_PATHS_FILE}: ${name} opens the root, so every page ${why}`);
+    else if (/[*?()[\]{}+\\$^]|:\w/.test(path)) out.push(`${PUBLIC_PATHS_FILE}: ${name} holds a wildcard or pattern; list literal paths ${why}`);
+    else {
+      const bare = path.replace(/\/+$/, "");
+      if (bare === "/api" || RESERVED_PATHS.some((r) => segmentOverlap(bare, r)))
+        out.push(`${PUBLIC_PATHS_FILE}: ${name} is at, below or above a frame path ${why}`);
+    }
+    if (!reason) out.push(`${PUBLIC_PATHS_FILE}: ${name} has no reason ${why}`);
+  }
+  if (parsed !== listed)
+    out.push(`${PUBLIC_PATHS_FILE}: write each entry as { path: "/...", reason: "..." } with literal strings ${why}`);
+  return out;
+}
+
 /** Block 35: every Lab extension rule. */
 export function labExtensionFindings({ files }) {
-  return [...credentialReaderFindings(files), ...healthExtraFindings(files)];
+  return [...credentialReaderFindings(files), ...healthExtraFindings(files), ...publicPathFindings(files)];
 }

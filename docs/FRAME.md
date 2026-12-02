@@ -1287,6 +1287,18 @@ wins). The MCP self-call forwards such a key in `x-api-key`. Block 35, check
 35a, fails any other file in `src/` that reads the `Authorization` header.
 `tests/unit/credential.test.ts`, `tests/unit/lab-extensions.test.ts`.
 
+**Lab-owned public paths (check 35c).** The middleware lets through the
+frame's paths (`FRAME_PUBLIC_PATHS` in `src/lib/public-paths-rules.ts`) and the
+Lab's own list `LAB_PUBLIC_PATHS` in the Lab-owned `src/lib/public-paths.ts`,
+both by whole path segments (`/share` opens `/share/x`, never `/sharex`). The
+middleware never was the security boundary: a listed route guards itself and
+answers 401 or 404, never a redirect to the Suite login. Check 35c fails an
+import in the list, a path that does not start with `/`, `/` itself, `/api`,
+a wildcard or pattern, a path at, below or above a frame path (`/api/v1`,
+`/api/mcp`, `/api/platform`, `/api/health`, `/_next`, ...), and an entry
+without a reason. `tests/unit/public-paths.test.ts`,
+`tests/unit/lab-extensions.test.ts`.
+
 **Lab-owned health fields (check 35d).** `labHealthFields()` in the
 Lab-owned `src/lib/health-extra.ts` returns flat scalars that `/api/health`
 spreads first, so frame fields (`status`, `service`, `access`, `onBehalf`,

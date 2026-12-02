@@ -67,14 +67,19 @@ const WIDGET_NAME =
   /^widgets?(?:[-_.](?:templates?|layout|theme|render|renderer|frame|html|styles?|js))?$/i;
 const COMPONENT_FILE = /\.[jt]sx$/;
 
-/** The string entries of `PUBLIC_PATHS` in src/middleware.ts (comments ignored). */
+/** The string entries of `PUBLIC_PATHS` (src/middleware.ts, src/lib/public-paths-rules.ts, src/lib/public-paths.ts; comments ignored). */
 export function publicPathsOf(middleware) {
   const text = String(middleware)
     .replace(/\/\*[\s\S]*?\*\//g, "")
     .replace(/(^|[^:])\/\/.*$/gm, "$1");
-  const list = /\bPUBLIC_PATHS\b[^=]*=\s*\[([\s\S]*?)\]/.exec(text);
-  if (!list) return [];
-  return [...list[1].matchAll(/["'`](\/[^"'`]*)["'`]/g)].map((m) => m[1]);
+  // Dev #496: the frame list (FRAME_PUBLIC_PATHS) and the Lab's list
+  // (LAB_PUBLIC_PATHS, `path:` entries only) count as well.
+  const out = [];
+  for (const list of text.matchAll(/\b(FRAME_|LAB_)?PUBLIC_PATHS\b[^=]*=\s*\[([\s\S]*?)\]/g)) {
+    const pattern = list[1] === "LAB_" ? /\bpath\s*:\s*["'`](\/[^"'`]*)["'`]/g : /["'`](\/[^"'`]*)["'`]/g;
+    for (const m of list[2].matchAll(pattern)) out.push(m[1]);
+  }
+  return out;
 }
 
 /** The address of a file under src/app (its folder, route groups and slots taken out), or null. */

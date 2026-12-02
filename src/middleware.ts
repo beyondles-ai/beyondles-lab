@@ -1,5 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { platformCookieName } from "@/lib/session-cookies";
+import { isPublicPath as isPublicPathIn } from "@/lib/public-paths-rules";
+import { LAB_PUBLIC_PATHS } from "@/lib/public-paths";
 
 /**
  * Upstream sign-in check. It only checks WHETHER a Suite cookie is present
@@ -9,38 +11,12 @@ import { platformCookieName } from "@/lib/session-cookies";
  * server, where every data query hangs on the verified `organisationId`.
  */
 
-const PUBLIC_PATHS = [
-  "/_next",
-  "/favicon.ico",
-  "/icon.png",
-  "/apple-icon.png",
-  "/icon-maskable.png",
-  "/api/health",
-  /** Machine door: no cookie, security boundary is `x-api-key` in each route. */
-  "/api/v1",
-  /** Agent door (MCP): same reason. */
-  "/api/mcp",
-  /**
-   * Platform calls: `X-API-Key` checked in each route, one key per purpose
-   * (export = PLATFORM_EXPORT_KEY, deletion = PLATFORM_DELETE_KEY, leaver
-   * hand-over = PLATFORM_REASSIGN_KEY).
-   */
-  "/api/platform/",
-  /**
-   * Notification bell (same-origin proxy to the platform's notification door).
-   * The route reads the session cookie itself and answers 401 without one;
-   * a redirect to the Suite login would break the bell's background fetch.
-   */
-  "/api/platform-notifications/",
-];
-
 /**
- * Public by whole path segments: "/api/health" opens "/api/health" and
- * "/api/health/..." but never "/api/healthx". An entry ending in "/" opens
- * everything below it.
+ * Public by whole path segments: the frame list (src/lib/public-paths-rules.ts)
+ * plus the Lab's own list (src/lib/public-paths.ts, check 35c).
  */
 export function isPublicPath(pathname: string): boolean {
-  return PUBLIC_PATHS.some((path) => pathname === path || pathname.startsWith(path.endsWith("/") ? path : `${path}/`));
+  return isPublicPathIn(pathname, LAB_PUBLIC_PATHS);
 }
 
 export function middleware(request: NextRequest) {

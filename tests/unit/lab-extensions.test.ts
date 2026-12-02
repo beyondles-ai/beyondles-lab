@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { credentialReaderFindings, healthExtraFindings } from "../../scripts/support/lab-extensions.mjs";
+import { credentialReaderFindings, healthExtraFindings, publicPathFindings } from "../../scripts/support/lab-extensions.mjs";
 
 describe("check 35a: one reader of the Authorization header", () => {
   it("passes the frame helper and a route that uses readCredential", () => {
@@ -44,5 +44,33 @@ describe("check 35d: Lab health fields", () => {
     expect(findings.join("\n")).toMatch(/async code/);
     expect(findings.join("\n")).toMatch(/imports the database/);
     expect(findings.join("\n")).toMatch(/process\.env\.WORKER_URL/);
+  });
+});
+
+describe("check 35c: Lab public paths", () => {
+  const rel = "src/lib/public-paths.ts";
+  it("passes the empty template list and a narrow page path with a reason", () => {
+    expect(publicPathFindings([{ rel, text: "export const LAB_PUBLIC_PATHS = [];" }])).toEqual([]);
+    expect(
+      publicPathFindings([
+        { rel, text: 'export const LAB_PUBLIC_PATHS = [{ path: "/share", reason: "share page by link token" }];' },
+      ]),
+    ).toEqual([]);
+  });
+
+  it("fails frame ground, wildcards, root, a missing reason and imports", () => {
+    const findings = publicPathFindings([
+      {
+        rel,
+        text: 'import x from "y";\nexport const LAB_PUBLIC_PATHS = [{ path: "/api/v1/x", reason: "r" }, { path: "/api", reason: "r" }, { path: "/a/*", reason: "r" }, { path: "/", reason: "r" }, { path: "/b", reason: "" }, { path: "c", reason: "r" }];',
+      },
+    ]).join("\n");
+    expect(findings).toMatch(/imports/);
+    expect(findings).toMatch(/"\/api\/v1\/x".*frame path/);
+    expect(findings).toMatch(/"\/api".*frame path/);
+    expect(findings).toMatch(/"\/a\/\*".*wildcard/);
+    expect(findings).toMatch(/"\/".*root/);
+    expect(findings).toMatch(/"\/b".*reason/);
+    expect(findings).toMatch(/"c".*start with/);
   });
 });

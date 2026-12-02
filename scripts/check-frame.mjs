@@ -669,7 +669,7 @@ function design(ctx) {
   // Owner decision D1: the colour rules apply to the pages behind the login
   // and their components only; public pages, mail, report, embed and widget
   // code cannot read the Lab's stylesheet.
-  const exempt = colourOutOfScope(publicPathsOf(ctx.read("src/middleware.ts")));
+  const exempt = colourOutOfScope(publicPathsOf(publicPathsSource(ctx.read)));
   const srcFiles = ctx.under("src").filter((f) => !ctx.isGenerated(f));
   // A file that a closed page or a closed component imports keeps the
   // colour rules, whatever its folder or name.
@@ -901,10 +901,15 @@ const TEMPLATE_ICON_MD5 = "fef079bc613c67b840a2b602d7d704f3";
  * The icons are public and shipped. Whether the Lab has its OWN icon is a
  * template leftover and lives in block 8 (which the template skips).
  */
+/** Where public paths are written: the middleware and, since Dev #496, the frame and Lab lists. */
+function publicPathsSource(read) {
+  return ["src/middleware.ts", "src/lib/public-paths-rules.ts", "src/lib/public-paths.ts"].map((rel) => read(rel) ?? "").join("\n");
+}
+
 function icons(ctx) {
   const out = [];
   // The icons are public, or the phone home screen gets a redirect to the login.
-  const middleware = ctx.read("src/middleware.ts");
+  const middleware = publicPathsSource(ctx.read);
   for (const icon of [
     "/icon.png",
     "/apple-icon.png",
