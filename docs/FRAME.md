@@ -715,7 +715,12 @@ Lab itself, nothing is kept by hand in the Suite.
 - An area whose functions are all screen-only or worker functions (the
   template's `keys`) gives a key nothing: the platform derives no
   `<area>:read` / `<area>:write` for it, because no machine door would use
-  them. It still exists, because every function needs an area.
+  them. It still exists, because every function needs an area, but it is
+  not published: `functionCatalogue()` builds through the template-owned
+  filter `withPublishedAreasOnly(catalogueInput())`, which drops every area
+  without a listed function (item 13). `catalogueInput()` itself stays
+  unfiltered, so `manifestProblems` still checks every area. Block 32 fails
+  a catalogue file that builds without the filter.
 - **Scope texts:** `LAB_SCOPE_FLAGS` in `src/lib/scopes.ts` decides for
   every extra scope `dangerous` (deletes, erases, sends to the outside,
   cancels, publishes, revokes, administers or spends credits; the key screen

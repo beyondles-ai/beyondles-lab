@@ -136,7 +136,9 @@ Never change (this is the frame, reviewed centrally):
 - **Every function has an area.** `area: "<id>"` on every manifest entry,
   from `src/lib/areas.ts`; every area has a function; no area `A` while an
   extra scope `A:read` or `A:write` exists. The parity test
-  (`manifestProblems`) and block 32 of `check:frame` fail otherwise.
+  (`manifestProblems`) and block 32 of `check:frame` fail otherwise. An
+  area without a scoped machine-door function is not published
+  (`withPublishedAreasOnly` in `src/server/function-catalogue.ts`, block 32).
 - **Scopes.** A function needs all scopes its entry names. The one
   substitution: in area `A`, `A:read` also satisfies `read` and `A:write`
   satisfies `write`. `A:write` never satisfies `read`, an area scope never
