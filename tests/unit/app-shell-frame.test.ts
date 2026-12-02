@@ -70,6 +70,10 @@ describe("root not-found page", () => {
     expect(page).toMatch(/getTranslations\("states"\)/);
   });
 
+  it("keeps the bell for a signed-in person, like the signed-in layout", () => {
+    expect(page).toMatch(/<AppShell\b[\s\S]*\bnotifications=\{\{\}\}/);
+  });
+
   it("renders the frame for a signed-in person without redirecting or writing", () => {
     expect(page).toMatch(/<AppShell\b/);
     expect(page).toMatch(/getSession\(\)/);
