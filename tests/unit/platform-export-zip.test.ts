@@ -64,9 +64,9 @@ describe("export route: streamed ZIP", () => {
     const seen: string[] = [];
     state.files = async function* (organisationId: string) {
       seen.push(organisationId);
-      yield { path: "a.txt", read: async () => new TextEncoder().encode("A") };
-      yield { path: "../escape", read: async () => new Uint8Array(1) };
-      yield { path: "b.txt", read: async () => Promise.reject(new Error("gone")) };
+      yield { organisationId: ORG, path: "a.txt", read: async () => new TextEncoder().encode("A") };
+      yield { organisationId: ORG, path: "../escape", read: async () => new Uint8Array(1) };
+      yield { organisationId: ORG, path: "b.txt", read: async () => Promise.reject(new Error("gone")) };
     };
     const res = await GET(request("application/zip"));
     expect(res.status).toBe(200);
@@ -81,6 +81,18 @@ describe("export route: streamed ZIP", () => {
     expect(list.at(-1)).toBe("incomplete.json");
     const text = buf.toString("utf8");
     expect(text).toContain('"incomplete":["../escape","b.txt"]');
+  });
+
+  it("drops a file of another organisation and does not name it", async () => {
+    vi.stubEnv("PLATFORM_EXPORT_KEY", "k");
+    state.files = async function* () {
+      yield { organisationId: ORG, path: "mine.txt", read: async () => new TextEncoder().encode("M") };
+      yield { organisationId: "00000000-0000-4000-8000-000000000999", path: "theirs.txt", read: async () => new TextEncoder().encode("T") };
+    };
+    const buf = Buffer.from(await (await GET(request("application/zip"))).arrayBuffer());
+    expect(names(buf)).toContain("files/mine.txt");
+    expect(names(buf)).not.toContain("files/theirs.txt");
+    expect(buf.toString("utf8")).not.toContain("theirs.txt");
   });
 
   it("checks the key before anything, also for a ZIP request", async () => {

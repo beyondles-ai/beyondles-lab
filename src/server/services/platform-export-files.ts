@@ -11,15 +11,19 @@ import "server-only";
  * plain JSON answer.
  *
  * Rules (check 35b): export EXPORT_FILES; when set, the code filters by
- * `organisationId`; it reads through the Lab's own storage service, never
+ * `organisationId` in the `where` of every query (no `not`, `OR` or raw SQL);
+ * every yielded file names its `organisationId` and the route drops any file
+ * of another organisation; it reads through the Lab's own storage service, never
  * `fs` or `fetch` directly in this file. Example:
  *
  *   export const EXPORT_FILES: ExportFiles = async function* (organisationId) {
  *     const rows = await db.upload.findMany({ where: { organisationId } });
- *     for (const row of rows) yield { path: row.fileName, read: () => storage.read(row.key) };
+ *     for (const row of rows) yield { organisationId: row.organisationId, path: row.fileName, read: () => storage.read(row.key) };
  *   };
  */
 export interface ExportFile {
+  /** The organisation the file belongs to; the route drops every file of another one. */
+  organisationId: string;
   /** Relative path inside `files/`; unsafe paths are listed as incomplete. */
   path: string;
   read: () => AsyncIterable<Uint8Array> | Promise<Uint8Array>;

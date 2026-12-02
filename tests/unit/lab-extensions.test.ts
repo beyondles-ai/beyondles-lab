@@ -173,3 +173,64 @@ describe("check 35f: customer domains", () => {
     expect(customerDomainFindings([cd(off), { rel: "src/server/mail.ts", ...imp }])[0]).toContain("src/server/mail.ts");
   });
 });
+
+describe("block 35 hardening: bypasses found in review stay closed", () => {
+  it("35a fails a header name kept in a variable, an index read and a full header dump", () => {
+    const rel = "src/app/api/v1/x/route.ts";
+    for (const text of [
+      'const H = "authorization"; const v = r.headers.get(H);',
+      'const v = Object.fromEntries(r.headers)["authorization"];',
+      "for (const [k, v] of r.headers.entries()) use(k, v);",
+      "r.headers.forEach((v, k) => use(k, v));",
+    ]) {
+      expect(credentialReaderFindings([{ rel, text }]), text).toHaveLength(1);
+    }
+    // An outbound header object naming the header still passes.
+    expect(credentialReaderFindings([{ rel, text: 'return { header: "authorization", value: v };' }])).toEqual([]);
+  });
+
+  it("35d fails a destructured or aliased environment", () => {
+    const rel = "src/lib/health-extra.ts";
+    for (const body of [
+      "const { DATABASE_URL } = process.env; return { db: DATABASE_URL ?? null };",
+      "const e = process.env; return { k: e.PLATFORM_EXPORT_KEY ?? null };",
+    ]) {
+      const findings = healthExtraFindings([{ rel, text: `export function labHealthFields() { ${body} }` }]);
+      expect(findings.join("\n"), body).toContain("check 35d");
+    }
+  });
+
+  it("35b fails an inverted filter, an unused filter and a query without the organisation", () => {
+    const rel = "src/server/services/platform-export-files.ts";
+    const wrap = (body: string) =>
+      `export const EXPORT_FILES: ExportFiles = async function* (organisationId) {\n${body}\n  for (const r of rows) yield { organisationId: r.organisationId, path: r.name, read: () => storage.read(r.key) };\n};`;
+    for (const body of [
+      "  const rows = await db.upload.findMany({ where: { organisationId: { not: organisationId } } });",
+      "  const unused = { where: { organisationId: 1 } };\n  const rows = await db.upload.findMany();",
+      "  const rows = await db.upload.findMany({ where: { organisationId } });\n  const more = await db.other.findMany({});",
+      "  const rows = await db.$queryRaw`select * from upload`;",
+    ]) {
+      expect(exportFilesFindings([{ rel, text: wrap(body) }]).join("\n"), body).toContain("check 35b");
+    }
+    expect(
+      exportFilesFindings([{ rel, text: wrap("  const rows = await db.upload.findMany({ where: { organisationId } });") }]),
+    ).toEqual([]);
+  });
+
+  it("35e fails an alias equal to another tool's full prefixed name", () => {
+    const findings = toolAliasFindings([
+      { rel: "src/lib/lab.ts", text: 'export const LAB_KEY = "mylab";' },
+      {
+        rel: "src/lib/mcp/catalog.ts",
+        text: 'name: `${TOOL_PREFIX}read_item`,\n aliases: ["mylab_delete_item"],\nname: `${TOOL_PREFIX}delete_item`,',
+      },
+    ]);
+    expect(findings.join("\n")).toContain("check 35e");
+  });
+
+  it("35f fails an enabled list that only names a verified variable", () => {
+    const text =
+      "export const CUSTOMER_DOMAINS_ENABLED = true;\nconst verified = true;\nexport function isCustomerDomain(h: string): boolean { return verified; }\n";
+    expect(customerDomainFindings([{ rel: "src/lib/customer-domains.ts", text }]).join("\n")).toContain("verified flag");
+  });
+});

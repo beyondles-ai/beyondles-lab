@@ -42,14 +42,23 @@ import { codeOnly } from "./driver.mjs";
 /** Files allowed to read the Authorization header. Generated doors are read-only copies. */
 const AUTHORIZATION_READERS = new Set(["src/lib/credential.ts"]);
 const GENERATED = /^src\/lib\/(?:doors|tool-door|platform-client|brain-client|notifications)\//;
-const READS_AUTHORIZATION = /\.get\(\s*["'`]authorization["'`]\s*\)/i;
+const READS_AUTHORIZATION = [
+  /\.get\(\s*["'`]authorization["'`]\s*\)/i,
+  // The name kept in a variable or used as an index: `const H = "authorization"`, `x["authorization"]`.
+  /(?:=|\[)\s*["'`]authorization["'`]/i,
+  // Every header at once: Object.fromEntries(headers), headers.entries() / forEach / keys / values, spread.
+  /fromEntries\(\s*[\w.]*headers\b/i,
+  /\bheaders\s*\.\s*(?:entries|forEach|keys|values)\s*\(/i,
+  /\.\.\.\s*[\w.]*headers\b/i,
+];
 
 /** 35a: nobody but src/lib/credential.ts reads Authorization. */
 export function credentialReaderFindings(files) {
   const out = [];
   for (const { rel, text } of files) {
     if (!rel.startsWith("src/") || AUTHORIZATION_READERS.has(rel) || GENERATED.test(rel)) continue;
-    if (READS_AUTHORIZATION.test(codeOnly(text)))
+    const code = codeOnly(text);
+    if (READS_AUTHORIZATION.some((re) => re.test(code)))
       out.push(
         `${rel}: reads the Authorization header itself; read credentials only through readCredential() from src/lib/credential.ts (docs/FRAME.md 7c, check 35a)`,
       );
@@ -75,6 +84,9 @@ export function healthExtraFindings(files) {
   if (/\bfetch\s*\(/.test(code)) out.push(`${HEALTH_EXTRA}: calls fetch; health fields make no network call ${why}`);
   if (HEALTH_FORBIDDEN_IMPORT.test(code))
     out.push(`${HEALTH_EXTRA}: imports the database, Prisma, a door or a generated client ${why}`);
+  // Destructuring or a short name for the environment would hide every later use.
+  if (/process\.env(?!\s*(?:\.\w|\[))/.test(code))
+    out.push(`${HEALTH_EXTRA}: uses process.env other than process.env.NAME (destructured or aliased); report a state word, never a setting's value ${why}`);
   for (const match of code.matchAll(ENV_USE)) {
     const before = code.slice(Math.max(0, match.index - 8), match.index);
     const after = code.slice(match.index + match[0].length, match.index + match[0].length + 6);
@@ -149,15 +161,39 @@ export function exportFilesFindings(files) {
   const decl = code.match(/export\s+const\s+EXPORT_FILES\b[^=]*=\s*([^;\n]*)/);
   if (!decl) return [`${EXPORT_FILES_FILE}: does not export EXPORT_FILES ${why}`];
   if (decl[1].trim() === "null") return out;
-  if (!/where\s*:\s*\{[^}]*\borganisationId\b/.test(code))
-    out.push(`${EXPORT_FILES_FILE}: EXPORT_FILES does not filter by organisationId ${why}`);
+  // Every query names the organisation in its own where, and nothing inverts or
+  // widens the filter. A text rule cannot prove the filter, so the frame route
+  // also drops every yielded file whose organisationId differs.
+  if (/\bnot\s*:|\bNOT\s*:|\bOR\s*:|\$queryRaw|\$executeRaw/.test(code))
+    out.push(`${EXPORT_FILES_FILE}: uses not, NOT, OR or raw SQL; filter plainly by organisationId ${why}`);
+  const queries = queryCalls(code);
+  if (queries.length === 0) out.push(`${EXPORT_FILES_FILE}: EXPORT_FILES does not filter by organisationId ${why}`);
+  for (const args of queries)
+    if (!/where\s*:\s*\{[^}]*\borganisationId\b(?:\s*[,}]|\s*:\s*organisationId\b)/.test(args))
+      out.push(`${EXPORT_FILES_FILE}: a query does not filter by organisationId in its own where ${why}`);
   if (/from\s+["'`](?:node:)?fs(?:\/promises)?["'`]|require\(\s*["'`](?:node:)?fs/.test(code))
     out.push(`${EXPORT_FILES_FILE}: reads the file system directly; use the Lab's storage service ${why}`);
   if (/\bfetch\s*\(/.test(code)) out.push(`${EXPORT_FILES_FILE}: calls fetch directly; use the Lab's storage service ${why}`);
   return out;
 }
 
-const CATALOG_FILE = "src/lib/mcp/catalog.ts";
+/** The argument text of every Prisma read call (balanced parentheses). */
+function queryCalls(code) {
+  const out = [];
+  for (const m of code.matchAll(/\.(?:findMany|findFirst|findUnique|findFirstOrThrow|findUniqueOrThrow|groupBy|aggregate)\s*\(/g)) {
+    let depth = 1;
+    let i = m.index + m[0].length;
+    const start = i;
+    for (; i < code.length && depth > 0; i += 1) {
+      if (code[i] === "(") depth += 1;
+      else if (code[i] === ")") depth -= 1;
+    }
+    out.push(code.slice(start, i - 1));
+  }
+  return out;
+}
+
+const CATALOG_FILE ="src/lib/mcp/catalog.ts";
 const ALIAS_NAME = /^[a-z][a-z0-9_]{1,63}$/;
 
 /** 35e: legacy tool aliases stay plain names that inherit everything from their tool. */
@@ -170,6 +206,11 @@ export function toolAliasFindings(files) {
   const toolNames = new Set(
     [...code.matchAll(/\bname\s*:\s*`\$\{TOOL_PREFIX\}([a-z0-9_]+)`/g)].map((m) => m[1]),
   );
+  // At run time tools carry the Lab prefix; an alias may equal neither form.
+  const labKey = files
+    .find((f) => f.rel === "src/lib/lab.ts")
+    ?.text.match(/export\s+const\s+LAB_KEY\s*=\s*["']([a-z0-9]+)["']/)?.[1];
+  const fullNames = new Set([...toolNames].map((n) => `${labKey ?? ""}_${n}`));
   const seen = new Set();
   for (const m of code.matchAll(/\baliases\s*:\s*\[([^\]]*)\]/g)) {
     const body = m[1];
@@ -187,7 +228,7 @@ export function toolAliasFindings(files) {
       const name = lit[2];
       if (!ALIAS_NAME.test(name)) out.push(`${CATALOG_FILE}: alias "${name}" is not lowercase letters, digits and _ ${why}`);
       if (seen.has(name)) out.push(`${CATALOG_FILE}: alias "${name}" is listed twice ${why}`);
-      if (toolNames.has(name)) out.push(`${CATALOG_FILE}: alias "${name}" is another tool's name ${why}`);
+      if (toolNames.has(name) || fullNames.has(name)) out.push(`${CATALOG_FILE}: alias "${name}" is another tool's name ${why}`);
       seen.add(name);
     }
   }
@@ -230,7 +271,10 @@ export function customerDomainFindings(files) {
     out.push(`${CUSTOMER_DOMAINS}: does not export a synchronous function isCustomerDomain() ${why}`);
   if (/\bawait\b|\bfetch\s*\(|from\s+["'][^"']*(?:prisma|\/db|doors|platform-client|brain-client)/.test(code))
     out.push(`${CUSTOMER_DOMAINS}: runs in the middleware; no await, fetch, database or door ${why}`);
-  if (flag === "true" && !/\bverified\b/.test(code))
+  // A property read of a listed entry (`d.verified`); a bare variable named
+  // verified is no filter. tests/unit/customer-domains.test.ts also calls
+  // isCustomerDomain() with an unlisted host and expects false.
+  if (flag === "true" && !/\.\s*verified\b/.test(code))
     out.push(`${CUSTOMER_DOMAINS}: CUSTOMER_DOMAINS_ENABLED is true but isCustomerDomain() does not filter by a verified flag ${why}`);
   for (const f of files) {
     if (f.rel === HOST_HELPER || f.rel === "src/middleware.ts" || GENERATED.test(f.rel)) continue;

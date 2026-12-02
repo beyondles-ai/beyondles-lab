@@ -51,7 +51,7 @@ export async function GET(request: NextRequest): Promise<Response> {
     const data = await exportOrganisation(parsed.data.organisationId);
     if (wantsZip && EXPORT_FILES) {
       const files = EXPORT_FILES(parsed.data.organisationId);
-      return new Response(zipStream(zipEntries(data, files)), {
+      return new Response(zipStream(zipEntries(data, files, parsed.data.organisationId)), {
         headers: {
           "Content-Type": "application/zip",
           "Content-Disposition": 'attachment; filename="export.zip"',
@@ -72,11 +72,21 @@ async function* readFile(file: ExportFile): AsyncIterable<Uint8Array> {
   else yield* out;
 }
 
-async function* zipEntries(data: TenantExport, files: AsyncIterable<ExportFile>): AsyncIterable<ZipEntry> {
+async function* zipEntries(
+  data: TenantExport,
+  files: AsyncIterable<ExportFile>,
+  organisationId: string,
+): AsyncIterable<ZipEntry> {
   const encoder = new TextEncoder();
   yield { name: "export.json", data: encoder.encode(JSON.stringify({ success: true, data })) };
   const incomplete: string[] = [];
   for await (const file of files) {
+    // Defence in depth for check 35b: a file of another organisation never
+    // enters the archive, and its path is not echoed in incomplete.json.
+    if (file.organisationId !== organisationId) {
+      console.error("[platform/export] dropped a file of another organisation");
+      continue;
+    }
     const path = safeZipPath(file.path);
     if (!path) {
       incomplete.push(file.path);

@@ -192,6 +192,15 @@ describe("legacy tool names (aliases)", () => {
     expect(alias.annotations?.readOnlyHint).toBe(true);
   });
 
+  it("never lists an alias that equals a real tool name", () => {
+    const other: ToolDefinition = { ...base, name: `${LAB_KEY}_delete_note`, aliases: [], access: "destructive", idempotent: false };
+    const shadow: ToolDefinition = { ...base, aliases: [`${LAB_KEY}_delete_note`] };
+    const listed = listTools([shadow, other]).filter((t) => t.name === `${LAB_KEY}_delete_note`);
+    expect(listed).toHaveLength(1);
+    expect(listed[0].annotations?.readOnlyHint).not.toBe(true);
+    expect(resolveTool(`${LAB_KEY}_delete_note`, [shadow, other])?.name).toBe(`${LAB_KEY}_delete_note`);
+  });
+
   it("resolves an alias to the canonical tool, never the other way round", () => {
     expect(resolveTool("notes_list", [base])?.name).toBe(`${LAB_KEY}_list_notes`);
     expect(resolveTool(`${LAB_KEY}_list_notes`, [base])?.name).toBe(`${LAB_KEY}_list_notes`);

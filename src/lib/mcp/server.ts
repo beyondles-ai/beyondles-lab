@@ -99,9 +99,14 @@ function shorten(text: string, limit = 500): string {
  * tag only on a tool that has one. Exported for the unit test.
  */
 export function listTools(definitions: readonly ToolDefinition[] = TOOL_DEFINITIONS): Tool[] {
+  // An alias that equals a real tool name is never listed: the call runs the
+  // real tool, so its listing must not carry another tool's annotations.
+  const real = new Set(definitions.map((t) => t.name));
   const entries = definitions.flatMap((t) => [
     { t, name: t.name, title: t.title.en },
-    ...(t.aliases ?? []).map((alias) => ({ t, name: alias, title: `${t.title.en} (old name)` })),
+    ...(t.aliases ?? [])
+      .filter((alias) => !real.has(alias))
+      .map((alias) => ({ t, name: alias, title: `${t.title.en} (old name)` })),
   ]);
   return entries.map(({ t, name, title }) => {
     const meta = toolMeta(t);
