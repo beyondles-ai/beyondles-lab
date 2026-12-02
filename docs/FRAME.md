@@ -1508,6 +1508,19 @@ member table of its own beyond the rows it needs (a mirror is
 that calls the Suite member route itself. Tests:
 `tests/unit/organisation-members.test.ts`.
 
+**Model catalogue and old model names (check 35p).** A Lab that offers a
+model picker or holds model names from before the platform catalogue reads
+the catalogue only with `listModels({ organisationId })` from
+`src/lib/platform/models.ts` (`GET /api/llm/models`). It answers
+`{ ok: true, models, mediaModels }` or a door failure, never an empty list.
+Old names map in one place: `LAB_MODEL_ALIASES` in `src/lib/model-aliases.ts`
+(Lab-owned), applied by `resolveCatalogueModel(name, models, LAB_MODEL_ALIASES)`
+after the id itself and the platform's own `aliases`. A target that is not in
+the catalogue gives null, and the platform then chooses by use case and level;
+an id is never guessed. Prices in the catalogue never reach a customer
+(section 9). Check 35p fails any other file under `src` that names the
+catalogue route. Tests: `tests/unit/platform-models.test.ts`.
+
 **Dev port of the MCP self-call (check 35g).** Without `MCP_SELF_BASE_URL`
 and `PORT`, the MCP self-call goes to `http://127.0.0.1:<LAB_DEV_PORT>`.
 `LAB_DEV_PORT` is declared once in `src/lib/lab.ts`; after `npm run rename`

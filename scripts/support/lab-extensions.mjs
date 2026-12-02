@@ -626,6 +626,18 @@ export function memberListFindings(files) {
   return out;
 }
 
+/** Check 35p: the model catalogue is read only by src/lib/platform/models.ts. */
+export function modelCatalogueFindings(files) {
+  const why = "(docs/FRAME.md 7c, check 35p)";
+  const out = [];
+  for (const f of files) {
+    if (f.rel === "src/lib/platform/models.ts" || !/^src\/.*\.(ts|tsx|js|mjs)$/.test(f.rel)) continue;
+    if (/\/api\/llm\/models\b/.test(codeOnly(f.text)))
+      out.push(`${f.rel}: reads the model catalogue itself; use listModels from src/lib/platform/models.ts ${why}`);
+  }
+  return out;
+}
+
 /** Block 35: every Lab extension rule. */
 export function labExtensionFindings({ files, pkg, envExample = "" }) {
   return [
@@ -638,6 +650,7 @@ export function labExtensionFindings({ files, pkg, envExample = "" }) {
     ...mailDoorFindings(files),
     ...retentionFindings(files),
     ...memberListFindings(files),
+    ...modelCatalogueFindings(files),
     ...exportFilesFindings(files),
     ...healthExtraFindings(files),
     ...publicPathFindings(files),

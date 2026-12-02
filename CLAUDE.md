@@ -71,6 +71,8 @@ Change freely (this is the product):
   frame code; thrown as `ServiceError(code, …)` (check 35k).
 - `src/lib/describe-extra.ts` — `TOOL_EXTRA_RIGHTS`: per tool a synchronous
   rule that can only mark it unavailable in `/api/mcp/describe` (check 35l).
+- `src/lib/model-aliases.ts` — `LAB_MODEL_ALIASES`: old model names the Lab
+  stored, mapped to catalogue ids (check 35p).
 - `src/lib/health-extra.ts` — extra fields of the public health answer:
   state words only, synchronous, no database or network (check 35d).
 - `src/lib/customer-domains.ts` — customer domains for public pages, off
@@ -270,7 +272,9 @@ Never change (this is the frame, reviewed centrally):
   `endsWith: "member"` with a `PERSON_PLAN` erase, or `"organisation"`;
   check 35n); the organisation's members come only from
   `getOrganisationMembers()` in `src/lib/platform-access.ts`, never an own
-  call of the Suite member route (check 35o); text from the anonymise door is sent with `anonymised: true`.
+  call of the Suite member route (check 35o); the model catalogue only through `listModels()` in
+  `src/lib/platform/models.ts`, old model names only in `LAB_MODEL_ALIASES`
+  (`src/lib/model-aliases.ts`, check 35p); text from the anonymise door is sent with `anonymised: true`.
   The sign-in return address keeps the query string by itself, and
   `MCP_ENABLED=false` in the server settings closes the MCP door without
   touching REST. Person deletion reads an optional body `{ email }`; rows that hang
