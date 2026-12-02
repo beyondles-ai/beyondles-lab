@@ -90,7 +90,7 @@ function iteratesHeaderAlias(code) {
     names.add(m[1] ?? "headers");
   for (const name of names) {
     const n = name.replace(/\$/g, "\\$");
-    if (new RegExp(String.raw`(?<![\w$.])${n}\s*\.\s*(?:entries|forEach|keys|values)\s*\(|fromEntries\(\s*${n}\b|\.\.\.\s*${n}\b|\bof\s+${n}\b`).test(code))
+    if (new RegExp(String.raw`(?<![\w$.])${n}\s*\.\s*(?:entries|forEach|keys|values)\s*\(|fromEntries\(\s*${n}\b|\[\s*\.\.\.\s*${n}\b|\bof\s+${n}\b`).test(code))
       return true;
   }
   return false;

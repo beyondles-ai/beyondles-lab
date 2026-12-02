@@ -209,6 +209,7 @@ describe("block 35 hardening: bypasses found in review stay closed", () => {
       "const h = await headers(); for (const [k, v] of h.entries()) use(k, v);",
       "const hs = new Headers(req.headers); const all = Object.fromEntries(hs);",
       "const all = Object.fromEntries(await headers());",
+      "const h = new Headers(request.headers); const list = [...h];",
       "const { headers } = request; headers.forEach((v, k) => use(k, v));",
     ]) {
       expect(credentialReaderFindings([{ rel, text }]), text).toHaveLength(1);
