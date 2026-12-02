@@ -27,6 +27,7 @@
  *   src/lib/describe-extra.ts                  the Lab's own extra rights for describe (block 35, check 35l)
  *   src/lib/access-extra.ts                    the Lab's own see-only rules (block 31)
  *   src/lib/public-paths.ts                    the Lab's own public paths (block 35, check 35c)
+ *   src/lib/retired-tables.ts                  the Lab's retired notification tables (block 33)
  *   src/server/services/platform-export-files.ts   the Lab's own export files (block 35, check 35b)
  *   src/server/function-catalogue.ts           `vocabulary`: the legacy scope names the Lab still checks
  *

@@ -57,6 +57,52 @@ const DIRECT_CHANNELS = [
 /** A prisma model that looks like an own notification, inbox or push table. */
 const OWN_TABLE = /Notif(?:y|ication)|PushSubscription|WebPush/i;
 
+/**
+ * Retired notification tables (docs/FRAME.md 9.7). A Lab that moved to the
+ * shared notify() may keep its old table ONLY so the tenant export and the
+ * deletion plans still cover the old customer rows until their retention
+ * ends. It lists the model in the Lab-owned RETIRED_TABLES_FILE as plain data
+ * with a reason (a sentence). Block 33 then accepts that one model, while:
+ * no code writes to it (create, update, upsert, raw INSERT or UPDATE), the
+ * export and the deletion plan both name it, and the list holds only
+ * notification tables.
+ */
+export const RETIRED_TABLES_FILE = "src/lib/retired-tables.ts";
+const EXPORT_FILE = "src/server/services/platform-export.ts";
+const DELETE_FILE = "src/server/services/platform-delete.ts";
+
+function retiredTables(text, files, fail) {
+  const code = withoutComments(text ?? "");
+  const out = new Set();
+  if (!code.trim()) return out;
+  if (/\bimport\b|\brequire\s*\(|=>|\bfunction\b|\$\{/.test(code))
+    fail(`${RETIRED_TABLES_FILE}: RETIRED_TABLES is plain data (model and reason), no import or code`);
+  for (const m of code.matchAll(/\{\s*model\s*:\s*"(\w+)"\s*,\s*reason\s*:\s*"([^"]*)"\s*,?\s*\}/g)) {
+    const [, model, reason] = m;
+    if (!OWN_TABLE.test(model)) {
+      fail(`${RETIRED_TABLES_FILE}: "${model}" is listed, but the list is only for a notification table that block 33 would refuse`);
+      continue;
+    }
+    if (reason.trim().length < 20 || !/\s/.test(reason.trim()))
+      fail(`${RETIRED_TABLES_FILE}: "${model}" needs a reason in one sentence (why the old rows are kept)`);
+    const delegate = model[0].toLowerCase() + model.slice(1);
+    for (const rel of [EXPORT_FILE, DELETE_FILE]) {
+      const file = files.find((f) => f.rel === rel);
+      if (!file || !new RegExp(String.raw`\.${delegate}\b`).test(withoutComments(file.text)))
+        fail(`${RETIRED_TABLES_FILE}: the retired table "${model}" is not in ${rel}; it is kept only so export and deletion cover the old rows`);
+    }
+    const write = new RegExp(String.raw`\.${delegate}\s*\.\s*(?:create|createMany|createManyAndReturn|update|updateMany|upsert)\s*\(|\b(?:INSERT\s+INTO|UPDATE)\s+"?${model}"?\b|\[\s*["'\x60]${delegate}["'\x60]\s*\]|=\s*[\w$.]+\.${delegate}\s*(?:[;,)]|$)`, "i");
+    for (const { rel, text: t } of files) {
+      if (/\.test\.[jt]sx?$/.test(rel)) continue;
+      withoutComments(t).split("\n").forEach((line, i) => {
+        if (write.test(line)) fail(`${rel}:${i + 1}: writes to the retired table "${model}"; new member events go through notify() (docs/FRAME.md 9.7)`);
+      });
+    }
+    out.add(model);
+  }
+  return out;
+}
+
 /** Blanks block comments and full-line comments, keeping line numbers. */
 export function withoutComments(text) {
   const blank = (chunk) => chunk.replace(/[^\n]/g, " ");
@@ -129,11 +175,14 @@ export function notificationFindings({ exists, read, files, schema, deps, module
   }
   if (deps["web-push"]) fail('package.json depends on web-push: browser push is the platform\'s channel (docs/FRAME.md 9.7)');
 
+  const retired = retiredTables(read(RETIRED_TABLES_FILE), files, fail);
+  let current = "";
   schema.split("\n").forEach((line, i) => {
     const model = /^\s*model\s+(\w+)/.exec(line);
+    if (model) current = model[1];
     const map = /@@map\(\s*"([^"]+)"/.exec(line);
     const name = model?.[1] ?? map?.[1];
-    if (name && OWN_TABLE.test(name))
+    if (name && OWN_TABLE.test(name) && !retired.has(current))
       fail(`prisma/schema.prisma:${i + 1}: "${name}" looks like an own notification table: members are notified through the shared notify() and see the bell of the frame (docs/FRAME.md 9.7)`);
   });
 
