@@ -223,9 +223,15 @@ in `app-shell/HOST-CONTRACT.md` in the shared repo.
   `by-app-table`, `by-app-rows`, `by-app-btn`, `by-app-text-link`.
 - **States.** No `src/app/(app)/loading.tsx` and no `src/app/loading.tsx`: a
   group-wide or root loading boundary turns `notFound()` into HTTP 200 instead
-  of 404 (`check:frame` block 13 fails on both). A page that
-  needs a loading state renders `PageState variant="loading"` in its own
-  `loading.tsx` next to a page that never calls `notFound()`.
+  of 404 (`check:frame` block 13 fails on both). The same holds for every
+  `loading.tsx` in or above a page that calls `notFound()` (block 13 fails
+  it too). The supported pattern for such a page: decide not-found and
+  redirects first, then wrap only the slow part in
+  `<Suspense fallback={<PageState variant="loading" />}>` (example:
+  `src/app/(app)/notes/[noteId]/page.tsx`). A `loading.tsx` with
+  `PageState variant="loading"` is fine next to a page (and its sub-pages)
+  that never calls `notFound()`. `tests/unit/loading-states.test.ts` guards
+  this in every Lab.
   `src/app/(app)/error.tsx` ("Try again", "Contact support"),
   `src/app/(app)/not-found.tsx` (`notFound()` inside the signed-in area),
   `src/app/not-found.tsx` (an address that matches no page: inside the frame
