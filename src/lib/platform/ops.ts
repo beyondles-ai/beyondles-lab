@@ -130,12 +130,13 @@ async function sendFallback(report: OpsReport, deps: ReportOpsDeps, warn: (line:
     warn(`ops_fallback=failed check=${report.check} code=ALERT_NOT_CONFIGURED`);
     return false;
   }
-  const send: FallbackSend = deps.sendFallback ?? (await import("@/lib/platform/mail")).sendMail;
   const hour = (deps.now ?? new Date()).toISOString().slice(0, 13);
   // "<lab>.job.retention" -> "job:retention": the subject the mail door turns back into this check.
   const source = report.check.split(".").slice(1).join(":");
   let result: { ok: true } | { ok: false; code: string };
   try {
+    // Loaded inside the try: a mail module that fails to load is a failed mail, never a throw.
+    const send: FallbackSend = deps.sendFallback ?? (await import("@/lib/platform/mail")).sendMail;
     result = await send({
       organisationId: config.organisationId,
       action: report.level === 1 ? "retention-alert" : "ops-alert",
@@ -152,7 +153,7 @@ Time: ${hour}:00 UTC
     });
   } catch {
     // The emergency mail is the last path; its failure is logged, never raised into the job.
-    result = { ok: false, code: "SEND_THREW" };
+    result = { ok: false, code: "MAIL_FAILED" };
   }
   if (!result.ok) {
     warn(`ops_fallback=failed check=${report.check} code=${result.code}`);
@@ -162,8 +163,21 @@ Time: ${hour}:00 UTC
   return true;
 }
 
-/** Sends one report. `true` when the desk accepted it (202). */
+/** Sends one report. `true` when the desk accepted it (202). Never throws. */
 export async function reportOps(report: OpsReport, deps: ReportOpsDeps = {}): Promise<boolean> {
+  try {
+    return await reportOpsUnsafe(report, deps);
+  } catch {
+    try {
+      (deps.warn ?? ((line: string) => console.error(line)))(`ops_report=failed check=${report.check} code=INTERNAL`);
+    } catch {
+      // Nothing left to tell; the caller still gets `false`.
+    }
+    return false;
+  }
+}
+
+async function reportOpsUnsafe(report: OpsReport, deps: ReportOpsDeps): Promise<boolean> {
   const log = deps.warn ?? ((line: string) => console.error(line));
   const warn = (line: string): void => {
     try {

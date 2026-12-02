@@ -31,6 +31,20 @@ describe("middleware", () => {
     );
   });
 
+  it("without a cookie: the callbackUrl keeps the query string (#496)", () => {
+    const response = middleware(new NextRequest("https://examplelab.test/notes/abc?tab=shared&x=1"));
+    expect(response.headers.get("location")).toBe(
+      `https://suite.test/login?callbackUrl=${encodeURIComponent("https://examplelab.test/notes/abc?tab=shared&x=1")}`,
+    );
+  });
+
+  it("without a cookie: an over-long return address falls back to the home page (#496)", () => {
+    const response = middleware(new NextRequest(`https://examplelab.test/notes?q=${"a".repeat(2100)}`));
+    expect(response.headers.get("location")).toBe(
+      `https://suite.test/login?callbackUrl=${encodeURIComponent("https://examplelab.test/")}`,
+    );
+  });
+
   it("with a cookie: passes the page and its query on as x-lab-pathname", () => {
     const request = new NextRequest("https://examplelab.test/notes/abc?tab=shared", {
       headers: { cookie: "platform-auth-token=t" },

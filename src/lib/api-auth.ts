@@ -3,6 +3,7 @@ import "server-only";
 import { db } from "@/lib/db";
 import { hashApiKey, hashEquals } from "@/lib/api-keys";
 import { ApiError } from "@/lib/api-errors";
+import { readCredential } from "@/lib/credential";
 import { MACHINE_DENY_STATUS } from "@/lib/platform-client/core/types";
 import { API_KEY_PREFIX, LAB_KEY } from "@/lib/lab";
 import { ensureOrganisationById } from "@/lib/rbac";
@@ -21,7 +22,6 @@ import {
 import {
   checkOnBehalfToken,
   oboDoorState,
-  onBehalfBearer,
   onBehalfRateSubject,
 } from "@/lib/tool-door/obo-door";
 import { checkLabReleased } from "@/lib/tool-door/release-gate";
@@ -115,6 +115,27 @@ export interface ApiKeyContext {
  * stands in for the base scope `read` / `write` of a function in that area
  * (card #495, `missingScopesFor`). Pass the manifest entry itself.
  */
+/**
+ * Dev #496: the `sub` of the tool-door call log (contract 2.4) is the token's
+ * own `sub` for an on-behalf token: a private agent's owner is never logged
+ * as if they had signed the call, and without a token `sub` the log says `-`.
+ * A key (own or Beyondles key) logs the person it belongs to, as before.
+ */
+export function callLogSub(key: Pick<ApiKeyContext, "onBehalf" | "createdByUserId">): string | null {
+  return key.onBehalf ? key.onBehalf.userId : key.createdByUserId;
+}
+
+/**
+ * Dev #496: the MCP kill switch. `MCP_ENABLED=false` (any case) closes the
+ * MCP door and its describe route with `503 mcp_disabled`; unset or any
+ * other value keeps it open. It only narrows: REST and screens stay as they are.
+ */
+export function mcpEnabled(): boolean {
+  return process.env.MCP_ENABLED?.trim().toLowerCase() !== "false";
+}
+
+export const MCP_DISABLED_MESSAGE = "The MCP door of this Lab is switched off.";
+
 export function requireScope(key: Pick<ApiKeyContext, "scopes">, fn: AreaScopedFunction<Scope>): void {
   const missing = missingScopesFor(key.scopes, fn);
   if (missing.length > 0) {
@@ -177,18 +198,11 @@ const REFUSED_TOKEN_MESSAGE = "The on-behalf token is not valid for this service
  * a guessed key learns nothing). 403/503 only after that.
  */
 export async function requireApiKey(request: Request): Promise<ApiKeyContext> {
-  const bearer = onBehalfBearer(request);
-  if (bearer && "ambiguous" in bearer) {
-    throw new ApiError(
-      400,
-      "ambiguous_credential",
-      "Send either an on-behalf token or an x-api-key, never both.",
-    );
-  }
-  if (bearer) return requireOnBehalf(request, bearer.token, "bearer");
-
-  const plaintext = request.headers.get("x-api-key")?.trim();
-  if (!plaintext) throw new ApiError(401, "unauthorized", "Header x-api-key is missing.");
+  // The one reader of the credential (src/lib/credential.ts, check 35a).
+  const credential = readCredential(request);
+  if (credential.kind === "on-behalf") return requireOnBehalf(request, credential.token, "bearer");
+  if (credential.kind === "none") throw new ApiError(401, "unauthorized", "Header x-api-key is missing.");
+  const plaintext = credential.value;
 
   // A Beyondles key: exchanged at the platform, then the token path. The
   // shapes do not overlap (a Lab key starts with `<labkey>_`, a Beyondles key

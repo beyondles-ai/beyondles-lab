@@ -278,6 +278,19 @@ export function keyAreaFindings(io) {
         );
     }
 
+  // 3b. Doorless areas stay out of the published document (item 13): the
+  //     catalogue builds through the template-owned filter.
+  if (!io.exists(CATALOGUE))
+    fail(`missing ${CATALOGUE} (the function catalogue input)`);
+  else if (
+    !/buildFunctionCatalogue\s*\(\s*withPublishedAreasOnly\s*\(/.test(
+      code(io.read(CATALOGUE)),
+    )
+  )
+    fail(
+      `${CATALOGUE} must build the catalogue as buildFunctionCatalogue(withPublishedAreasOnly(...)) so an area without a machine-door function is not published`,
+    );
+
   // 4. The catalogue route.
   if (!io.exists(ROUTE))
     fail(

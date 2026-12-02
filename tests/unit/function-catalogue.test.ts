@@ -3,7 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { GET as catalogueRoute } from "@/app/api/v1/functions.json/route";
 import { parseFunctionCatalogue } from "@/lib/doors/catalogue";
 import { startCataloguePublisher } from "@/lib/platform/function-catalogue";
-import { functionCatalogue } from "@/server/function-catalogue";
+import {
+  functionCatalogue,
+  withPublishedAreasOnly,
+} from "@/server/function-catalogue";
 
 /**
  * The function catalogue (card #495): served at GET /api/v1/functions.json
@@ -129,5 +132,38 @@ describe("the catalogue publisher", () => {
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(/^\[examplelab\] /);
     expect(lines[0]).not.toContain(SERVICE_KEY);
+  });
+});
+
+describe("doorless areas are not published (item 13)", () => {
+  const area = (id: string) => ({ id, title: { en: id, de: id } });
+  const input = {
+    product: "examplelab",
+    name: "Example Lab",
+    functions: {
+      list: { area: "alpha", scopes: ["read"], rest: { method: "GET", path: "/api/v1/a" }, mcp: null },
+      screen: { area: "beta", scopes: ["read"], rest: null, mcp: null },
+      job: { area: "gamma", scopes: ["write"], trigger: "worker", rest: { method: "POST", path: "/api/v1/g" }, mcp: null },
+      open: { area: "delta", scopes: [], rest: { method: "GET", path: "/api/v1/d" }, mcp: null },
+      tool: { area: "epsilon", scopes: ["write"], rest: null, mcp: { tool: "example_tool" } },
+    },
+    areas: ["alpha", "beta", "gamma", "delta", "epsilon"].map(area),
+    baseScopes: ["read", "write"],
+    scopes: {},
+    vocabulary: ["read", "write"],
+    toolTitles: {},
+  } as unknown as Parameters<typeof withPublishedAreasOnly>[0];
+
+  it("keeps only areas with a scoped machine-door function", () => {
+    const out = withPublishedAreasOnly(input);
+    expect(out.areas.map((a) => a.id)).toEqual(["alpha", "epsilon"]);
+    // The functions themselves are not touched.
+    expect(out.functions).toBe(input.functions);
+  });
+
+  it("the served catalogue has no area without a function", () => {
+    const doc = functionCatalogue();
+    const used = new Set(doc.functions.map((f) => f.area));
+    for (const a of doc.areas) expect(used.has(a.id)).toBe(true);
   });
 });

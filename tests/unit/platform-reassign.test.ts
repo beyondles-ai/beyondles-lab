@@ -173,7 +173,7 @@ describe("POST /api/platform/reassign-owner", () => {
     expect(h.transaction).not.toHaveBeenCalled();
   });
 
-  it("answers 400 VALIDATION for bad ids, a missing body and the same person twice", async () => {
+  it("answers 400 VALIDATION for bad ids and a missing body", async () => {
     vi.stubEnv("PLATFORM_REASSIGN_KEY", "right");
     for (const bad of [
       "not json",
@@ -181,8 +181,6 @@ describe("POST /api/platform/reassign-owner", () => {
       { ...body, organisationId: "nope" },
       { ...body, fromUserId: "nope" },
       { ...body, toUserId: undefined },
-      { ...body, toUserId: FROM },
-      { ...body, toUserId: FROM.toUpperCase() },
     ]) {
       const res = await POST(req(bad, "right"));
       expect(res.status, JSON.stringify(bad)).toBe(400);
@@ -230,6 +228,43 @@ describe("POST /api/platform/reassign-owner", () => {
     });
     expect(h.state.notes.filter((n) => n.ownerUserId === TO).map((n) => n.id)).toEqual(["n1", "n2"]);
     expect(h.state.keys.find((k) => k.id === "k1")?.revokedAt).toBeInstanceOf(Date);
+  });
+
+  it("answers 200 unchanged for the same person twice (any case) and never calls the service", async () => {
+    vi.stubEnv("PLATFORM_REASSIGN_KEY", "right");
+    for (const to of [FROM, FROM.toUpperCase()]) {
+      const res = await POST(req({ ...body, toUserId: to }, "right"));
+      expect(res.status).toBe(200);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(await res.json()).toEqual({
+        success: true,
+        data: { source: "examplelab", organisationId: ORG, reassigned: {}, revokedApiKeys: 0, unchanged: true },
+      });
+    }
+    expect(h.transaction).not.toHaveBeenCalled();
+    expect(h.state.notes.filter((n) => n.ownerUserId === FROM)).toHaveLength(3);
+  });
+
+  it("still checks key and ids before the same-person answer", async () => {
+    vi.stubEnv("PLATFORM_REASSIGN_KEY", "right");
+    expect((await POST(req({ ...body, toUserId: FROM }, "wrong"))).status).toBe(401);
+    expect((await POST(req({ ...body, organisationId: "nope", toUserId: FROM }, "right"))).status).toBe(400);
+  });
+
+  it("copies integer-only details from the service into data.details and drops anything else", async () => {
+    vi.stubEnv("PLATFORM_REASSIGN_KEY", "right");
+    const service = vi.fn();
+    vi.resetModules();
+    vi.doMock("@/server/services/platform-reassign", () => ({ reassignOwner: service }));
+    const { POST: post } = await import("@/app/api/platform/reassign-owner/route");
+    service.mockResolvedValueOnce({ reassigned: { note: 1 }, revokedApiKeys: 0, details: { pages: 2, hosts: 0 } });
+    const ok = (await (await post(req(body, "right"))).json()) as { data: Record<string, unknown> };
+    expect(ok.data.details).toEqual({ pages: 2, hosts: 0 });
+    service.mockResolvedValueOnce({ reassigned: { note: 1 }, revokedApiKeys: 0, details: { pages: 1.5, who: "x" } });
+    const bad = (await (await post(req(body, "right"))).json()) as { data: Record<string, unknown> };
+    expect(bad.data).not.toHaveProperty("details");
+    vi.doUnmock("@/server/services/platform-reassign");
+    vi.resetModules();
   });
 
   it("answers 500 when the transaction fails", async () => {

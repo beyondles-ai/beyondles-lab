@@ -64,6 +64,14 @@ const RULES = [
   ],
 ];
 
+/**
+ * Dev #496 item 11: src/lib/request-host.ts is the one file that may read
+ * the plain Host header (never X-Forwarded-*), to recognise a verified
+ * customer domain. Every other rule still applies to it.
+ */
+export const HOST_READER = "src/lib/request-host.ts";
+const PLAIN_HOST_READ = /\.get\(\s*["']host["']\s*\)/i;
+
 export function requestAddressFindings(ctx) {
   const files = codeFilesIn(ctx, ["src"], /\.(ts|tsx|js|mjs)$/).filter(
     (rel) => !REQUEST_ADDRESS_EXCEPTIONS.includes(rel) && !isTestFile(rel),
@@ -73,6 +81,7 @@ export function requestAddressFindings(ctx) {
     RULES.some(([re]) => re.test(l)),
   )) {
     const what = RULES.find(([re]) => re.test(line))[1];
+    if (rel === HOST_READER && PLAIN_HOST_READ.test(line) && RULES.filter(([re]) => re.test(line)).length === 1 && !/x-forwarded/i.test(line)) continue;
     out.push(
       `${rel}:${n}: ${what}; take the Lab's own address from NEXT_PUBLIC_APP_URL (and the Suite's from NEXT_PUBLIC_PLATFORM_URL); for a same-origin check compare the Origin header with new URL(process.env.NEXT_PUBLIC_APP_URL).host`,
     );

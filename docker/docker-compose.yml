@@ -76,6 +76,7 @@ services:
       # the Lab cannot ask the platform about anybody and lets NOBODY in.
       PLATFORM_API_URL: ${PLATFORM_API_URL:-}
       PLATFORM_API_KEY: ${PLATFORM_API_KEY:-}
+      CONTRACT_CHECK: ${CONTRACT_CHECK:-}
       # Tenant export for the platform (GET /api/platform/export).
       PLATFORM_EXPORT_KEY: ${PLATFORM_EXPORT_KEY:-}
       PLATFORM_DELETE_KEY: ${PLATFORM_DELETE_KEY:-}
@@ -89,6 +90,9 @@ services:
       # MCP over HTTP: override of the base URL for the self-call to /api/v1.
       # Empty is the norm (then http://127.0.0.1:${PORT}).
       MCP_SELF_BASE_URL: ${MCP_SELF_BASE_URL:-}
+      # Dev #496: MCP kill switch. `false` closes /api/mcp and its describe
+      # route with 503 mcp_disabled; empty = open (REST and screens unchanged).
+      MCP_ENABLED: ${MCP_ENABLED:-}
       # Rate limit of the machine doors per minute (src/lib/rate-limit.ts).
       # Empty = default (120 / 60 / 600), 0 = off. Counted per process.
       API_RATE_LIMIT_PER_MINUTE: ${API_RATE_LIMIT_PER_MINUTE:-}
@@ -138,6 +142,7 @@ services:
       NEXT_PUBLIC_PLATFORM_URL: ${NEXT_PUBLIC_PLATFORM_URL:?NEXT_PUBLIC_PLATFORM_URL missing in .env}
       PLATFORM_API_URL: ${PLATFORM_API_URL:-}
       PLATFORM_API_KEY: ${PLATFORM_API_KEY:-}
+      CONTRACT_CHECK: ${CONTRACT_CHECK:-}
       # Jobs that write to or forget in The Brain run here too.
       BRAIN_API_URL: ${BRAIN_API_URL:-}
       ON_BEHALF_ISSUER: ${ON_BEHALF_ISSUER:-}

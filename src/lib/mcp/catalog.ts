@@ -36,6 +36,13 @@ export interface V1Call {
 
 export interface ToolDefinition extends ToolMarker {
   name: string;
+  /**
+   * Legacy names an older agent may still call (check 35e). Each one is listed
+   * in `tools/list` as its own entry titled "<title> (old name)", runs the SAME
+   * tool with the same scopes and marker, and never has its own area or scope.
+   * Lowercase letters, digits and `_`, unique, never another tool's name.
+   */
+  aliases?: readonly string[];
   scopes: readonly Scope[];
   description: string;
   inputSchema: {

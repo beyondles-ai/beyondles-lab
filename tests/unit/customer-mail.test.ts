@@ -90,8 +90,18 @@ describe("customerMailFrom", () => {
       name: "Shop",
     });
     expect(customerMailFrom({ email: "hello@shop.example" })).toEqual({ email: "hello@shop.example" });
-    expect(customerMailFrom({ email: "", name: "Shop" })).toBeUndefined();
-    expect(customerMailFrom({ email: "broken", name: "Shop" })).toBeUndefined();
+    expect(customerMailFrom({ email: "", name: "" })).toBeUndefined();
+    expect(customerMailFrom({ email: "broken" })).toBeUndefined();
+  });
+
+  it("gives the name alone without a verified address (sender name without own mailbox)", () => {
+    expect(customerMailFrom({ email: "", name: "Shop" })).toEqual({ name: "Shop" });
+    expect(customerMailFrom({ email: "broken", name: "Shop" })).toEqual({ name: "Shop" });
+  });
+
+  it("strips line breaks, quotes and angle brackets from the name and caps it", () => {
+    expect(customerMailFrom({ name: 'Evil\r\nBcc: x "<a@b.c>"' })).toEqual({ name: "Evil Bcc: x a@b.c" });
+    expect(customerMailFrom({ name: "n".repeat(200) })?.name).toHaveLength(100);
   });
 });
 
@@ -105,10 +115,12 @@ describe("sendCustomerMail", () => {
     expect(bodies[0].idempotencyKey).toBe("booking-1:confirmation");
   });
 
-  it("leaves from out when the unit has no own address (the door sends as Beyondles)", async () => {
+  it("sends only the name when the unit has no own address (the door sends from its own address)", async () => {
     const { bodies, fetchImpl } = door();
     await sendCustomerMail({ ...BASE, sender: { email: "", name: "Shop" } }, fetchImpl);
-    expect("from" in bodies[0]).toBe(false);
+    expect(bodies[0].from).toEqual({ name: "Shop" });
+    await sendCustomerMail({ ...BASE, sender: { email: "" } }, fetchImpl);
+    expect("from" in bodies[1]).toBe(false);
     expect("strictFrom" in bodies[0]).toBe(false);
   });
 

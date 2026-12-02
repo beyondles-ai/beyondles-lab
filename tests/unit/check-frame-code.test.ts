@@ -210,6 +210,24 @@ describe("block 29: no request-derived or local addresses", () => {
       "src/server/jobs/send.ts:1: a localhost address in code",
     ]);
   });
+
+  it("lets only src/lib/request-host.ts read the plain Host header (#496 item 11)", () => {
+    expect(
+      requestAddressFindings(ctxOf({ "src/lib/request-host.ts": 'const raw = request.headers.get("host");\n' })),
+    ).toEqual([]);
+    const out = requestAddressFindings(
+      ctxOf({
+        "src/lib/request-host.ts": 'const f = request.headers.get("x-forwarded-host");\n',
+        "src/lib/customer-domains.ts": 'const h = request.headers.get("host");\n',
+        "src/middleware.ts": 'const h = request.headers.get("host");\n',
+      }),
+    );
+    expect(out.map((f: string) => f.split(":")[0]).sort()).toEqual([
+      "src/lib/customer-domains.ts",
+      "src/lib/request-host.ts",
+      "src/middleware.ts",
+    ]);
+  });
 });
 
 describe("block 25: token floor", () => {
@@ -234,6 +252,63 @@ describe("block 25: token floor", () => {
         /^src\/server\/jobs\/simulation\.ts:2: maxTokens: 200 is below 1024/,
       ),
     ]);
+  });
+});
+
+describe("blocks 25 and 27: the Lab's contract probe (src/lib/contract-check.ts)", () => {
+  const guarded =
+    'import { CONTRACT_PROBE_EDGES, contractProbeAllowed } from "@/lib/platform/door";\nif (!contractProbeAllowed()) throw new Error("off");\n';
+
+  it("passes a guarded probe of a listed edge with at most 8 tokens", () => {
+    const ctx = ctxOf({
+      "src/lib/contract-check.ts":
+        guarded +
+        "await fetch(`${base}/api/llm/complete`, { body: JSON.stringify({ maxTokens: 8 }) });\n",
+    });
+    expect(tokenFloorFindings(ctx)).toEqual([]);
+    expect(doorCallFindings(ctx)).toEqual([]);
+  });
+
+  it("still fails 9 tokens, an unlisted edge and a probe without the production guard", () => {
+    const ctx = ctxOf({
+      "src/lib/contract-check.ts":
+        'import { CONTRACT_PROBE_EDGES } from "@/lib/platform/door";\n' +
+        "await fetch(`${base}/api/mail/send`, { body: JSON.stringify({ maxTokens: 9 }) });\n",
+    });
+    expect(tokenFloorFindings(ctx)).toEqual([
+      expect.stringMatching(
+        /^src\/lib\/contract-check\.ts:2: maxTokens: 9 is below 1024/,
+      ),
+    ]);
+    expect(doorCallFindings(ctx)).toEqual([
+      expect.stringMatching(
+        /^src\/lib\/contract-check\.ts: the contract probe never calls contractProbeAllowed/,
+      ),
+      expect.stringMatching(
+        /^src\/lib\/contract-check\.ts:2: probes a door path that is not in CONTRACT_PROBE_EDGES/,
+      ),
+    ]);
+  });
+
+  it("passes the free routing question and still fails a near name", () => {
+    const ok = ctxOf({
+      "src/lib/contract-check.ts": guarded + "await fetch(`${base}/api/llm/route?organisationId=${org}`);\n",
+    });
+    expect(doorCallFindings(ok)).toEqual([]);
+    const bad = ctxOf({
+      "src/lib/contract-check.ts": guarded + "await fetch(`${base}/api/llm/routes?organisationId=${org}`);\n",
+    });
+    expect(doorCallFindings(bad)).toHaveLength(1);
+  });
+
+  it("keeps the allowance to that one file", () => {
+    const ctx = ctxOf({
+      "src/server/contract-check.ts":
+        guarded +
+        "await fetch(`${b}/api/llm/complete`, { body: JSON.stringify({ maxTokens: 8 }) });\n",
+    });
+    expect(tokenFloorFindings(ctx)).toHaveLength(1);
+    expect(doorCallFindings(ctx)).toHaveLength(1);
   });
 });
 

@@ -1,10 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 
-import { requireApiKey, type ApiKeyContext } from "@/lib/api-auth";
+import { callLogSub, MCP_DISABLED_MESSAGE, mcpEnabled, requireApiKey, type ApiKeyContext } from "@/lib/api-auth";
 import { ApiError } from "@/lib/api-errors";
 import { createMcpServer, resolveSelfBaseUrl, type McpCredential } from "@/lib/mcp/server";
-import { onBehalfBearer } from "@/lib/tool-door/obo-door";
+import { readCredential } from "@/lib/credential";
 
 /**
  * `POST /api/mcp` — the Lab as a tool for agents, over HTTP.
@@ -62,15 +62,18 @@ async function withAcceptHeader(request: NextRequest): Promise<Request> {
 
 /** Exactly the credential that was accepted, for the self-call. Never both. */
 function receivedCredential(request: Request, key: ApiKeyContext): McpCredential {
+  // readCredential already ran (and passed) in requireApiKey. A Lab key sent as
+  // Bearer is forwarded in x-api-key, so the self-call sees one plain key.
+  const credential = readCredential(request);
   if (key.via === "on-behalf") {
-    const bearer = onBehalfBearer(request);
-    const token = bearer && "token" in bearer ? bearer.token : "";
+    const token = credential.kind === "on-behalf" ? credential.token : "";
     return { header: "authorization", value: `Bearer ${token}` };
   }
-  return { header: "x-api-key", value: request.headers.get("x-api-key")?.trim() ?? "" };
+  return { header: "x-api-key", value: credential.kind === "key" ? credential.value : "" };
 }
 
 export async function POST(request: NextRequest): Promise<Response> {
+  if (!mcpEnabled()) return jsonRpcError(503, -32000, `mcp_disabled: ${MCP_DISABLED_MESSAGE}`);
   let key: ApiKeyContext;
   try {
     key = await requireApiKey(request);
@@ -89,7 +92,7 @@ export async function POST(request: NextRequest): Promise<Response> {
       via: key.via,
       callingProduct: key.onBehalf?.callingProduct ?? null,
       organisationId: key.organisationId,
-      userId: key.onBehalf?.userId ?? key.createdByUserId,
+      userId: callLogSub(key),
       agentLevel: key.onBehalf?.agent?.level ?? null,
       tokenId: key.onBehalf?.tokenId ?? null,
       keyId: key.beyondlesKeyId,

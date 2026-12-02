@@ -1,0 +1,300 @@
+/**
+ * Block 35 of check-frame (docs/FRAME.md 7c): the Lab extension points.
+ * Every Lab need has ONE named place in the frame; these rules keep each
+ * place narrow, so no Lab grows its own special path around it.
+ *
+ *  35a  Only src/lib/credential.ts reads the `Authorization` header to find a
+ *       key. No other file in src/ calls `.get("authorization")` (any case),
+ *       so a Lab key sent as Bearer is recognised in exactly one place and no
+ *       token reaches two verifiers.
+ *
+ *  35b  src/server/services/platform-export-files.ts (Lab-owned) exports
+ *       EXPORT_FILES; when it is not null the code filters by
+ *       organisationId and reads through the Lab's storage service, never
+ *       `fs` or `fetch` in this file.
+ *
+ *  35c  src/lib/public-paths.ts (Lab-owned) lists LAB_PUBLIC_PATHS as literal
+ *       { path, reason } entries, no imports: each path starts with "/", is
+ *       not "/" or "/api", has no wildcard, never sits at, below or above a
+ *       frame path, and names its reason.
+ *
+ *  35e  src/lib/mcp/catalog.ts: legacy tool `aliases` are literal arrays of
+ *       plain names (lowercase, digits, `_`), unique across the catalogue,
+ *       never another tool's name and never carry their own scope or area.
+ *  35d  src/lib/health-extra.ts (Lab-owned, public answer) stays cheap and
+ *       says only state words: it exports labHealthFields, has no async code,
+ *       no fetch, no import of the database, Prisma, a door or a generated
+ *       client, and uses a setting only as a test (`Boolean(process.env.X)`,
+ *       `process.env.X ? "ok" : ...`, `=== / !==`), never its value.
+ *
+ *  35f  src/lib/customer-domains.ts (Lab-owned) exports CUSTOMER_DOMAINS_ENABLED
+ *       (false by default) and a synchronous isCustomerDomain(); when enabled
+ *       it filters by a `verified` flag. Only the middleware imports
+ *       src/lib/request-host.ts.
+ *  35g  src/lib/lab.ts LAB_DEV_PORT equals the package.json dev port.
+ *
+ * Text rules on purpose (no parser): comments are blanked first, so a
+ * comment may NAME a rule. A finding names the file and the rule.
+ */
+
+import { codeOnly } from "./driver.mjs";
+
+/** Files allowed to read the Authorization header. Generated doors are read-only copies. */
+const AUTHORIZATION_READERS = new Set(["src/lib/credential.ts"]);
+const GENERATED = /^src\/lib\/(?:doors|tool-door|platform-client|brain-client|notifications)\//;
+const READS_AUTHORIZATION = [
+  /\.get\(\s*["'`]authorization["'`]\s*\)/i,
+  // The name kept in a variable or used as an index: `const H = "authorization"`, `x["authorization"]`.
+  /(?:=|\[)\s*["'`]authorization["'`]/i,
+  // Every header at once: Object.fromEntries(headers), headers.entries() / forEach / keys / values, spread.
+  /fromEntries\(\s*[\w.]*headers\b/i,
+  /\bheaders\s*\.\s*(?:entries|forEach|keys|values)\s*\(/i,
+  // Spread of a request's headers (`...request.headers`, `[...req.headers]`);
+  // a record such as `...error.headers` is an answer's own and passes.
+  /\.\.\.\s*(?:\w*req\w*|r)\.headers\b/i,
+];
+
+/** 35a: nobody but src/lib/credential.ts reads Authorization. */
+export function credentialReaderFindings(files) {
+  const out = [];
+  for (const { rel, text } of files) {
+    if (!rel.startsWith("src/") || AUTHORIZATION_READERS.has(rel) || GENERATED.test(rel)) continue;
+    const code = codeOnly(text);
+    if (READS_AUTHORIZATION.some((re) => re.test(code)))
+      out.push(
+        `${rel}: reads the Authorization header itself; read credentials only through readCredential() from src/lib/credential.ts (docs/FRAME.md 7c, check 35a)`,
+      );
+  }
+  return out;
+}
+
+const HEALTH_EXTRA = "src/lib/health-extra.ts";
+const HEALTH_FORBIDDEN_IMPORT =
+  /\bfrom\s+["'`](?:@\/lib\/db|@prisma\/|@\/lib\/(?:platform|doors|tool-door|platform-client|brain-client|notifications)\b)[^"'`]*["'`]/;
+const ENV_USE = /process\.env(?:\.\w+|\[[^\]]+\])/g;
+
+/** 35d: the Lab's health fields stay cheap and never leak a setting. */
+export function healthExtraFindings(files) {
+  const file = files.find((f) => f.rel === HEALTH_EXTRA);
+  if (!file) return [];
+  const code = codeOnly(file.text);
+  const out = [];
+  const why = "(docs/FRAME.md 7c, check 35d)";
+  if (!/export\s+function\s+labHealthFields\s*\(/.test(code))
+    out.push(`${HEALTH_EXTRA}: does not export a synchronous function labHealthFields() ${why}`);
+  if (/\basync\b|\bawait\b/.test(code)) out.push(`${HEALTH_EXTRA}: uses async code; health fields are synchronous ${why}`);
+  if (/\bfetch\s*\(/.test(code)) out.push(`${HEALTH_EXTRA}: calls fetch; health fields make no network call ${why}`);
+  if (HEALTH_FORBIDDEN_IMPORT.test(code))
+    out.push(`${HEALTH_EXTRA}: imports the database, Prisma, a door or a generated client ${why}`);
+  // Destructuring or a short name for the environment would hide every later use.
+  if (/process\.env(?!\s*(?:\.\w|\[))/.test(code))
+    out.push(`${HEALTH_EXTRA}: uses process.env other than process.env.NAME (destructured or aliased); report a state word, never a setting's value ${why}`);
+  for (const match of code.matchAll(ENV_USE)) {
+    const before = code.slice(Math.max(0, match.index - 8), match.index);
+    const after = code.slice(match.index + match[0].length, match.index + match[0].length + 6);
+    if (/Boolean\(\s*$/.test(before) || /^\s*(?:\?(?![?.])|===|!==)/.test(after)) continue;
+    out.push(`${HEALTH_EXTRA}: returns or passes on the value of ${match[0]}; report a state word, never a setting's value ${why}`);
+  }
+  return out;
+}
+
+const PUBLIC_PATHS_FILE = "src/lib/public-paths.ts";
+/** Frame ground: a Lab path may be neither at, below nor above one of these. */
+const RESERVED_PATHS = [
+  "/_next",
+  "/favicon.ico",
+  "/icon.png",
+  "/apple-icon.png",
+  "/icon-maskable.png",
+  "/api/health",
+  "/api/v1",
+  "/api/mcp",
+  "/api/platform",
+  "/api/platform-notifications",
+  "/kein-zugriff",
+];
+const ENTRY = /\{\s*path\s*:\s*(["'`])([^"'`]*)\1\s*,\s*reason\s*:\s*(["'`])([^"'`]*)\3\s*,?\s*\}/g;
+
+function segmentOverlap(a, b) {
+  return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+}
+
+/** 35c: the Lab's public paths stay narrow and never touch frame ground. */
+export function publicPathFindings(files) {
+  const file = files.find((f) => f.rel === PUBLIC_PATHS_FILE);
+  if (!file) return [];
+  const code = codeOnly(file.text);
+  const why = "(docs/FRAME.md 7c, check 35c)";
+  const out = [];
+  if (/^\s*import\b|\brequire\s*\(/m.test(code)) out.push(`${PUBLIC_PATHS_FILE}: imports code; the list stays a plain constant ${why}`);
+  if (!/export\s+const\s+LAB_PUBLIC_PATHS\b/.test(code)) out.push(`${PUBLIC_PATHS_FILE}: does not export LAB_PUBLIC_PATHS ${why}`);
+  // Count entries, not the type annotation `{ path: string; ... }`.
+  const listed = (code.match(/\bpath\s*:(?!\s*string\b)/g) ?? []).length;
+  let parsed = 0;
+  for (const m of code.matchAll(ENTRY)) {
+    parsed += 1;
+    const path = m[2];
+    const reason = m[4].trim();
+    const name = `"${path}"`;
+    if (!path.startsWith("/")) out.push(`${PUBLIC_PATHS_FILE}: ${name} must start with "/" ${why}`);
+    else if (path === "/") out.push(`${PUBLIC_PATHS_FILE}: ${name} opens the root, so every page ${why}`);
+    else if (/[*?()[\]{}+\\$^]|:\w/.test(path)) out.push(`${PUBLIC_PATHS_FILE}: ${name} holds a wildcard or pattern; list literal paths ${why}`);
+    else {
+      const bare = path.replace(/\/+$/, "");
+      if (bare === "/api" || RESERVED_PATHS.some((r) => segmentOverlap(bare, r)))
+        out.push(`${PUBLIC_PATHS_FILE}: ${name} is at, below or above a frame path ${why}`);
+    }
+    if (!reason) out.push(`${PUBLIC_PATHS_FILE}: ${name} has no reason ${why}`);
+  }
+  if (parsed !== listed)
+    out.push(`${PUBLIC_PATHS_FILE}: write each entry as { path: "/...", reason: "..." } with literal strings ${why}`);
+  return out;
+}
+
+const EXPORT_FILES_FILE = "src/server/services/platform-export-files.ts";
+
+/** 35b: Lab export files stay scoped to one organisation and go through storage. */
+export function exportFilesFindings(files) {
+  const file = files.find((f) => f.rel === EXPORT_FILES_FILE);
+  if (!file) return [];
+  const code = codeOnly(file.text);
+  const why = "(docs/FRAME.md 7c, check 35b)";
+  const out = [];
+  const decl = code.match(/export\s+const\s+EXPORT_FILES\b[^=]*=\s*([^;\n]*)/);
+  if (!decl) return [`${EXPORT_FILES_FILE}: does not export EXPORT_FILES ${why}`];
+  if (decl[1].trim() === "null") return out;
+  // Every query names the organisation in its own where, and nothing inverts or
+  // widens the filter. A text rule cannot prove the filter, so the frame route
+  // also drops every yielded file whose organisationId differs.
+  if (/\bnot\s*:|\bNOT\s*:|\bOR\s*:|\$queryRaw|\$executeRaw/.test(code))
+    out.push(`${EXPORT_FILES_FILE}: uses not, NOT, OR or raw SQL; filter plainly by organisationId ${why}`);
+  const queries = queryCalls(code);
+  if (queries.length === 0) out.push(`${EXPORT_FILES_FILE}: EXPORT_FILES does not filter by organisationId ${why}`);
+  for (const args of queries)
+    if (!/where\s*:\s*\{[^}]*\borganisationId\b(?:\s*[,}]|\s*:\s*organisationId\b)/.test(args))
+      out.push(`${EXPORT_FILES_FILE}: a query does not filter by organisationId in its own where ${why}`);
+  if (/from\s+["'`](?:node:)?fs(?:\/promises)?["'`]|require\(\s*["'`](?:node:)?fs/.test(code))
+    out.push(`${EXPORT_FILES_FILE}: reads the file system directly; use the Lab's storage service ${why}`);
+  if (/\bfetch\s*\(/.test(code)) out.push(`${EXPORT_FILES_FILE}: calls fetch directly; use the Lab's storage service ${why}`);
+  return out;
+}
+
+/** The argument text of every Prisma read call (balanced parentheses). */
+function queryCalls(code) {
+  const out = [];
+  for (const m of code.matchAll(/\.(?:findMany|findFirst|findUnique|findFirstOrThrow|findUniqueOrThrow|groupBy|aggregate)\s*\(/g)) {
+    let depth = 1;
+    let i = m.index + m[0].length;
+    const start = i;
+    for (; i < code.length && depth > 0; i += 1) {
+      if (code[i] === "(") depth += 1;
+      else if (code[i] === ")") depth -= 1;
+    }
+    out.push(code.slice(start, i - 1));
+  }
+  return out;
+}
+
+const CATALOG_FILE ="src/lib/mcp/catalog.ts";
+const ALIAS_NAME = /^[a-z][a-z0-9_]{1,63}$/;
+
+/** 35e: legacy tool aliases stay plain names that inherit everything from their tool. */
+export function toolAliasFindings(files) {
+  const file = files.find((f) => f.rel === CATALOG_FILE);
+  if (!file) return [];
+  const why = "(docs/FRAME.md 7c, check 35e)";
+  const code = file.text;
+  const out = [];
+  const toolNames = new Set(
+    [...code.matchAll(/\bname\s*:\s*`\$\{TOOL_PREFIX\}([a-z0-9_]+)`/g)].map((m) => m[1]),
+  );
+  // At run time tools carry the Lab prefix; an alias may equal neither form.
+  const labKey = files
+    .find((f) => f.rel === "src/lib/lab.ts")
+    ?.text.match(/export\s+const\s+LAB_KEY\s*=\s*["']([a-z0-9]+)["']/)?.[1];
+  const fullNames = new Set([...toolNames].map((n) => `${labKey ?? ""}_${n}`));
+  const seen = new Set();
+  for (const m of code.matchAll(/\baliases\s*:\s*\[([^\]]*)\]/g)) {
+    const body = m[1];
+    if (/[{}]|\bscopes?\b|\barea\b/.test(body)) {
+      out.push(`${CATALOG_FILE}: an alias carries its own scope or area; an alias inherits its tool's ${why}`);
+      continue;
+    }
+    const items = body.split(",").map((x) => x.trim()).filter(Boolean);
+    for (const item of items) {
+      const lit = item.match(/^(["'])([^"'`]*)\1$/);
+      if (!lit) {
+        out.push(`${CATALOG_FILE}: alias ${item} is not a plain string literal ${why}`);
+        continue;
+      }
+      const name = lit[2];
+      if (!ALIAS_NAME.test(name)) out.push(`${CATALOG_FILE}: alias "${name}" is not lowercase letters, digits and _ ${why}`);
+      if (seen.has(name)) out.push(`${CATALOG_FILE}: alias "${name}" is listed twice ${why}`);
+      if (toolNames.has(name) || fullNames.has(name)) out.push(`${CATALOG_FILE}: alias "${name}" is another tool's name ${why}`);
+      seen.add(name);
+    }
+  }
+  return out;
+}
+
+const LAB_FILE = "src/lib/lab.ts";
+
+/** 35g: the MCP self-call's dev fallback port equals the dev script's port. */
+export function devPortFindings(files, pkg) {
+  const why = "(docs/FRAME.md 7c, check 35g)";
+  const file = files.find((f) => f.rel === LAB_FILE);
+  if (!file) return [`missing ${LAB_FILE} ${why}`];
+  const declared = file.text.match(/export\s+const\s+LAB_DEV_PORT\s*=\s*(\d{2,5})\s*;/)?.[1];
+  if (!declared) return [`${LAB_FILE}: export const LAB_DEV_PORT = <number>; is missing ${why}`];
+  const dev = pkg?.scripts?.dev ?? "";
+  const script = dev.match(/(?:-p|--port)[\s=]+(\d{2,5})/)?.[1];
+  if (!script) return [`package.json "dev" names no port (next dev -p <port>) ${why}`];
+  if (script !== declared)
+    return [`${LAB_FILE}: LAB_DEV_PORT ${declared} differs from package.json "dev" port ${script}; the MCP self-call would hit another Lab ${why}`];
+  return [];
+}
+
+const CUSTOMER_DOMAINS = "src/lib/customer-domains.ts";
+const HOST_HELPER = "src/lib/request-host.ts";
+
+/**
+ * 35f: customer domains stay off, or match only verified domains, and only
+ * the middleware and the frame helper ever touch the host.
+ */
+export function customerDomainFindings(files) {
+  const why = "(docs/FRAME.md 7c, check 35f)";
+  const out = [];
+  const file = files.find((f) => f.rel === CUSTOMER_DOMAINS);
+  if (!file) return [`missing ${CUSTOMER_DOMAINS} ${why}`];
+  const code = codeOnly(file.text);
+  const flag = code.match(/export\s+const\s+CUSTOMER_DOMAINS_ENABLED\s*=\s*(true|false)\s*;/)?.[1];
+  if (!flag) out.push(`${CUSTOMER_DOMAINS}: export const CUSTOMER_DOMAINS_ENABLED = true | false; is missing ${why}`);
+  if (!/export\s+function\s+isCustomerDomain\s*\(/.test(code))
+    out.push(`${CUSTOMER_DOMAINS}: does not export a synchronous function isCustomerDomain() ${why}`);
+  if (/\bawait\b|\bfetch\s*\(|from\s+["'][^"']*(?:prisma|\/db|doors|platform-client|brain-client)/.test(code))
+    out.push(`${CUSTOMER_DOMAINS}: runs in the middleware; no await, fetch, database or door ${why}`);
+  // A property read of a listed entry (`d.verified`); a bare variable named
+  // verified is no filter. tests/unit/customer-domains.test.ts also calls
+  // isCustomerDomain() with an unlisted host and expects false.
+  if (flag === "true" && !/\.\s*verified\b/.test(code))
+    out.push(`${CUSTOMER_DOMAINS}: CUSTOMER_DOMAINS_ENABLED is true but isCustomerDomain() does not filter by a verified flag ${why}`);
+  for (const f of files) {
+    if (f.rel === HOST_HELPER || f.rel === "src/middleware.ts" || GENERATED.test(f.rel)) continue;
+    if (/from\s+["']@\/lib\/request-host["']/.test(codeOnly(f.text)))
+      out.push(`${f.rel}: imports request-host; only the middleware recognises a customer domain, never a callback, mail or address ${why}`);
+  }
+  return out;
+}
+
+/** Block 35: every Lab extension rule. */
+export function labExtensionFindings({ files, pkg }) {
+  return [
+    ...credentialReaderFindings(files),
+    ...exportFilesFindings(files),
+    ...healthExtraFindings(files),
+    ...publicPathFindings(files),
+    ...toolAliasFindings(files),
+    ...customerDomainFindings(files),
+    ...(pkg ? devPortFindings(files, pkg) : []),
+  ];
+}

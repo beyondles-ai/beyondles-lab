@@ -27,6 +27,18 @@ import { codeFilesIn, codeLines, grepCode, isTestFile } from "./driver.mjs";
 
 export const TOKEN_FLOOR = 1024;
 
+/**
+ * The one Lab-owned file that may probe the platform edge raw (item B1,
+ * docs/FRAME.md 7c): it calls only the paths in CONTRACT_PROBE_EDGES
+ * (src/lib/platform/door.ts), asks for at most PROBE_MAX_TOKENS, and calls
+ * contractProbeAllowed() so it never runs in production unless the contract
+ * script sets CONTRACT_CHECK=1.
+ */
+export const CONTRACT_CHECK_FILE = "src/lib/contract-check.ts";
+export const PROBE_MAX_TOKENS = 8;
+// /api/llm/route is the free routing question (GET, no generation, no cost).
+export const CONTRACT_PROBE_EDGES = ["/api/llm/complete", "/api/embeddings", "/api/llm/route"];
+
 export function tokenFloorFindings(ctx) {
   const out = [];
   for (const rel of codeFilesIn(ctx, ["src"], /\.(ts|tsx|js|mjs)$/).filter(
@@ -37,6 +49,8 @@ export function tokenFloorFindings(ctx) {
         /\b(maxTokens|max_tokens)\s*:\s*([\d_]+)\b/g,
       )) {
         const value = Number(m[2].replace(/_/g, ""));
+        if (rel === CONTRACT_CHECK_FILE && value >= 1 && value <= PROBE_MAX_TOKENS)
+          continue;
         if (value < TOKEN_FLOOR)
           out.push(
             `${rel}:${n}: ${m[1]}: ${value} is below ${TOKEN_FLOOR}; reasoning models then answer empty or cut. Set at least ${TOKEN_FLOOR} and ask for a short answer in the prompt`,
@@ -167,10 +181,32 @@ export function doorCallFindings(ctx) {
       !DOOR_PROBES.includes(rel) &&
       !isTestFile(rel),
   );
-  for (const { rel, n, line } of grepCode(ctx, files, (l) => DOOR_PATH.test(l)))
+  if (files.includes(CONTRACT_CHECK_FILE)) {
+    const code = codeLines(ctx.read(CONTRACT_CHECK_FILE))
+      .map((l) => l.line)
+      .join(" ");
+    if (!/\bcontractProbeAllowed\s*\(/.test(code))
+      out.push(
+        `${CONTRACT_CHECK_FILE}: the contract probe never calls contractProbeAllowed() from src/lib/platform/door.ts; without it the probe could spend money in production`,
+      );
+  }
+  const probeLine = (rel, line) =>
+    rel === CONTRACT_CHECK_FILE &&
+    [...line.matchAll(/\/api\/[\w/-]+/g)].every((m) =>
+      CONTRACT_PROBE_EDGES.includes(m[0]),
+    );
+  for (const { rel, n, line } of grepCode(ctx, files, (l) => DOOR_PATH.test(l))) {
+    if (probeLine(rel, line)) continue;
+    if (rel === CONTRACT_CHECK_FILE) {
+      out.push(
+        `${rel}:${n}: probes a door path that is not in CONTRACT_PROBE_EDGES (${line}); the contract probe may call only ${CONTRACT_PROBE_EDGES.join(", ")}`,
+      );
+      continue;
+    }
     out.push(
       `${rel}:${n}: calls the platform door path directly (${line}); use src/lib/platform/llm.ts, media.ts, embeddings.ts or mail.ts`,
     );
+  }
   for (const rel of codeFilesIn(ctx, ["src/app"], /\.(ts|tsx)$/)) {
     const base = rel.split("/").pop();
     const code = codeLines(ctx.read(rel))

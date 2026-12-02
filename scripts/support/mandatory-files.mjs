@@ -50,6 +50,9 @@ export const MANDATORY_FILES = [
   // (docs/FRAME.md 2, block 28).
   "src/lib/session-cookies.ts",
   "tests/unit/session-cookies.test.ts",
+  // Check 35f: an unlisted host is never a customer domain (docs/FRAME.md 7c).
+  "src/lib/customer-domains.ts",
+  "tests/unit/customer-domains.test.ts",
   // The notification bell's same-origin route and its test (docs/FRAME.md 9.7,
   // block 33). The type list is optional: a Lab without member events deletes it.
   "src/app/api/platform-notifications/[...path]/route.ts",

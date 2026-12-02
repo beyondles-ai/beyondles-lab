@@ -96,6 +96,8 @@ describe("blocks 5 and 5b: one platform key per purpose", () => {
     "BRAIN_API_URL=",
     "ON_BEHALF_ISSUER=",
     "MCP_SELF_BASE_URL=",
+    "MCP_ENABLED=",
+    "CONTRACT_CHECK=",
     "API_RATE_LIMIT_PER_MINUTE=",
     "MCP_RATE_LIMIT_PER_MINUTE=",
     "ON_BEHALF_RATE_LIMIT_PER_MINUTE=",
@@ -115,6 +117,11 @@ describe("blocks 5 and 5b: one platform key per purpose", () => {
   it("passes every line, every key passed by app, one key per file", () => {
     expect(block("5", ok).findings).toEqual([]);
     expect(block("5b", ok).findings).toEqual([]);
+  });
+
+  it("fails without the MCP kill switch line (Dev #496)", () => {
+    const { findings } = block("5", { ...ok, ".env.example": env.replace("MCP_ENABLED=\n", "") });
+    expect(findings).toEqual([".env.example has no line MCP_ENABLED= (a frame variable; never remove one)"]);
   });
 
   it("fails a missing line and a rate limit set to 0", () => {

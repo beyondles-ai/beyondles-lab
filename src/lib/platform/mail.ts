@@ -26,6 +26,9 @@ export interface MailAddress {
   name?: string;
 }
 
+/** The sender: at least one of address and display name (docs/FRAME.md 7c). */
+export type MailSender = { email: string; name?: string } | { email?: undefined; name: string };
+
 export interface MailRequest {
   organisationId: string;
   /** The action part; the Lab key is prefixed automatically. */
@@ -36,7 +39,8 @@ export interface MailRequest {
   html?: string;
   idempotencyKey: string;
   replyTo?: MailAddress;
-  from?: MailAddress;
+  /** An own address, a display name alone (sent from the platform address), or both. */
+  from?: MailSender;
   /** Fail with 403 instead of sending "via Beyondles" from an unverified domain. */
   strictFrom?: boolean;
   headers?: Record<string, string>;

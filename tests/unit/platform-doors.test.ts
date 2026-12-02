@@ -73,6 +73,14 @@ describe("llm.ts: useCase + level on the wire", () => {
     expect(choiceWays(seen[0].body)).toBe(1);
   });
 
+  it("forwards anonymised only when the Lab sets it (text from the anonymise door)", async () => {
+    const { seen, fetchImpl } = platform(() => ok({ text: "hi", model: "m", provider: "p", usage: {} }));
+    await complete({ organisationId: ORG, action: "a", messages: [{ role: "user", content: "x" }], anonymised: true }, fetchImpl);
+    await complete({ organisationId: ORG, action: "a", messages: [{ role: "user", content: "x" }] }, fetchImpl);
+    expect(seen[0].body.anonymised).toBe(true);
+    expect(seen[1].body).not.toHaveProperty("anonymised");
+  });
+
   it("translates an old tier for existing callers, and an explicit level wins", () => {
     expect(TIER_TO_LEVEL).toEqual({ fast: "economy", balanced: "workhorse", best: "frontier" });
     expect(modelChoice({ tier: "fast" })).toEqual({ useCase: "general", level: "economy" });

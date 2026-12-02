@@ -6,6 +6,9 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import {
+  ADDRESS_EXECUTORS,
+  ADDRESS_PLAN,
+  type AddressPlanEntry,
   PERSON_EXECUTORS,
   PERSON_PLAN,
 } from "@/server/services/platform-delete-member";
@@ -55,9 +58,35 @@ function schemaColumns(): { all: Column[]; personal: Column[] } {
   return { all, personal };
 }
 
+/** An address entry needs an executor and names an address column, never a user id. */
+function addressPlanProblems(plan: readonly AddressPlanEntry[], executors: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  for (const entry of plan) {
+    if (!(entry.id in executors)) out.push(`${entry.id}: no executor`);
+    if (!/email$/i.test(entry.column)) out.push(`${entry.id}: ${entry.column} is not an address column`);
+  }
+  for (const id of Object.keys(executors))
+    if (!plan.some((e) => e.id === id)) out.push(`${id}: executor without entry`);
+  return out;
+}
+
+describe("person deletion by address coverage", () => {
+  const entry: AddressPlanEntry = { id: "guests_email", table: "guests", column: "email", treatment: "delete_rows", scope: "x" };
+  it("passes the template and an entry with an executor", () => {
+    expect(addressPlanProblems(ADDRESS_PLAN, ADDRESS_EXECUTORS)).toEqual([]);
+    expect(addressPlanProblems([entry], { guests_email: () => 0 })).toEqual([]);
+  });
+  it("fails an entry without executor and one on a user-id column", () => {
+    expect(addressPlanProblems([entry], {})).toHaveLength(1);
+    expect(addressPlanProblems([{ ...entry, column: "ownerUserId" }], { guests_email: () => 0 })).toHaveLength(1);
+  });
+});
+
 describe("person deletion coverage", () => {
   const { all, personal } = schemaColumns();
-  const planned = new Set(PERSON_PLAN.map((e) => `${e.table}.${e.column}`));
+  const planned = new Set(
+    [...PERSON_PLAN, ...ADDRESS_PLAN].map((e) => `${e.table}.${e.column}`),
+  );
 
   it("finds the user columns every Lab has", () => {
     // Guards the regex itself: if it stopped matching, the next test would

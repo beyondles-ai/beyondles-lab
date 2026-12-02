@@ -205,4 +205,18 @@ describe("key areas rule (check:frame block 32)", () => {
       .replace(VOCABULARY, (_line, list: string) => `vocabulary: [...${list}, "${A.id}:export"],`);
     expect(keyAreaFindings(repoWith({ [CATALOGUE]: harmless }))).toEqual([]);
   });
+
+  it("fails a catalogue that publishes without the doorless-area filter (item 13)", () => {
+    const unfiltered = real
+      .read(CATALOGUE)
+      .replace(
+        "buildFunctionCatalogue(withPublishedAreasOnly(catalogueInput()))",
+        "buildFunctionCatalogue(catalogueInput())",
+      );
+    expect(unfiltered).not.toBe(real.read(CATALOGUE));
+    expect(findingsWith({ [CATALOGUE]: unfiltered })).toMatch(
+      /must build the catalogue as buildFunctionCatalogue\(withPublishedAreasOnly/,
+    );
+    expect(keyAreaFindings(real)).toEqual([]);
+  });
 });

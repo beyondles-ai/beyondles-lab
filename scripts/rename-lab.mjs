@@ -87,7 +87,7 @@ console.log(`
 Still yours to do (the template cannot know these):
   1. Ports: take the next free pair from the Beyondles port map of the Labs
      host and replace the dev port 3390 in ALL of: package.json ("dev"),
-     scripts/start.mjs, src/lib/mcp/server.ts, mcp/server.mjs, README.md and
+     scripts/start.mjs, src/lib/lab.ts (LAB_DEV_PORT), mcp/server.mjs, README.md and
      the APP_PORT default in docker/docker-compose.yml. Two Labs on the same
      dev port let the MCP self-call hit the wrong Lab with your key.
   2. The one sentence in README.md that says what this Lab does.

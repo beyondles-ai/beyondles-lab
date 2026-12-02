@@ -1,5 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { platformCookieName } from "@/lib/session-cookies";
+import { isPublicPath as isPublicPathIn, matchesPublicPath } from "@/lib/public-paths-rules";
+import { requestHost } from "@/lib/request-host";
+import { CUSTOMER_DOMAINS_ENABLED, isCustomerDomain } from "@/lib/customer-domains";
+import { LAB_PUBLIC_PATHS } from "@/lib/public-paths";
 
 /**
  * Upstream sign-in check. It only checks WHETHER a Suite cookie is present
@@ -9,43 +13,40 @@ import { platformCookieName } from "@/lib/session-cookies";
  * server, where every data query hangs on the verified `organisationId`.
  */
 
-const PUBLIC_PATHS = [
-  "/_next",
-  "/favicon.ico",
-  "/icon.png",
-  "/apple-icon.png",
-  "/icon-maskable.png",
-  "/api/health",
-  /** Machine door: no cookie, security boundary is `x-api-key` in each route. */
-  "/api/v1",
-  /** Agent door (MCP): same reason. */
-  "/api/mcp",
-  /**
-   * Platform calls: `X-API-Key` checked in each route, one key per purpose
-   * (export = PLATFORM_EXPORT_KEY, deletion = PLATFORM_DELETE_KEY, leaver
-   * hand-over = PLATFORM_REASSIGN_KEY).
-   */
-  "/api/platform/",
-  /**
-   * Notification bell (same-origin proxy to the platform's notification door).
-   * The route reads the session cookie itself and answers 401 without one;
-   * a redirect to the Suite login would break the bell's background fetch.
-   */
-  "/api/platform-notifications/",
-];
-
 /**
- * Public by whole path segments: "/api/health" opens "/api/health" and
- * "/api/health/..." but never "/api/healthx". An entry ending in "/" opens
- * everything below it.
+ * Public by whole path segments: the frame list (src/lib/public-paths-rules.ts)
+ * plus the Lab's own list (src/lib/public-paths.ts, check 35c).
  */
 export function isPublicPath(pathname: string): boolean {
-  return PUBLIC_PATHS.some((path) => pathname === path || pathname.startsWith(path.endsWith("/") ? path : `${path}/`));
+  return isPublicPathIn(pathname, LAB_PUBLIC_PATHS);
+}
+
+/** Drops a client-sent x-lab-host; set only for a verified customer domain. */
+function withoutLabHost(request: NextRequest): NextResponse {
+  if (!request.headers.has("x-lab-host")) return NextResponse.next();
+  const headers = new Headers(request.headers);
+  headers.delete("x-lab-host");
+  return NextResponse.next({ request: { headers } });
 }
 
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  if (isPublicPath(pathname)) return NextResponse.next();
+
+  // Dev #496 item 11: a verified customer domain (src/lib/customer-domains.ts,
+  // check 35f) reaches only the Lab's own public paths, everything else 404.
+  if (CUSTOMER_DOMAINS_ENABLED) {
+    const host = requestHost(request);
+    if (host && isCustomerDomain(host)) {
+      if (!LAB_PUBLIC_PATHS.some(({ path }) => matchesPublicPath(pathname, path))) {
+        return new NextResponse("Not found.", { status: 404 });
+      }
+      const headers = new Headers(request.headers);
+      headers.set("x-lab-host", host);
+      return NextResponse.next({ request: { headers } });
+    }
+  }
+
+  if (isPublicPath(pathname)) return withoutLabHost(request);
 
   // The Suite cookie of THIS environment (card #466, `src/lib/session-cookies.ts`):
   // with a suffix set, the production cookie arrives under its own name and is
@@ -55,6 +56,7 @@ export function middleware(request: NextRequest) {
     // so `rbac.requireSession` can send the person back here after signing
     // in. Always overwritten: a value sent by the client is never trusted.
     const headers = new Headers(request.headers);
+    headers.delete("x-lab-host");
     headers.set("x-lab-pathname", `${pathname}${request.nextUrl.search}`);
     return NextResponse.next({ request: { headers } });
   }
@@ -72,7 +74,10 @@ export function middleware(request: NextRequest) {
   if (!appUrl) {
     return new NextResponse("NEXT_PUBLIC_APP_URL is not configured.", { status: 503 });
   }
-  const callbackUrl = encodeURIComponent(`${appUrl}${pathname}`);
+  // Dev #496: the return address keeps the query string, capped at 2048
+  // characters; a longer one returns to the home page.
+  const page = `${pathname}${request.nextUrl.search}`;
+  const callbackUrl = encodeURIComponent(`${appUrl}${page.length <= 2048 ? page : "/"}`);
   return NextResponse.redirect(`${platformUrl}/login?callbackUrl=${callbackUrl}`);
 }
 

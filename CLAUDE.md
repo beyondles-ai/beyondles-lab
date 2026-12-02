@@ -60,13 +60,23 @@ Change freely (this is the product):
 - `src/lib/notification-types.ts` — the notification types your Lab sends to
   members (section 2, "Notifications"); `notify()` calls at the event sites in
   `src/server/**`.
+- `src/server/services/platform-export-files.ts` — `EXPORT_FILES`, the
+  Lab's stored files for the tenant export as a streamed ZIP (filter by
+  `organisationId`, read through your storage service; check 35b).
+- `src/lib/health-extra.ts` — extra fields of the public health answer:
+  state words only, synchronous, no database or network (check 35d).
+- `src/lib/customer-domains.ts` — customer domains for public pages, off
+  by default; verified domains only (check 35f).
+- `src/lib/public-paths.ts` — the Lab's own public paths (`{ path, reason }`,
+  no imports, never at or above a frame path); each route there answers 401
+  or 404 itself, never a redirect (check 35c).
 - `README.md` (the one sentence and the product description), `docs/OFFEN.md`.
 
 Never change (this is the frame, reviewed centrally):
 - `src/lib/auth.ts`, `src/middleware.ts`, `src/lib/jwt-guard.ts`,
   `src/instrumentation.ts`, `src/lib/rbac.ts`, `src/lib/access-rules.ts`,
   `src/lib/platform-access.ts`, `src/lib/platform/**`, `src/lib/api-auth.ts`,
-  `src/lib/api-keys.ts`, `src/lib/api-errors.ts`, `src/lib/service-errors.ts`,
+  `src/lib/api-keys.ts`, `src/lib/credential.ts`, `src/lib/request-host.ts`, `src/lib/public-paths-rules.ts`, `src/lib/zip-stream.ts`, `src/lib/api-errors.ts`, `src/lib/service-errors.ts`,
   `src/lib/scopes.ts` (except `LAB_SCOPES` and `LAB_SCOPE_FLAGS`), `src/lib/rate-limit.ts`, `src/lib/actor.ts`,
   `src/lib/audit.ts`, `src/lib/subject-erasure.ts`, `src/lib/tool-door/**`, `src/lib/platform-client/**`,
   `src/lib/brain-client/**`, `src/lib/doors/**` and `src/lib/notifications/**`
@@ -128,7 +138,9 @@ Never change (this is the frame, reviewed centrally):
 - **Every function has an area.** `area: "<id>"` on every manifest entry,
   from `src/lib/areas.ts`; every area has a function; no area `A` while an
   extra scope `A:read` or `A:write` exists. The parity test
-  (`manifestProblems`) and block 32 of `check:frame` fail otherwise.
+  (`manifestProblems`) and block 32 of `check:frame` fail otherwise. An
+  area without a scoped machine-door function is not published
+  (`withPublishedAreasOnly` in `src/server/function-catalogue.ts`, block 32).
 - **Scopes.** A function needs all scopes its entry names. The one
   substitution: in area `A`, `A:read` also satisfies `read` and `A:write`
   satisfies `write`. `A:write` never satisfies `read`, an area scope never
@@ -202,12 +214,12 @@ Never change (this is the frame, reviewed centrally):
 - **AI door.** Calls to `/api/llm`, `/api/media`, `/api/embeddings` and
   `/api/mail/send` only from `src/lib/platform/`; pages, layouts and
   read-only routes never import the paid clients (block 27). A literal
-  `maxTokens` is at least 1024 (block 25). No model id anywhere (block 26).
+  `maxTokens` is at least 1024 (block 25; the one exception is the contract probe, section 7c). No model id anywhere (block 26).
 - **No own login.** No login, registration or password route, no auth or
   password library, no session cookie of the Suite named by hand: read it
   with `platformCookieName()` / `sessionCookies()` from
   `src/lib/session-cookies.ts` (block 28). No address taken from the request: no
-  `.nextUrl.origin`, no `host` header, no `localhost` literal in `src/`
+  `.nextUrl.origin`, no `host` header (only `src/lib/request-host.ts`), no `localhost` literal in `src/`
   (block 29). No production Suite address as a fallback (block 6).
 - **No staff mail, no own push.** Alerts go through the frame's reporting
   desk, never a mail to a Beyondles address; no `web-push` (block 30).
@@ -229,6 +241,34 @@ Never change (this is the frame, reviewed centrally):
   `docs/FRAME.md`, section 10.
 - **Docs are dated.** Every file in `docs/` carries `Checked on: YYYY-MM-DD`
   (today's date when you touch it) or is generated.
+- **Extension points, not special paths** (`docs/FRAME.md`, section 7c).
+  A Lab need goes into the one named place the frame offers for it:
+  hand-over with the same person answers `200 unchanged` by itself (return
+  integer `details` from your reassign service if you want counts reported);
+  a next step for the caller goes into the 4th argument of `ServiceError`
+  (`hint`); a sender name without own address goes into `sendCustomerMail`'s
+  `sender.name`; text from the anonymise door is sent with `anonymised: true`.
+  The sign-in return address keeps the query string by itself, and
+  `MCP_ENABLED=false` in the server settings closes the MCP door without
+  touching REST. Person deletion reads an optional body `{ email }`; rows that hang
+  only on the address go into `ADDRESS_PLAN` with an executor in
+  `ADDRESS_EXECUTORS` (organisation and address in every `where`). A Lab key also works as `Authorization: Bearer <key>`;
+  credentials are read only by `readCredential()` (`src/lib/credential.ts`,
+  check 35a), never by a route itself. A page open without sign-in goes into
+  `LAB_PUBLIC_PATHS` (`src/lib/public-paths.ts`, check 35c), never into the
+  middleware. Stored files join the tenant export through `EXPORT_FILES`
+  (`src/server/services/platform-export-files.ts`, check 35b), never through
+  a route of your own; every query there names `organisationId` in its own
+  `where` and every yielded file carries its `organisationId`. A renamed tool keeps its old name in `aliases` on
+  its catalogue entry (plain names, no own scope or area; check 35e). The
+  dev port lives once in `LAB_DEV_PORT` (`src/lib/lab.ts`) and must equal
+  package.json `"dev"` (check 35g). A raw probe of a platform edge lives
+  only in `src/lib/contract-check.ts`: paths from `CONTRACT_PROBE_EDGES`,
+  `maxTokens` at most 8 (`/api/llm/route` is the free routing question), guarded by `contractProbeAllowed()` (blocks 25/27). Public pages under a
+  customer's own domain: switch on `CUSTOMER_DOMAINS_ENABLED` in
+  `src/lib/customer-domains.ts` and match only verified domains; such a host
+  reaches only `LAB_PUBLIC_PATHS` (check 35f). The host is read only by
+  `src/lib/request-host.ts`, never for callbacks, mail or addresses.
 - **Secrets never in git.** `.env` is ignored; `.env.example` has names only.
 
 ## 3. How to add a function (the recipe)

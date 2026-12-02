@@ -512,13 +512,13 @@ describe("service errors map the same way at every door", () => {
     );
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({
-      error: { code: "not_found", message: "Note not found." },
+      error: { code: "not_found", message: "Not found." },
     });
     const tool = await callTool("user_rw", "examplelab_get_note", {
       noteId: NOTE_ID,
     });
     expect(tool.result.content[0].text).toBe(
-      "not_found (HTTP 404): Note not found.",
+      "not_found (HTTP 404): Not found.",
     );
   });
 
