@@ -653,3 +653,27 @@ describe("block 15: no usage figure in a Lab", () => {
     ]);
   });
 });
+
+describe("block 4: the retired PLATFORM_SSO_URL until its end date", () => {
+  const reader =
+    'const NEW_NAME = "NEXT_PUBLIC_PLATFORM_URL";\nconst OLD_NAME = "PLATFORM_SSO_URL";\nexport const url = () => process.env[NEW_NAME] ?? process.env[OLD_NAME];\n';
+  const before = new Date("2027-01-15T12:00:00Z");
+  const after = new Date("2027-02-01T00:00:00Z");
+  const sso = (out: string[]) => out.filter((f) => f.includes("PLATFORM_SSO_URL"));
+
+  it("passes one src file that reads it only as the fallback of NEXT_PUBLIC_PLATFORM_URL, before the end date", () => {
+    expect(sso(providerFindings(ctxOf({ "src/lib/platform/url.ts": reader }), { today: before }))).toEqual([]);
+  });
+  it("still fails after the end date, in a second file, without the new name, or as a setting", () => {
+    expect(sso(providerFindings(ctxOf({ "src/lib/platform/url.ts": reader }), { today: after }))).toHaveLength(1);
+    expect(
+      sso(providerFindings(ctxOf({ "src/lib/platform/url.ts": reader, "src/lib/b.ts": reader }), { today: before })),
+    ).toHaveLength(2);
+    expect(
+      sso(providerFindings(ctxOf({ "src/lib/a.ts": 'const u = process.env.PLATFORM_SSO_URL;\n' }), { today: before })),
+    ).toHaveLength(1);
+    expect(
+      sso(providerFindings(ctxOf({ ".env.example": "PLATFORM_SSO_URL=\n", "docker/docker-compose.yml": "PLATFORM_SSO_URL: x\n" }), { today: before })),
+    ).toHaveLength(2);
+  });
+});
