@@ -1515,7 +1515,13 @@ file than the describe route that reads it.
 most 10, 7 MB in total, plain file names), the acting person's `userId` and a
 status lookup per message. All three go through the frame's
 `src/lib/platform/mail.ts`: `sendMail({ ..., userId, attachments })` and
-`getMailStatus(messageId)`. The door has no per-call budget for mail, no
+`getMailStatus(messageId)`. Both take an optional third argument `env`
+(the server settings to read the door from), so a job or test can inject its
+settings next to `fetchImpl`; the reporting desk's emergency mail passes its
+own. The door's status route answers only for a uuid (the `messageId` that
+`sendMail` returned; other ids get 400 from the platform), so
+`getMailStatus` refuses any other id before the call. A Lab test with ids
+like `pm-1` uses uuids. The door has no per-call budget for mail, no
 operator address and no frame-owned default sender; a Lab does not build one.
 Mail to staff goes through the reporting desk (block 30), a sender name
 through `sendCustomerMail`'s `sender.name`. Check 35m fails every file under
@@ -1644,10 +1650,15 @@ anything else gives no style, and the element keeps its Beyondles classes.
 Block 13 fails every other colour in an inline style object of a closed
 page (`style={{ background: stage.color }}`, a literal, a constant); a theme
 variable (`"var(--bad)"`), `transparent`, `currentColor`, `inherit` and a
-spread of the helper pass. A Lab that stored colours in another shape (for
-example Tailwind class names) converts the rows to hex in a migration; the
-mapping lives in that migration, never in code.
-`tests/unit/frame-design-components.test.ts`.
+spread of the helper pass. A Lab that stored colours as NAMES of an older
+palette (a word such as `blue`, or the Tailwind class string it was picked
+with) lists each stored name once in `LEGACY_COLOUR_NAMES`
+(`src/lib/customer-colour-names.ts`, Lab-owned): lower-case name to hex, so
+old rows look as the customer saw them. Only `customer-colour.ts` reads that
+table; check 35s fails an entry that is not `"name": "#hex"`, an import in
+the table and any other file that reads it. New rows store hex. A migration
+that converts the rows to hex is the other way.
+`tests/unit/frame-design-components.test.ts`, `tests/unit/customer-colour-names.test.ts`.
 
 **Confirm before a destructive action (block 13).** `<ConfirmForm>`
 (`src/components/frame/ConfirmForm.tsx`, frame file) wraps the server action:
@@ -1656,7 +1667,9 @@ submits with `confirmed=yes`. Without JavaScript the form shows a required
 check box with the same question and sends the same field. The server action
 starts with `if (!isConfirmed(formData)) ...` (`src/lib/confirm.ts`), so
 nothing runs without the yes, with or without JavaScript. All texts come from
-the Lab's messages. `window.confirm` and a Lab's own dialog still fail. An
+the Lab's messages. `disabled` greys the trigger out (nothing opens or
+submits), `triggerTestId` sets its `data-testid` for e2e tests.
+`window.confirm` and a Lab's own dialog still fail. An
 e2e test that accepted the native dialog moves to the in-page dialog.
 
 **Share blocks and the palette.** The share blocks (`src/components/share`,

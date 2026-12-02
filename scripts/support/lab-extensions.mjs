@@ -48,6 +48,8 @@
  *       listed; each exported handler starts with checkLabPlatformKey(request,
  *       "<id>"); the route never opens the machine door; every key variable
  *       is LAB_PLATFORM_<NAME>_KEY, unique, and in .env.example.
+ *  35s  src/lib/customer-colour-names.ts (Lab-owned) maps legacy colour
+ *       names to hex as literal entries, read only by customer-colour.ts.
  *  35j  A Lab file that answers 401 never decides it from getSession() or
  *       verifySuiteToken(): those say `null` for "signed out" AND for "the
  *       Suite could not be asked". It uses getSessionState() /
@@ -742,6 +744,37 @@ export function unchangedReassignFindings(files) {
   return out;
 }
 
+/**
+ * Check 35s: src/lib/customer-colour-names.ts (Lab-owned) exports
+ * LEGACY_COLOUR_NAMES as literal `"name": "#hex"` entries, no imports; only
+ * src/lib/customer-colour.ts reads it, so a stored name is shown only through
+ * customerColourStyle() / <CustomerColour>.
+ */
+const COLOUR_NAMES = "src/lib/customer-colour-names.ts";
+const COLOUR_NAME_READERS = new Set([COLOUR_NAMES, "src/lib/customer-colour.ts"]);
+
+export function legacyColourNameFindings(files) {
+  const why = "(docs/FRAME.md 10.1, check 35s)";
+  const out = [];
+  for (const f of files) {
+    if (COLOUR_NAME_READERS.has(f.rel) || !/^src\//.test(f.rel)) continue;
+    if (importsOf(f.text).some((i) => i.spec && /(?:^|\/)customer-colour-names(?:\.ts)?$/.test(i.spec)))
+      out.push(`${f.rel}: reads ${COLOUR_NAMES}; a stored colour name goes only through customerColourStyle() / <CustomerColour> ${why}`);
+  }
+  const file = files.find((f) => f.rel === COLOUR_NAMES);
+  if (!file) return out;
+  if (importsOf(file.text).length > 0) out.push(`${COLOUR_NAMES}: has an import; the table is plain data ${why}`);
+  const m = /export\s+const\s+LEGACY_COLOUR_NAMES\b[^=]*=\s*\{([^}]*)\}\s*(?:as\s+const\s*)?;/.exec(codeOnly(file.text));
+  if (!m) return [...out, `${COLOUR_NAMES}: does not export LEGACY_COLOUR_NAMES as an object literal ${why}`];
+  for (const raw of m[1].split(",")) {
+    const entry = raw.trim();
+    if (!entry) continue;
+    if (!/^(?:[a-z][a-z0-9]*|(["'])[a-z][a-z0-9 -]{0,63}\1)\s*:\s*(["'])#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})\2$/.test(entry))
+      out.push(`${COLOUR_NAMES}: entry "${entry}" is not "lower-case name": "#hex" ${why}`);
+  }
+  return out;
+}
+
 /** Block 35: every Lab extension rule. */
 export function labExtensionFindings({ files, pkg, envExample = "" }) {
   return [
@@ -751,6 +784,7 @@ export function labExtensionFindings({ files, pkg, envExample = "" }) {
     ...sessionStateFindings(files),
     ...labErrorCodeFindings(files),
     ...unchangedReassignFindings(files),
+    ...legacyColourNameFindings(files),
     ...describeExtraFindings(files),
     ...mailDoorFindings(files),
     ...retentionFindings(files),

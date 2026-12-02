@@ -74,6 +74,9 @@ Change freely (this is the product):
   `LAB_CONTAINER_REQUIRED_CODE` if programs read `container_required` (check 35k).
 - `src/lib/describe-extra.ts` — `TOOL_EXTRA_RIGHTS`: per tool a synchronous
   rule that can only mark it unavailable in `/api/mcp/describe` (check 35l).
+- `src/lib/customer-colour-names.ts` — `LEGACY_COLOUR_NAMES`: colours stored
+  as names of an older palette, lower-case name to hex, read only through
+  `customerColourStyle()` (check 35s).
 - `src/lib/model-aliases.ts` — `LAB_MODEL_ALIASES`: old model names the Lab
   stored, mapped to catalogue ids (check 35p).
 - `src/lib/health-extra.ts` — extra fields of the public health answer:
@@ -277,7 +280,7 @@ Never change (this is the frame, reviewed centrally):
   a next step for the caller goes into the 4th argument of `ServiceError`
   (`hint`); a sender name without own address goes into `sendCustomerMail`'s
   `sender.name`; mail attachments, the acting `userId` and the delivery
-  status go only through `sendMail` / `getMailStatus` in
+  status (uuid ids only; optional `env` argument) go only through `sendMail` / `getMailStatus` in
   `src/lib/platform/mail.ts`, never an own call of `/api/mail/` (check 35m);
   retention has three categories, only in `src/server/retention/registry.ts`:
   an age period (`RETENTION_REGISTRY`), the row's own date
@@ -314,7 +317,7 @@ Never change (this is the frame, reviewed centrally):
   dev port lives once in `LAB_DEV_PORT` (`src/lib/lab.ts`) and must equal
   package.json `"dev"` (check 35g). A raw probe of a platform edge lives
   only in `src/lib/contract-check.ts`: paths from `CONTRACT_PROBE_EDGES`,
-  `maxTokens` at most 8 or at least 1024 (`/api/llm/route` is the free routing question), guarded by `contractProbeAllowed()` (blocks 25/27). Media (image, speech, music, video jobs and their download) only through `src/lib/platform/media.ts`, a video always with its `callerKey` (check 35q). Absolute links from `publicBaseUrl()`, a self-call from `selfBaseUrl()` (`src/lib/self-address.ts`, the one loopback literal; block 29). A colour the customer stored only through `customerColourStyle()` / `<CustomerColour>`, never another colour in an inline style (block 13). Destructive actions ask with `<ConfirmForm>` and check `isConfirmed(formData)` on the server. A daily backup only as `pre-deploy-dump.sh dump <dir> -- <command>` per part (block 22). Alert flags may sit in a bash array that always holds all three (block 17). `PLATFORM_SSO_URL` only as the fallback in one file until 2027-01-31 (block 4). The legal footer is the frame's; a Lab adds none. A change between two values is written in words ("moved from {from} to {to}"), never with an arrow. Public pages under a
+  `maxTokens` at most 8 or at least 1024 (`/api/llm/route` is the free routing question), guarded by `contractProbeAllowed()` (blocks 25/27). Media (image, speech, music, video jobs and their download) only through `src/lib/platform/media.ts`, a video always with its `callerKey` (check 35q). Absolute links from `publicBaseUrl()`, a self-call from `selfBaseUrl()` (`src/lib/self-address.ts`, the one loopback literal; block 29). A colour the customer stored only through `customerColourStyle()` / `<CustomerColour>`, never another colour in an inline style (block 13). Destructive actions ask with `<ConfirmForm>` (`disabled`, `triggerTestId` allowed) and check `isConfirmed(formData)` on the server. A daily backup only as `pre-deploy-dump.sh dump <dir> -- <command>` per part (block 22). Alert flags may sit in a bash array that always holds all three (block 17). `PLATFORM_SSO_URL` only as the fallback in one file until 2027-01-31 (block 4). The legal footer is the frame's; a Lab adds none. A change between two values is written in words ("moved from {from} to {to}"), never with an arrow. Public pages under a
   customer's own domain: switch on `CUSTOMER_DOMAINS_ENABLED` in
   `src/lib/customer-domains.ts` and match only verified domains; such a host
   reaches only `LAB_PUBLIC_PATHS` (check 35f). Domains kept in the database:
