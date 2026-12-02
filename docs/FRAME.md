@@ -1472,6 +1472,26 @@ owner's list. `tests/unit/customer-domains.test.ts` (kept by every Lab, block
 `tests/unit/middleware-customer-domains.test.ts`,
 `tests/unit/lab-extensions.test.ts`, `tests/unit/check-frame-code.test.ts`.
 
+**See-only rules (block 31).** A Lab whose customers already saw rows
+through a relation of their own (for example: an internal participant of a
+meeting may see that meeting) adds ONE rule per object type to
+`SEE_ONLY_RULES` in the Lab-owned `src/lib/access-extra.ts`: `where(person)`
+is one Prisma branch for the list query, `matches(person, row)` the same rule
+on a loaded row (a relation that was not loaded counts as no). The frame's
+`canSee` and `visibleWhere` in `src/lib/access-rules.ts` add the branch;
+`canEdit` and `canManage` never read it, so a see-only rule never yields an
+edit or manage right. The frame binds every rule: only a person (non-empty
+`userId`) with product access gets it, never a worker key or a collection
+agent; the list query keeps `{ organisationId: ctx.organisationId }` around
+the whole OR; in memory a row without the context's `organisationId` is
+refused and a rule that throws grants nothing. Block 31 accepts exactly
+`return sharedCanSee(...) || seeOnlyMatch(...)` in `canSee` (canEdit and
+canManage stay one plain shared call, now without `||`, `&&` or `?`), fails
+`src/lib/access-extra.ts` when it imports anything but `import type` from
+`@/lib/platform/access`, and fails any other file that reads
+`SEE_ONLY_RULES` or imports `@/lib/access-extra`.
+`tests/unit/access-see-only.test.ts`, `tests/unit/check-frame-code.test.ts`.
+
 ## 8. What the frame does NOT do
 
 It does not write your product. Replace `Note` with your objects, keep the

@@ -83,9 +83,11 @@ function functionBody(code, index) {
 
 /** What each wrapper in access-rules.ts must be. */
 const WRAPPER_BODY = {
-  canSee: /^return\s+sharedCanSee\([^;]*\);?$/,
-  canEdit: /^return\s+sharedCanEdit\([^;]*\);?$/,
-  canManage: /^return\s+sharedCanManage\([^;]*\);?$/,
+  // The one addition: the Lab's see-only rules (src/lib/access-extra.ts),
+  // through the frame's seeOnlyMatch. canEdit and canManage take no addition.
+  canSee: /^return\s+sharedCanSee\([^;|]*\)(?:\s*\|\|\s*seeOnlyMatch\([^;|]*\))?;?$/,
+  canEdit: /^return\s+sharedCanEdit\([^;|&?]*\);?$/,
+  canManage: /^return\s+sharedCanManage\([^;|&?]*\);?$/,
 };
 
 function accessRulesFindings(ctx) {
@@ -104,9 +106,13 @@ function accessRulesFindings(ctx) {
     const n = code.slice(0, m.index).split("\n").length;
     if (body === null || body === undefined) continue;
     if (m[1] === "visibleWhere") {
+      // The frame's seeWhere (shared visibilityWhere plus the see-only rules)
+      // counts as the shared call when its own body calls visibilityWhere.
+      const at = code.search(/\bfunction\s+seeWhere\s*\(/);
+      const seeWhere = /\bseeWhere\(/.test(body) && at !== -1 ? functionBody(code, at) ?? "" : "";
       if (
         !/organisationId:\s*ctx\.organisationId/.test(body) ||
-        !/\bvisibilityWhere\(/.test(body)
+        !(/\bvisibilityWhere\(/.test(body) || /\bvisibilityWhere\(/.test(seeWhere))
       )
         out.push(
           `${rel}:${n}: visibleWhere must scope { organisationId: ctx.organisationId } and call the shared visibilityWhere; own access code is not allowed here either`,
@@ -119,8 +125,45 @@ function accessRulesFindings(ctx) {
   return out;
 }
 
+/**
+ * src/lib/access-extra.ts (Lab-owned, docs/FRAME.md 7c): see-only branches
+ * as data. It imports nothing but types of src/lib/platform/access (no
+ * database, no door, no access-rules or rbac), and nothing outside
+ * access-rules.ts reads SEE_ONLY_RULES, so no other code turns a see-only
+ * rule into an edit right.
+ */
+const ACCESS_EXTRA = "src/lib/access-extra.ts";
+
+function accessExtraFindings(ctx) {
+  const out = [];
+  if (ctx.exists(ACCESS_EXTRA)) {
+    // Raw lines: the import specifier is a string, which codeLines blanks.
+    for (const [i, line] of ctx.read(ACCESS_EXTRA).split(/\r?\n/).entries()) {
+      const n = i + 1;
+      if (/^\s*(\/\/|\*|\/\*)/.test(line)) continue;
+      const m = /from\s*["']([^"']+)["']|import\s*\(\s*["']([^"']+)["']|require\(\s*["']([^"']+)["']/.exec(line);
+      if (!m) continue;
+      const spec = m[1] ?? m[2] ?? m[3];
+      if (spec === "@/lib/platform/access" && /^\s*import\s+type/.test(line)) continue;
+      out.push(
+        `${ACCESS_EXTRA}:${n}: imports ${spec}; see-only rules are plain data (only \`import type\` from @/lib/platform/access)`,
+      );
+    }
+  }
+  for (const rel of codeFilesIn(ctx, ["src"], /\.(ts|tsx|js|mjs)$/)) {
+    if (rel === ACCESS_EXTRA || rel === "src/lib/access-rules.ts") continue;
+    for (const { line, n } of codeLines(ctx.read(rel))) {
+      if (/SEE_ONLY_RULES|["']@\/lib\/access-extra["']/.test(line))
+        out.push(
+          `${rel}:${n}: reads the see-only rules; only src/lib/access-rules.ts (canSee, visibleWhere) may, so a see-only rule never becomes an edit right`,
+        );
+    }
+  }
+  return out;
+}
+
 export function accessCodeFindings(ctx) {
-  const out = [...accessRulesFindings(ctx)];
+  const out = [...accessRulesFindings(ctx), ...accessExtraFindings(ctx)];
   for (const rel of codeFilesIn(ctx, ["src"], /\.(ts|tsx|js|mjs)$/)) {
     if (ACCESS_WRAPPERS.includes(rel) && rel !== "src/lib/platform/access.ts")
       continue;

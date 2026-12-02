@@ -506,6 +506,36 @@ describe("block 31: no local access code", () => {
     ]);
   });
 
+  it("passes the template's see-only wiring and a data-only access-extra.ts", () => {
+    expect(
+      accessCodeFindings(
+        ctxOf({
+          "src/lib/access-rules.ts": readFileSync(path.join(repoRoot, "src", "lib", "access-rules.ts"), "utf8"),
+          "src/lib/access-extra.ts": readFileSync(path.join(repoRoot, "src", "lib", "access-extra.ts"), "utf8"),
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("fails see-only rules used for edit, read elsewhere, or importing code", () => {
+    const template = readFileSync(path.join(repoRoot, "src", "lib", "access-rules.ts"), "utf8");
+    const out = accessCodeFindings(
+      ctxOf({
+        "src/lib/access-rules.ts": template.replace(
+          "return sharedCanEdit(ctx, type, row);",
+          "return sharedCanEdit(ctx, type, row) || seeOnlyMatch(ctx, type, row);",
+        ),
+        "src/lib/access-extra.ts": 'import { db } from "@/lib/db";\nexport const SEE_ONLY_RULES = {};\n',
+        "src/server/services/x.ts": 'import { SEE_ONLY_RULES } from "@/lib/access-extra";\n',
+      }),
+    );
+    expect(out).toEqual([
+      expect.stringMatching(/^src\/lib\/access-rules\.ts:\d+: canEdit must be only/),
+      expect.stringMatching(/^src\/lib\/access-extra\.ts:1: imports @\/lib\/db/),
+      expect.stringMatching(/^src\/server\/services\/x\.ts:1: reads the see-only rules/),
+    ]);
+  });
+
   it("fails an own definition, also as an arrow or a comparison", () => {
     const out = accessCodeFindings(
       ctxOf({

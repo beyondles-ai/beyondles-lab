@@ -63,6 +63,9 @@ Change freely (this is the product):
 - `src/server/services/platform-export-files.ts` — `EXPORT_FILES`, the
   Lab's stored files for the tenant export as a streamed ZIP (filter by
   `organisationId`, read through your storage service; check 35b).
+- `src/lib/access-extra.ts` — `SEE_ONLY_RULES`: a narrow extra "may see"
+  rule per object type (`where` + `matches`), never edit, person with
+  product access only, organisation bound by the frame (block 31).
 - `src/lib/health-extra.ts` — extra fields of the public health answer:
   state words only, synchronous, no database or network (check 35d).
 - `src/lib/customer-domains.ts` — customer domains for public pages, off
