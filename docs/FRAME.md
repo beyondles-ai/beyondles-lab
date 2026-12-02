@@ -1407,7 +1407,11 @@ them):
   (`tests/unit/notification-types.test.ts` fails otherwise). The hash also changes
   with `npm run rename`, because the type keys carry the Lab key: run the
   script once after it. The list is registered at the door on every start of
-  the web process (`src/instrumentation.ts`, never the worker route); a send
+  the web process (`src/instrumentation.ts`, never the worker route), only
+  AFTER the self-registration (`registerInBackground()`) has answered: the
+  door refuses a Lab that is not yet a product in the platform registry, and
+  the shared helper does not retry that refusal. The step never blocks the
+  start and never throws (one warning line instead); a send
   with a type that is not registered is refused. The template ships one
   placeholder type (group `example`); a real Lab replaces it, `check:frame`
   fails a Lab that still has it. It lives next to `src/lib/` and not in
@@ -1416,8 +1420,13 @@ them):
   A Lab with no internal member event deletes the list, its test and the
   registration in one commit (the type list must have at least one type); the
   bell stays. The registration is the block `if (process.env.NEXT_RUNTIME ===
-  "nodejs") { ... registerNotificationTypes ... }` at the end of
-  `src/instrumentation.ts`. This is the ONE edit of a frame file that
+  "nodejs") { ... registerNotificationTypes ... }` in `src/instrumentation.ts`,
+  which adds the step to `afterRegistration`. The edit removes exactly: that
+  block, the `//` comment lines right above it (`// Notification types (item
+  5) ...`), and item 5 of the header comment (from ` * 5. The notification
+  types` to the end of the comment), so no comment still claims that types are
+  registered. Everything else stays, including `afterRegistration` (then
+  empty) and `void registerInBackground().then(...)`. This is the ONE edit of a frame file that
   `CLAUDE.md` section 1 allows; deleting only the file breaks the build (the
   dynamic import) and block 33 of `check:frame`.
 
@@ -1768,8 +1777,8 @@ test; only the rest is review.
   publisher, `GET /api/v1/functions.json` and the bell's route. **The one
   allowed edit** (section 9.7): a Lab without member events removes the
   notification-types block from `src/instrumentation.ts`; the manifest
-  holds that file's digest with the block (and the comment above it, blank
-  lines ignored) removed as well, and block 18 accepts it only while
+  holds that file's digest with the block, the comment lines above it and
+  item 5 of the header comment removed as well (blank lines ignored), and block 18 accepts it only while
   `src/lib/notification-types.ts` does not exist and nothing in the file
   calls `registerNotificationTypes`. Any other change fails, with a message
   that names the allowed edit.

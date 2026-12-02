@@ -22,7 +22,7 @@
     "scripts/support/doors-pins-generate.mjs": "876566655d7147a5fc5031ba271bbb85fbf83c8aeb39a06af1620909c9aadfab",
     "scripts/support/doors-pins.json": "8306f0e50b38e2ec25f07e0320b7d879512de48116c55a8c5d5ae901fd5ae49e",
     "scripts/support/driver.mjs": "20cfc498494fa0daabfc5dd9c70b6683bb89d7f8ced1177ded33025277d7ca37",
-    "scripts/support/frame-manifest.mjs": "c045ecbfd21c09544484e1fc193caa548bf40a9fa34228039ebadfcb559613ea",
+    "scripts/support/frame-manifest.mjs": "0c27b0ffd8ed940facf388576d1e14ea1f3def5ad9b745b15e052052f5af2b59",
     "scripts/support/frame-rules.mjs": "0f01193d7e39d396aea8bd1c8f8824fc23b815048b02abad8b0de2dbc3b1d7db",
     "scripts/support/hygiene.mjs": "719d56a5f298f81284a2e65931bd50e6e49a475404cf4c69b097ee76ebcd7510",
     "scripts/support/informal-address.mjs": "d40bfe43a31e62b4c3787c4836bdd80c93b3de21151b0f49a4688445900505f2",
@@ -54,7 +54,7 @@
     "src/app/kein-zugriff/layout.tsx": "8de9f154c990ae7380d23c0e60e926c5dd2de861e0c2cb61145533b28340ea4c",
     "src/app/kein-zugriff/page.tsx": "47326dd5f7ac03332db7d4f036ab7d2282b48b8dacda88232f8436cf949cf224",
     "src/app/not-found.tsx": "baf96bca34c757bfa2b3c0ef61cc941e7b59a89d2dd3af518f170d579f5c9bbc",
-    "src/instrumentation.ts": "167ce8e5254cd3c5e00cb03c0fbcac202596f25f5a6cb6fec36aca3a76bf5233",
+    "src/instrumentation.ts": "fff5e56c65ea3ce2641e0abeffb3148cb3cf9b0e84c4012cf388e1dc15b0ab2f",
     "src/lib/actor.ts": "97edbcbbf47dbd5ef2cf8f6ab3f574d4c59479d9d8dbbf6914fe79b064ce5cd6",
     "src/lib/api-auth.ts": "45fbbac67b5f26eae9685ed9b736c9d6e6a2881605fb57b4398803a310c0e74d",
     "src/lib/api-keys.ts": "ba1b84f4bf490135b101d71cd140bc3605e5e851db13f3552ea3711890798fa2",
@@ -94,7 +94,7 @@
     "src/server/machine-door.ts": "0b473bd156d04c41da1cdec3e5e6d1ba75acf1925c52d8cdca3651d061c24fae"
   },
   "allowedEdits": {
-    "src/instrumentation.ts": "059ddd25c7d86ad461e6431e68e2565653a4c183a468e7f15c246084bb54ece0"
+    "src/instrumentation.ts": "e19e73bb134b6f7f443329c31e71e22081d621e6ff768796cd06bb98fd1d7520"
   },
   "templateAssets": {
     "src/app/icon.png": "fef079bc613c67b840a2b602d7d704f3",
