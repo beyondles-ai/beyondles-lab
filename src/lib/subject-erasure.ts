@@ -17,10 +17,9 @@ import { isProductAdmin, type ObjectType } from "@/lib/platform/access";
  *    example the e-mail address, sent in the request BODY, never in the URL).
  *
  * The template stores no such data, so it has no erase function. This file
- * is the permission skeleton every such Lab uses; the reference is AdvisorLab
+ * is the permission skeleton every such Lab uses; the reference is an existing Lab
  * (`mayEraseVisitorData` in `src/lib/permissions.ts`,
- * `src/lib/operator-erasure.ts`, `POST /api/v1/contacts/erase`, PRs #196 and
- * #197).
+ * `src/lib/operator-erasure.ts`, `POST /api/v1/contacts/erase`).
  *
  * WHO MAY: a person who SEES the record's container AND owns it or is a
  * product admin of this Lab. An edit right is NOT enough: an erasure cannot be

@@ -4,7 +4,7 @@ import { type DoorFailure, type LlmLevel, postDoor, purposeFor, safeNumber } fro
 
 /**
  * The media door of the platform: `POST /api/media/image` and
- * `POST /api/media/stt` (ported from ContentLab `src/lib/platform/media.ts`).
+ * `POST /api/media/stt` (ported from an existing Lab's `src/lib/platform/media.ts`).
  *
  * Same key, envelope and retry rule as the AI door (`llm.ts`): the Lab's
  * service key, retry only on 429/503, never after a timeout (an image or a

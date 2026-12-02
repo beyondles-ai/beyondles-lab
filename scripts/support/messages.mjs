@@ -4,7 +4,7 @@
  *
  *   messages/de.json            one file per language (the template)
  *   messages/de/<name>.json     one file per area; next-intl namespaces them
- *                               by file name (ContentLab: messages/de/posts.json
+ *                               by file name (e.g. messages/de/posts.json
  *                               becomes the namespace "posts")
  *
  * Never throws: a missing, unreadable or invalid file becomes a problem that

@@ -89,6 +89,42 @@ export function messageEntries(tree, prefix = "") {
   );
 }
 
+/** Placeholder names that form a range, compared case-insensitively. */
+const RANGE_PAIRS = [
+  ["from", "to"],
+  ["start", "end"],
+  ["min", "max"],
+  ["von", "bis"],
+];
+
+/**
+ * True when two placeholder names form a known pair: `{from}` and `{to}`, or
+ * the same name with the pair word swapped (`{startDate}` and `{endDate}`).
+ */
+function isRangePair(a, b) {
+  const x = a.toLowerCase();
+  const y = b.toLowerCase();
+  return RANGE_PAIRS.some(([first, second]) => {
+    for (let i = x.indexOf(first); i !== -1; i = x.indexOf(first, i + 1))
+      if (x.slice(0, i) + second + x.slice(i + first.length) === y) return true;
+    return false;
+  });
+}
+
+/**
+ * `value` with the en dashes that are a range taken out: between digits,
+ * times and dates ("9–17", "09:00–17:00", "1.12.–5.12."), or between two
+ * placeholders whose names form a known pair ("{from} – {to}"). Any other en
+ * dash, also one between two placeholders, stays and counts as punctuation.
+ */
+export function withoutRanges(value) {
+  return value
+    .replace(/(\d\.?)\s?–\s?(?=\d)/g, "$1 ")
+    .replace(/\{(\w+)\}\s?–\s?\{(\w+)\}/g, (match, a, b) =>
+      isRangePair(a, b) ? `{${a}} {${b}}` : match,
+    );
+}
+
 /**
  * Findings for the messages of one language. Keys of the generated `share`
  * namespace are skipped (beyondles-shared owns them).
@@ -100,8 +136,7 @@ export function messageWarnings(label, tree) {
     if (key.split(".").some(isCostName)) out.push(`${label} "${key}": the key names cost, euro or tokens; customers never see cost, euro or token counts; rename it or keep it off the customer surfaces (docs/FRAME.md 9.1)`);
     if (typeof value !== "string") continue;
     if (COST_TEXT.test(value)) out.push(`${label} "${key}": the text shows a euro amount or tokens; customers never see cost, euro or token counts; rename it or keep it off the customer surfaces (docs/FRAME.md 9.1)`);
-    // An en dash between two placeholders or digits is a range, not punctuation.
-    const prose = value.replace(/([}\d])\s?–\s?(?=[{\d])/g, "$1 ");
+    const prose = withoutRanges(value);
     if (DASH_TEXT.test(prose)) out.push(`${label} "${key}": a dash used as punctuation; write two short sentences or use a comma (docs/FRAME.md 9.6)`);
     if (ARROW_TEXT.test(value)) out.push(`${label} "${key}": an arrow in a text; say it in words (docs/FRAME.md 9.6)`);
   }

@@ -32,7 +32,7 @@
  *
  * Digests are sha256 over the text with LF line endings, after the Lab's
  * names are turned back into the template's (`LAB_NAME` -> ExampleLab,
- * `LAB_KEY` upper case -> EXAMPLELAB, `LAB_KEY` -> examplelab, longest
+ * `LAB_KEY` upper case -> EXAMPLELAB, `LAB_KEY` -> examplelab, whole names, longest
  * first): the inverse of `npm run rename`.
  *
  * The manifest is read next to the RUNNING check, never from `--root`: in a
@@ -125,9 +125,11 @@ export const FRAME_FILES = [
 
 /**
  * `text` without the notification-types registration: the block
- * `if (process.env.NEXT_RUNTIME === "nodejs") { ... registerNotificationTypes ... }`
- * and the comment lines right above it. Blank lines are dropped, so the
- * digest does not depend on how the gap was closed.
+ * `if (process.env.NEXT_RUNTIME === "nodejs") { ... registerNotificationTypes ... }`,
+ * the `//` comment lines right above it, and item 5 of the header comment
+ * (from the line ` * 5. The notification types` up to the line that closes the comment).
+ * Blank lines are dropped, so the digest does not depend on how the gap was
+ * closed.
  */
 export function withoutNotificationRegistration(text) {
   const lines = String(text).split("\n");
@@ -147,6 +149,12 @@ export function withoutNotificationRegistration(text) {
       let from = start;
       while (from > 0 && /^\s*\/\//.test(lines[from - 1])) from -= 1;
       kept = [...lines.slice(0, from), ...lines.slice(end + 1)];
+      const item = kept.findIndex((l) =>
+        /^ \* 5\. The notification types/.test(l),
+      );
+      const close = kept.findIndex((l, i) => i > item && /^ \*\/\s*$/.test(l));
+      if (item !== -1 && close !== -1)
+        kept = [...kept.slice(0, item), ...kept.slice(close)];
     }
   }
   return kept.filter((l) => l.trim() !== "").join("\n");
@@ -221,7 +229,18 @@ export function normaliseText(text, { labKey, labName } = {}) {
     ]
       .filter(([from]) => from)
       .sort((a, b) => b[0].length - a[0].length);
-    for (const [from, to] of pairs) out = out.split(from).join(to);
+    // Whole names only: a key that is the tail of a longer word must not turn
+    // that word back into the template's name. Upper case is bounded by
+    // upper-case letters, the key and the name by lower-case ones, so
+    // compounds such as `EXAMPLELAB_URL` or `examplelabUrl` still map.
+    const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    for (const [from, to] of pairs) {
+      const letters = from === from.toUpperCase() ? "A-Z" : "a-z";
+      out = out.replace(
+        new RegExp(`(?<![${letters}])${escape(from)}(?![${letters}])`, "g"),
+        () => to,
+      );
+    }
   }
   return out;
 }

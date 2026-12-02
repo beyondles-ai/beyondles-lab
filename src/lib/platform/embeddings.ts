@@ -4,7 +4,7 @@ import { type DoorFailure, postDoor, purposeFor, safeNumber } from "@/lib/platfo
 
 /**
  * Embeddings through the platform door: `POST /api/embeddings` (ported from
- * ContentLab `src/lib/platform/embeddings.ts`).
+ * an existing Lab's `src/lib/platform/embeddings.ts`).
  *
  * The door pins every vector STORE to one model on its first call (today a
  * local model on our own server). The Lab names its store
