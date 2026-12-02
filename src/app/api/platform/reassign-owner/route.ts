@@ -18,8 +18,15 @@ import { reassignOwner } from "@/server/services/platform-reassign";
  *    revokes keys, a read key must not); unset key = `503
  *    REASSIGN_NOT_CONFIGURED`, wrong = `401 UNAUTHORIZED`
  *    (`src/lib/platform-reassign-auth.ts`);
- *  - body `{ organisationId, fromUserId, toUserId }`, all uuids, two different
- *    people, else `400 VALIDATION`;
+ *  - body `{ organisationId, fromUserId, toUserId }`, all uuids, else
+ *    `400 VALIDATION`;
+ *  - the same person twice (any case) is a no-op: `200` with
+ *    `{ reassigned: {}, revokedApiKeys: 0, unchanged: true }`, after the key
+ *    and uuid checks and WITHOUT calling the service, so a retry never fails
+ *    and never moves data;
+ *  - a Lab service may return `details` (a flat object of integers, e.g. how
+ *    many of each thing moved); the route copies it to `data.details` only when
+ *    every value is an integer, so no names or ids can leak through it;
  *  - an organisation this Lab never saw, and a second run, answer `200` with
  *    zeros (never `404`: the platform asks every product);
  *  - `Cache-Control: no-store` on every answer.
@@ -35,6 +42,14 @@ function fail(status: number, code: string, message: string): NextResponse {
     { success: false, error: { code, message } },
     { status, headers: { "Cache-Control": "no-store" } },
   );
+}
+
+/** `details` only when it is a flat object of integers; else nothing. */
+function integerDetails(value: unknown): Record<string, number> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length === 0 || !entries.every(([, v]) => Number.isInteger(v))) return undefined;
+  return Object.fromEntries(entries) as Record<string, number>;
 }
 
 function text(value: unknown): string {
@@ -60,11 +75,18 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return fail(400, "VALIDATION", "organisationId, fromUserId and toUserId must be uuids.");
   }
   if (fromUserId.toLowerCase() === toUserId.toLowerCase()) {
-    return fail(400, "VALIDATION", "fromUserId and toUserId must be two different people.");
+    return NextResponse.json(
+      {
+        success: true,
+        data: { source: LAB_KEY, organisationId, reassigned: {}, revokedApiKeys: 0, unchanged: true },
+      },
+      { status: 200, headers: { "Cache-Control": "no-store" } },
+    );
   }
 
   try {
     const result = await reassignOwner(organisationId, fromUserId, toUserId);
+    const details = integerDetails((result as { details?: unknown }).details);
     return NextResponse.json(
       {
         success: true,
@@ -73,6 +95,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           organisationId,
           reassigned: result.reassigned,
           revokedApiKeys: result.revokedApiKeys,
+          ...(details ? { details } : {}),
         },
       },
       { status: 200, headers: { "Cache-Control": "no-store" } },

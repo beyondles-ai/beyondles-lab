@@ -229,6 +229,13 @@ Never change (this is the frame, reviewed centrally):
   `docs/FRAME.md`, section 10.
 - **Docs are dated.** Every file in `docs/` carries `Checked on: YYYY-MM-DD`
   (today's date when you touch it) or is generated.
+- **Extension points, not special paths** (`docs/FRAME.md`, section 7c).
+  A Lab need goes into the one named place the frame offers for it:
+  hand-over with the same person answers `200 unchanged` by itself (return
+  integer `details` from your reassign service if you want counts reported);
+  a next step for the caller goes into the 4th argument of `ServiceError`
+  (`hint`); a sender name without own address goes into `sendCustomerMail`'s
+  `sender.name`; text from the anonymise door is sent with `anonymised: true`.
 - **Secrets never in git.** `.env` is ignored; `.env.example` has names only.
 
 ## 3. How to add a function (the recipe)

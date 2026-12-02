@@ -2,7 +2,7 @@ import "server-only";
 
 import { z } from "zod";
 
-import { type MailAddress, type MailRequest, type MailResult, sendMail } from "@/lib/platform/mail";
+import { type MailSender, type MailRequest, type MailResult, sendMail } from "@/lib/platform/mail";
 
 /**
  * Mail in the customer's name (docs/FRAME.md 9.3). OPTIONAL: only for a Lab
@@ -78,12 +78,22 @@ export function readStoredSenderEmail(value: unknown): string | null {
 }
 
 /** `from` for the mail door when the unit has its own address, else `undefined`. */
-export function customerMailFrom(sender: { email?: unknown; name?: string | null }): MailAddress | undefined {
+export function customerMailFrom(sender: { email?: unknown; name?: string | null }): MailSender | undefined {
   const email = readStoredSenderEmail(sender.email);
-  if (!email) return undefined;
-  const name = sender.name?.trim();
+  // Extension point (docs/FRAME.md 7c): a sender name without an own mailbox.
+  // The door sends from the platform address with this display name.
+  const name = (sender.name ?? "")
+    .replace(/[\r\n"<>]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, SENDER_NAME_MAX)
+    .trim();
+  if (!email) return name ? { name } : undefined;
   return name ? { email, name } : { email };
 }
+
+/** Longest display name passed to the mail door. */
+export const SENDER_NAME_MAX = 100;
 
 export type CustomerMailRequest = Omit<MailRequest, "from" | "strictFrom"> & {
   /** The sending unit's stored address and the name the recipient should see. */

@@ -11,8 +11,24 @@ import { ApiError } from "@/lib/api-errors";
  *               toolErrorFromHttp  the same text from an `/api/v1` answer (the default wiring)
  *
  * Messages are English and say what to do; they never reveal whether a
- * foreign id exists ("not found" and "belongs to somebody else" are equal).
+ * foreign id exists ("not found" and "belongs to somebody else" are equal):
+ * `not_found` always answers `Not found.`, whatever the service wrote.
+ *
+ * Extension point (docs/FRAME.md 7c): a service may add a `hint` (what the
+ * caller can do next). It is set by the Lab's own code only, never echoed from
+ * the caller, capped at 300 characters and stripped of control characters; the
+ * HTTP body carries it as `error.hint`, the tool text as ` Hint: <hint>`.
  */
+
+/** The neutral not-found text every door uses. */
+export const NOT_FOUND_MESSAGE = "Not found.";
+
+/** A hint as it may leave the Lab: no control characters, at most 300 characters. */
+export function cleanHint(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const cleaned = value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 300).trim();
+  return cleaned || undefined;
+}
 
 export type ServiceErrorCode =
   | "not_found"
@@ -34,10 +50,14 @@ export class ServiceError extends Error {
     readonly code: ServiceErrorCode,
     message: string,
     readonly fields?: { path: string; message: string }[],
+    hint?: string,
   ) {
     super(message);
     this.name = "ServiceError";
+    this.hint = cleanHint(hint);
   }
+
+  readonly hint?: string;
 }
 
 export function toApiError(error: ServiceError): ApiError {
@@ -46,8 +66,10 @@ export function toApiError(error: ServiceError): ApiError {
   return new ApiError(
     SERVICE_ERROR_STATUS[error.code],
     code,
-    error.message,
+    error.code === "not_found" ? NOT_FOUND_MESSAGE : error.message,
     error.fields,
+    {},
+    error.hint,
   );
 }
 
@@ -69,11 +91,14 @@ export function toolErrorText(
   code: string,
   message: string,
   fields?: { path: string; message: string }[],
+  hint?: string,
 ): string {
-  const base = `${code} (HTTP ${status}): ${message}`;
-  if (!fields || fields.length === 0) return base;
-  const list = fields.map((f) => `${f.path}: ${f.message}`).join("; ");
-  return `${base} Fields: ${list}`;
+  let text = `${code} (HTTP ${status}): ${message}`;
+  if (fields && fields.length > 0) {
+    text += ` Fields: ${fields.map((f) => `${f.path}: ${f.message}`).join("; ")}`;
+  }
+  const clean = cleanHint(hint);
+  return clean ? `${text} Hint: ${clean}` : text;
 }
 
 function fieldList(value: unknown): { path: string; message: string }[] | undefined {
@@ -91,24 +116,18 @@ function toolError(text: string): ToolErrorResult {
 /** For a tool that calls a service directly (allowed wiring, docs/FRAME.md 5): same text as over HTTP. */
 export function toToolResult(error: unknown): ToolErrorResult {
   if (error instanceof ServiceError) {
-    return toolError(
-      toolErrorText(
-        SERVICE_ERROR_STATUS[error.code],
-        toApiError(error).code,
-        error.message,
-        error.fields,
-      ),
-    );
+    const api = toApiError(error);
+    return toolError(toolErrorText(api.status, api.code, api.message, api.fields, api.hint));
   }
   if (error instanceof ApiError)
     return toolError(
-      toolErrorText(error.status, error.code, error.message, error.fields),
+      toolErrorText(error.status, error.code, error.message, error.fields, error.hint),
     );
   return toolError(toolErrorText(500, "internal_error", "Unexpected error."));
 }
 
 type ErrorEnvelope = {
-  error?: { code?: unknown; message?: unknown; fields?: unknown };
+  error?: { code?: unknown; message?: unknown; fields?: unknown; hint?: unknown };
 };
 
 /**
@@ -143,6 +162,7 @@ export function toolErrorFromHttp(
         parsed.error.code,
         parsed.error.message,
         fieldList(parsed.error.fields),
+        cleanHint(parsed.error.hint),
       ),
     );
   }

@@ -1216,6 +1216,47 @@ check:frame` (block 16) fails when a scheduled job does not run through the
 job frame, and `tests/unit/jobs.test.ts` fails when a runnable job is not
 scheduled.
 
+## 7c. Extension points (Dev #496)
+
+Every Lab need that the frame used to force into a per-Lab special path has
+ONE fixed, named place here, used the same way by every Lab and controlled by
+`npm run check:frame`. Where a security rule is stricter, the stricter rule
+wins and the case is listed in section 8.
+
+**Hand-over with the same person.** `POST /api/platform/reassign-owner` with
+`fromUserId` equal to `toUserId` (any case) answers `200` with
+`{ reassigned: {}, revokedApiKeys: 0, unchanged: true }` after the key and uuid
+checks, without calling the service, so a retry is idempotent and moves
+nothing. A Lab service may return `details` (flat integers only, e.g. how many
+of each thing moved); the route copies it to `data.details` and drops it when
+any value is not an integer. Frame file (block 18),
+`tests/unit/platform-reassign.test.ts`.
+
+**Hint in errors.** `new ServiceError(code, message, fields, hint)`: the hint
+says what the caller can do next. Only the Lab's own service sets it, never
+from caller input; it is capped at 300 characters with control characters
+removed, sent as `error.hint` over HTTP and as ` Hint: <hint>` in the tool
+text (`toolErrorFromHttp` reads it from the envelope).
+`tests/unit/service-errors.test.ts`.
+
+**Neutral not found.** `not_found` always answers `Not found.` on every door,
+whatever the service wrote, so no answer hints that a foreign id exists.
+
+**Sender name without own mailbox.** `customerMailFrom` returns `{ name }`
+alone when the unit has no verified address; the mail door then sends from
+its own address with that display name. Line breaks, quotes and angle
+brackets are removed, the name is capped at 100 characters. A noreply
+literal still fails block 30. `tests/unit/customer-mail.test.ts`.
+
+**Anonymised AI requests.** `complete({ ..., anonymised: true })` forwards the
+flag to the AI door. Set it only on text that came back from the platform's
+anonymise door; the door decides what follows from it. Direct calls stay
+refused (block 27).
+
+**Reporting desk never throws.** `reportOps` resolves to `false` on every
+failure, including a failing log sink, a mail module that does not load
+(`code=MAIL_FAILED`) and an answer whose body cannot be read.
+
 ## 8. What the frame does NOT do
 
 It does not write your product. Replace `Note` with your objects, keep the

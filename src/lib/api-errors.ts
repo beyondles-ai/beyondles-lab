@@ -49,6 +49,8 @@ export interface ApiErrorBody {
     code: ApiErrorCode;
     message: string;
     fields?: { path: string; message: string }[];
+    /** Optional next step set by the Lab's service (`ServiceError` hint, docs/FRAME.md 7c). */
+    hint?: string;
   };
 }
 
@@ -60,6 +62,8 @@ export class ApiError extends Error {
     readonly fields?: ApiErrorBody["error"]["fields"],
     /** Response headers the error must carry (`WWW-Authenticate`, `Retry-After`). */
     readonly headers: Readonly<Record<string, string>> = {},
+    /** Already cleaned by `cleanHint` (service-errors.ts). */
+    readonly hint?: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -73,6 +77,7 @@ export function apiErrorResponse(error: ApiError): NextResponse<ApiErrorBody> {
         code: error.code,
         message: error.message,
         ...(error.fields ? { fields: error.fields } : {}),
+        ...(error.hint ? { hint: error.hint } : {}),
       },
     },
     { status: error.status, headers: { ...error.headers, "Cache-Control": "no-store" } },

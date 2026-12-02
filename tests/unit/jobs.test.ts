@@ -234,7 +234,10 @@ describe("reporting desk", () => {
     const quiet = vi.fn();
     const broken = vi.fn<FallbackSend>().mockRejectedValue(new Error("mail door down"));
     await expect(reportOps(report, { env: fallbackEnv, warn: quiet, fetchImpl: missing, sendFallback: broken })).resolves.toBe(false);
-    expect(quiet.mock.calls.map((c) => c[0])).toContain("ops_fallback=failed check=examplelab.job.x code=SEND_THREW");
+    expect(quiet.mock.calls.map((c) => c[0])).toContain("ops_fallback=failed check=examplelab.job.x code=MAIL_FAILED");
+    // An answer whose body reader throws synchronously still resolves.
+    const odd = { status: 500, ok: false, json: () => { throw new Error("boom"); } } as unknown as Response;
+    await expect(reportOps(report, { env, warn: quiet, fetchImpl: vi.fn().mockResolvedValue(odd) })).resolves.toBe(false);
   });
 });
 

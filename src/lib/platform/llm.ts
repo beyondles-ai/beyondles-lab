@@ -140,6 +140,12 @@ export interface LlmRequest {
   /** The acting person, for the ledger. Omit for worker calls. */
   userId?: string;
   metadata?: Record<string, string>;
+  /**
+   * Extension point (docs/FRAME.md 7c): `true` only for text that came back from
+   * the platform's anonymise door. The door decides what it allows with it;
+   * never set it on raw customer text.
+   */
+  anonymised?: boolean;
 }
 
 export interface LlmUsage {
@@ -386,6 +392,7 @@ export async function complete(
       temperature: request.temperature,
       userId: request.userId,
       metadata: request.metadata,
+      ...(request.anonymised === true ? { anonymised: true } : {}),
     },
     fetchImpl,
     { timeoutMs: TIMEOUT_MS, sleep: options.sleep, maxBodyBytes: LLM_MAX_BODY_BYTES },
