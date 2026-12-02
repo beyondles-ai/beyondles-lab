@@ -48,6 +48,8 @@
  *       listed; each exported handler starts with checkLabPlatformKey(request,
  *       "<id>"); the route never opens the machine door; every key variable
  *       is LAB_PLATFORM_<NAME>_KEY, unique, and in .env.example.
+ *  35s  src/lib/customer-colour-names.ts (Lab-owned) maps legacy colour
+ *       names to hex as literal entries, read only by customer-colour.ts.
  *  35j  A Lab file that answers 401 never decides it from getSession() or
  *       verifySuiteToken(): those say `null` for "signed out" AND for "the
  *       Suite could not be asked". It uses getSessionState() /
@@ -155,8 +157,15 @@ const RESERVED_PATHS = [
   "/api/platform-notifications",
   "/api/lab-platform",
   "/kein-zugriff",
+  // Frame pages under src/app/(app): the signed-in settings page.
+  "/settings",
+  "/.well-known/oauth-authorization-server",
+  "/.well-known/oauth-protected-resource",
+  "/oauth/register",
+  "/oauth/token",
+  "/oauth/revoke",
 ];
-const ENTRY = /\{\s*path\s*:\s*(["'`])([^"'`]*)\1\s*,\s*reason\s*:\s*(["'`])([^"'`]*)\3\s*,?\s*\}/g;
+const ENTRY = /\{\s*path\s*:\s*(["'`])([^"'`]*)\1\s*,\s*reason\s*:\s*(["'`])([^"'`]*)\3\s*(?:,\s*methods\s*:\s*\[([^\]]*)\]\s*)?(?:,\s*rewriteTo\s*:\s*(["'`])([^"'`]*)\6\s*)?,?\s*\}/g;
 
 function segmentOverlap(a, b) {
   return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
@@ -182,12 +191,27 @@ export function publicPathFindings(files) {
     if (!path.startsWith("/")) out.push(`${PUBLIC_PATHS_FILE}: ${name} must start with "/" ${why}`);
     else if (path === "/") out.push(`${PUBLIC_PATHS_FILE}: ${name} opens the root, so every page ${why}`);
     else if (/[*?()[\]{}+\\$^]|:\w/.test(path)) out.push(`${PUBLIC_PATHS_FILE}: ${name} holds a wildcard or pattern; list literal paths ${why}`);
+    else if (/\/\.|\/\//.test(path))
+      out.push(`${PUBLIC_PATHS_FILE}: ${name} has a segment that starts with a dot or an empty segment ("//") ${why}`);
+    else if (/\.[^/]*\//.test(path) || /\.[^.]*\./.test(path) || /\.$/.test(path))
+      out.push(`${PUBLIC_PATHS_FILE}: ${name} has a dot outside one extension of its last segment ${why}`);
     else {
       const bare = path.replace(/\/+$/, "");
       if (bare === "/api" || RESERVED_PATHS.some((r) => segmentOverlap(bare, r)))
         out.push(`${PUBLIC_PATHS_FILE}: ${name} is at, below or above a frame path ${why}`);
     }
     if (!reason) out.push(`${PUBLIC_PATHS_FILE}: ${name} has no reason ${why}`);
+    const methods = m[5] === undefined ? null : m[5].split(",").map((x) => x.trim()).filter(Boolean);
+    if (methods && (methods.length !== 1 || !/^["'`]POST["'`]$/.test(methods[0])))
+      out.push(`${PUBLIC_PATHS_FILE}: ${name} names methods other than ["POST"]; a public GET is a plain entry ${why}`);
+    if (m[7] !== undefined) {
+      const target = m[7].replace(/\/+$/, "");
+      if (!methods) out.push(`${PUBLIC_PATHS_FILE}: ${name} has rewriteTo without methods: ["POST"] ${why}`);
+      // The target is a dedicated route below /api/public/ (security review, round 6):
+      // never any other Lab route, never the entry's own path, never "//".
+      if (!/^\/api\/public(\/[a-z0-9][a-z0-9_-]*)+$/.test(target) || target === path.replace(/\/+$/, ""))
+        out.push(`${PUBLIC_PATHS_FILE}: ${name} rewrites to "${m[7]}", which is not a dedicated literal route below /api/public/ ${why}`);
+    }
   }
   if (parsed !== listed)
     out.push(`${PUBLIC_PATHS_FILE}: write each entry as { path: "/...", reason: "..." } with literal strings ${why}`);
@@ -321,8 +345,13 @@ export function customerDomainFindings(files) {
   // isCustomerDomain() with an unlisted host and expects false.
   if (flag === "true" && !/\.\s*verified\b/.test(code))
     out.push(`${CUSTOMER_DOMAINS}: CUSTOMER_DOMAINS_ENABLED is true but isCustomerDomain() does not filter by a verified flag ${why}`);
+  const fromDb = code.match(/export\s+const\s+CUSTOMER_DOMAINS_FROM_DATABASE\b[^=]*=\s*([^;\n]+)/)?.[1]?.trim();
+  if (fromDb !== undefined && fromDb !== "true" && fromDb !== "false")
+    out.push(`${CUSTOMER_DOMAINS}: CUSTOMER_DOMAINS_FROM_DATABASE is not the literal true or false ${why}`);
   for (const f of files) {
     if (f.rel === HOST_HELPER || f.rel === "src/middleware.ts" || GENERATED.test(f.rel)) continue;
+    if (f.rel !== "src/lib/customer-host.ts" && /^src\//.test(f.rel) && /["'`]x-lab-host["'`]/i.test(f.text))
+      out.push(`${f.rel}: reads x-lab-host itself; resolve a customer domain only with resolveCustomerHost() from src/lib/customer-host.ts ${why}`);
     if (/from\s+["']@\/lib\/request-host["']/.test(codeOnly(f.text)))
       out.push(`${f.rel}: imports request-host; only the middleware recognises a customer domain, never a callback, mail or address ${why}`);
   }
@@ -491,13 +520,44 @@ const SESSION_FRAME = new Set([
 const NULL_SESSION_CALL = /\b(?:getSession|verifySuiteToken)\s*\(/;
 const ANSWERS_401 = /\bstatus\s*:\s*401\b|\(\s*401\s*,|\bstatus\s*===?\s*401\b/;
 
+/**
+ * True when no getSession()/verifySuiteToken() result can decide anything:
+ * every call is either `(await call(...))?.` / `?? `, or `const X = await
+ * call(...)` whose every later use is `X?.` or `X ??`. Such a file reads the
+ * session for display only, so its 401 comes from elsewhere (35j).
+ */
+function displayOnlySessionReads(code) {
+  const calls = [...code.matchAll(/\b(?:getSession|verifySuiteToken)\s*\(/g)];
+  const names = new Set();
+  for (const m of calls) {
+    const before = code.slice(0, m.index);
+    const assigned = /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*await\s*$/.exec(before);
+    if (assigned) {
+      names.add(assigned[1]);
+      continue;
+    }
+    const after = code.slice(m.index);
+    const inline = /^\w+\s*\([^()]*\)\s*\)\s*(?:\?\.|\?\?)/.test(after) && /\(\s*await\s*$/.test(before);
+    if (!inline) return false;
+  }
+  for (const name of names) {
+    const uses = [...code.matchAll(new RegExp(String.raw`(?<![\w$.])${name.replace(/\$/g, "\\$")}(?![\w$])`, "g"))];
+    for (const u of uses) {
+      const rest = code.slice(u.index + name.length);
+      const declaration = /(?:const|let|var)\s+$/.test(code.slice(0, u.index));
+      if (!declaration && !/^\s*(?:\?\.|\?\?)/.test(rest)) return false;
+    }
+  }
+  return true;
+}
+
 /** 35j: "the Suite could not be asked" never becomes a 401. */
 export function sessionStateFindings(files) {
   const out = [];
   for (const { rel, text } of files) {
     if (!rel.startsWith("src/") || SESSION_FRAME.has(rel) || GENERATED.test(rel)) continue;
     const code = codeOnly(text);
-    if (NULL_SESSION_CALL.test(code) && ANSWERS_401.test(code))
+    if (NULL_SESSION_CALL.test(code) && ANSWERS_401.test(code) && !displayOnlySessionReads(code))
       out.push(
         `${rel}: answers 401 from getSession()/verifySuiteToken(), which also say null when the Suite could not be asked; use getSessionState()/verifySuiteTokenState() and answer 503 on "unavailable" (docs/FRAME.md 7c, check 35j)`,
       );
@@ -506,7 +566,7 @@ export function sessionStateFindings(files) {
 }
 
 const LAB_ERROR_FILE = "src/lib/lab-error-codes.ts";
-const LAB_ERROR_STATUSES = new Set([400, 403, 409, 422]);
+const LAB_ERROR_STATUSES = new Set([400, 403, 409, 422, 503]);
 /** Codes of the frame (service-errors.ts and api-errors.ts): never listed again by a Lab. */
 const FRAME_ERROR_CODES = new Set([
   "not_found", "forbidden", "invalid_request", "conflict", "container_required", "unauthorized",
@@ -542,8 +602,11 @@ export function labErrorCodeFindings(files) {
     if (FRAME_ERROR_CODES.has(name.toLowerCase())) out.push(`${LAB_ERROR_FILE}: code "${name}" is a frame code; a Lab never lists it again ${why}`);
     if (!/^\d+$/.test(value.trim())) out.push(`${LAB_ERROR_FILE}: status of "${name}" is not a literal number ${why}`);
     else if (!LAB_ERROR_STATUSES.has(Number(value.trim())))
-      out.push(`${LAB_ERROR_FILE}: status ${value.trim()} of "${name}" is not allowed; use 400, 403, 409 or 422 ${why}`);
+      out.push(`${LAB_ERROR_FILE}: status ${value.trim()} of "${name}" is not allowed; use 400, 403, 409, 422 or 503 ${why}`);
   }
+  const choice = /export\s+const\s+LAB_CONTAINER_REQUIRED_CODE\b[^=]*=\s*([^;\n]+)/.exec(file.text);
+  if (choice && !/^["'](invalid_request|container_required)["']$/.test(choice[1].trim()))
+    out.push(`${LAB_ERROR_FILE}: LAB_CONTAINER_REQUIRED_CODE is not the literal "invalid_request" or "container_required" ${why}`);
   return out;
 }
 
@@ -694,6 +757,61 @@ export function mediaDoorFindings(files) {
   return out;
 }
 
+/**
+ * Check 35r (docs/FRAME.md 7c): the hand-over answer for the same person on
+ * both sides carries the service's own zero shape, UNCHANGED_REASSIGNED in
+ * src/server/services/platform-reassign.ts: an object literal whose every
+ * value is the literal 0, so nothing but names can leave through it.
+ */
+const REASSIGN_SERVICE = "src/server/services/platform-reassign.ts";
+
+export function unchangedReassignFindings(files) {
+  const file = files.find((f) => f.rel === REASSIGN_SERVICE);
+  if (!file) return [];
+  const why = "(docs/FRAME.md 7c, check 35r)";
+  const m = /export\s+const\s+UNCHANGED_REASSIGNED\b[^=]*=\s*\{([^}]*)\}\s*(?:as\s+const\s*)?;/.exec(codeOnly(file.text));
+  if (!m) return [`${REASSIGN_SERVICE}: does not export UNCHANGED_REASSIGNED as an object literal of zeros ${why}`];
+  const out = [];
+  for (const raw of m[1].split(",")) {
+    const entry = raw.trim();
+    if (!entry) continue;
+    if (!/^["']?[A-Za-z_$][\w$]*["']?\s*:\s*0$/.test(entry))
+      out.push(`${REASSIGN_SERVICE}: UNCHANGED_REASSIGNED entry "${entry}" is not "name: 0" ${why}`);
+  }
+  return out;
+}
+
+/**
+ * Check 35s: src/lib/customer-colour-names.ts (Lab-owned) exports
+ * LEGACY_COLOUR_NAMES as literal `"name": "#hex"` entries, no imports; only
+ * src/lib/customer-colour.ts reads it, so a stored name is shown only through
+ * customerColourStyle() / <CustomerColour>.
+ */
+const COLOUR_NAMES = "src/lib/customer-colour-names.ts";
+const COLOUR_NAME_READERS = new Set([COLOUR_NAMES, "src/lib/customer-colour.ts"]);
+
+export function legacyColourNameFindings(files) {
+  const why = "(docs/FRAME.md 10.1, check 35s)";
+  const out = [];
+  for (const f of files) {
+    if (COLOUR_NAME_READERS.has(f.rel) || !/^src\//.test(f.rel)) continue;
+    if (importsOf(f.text).some((i) => i.spec && /(?:^|\/)customer-colour-names(?:\.ts)?$/.test(i.spec)))
+      out.push(`${f.rel}: reads ${COLOUR_NAMES}; a stored colour name goes only through customerColourStyle() / <CustomerColour> ${why}`);
+  }
+  const file = files.find((f) => f.rel === COLOUR_NAMES);
+  if (!file) return out;
+  if (importsOf(file.text).length > 0) out.push(`${COLOUR_NAMES}: has an import; the table is plain data ${why}`);
+  const m = /export\s+const\s+LEGACY_COLOUR_NAMES\b[^=]*=\s*\{([^}]*)\}\s*(?:as\s+const\s*)?;/.exec(codeOnly(file.text));
+  if (!m) return [...out, `${COLOUR_NAMES}: does not export LEGACY_COLOUR_NAMES as an object literal ${why}`];
+  for (const raw of m[1].split(",")) {
+    const entry = raw.trim();
+    if (!entry) continue;
+    if (!/^(?:[a-z][a-z0-9]*|(["'])[a-z][a-z0-9 -]{0,63}\1)\s*:\s*(["'])#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})\2$/.test(entry))
+      out.push(`${COLOUR_NAMES}: entry "${entry}" is not "lower-case name": "#hex" ${why}`);
+  }
+  return out;
+}
+
 /** Block 35: every Lab extension rule. */
 export function labExtensionFindings({ files, pkg, envExample = "" }) {
   return [
@@ -702,6 +820,8 @@ export function labExtensionFindings({ files, pkg, envExample = "" }) {
     ...credentialReaderFindings(files),
     ...sessionStateFindings(files),
     ...labErrorCodeFindings(files),
+    ...unchangedReassignFindings(files),
+    ...legacyColourNameFindings(files),
     ...describeExtraFindings(files),
     ...mailDoorFindings(files),
     ...retentionFindings(files),

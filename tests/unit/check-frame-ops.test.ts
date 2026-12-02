@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -27,12 +27,16 @@ import { cleanLabs, ctxOf, repoRoot, TEMPLATE_KEY } from "../fixtures/check-fram
 
 afterEach(cleanLabs);
 
+/**
+ * This repo's own files. A Lab that keeps no copy of an example ops script
+ * (it lives on the server, docs/FRAME.md 7b) simply has nothing to read; the
+ * rules themselves are pinned by the fixtures below.
+ */
 const fromRepo = (...rels: string[]) =>
   Object.fromEntries(
-    rels.map((rel) => [
-      rel,
-      readFileSync(path.join(repoRoot, ...rel.split("/")), "utf8"),
-    ]),
+    rels
+      .filter((rel) => existsSync(path.join(repoRoot, ...rel.split("/"))))
+      .map((rel) => [rel, readFileSync(path.join(repoRoot, ...rel.split("/")), "utf8")]),
   );
 
 describe("block 19: runtime pins", () => {

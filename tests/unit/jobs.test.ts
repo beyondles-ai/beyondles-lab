@@ -447,6 +447,23 @@ describe("desk missing: emergency mail through the mail door", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it("the default mail door uses the injected env and fetch, not process.env", async () => {
+    const saved = { url: process.env.PLATFORM_API_URL, key: process.env.PLATFORM_API_KEY };
+    delete process.env.PLATFORM_API_URL;
+    delete process.env.PLATFORM_API_KEY;
+    try {
+      const fetchImpl = vi.fn(async (url: string | URL | Request) => String(url).includes("/api/mail/send")
+        ? new Response(JSON.stringify({ success: true, data: { messageId: "00000000-0000-4000-8000-000000000001", status: "queued" } }), { status: 202 })
+        : new Response("{}", { status: 404 }));
+      const ok = await reportOps(failing, { env, fetchImpl: fetchImpl as unknown as typeof fetch, warn: vi.fn() });
+      expect(ok).toBe(true);
+      expect(fetchImpl.mock.calls.map((c) => String(c[0]))).toContain("https://platform.beyondles.ai/api/mail/send");
+    } finally {
+      if (saved.url !== undefined) process.env.PLATFORM_API_URL = saved.url;
+      if (saved.key !== undefined) process.env.PLATFORM_API_KEY = saved.key;
+    }
+  });
+
   it("without the booking organisation the emergency path is off, and says so", async () => {
     const warn = vi.fn();
     const ok = await reportOps(failing, { env: { ...env, OPS_ALERT_ORGANISATION_ID: "" }, fetchImpl: answer(404), sendFallback: vi.fn(), warn });

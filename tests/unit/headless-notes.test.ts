@@ -82,6 +82,7 @@ import {
 import { POST as expireRoute } from "@/app/api/v1/worker/expire-notes/route";
 import { __setAuditWriterForTests } from "@/lib/audit";
 import { hashApiKey } from "@/lib/api-keys";
+import { API_KEY_PREFIX } from "@/lib/lab";
 import { apiKeyAccessContext } from "@/lib/platform/access";
 import { __resetRateLimitForTests } from "@/lib/rate-limit";
 import type { AuditActor, AuditLine } from "@/lib/platform-client/core/types";
@@ -113,7 +114,7 @@ function keyRow(plaintext: string) {
     id: `k-${plaintext}`,
     name: plaintext,
     organisationId: spec.org ?? ORG,
-    keyHash: hashApiKey(plaintext),
+    keyHash: hashApiKey(`${API_KEY_PREFIX}${plaintext}`),
     createdByUserId: spec.kind === "WORKER" ? null : USER,
     kind: spec.kind,
     scopes: spec.scopes,
@@ -143,7 +144,8 @@ function req(
   return new NextRequest(`http://lab.test${path}`, {
     method: init.method ?? "GET",
     headers: {
-      ...(key ? { "x-api-key": key } : {}),
+      // A key this Lab issued always carries its prefix (an unknown prefix is refused first).
+      ...(key ? { "x-api-key": `${API_KEY_PREFIX}${key}` } : {}),
       ...(init.body !== undefined
         ? { "content-type": "application/json" }
         : {}),
@@ -213,7 +215,7 @@ beforeEach(() => {
   h.apiKey.findUnique.mockImplementation(
     async ({ where }: { where: { keyHash: string } }) =>
       keyRow(
-        Object.keys(KEYS).find((k) => hashApiKey(k) === where.keyHash) ?? "",
+        Object.keys(KEYS).find((k) => hashApiKey(`${API_KEY_PREFIX}${k}`) === where.keyHash) ?? "",
       ),
   );
   h.apiKey.update.mockResolvedValue({});

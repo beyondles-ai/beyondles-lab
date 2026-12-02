@@ -497,7 +497,21 @@ describe("block 30: no staff mail, no own push", () => {
   });
 });
 
+/**
+ * Block 31 cases work on the template's access wrappers as fixtures, not on
+ * this repo's files: a Lab types access-rules.ts on its own model, so its
+ * copy differs and the cases would test the Lab instead of the rule.
+ */
+const ACCESS_RULES_FIXTURE = path.join(repoRoot, "tests", "fixtures", "check-frame", "access", "access-rules.ts.txt");
+const ACCESS_EXTRA_FIXTURE = path.join(repoRoot, "tests", "fixtures", "check-frame", "access", "access-extra.ts.txt");
+
 describe("block 31: no local access code", () => {
+  const isTemplate = (JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8")) as { name: string }).name === ["example", "lab"].join("");
+  it.runIf(isTemplate)("its fixtures are the template's own wrappers (checked only in the template)", () => {
+    expect(readFileSync(ACCESS_RULES_FIXTURE, "utf8")).toBe(readFileSync(path.join(repoRoot, "src", "lib", "access-rules.ts"), "utf8"));
+    expect(readFileSync(ACCESS_EXTRA_FIXTURE, "utf8")).toBe(readFileSync(path.join(repoRoot, "src", "lib", "access-extra.ts"), "utf8"));
+  });
+
   it("passes imports, calls, the wrappers and a variable holding one shared answer", () => {
     expect(
       accessCodeFindings(
@@ -505,7 +519,7 @@ describe("block 31: no local access code", () => {
           "src/server/services/x.ts":
             'import { canEdit } from "@/lib/access-rules";\nif (!canEdit(ctx, "note", row)) throw e;\n',
           "src/lib/access-rules.ts": readFileSync(
-            path.join(repoRoot, "src", "lib", "access-rules.ts"),
+            ACCESS_RULES_FIXTURE,
             "utf8",
           ),
           "src/app/(app)/settings/page.tsx":
@@ -530,7 +544,7 @@ describe("block 31: no local access code", () => {
 
   it("fails own access code inside the access-rules wrapper", () => {
     const template = readFileSync(
-      path.join(repoRoot, "src", "lib", "access-rules.ts"),
+      ACCESS_RULES_FIXTURE,
       "utf8",
     );
     const out = accessCodeFindings(
@@ -552,15 +566,15 @@ describe("block 31: no local access code", () => {
     expect(
       accessCodeFindings(
         ctxOf({
-          "src/lib/access-rules.ts": readFileSync(path.join(repoRoot, "src", "lib", "access-rules.ts"), "utf8"),
-          "src/lib/access-extra.ts": readFileSync(path.join(repoRoot, "src", "lib", "access-extra.ts"), "utf8"),
+          "src/lib/access-rules.ts": readFileSync(ACCESS_RULES_FIXTURE, "utf8"),
+          "src/lib/access-extra.ts": readFileSync(ACCESS_EXTRA_FIXTURE, "utf8"),
         }),
       ),
     ).toEqual([]);
   });
 
   it("fails see-only rules used for edit, read elsewhere, or importing code", () => {
-    const template = readFileSync(path.join(repoRoot, "src", "lib", "access-rules.ts"), "utf8");
+    const template = readFileSync(ACCESS_RULES_FIXTURE, "utf8");
     const out = accessCodeFindings(
       ctxOf({
         "src/lib/access-rules.ts": template.replace(
@@ -579,8 +593,8 @@ describe("block 31: no local access code", () => {
   });
 
   it("fails a forged context, a discarded shared visibility, or hidden imports in the see-only wiring", () => {
-    const template = readFileSync(path.join(repoRoot, "src", "lib", "access-rules.ts"), "utf8");
-    const extra = readFileSync(path.join(repoRoot, "src", "lib", "access-extra.ts"), "utf8");
+    const template = readFileSync(ACCESS_RULES_FIXTURE, "utf8");
+    const extra = readFileSync(ACCESS_EXTRA_FIXTURE, "utf8");
     const run = (rules: string, extraFile = extra) =>
       accessCodeFindings(ctxOf({ "src/lib/access-rules.ts": rules, "src/lib/access-extra.ts": extraFile }));
     const forged = run(

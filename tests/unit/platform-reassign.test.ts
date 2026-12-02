@@ -238,7 +238,8 @@ describe("POST /api/platform/reassign-owner", () => {
       expect(res.headers.get("cache-control")).toBe("no-store");
       expect(await res.json()).toEqual({
         success: true,
-        data: { source: "examplelab", organisationId: ORG, reassigned: {}, revokedApiKeys: 0, unchanged: true },
+        // The service's own zero shape (UNCHANGED_REASSIGNED): callers read the same names.
+        data: { source: "examplelab", organisationId: ORG, reassigned: { note: 0 }, revokedApiKeys: 0, unchanged: true },
       });
     }
     expect(h.transaction).not.toHaveBeenCalled();
@@ -272,5 +273,17 @@ describe("POST /api/platform/reassign-owner", () => {
     h.transaction.mockRejectedValueOnce(new Error("db down"));
     const res = await POST(req(body, "right"));
     expect(res.status).toBe(500);
+  });
+});
+
+describe("check 35r: the unchanged hand-over answer carries zeros only", () => {
+  const rel = "src/server/services/platform-reassign.ts";
+  it("passes literal zeros and fails anything else", async () => {
+    const { unchangedReassignFindings } = await import("../../scripts/support/lab-extensions.mjs");
+    const of = (text: string) => unchangedReassignFindings([{ rel, text }]);
+    expect(of('export const UNCHANGED_REASSIGNED: X = { note: 0, deleted: 0, "cancelled": 0 };')).toEqual([]);
+    expect(of("export const UNCHANGED_REASSIGNED = { note: count };").join()).toContain("check 35r");
+    expect(of("export const UNCHANGED_REASSIGNED = { note: 1 };").join()).toContain("check 35r");
+    expect(of("export const OTHER = {};").join()).toContain("UNCHANGED_REASSIGNED");
   });
 });

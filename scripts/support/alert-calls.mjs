@@ -108,20 +108,35 @@ function commandStart(segment) {
  * array name mapped to its (first) list text.
  */
 export function flagArrays(text) {
-  const lists = new Map();
-  const broken = new Set();
+  const bodies = new Map();
+  const changed = new Set();
   const code = shellCommandLines(text).map((l) => l.text).join("\n");
   for (const m of code.matchAll(/(?:^|[\s;&|(])(?:(?:local|declare|readonly)\s+(?:-a\s+)?)?([A-Za-z_]\w*)(\+?)=\(([^)]*)\)/g)) {
     const [, name, plus, body] = m;
     if (plus) continue; // `+=` only adds
-    const whole = ALERT_FLAGS.every((flag) => new RegExp(String.raw`(?:^|\s)${flag}(?:[\s=]|$)`).test(body));
-    if (!whole) broken.add(name);
-    else if (!lists.has(name)) lists.set(name, body);
+    bodies.set(name, [...(bodies.get(name) ?? []), { body, at: m.index }]);
   }
-  for (const m of code.matchAll(/(?:^|[\s;&|])([A-Za-z_]\w*)\[[^\]]*\]=/g)) broken.add(m[1]);
-  for (const m of code.matchAll(/\bunset\s+([A-Za-z_]\w*)/g)) broken.add(m[1]);
-  for (const m of code.matchAll(/\b(?:read|mapfile|readarray)\b[^\n]*?\s([A-Za-z_]\w*)\s*$/gm)) broken.add(m[1]);
-  for (const name of broken) lists.delete(name);
+  for (const m of code.matchAll(/(?:^|[\s;&|])([A-Za-z_]\w*)\[[^\]]*\]=/g)) changed.add(m[1]);
+  for (const m of code.matchAll(/\bunset\s+([A-Za-z_]\w*)/g)) changed.add(m[1]);
+  for (const m of code.matchAll(/\b(?:read|mapfile|readarray)\b[^\n]*?\s([A-Za-z_]\w*)\s*$/gm)) changed.add(m[1]);
+  // A spread `"${OTHER[@]}"` inside a list is replaced by OTHER's list only
+  // when OTHER is never changed, every assignment of it is the same list and
+  // all of them stand before the spreading line (bash reads it at that
+  // moment). Anything else (unknown, changed, assigned differently, assigned
+  // later) stays unexpanded and contributes no flag.
+  const expand = (body, at) =>
+    body.replace(/"?\$\{([A-Za-z_]\w*)\[[@*]\]\}"?/g, (all, name) => {
+      const list = bodies.get(name);
+      if (!list || changed.has(name) || list.some((b) => b.body !== list[0].body || b.at >= at)) return all;
+      return ` ${expand(list[0].body, list[0].at)} `;
+    });
+  const lists = new Map();
+  for (const [name, list] of bodies) {
+    if (changed.has(name)) continue;
+    const expanded = list.map((b) => expand(b.body, b.at));
+    const whole = expanded.every((body) => ALERT_FLAGS.every((flag) => new RegExp(String.raw`(?:^|\s)${flag}(?:[\s=]|$)`).test(body)));
+    if (whole) lists.set(name, expanded[0]);
+  }
   return lists;
 }
 

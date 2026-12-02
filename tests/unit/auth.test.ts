@@ -92,3 +92,23 @@ describe("introspect", () => {
     expect(await introspect(t, fakeFetch(200, { user: { id: "u1" } }))).toBeNull();
   });
 });
+
+describe("signed-out carries a reason a Lab may log (round 5, item 7)", () => {
+  beforeEach(() => {
+    __clearIntrospectionCacheForTests();
+    vi.stubEnv("NEXT_PUBLIC_PLATFORM_URL", "https://suite.test");
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("names the Suite's refusal and a confirmed token that does not match", async () => {
+    const { introspectState, getSessionState } = await import("@/lib/auth");
+    const t = token({ type: "access", userId: "u1", organisationId: ORG, email: "a@example.test" });
+    expect(await introspectState(t, fakeFetch(401, {}))).toEqual({ state: "signed-out", reason: "rejected" });
+    __clearIntrospectionCacheForTests();
+    expect(await introspectState(t, fakeFetch(200, { user: { id: "other" } }))).toEqual({
+      state: "signed-out",
+      reason: "invalid",
+    });
+    expect(await getSessionState()).toEqual({ state: "signed-out", reason: "no_token" });
+  });
+});

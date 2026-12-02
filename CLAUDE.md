@@ -69,19 +69,27 @@ Change freely (this is the product):
   bound by the frame (block 31; the helpers in `access-rules.ts` stay
   unchanged).
 - `src/lib/lab-error-codes.ts` — `LAB_ERROR_CODES`: the Lab's own stable
-  error codes (`owner_required: 409`), status 400, 403, 409 or 422, never a
-  frame code; thrown as `ServiceError(code, …)` (check 35k).
+  error codes (`owner_required: 409`), status 400, 403, 409, 422 or 503,
+  never a frame code; thrown as `ServiceError(code, …)`; and
+  `LAB_CONTAINER_REQUIRED_CODE` if programs read `container_required` (check 35k).
 - `src/lib/describe-extra.ts` — `TOOL_EXTRA_RIGHTS`: per tool a synchronous
   rule that can only mark it unavailable in `/api/mcp/describe` (check 35l).
+- `src/lib/customer-colour-names.ts` — `LEGACY_COLOUR_NAMES`: colours stored
+  as names of an older palette, lower-case name to hex, read only through
+  `customerColourStyle()` (check 35s).
 - `src/lib/model-aliases.ts` — `LAB_MODEL_ALIASES`: old model names the Lab
   stored, mapped to catalogue ids (check 35p).
 - `src/lib/health-extra.ts` — extra fields of the public health answer:
-  state words only, synchronous, no database or network (check 35d).
+  state words only (one level of object or array at most), synchronous, no
+  database or network (check 35d).
 - `src/lib/customer-domains.ts` — customer domains for public pages, off
   by default; verified domains only (check 35f).
 - `src/lib/bearer-verifiers.ts` — extra Bearer tokens the Lab already
   accepted (its OAuth door, a forwarded Suite token), only as
-  `oauthDoorVerifier` / `suiteSessionVerifier` calls (check 35h).
+  `oauthDoorVerifier` / `suiteSessionVerifier` calls (check 35h); with an
+  OAuth door the 401 without a token carries its discovery challenge, and
+  the door's `/.well-known/...` and `/oauth/...` machine routes are public
+  by the frame.
 - `src/lib/lab-platform-routes.ts` and `src/app/api/lab-platform/<id>/route.ts`
   — routes for a Beyondles product acting for many organisations, each with
   its own `LAB_PLATFORM_<NAME>_KEY` and `checkLabPlatformKey` first (check 35i).
@@ -89,15 +97,17 @@ Change freely (this is the product):
   kept only so export and deletion cover its old rows (`{ model, reason }`,
   in both platform-export and platform-delete, nothing writes to it; block 33).
 - `src/lib/public-paths.ts` — the Lab's own public paths (`{ path, reason }`,
-  no imports, never at or above a frame path); each route there answers 401
-  or 404 itself, never a redirect (check 35c).
+  optional `methods: ["POST"]` and then `rewriteTo: "/api/public/..."`, one file
+  extension allowed in the last segment; no imports, never at or above a
+  frame path or frame page, no dot segment or `//`); each route there answers 401 or 404 itself, never a redirect
+  (check 35c).
 - `README.md` (the one sentence and the product description), `docs/OFFEN.md`.
 
 Never change (this is the frame, reviewed centrally):
 - `src/lib/auth.ts`, `src/middleware.ts`, `src/lib/jwt-guard.ts`,
   `src/instrumentation.ts`, `src/lib/rbac.ts`, `src/lib/access-rules.ts`,
   `src/lib/platform-access.ts`, `src/lib/platform/**`, `src/lib/api-auth.ts`,
-  `src/lib/api-keys.ts`, `src/lib/credential.ts`, `src/lib/bearer-door.ts`, `src/lib/lab-platform-door.ts`, `src/lib/request-host.ts`, `src/lib/self-address.ts`, `src/lib/customer-colour.ts`, `src/lib/confirm.ts`, `src/components/frame/**`, `src/lib/public-paths-rules.ts`, `src/lib/zip-stream.ts`, `src/lib/api-errors.ts`, `src/lib/service-errors.ts`,
+  `src/lib/api-keys.ts`, `src/lib/credential.ts`, `src/lib/bearer-door.ts`, `src/lib/lab-platform-door.ts`, `src/lib/request-host.ts`, `src/lib/customer-host.ts`, `src/lib/self-address.ts`, `src/lib/customer-colour.ts`, `src/lib/confirm.ts`, `src/components/frame/**`, `src/lib/public-paths-rules.ts`, `src/lib/zip-stream.ts`, `src/lib/api-errors.ts`, `src/lib/service-errors.ts`,
   `src/lib/scopes.ts` (except `LAB_SCOPES` and `LAB_SCOPE_FLAGS`), `src/lib/rate-limit.ts`, `src/lib/actor.ts`,
   `src/lib/audit.ts`, `src/lib/subject-erasure.ts`, `src/lib/tool-door/**`, `src/lib/platform-client/**`,
   `src/lib/brain-client/**`, `src/lib/doors/**` and `src/lib/notifications/**`
@@ -264,12 +274,13 @@ Never change (this is the frame, reviewed centrally):
   (today's date when you touch it) or is generated.
 - **Extension points, not special paths** (`docs/FRAME.md`, section 7c).
   A Lab need goes into the one named place the frame offers for it:
-  hand-over with the same person answers `200 unchanged` by itself (return
-  integer `details` from your reassign service if you want counts reported);
+  hand-over with the same person answers `200 unchanged` by itself with
+  `UNCHANGED_REASSIGNED` (your reassign service's names, literal zeros,
+  check 35r; return integer `details` if you want more counts reported);
   a next step for the caller goes into the 4th argument of `ServiceError`
   (`hint`); a sender name without own address goes into `sendCustomerMail`'s
   `sender.name`; mail attachments, the acting `userId` and the delivery
-  status go only through `sendMail` / `getMailStatus` in
+  status (uuid ids only; optional `env` argument) go only through `sendMail` / `getMailStatus` in
   `src/lib/platform/mail.ts`, never an own call of `/api/mail/` (check 35m);
   retention has three categories, only in `src/server/retention/registry.ts`:
   an age period (`RETENTION_REGISTRY`), the row's own date
@@ -280,7 +291,7 @@ Never change (this is the frame, reviewed centrally):
   `getOrganisationMembers()` in `src/lib/platform-access.ts`, never an own
   call of the Suite member route (check 35o); the model catalogue only through `listModels()` in
   `src/lib/platform/models.ts`, old model names only in `LAB_MODEL_ALIASES`
-  (`src/lib/model-aliases.ts`, check 35p); text from the anonymise door is sent with `anonymised: true`.
+  (`src/lib/model-aliases.ts`, check 35p); text from the anonymise door is sent with `anonymised: true`. A streamed AI answer only through `streamComplete()` in `src/lib/platform/llm.ts`.
   The sign-in return address keeps the query string by itself, and
   `MCP_ENABLED=false` in the server settings closes the MCP door without
   touching REST. Person deletion reads an optional body `{ email }`; rows that hang
@@ -289,7 +300,8 @@ Never change (this is the frame, reviewed centrally):
   credentials are read only by `readCredential()` (`src/lib/credential.ts`,
   check 35a), never by a route itself. A route that answers 401 reads the session with
   `getSessionState()` / `verifySuiteTokenState()` and answers 503 when the
-  Suite is `unavailable`, never 401 (check 35j). A token that is not a key (the Lab's
+  Suite is `unavailable`, never 401 (check 35j; a session read only through `?.`/`??` for display is not a decision); `signed-out` has a `reason`
+  for the Lab's own log only. A token that is not a key (the Lab's
   OAuth door, a forwarded Suite token) is accepted only when registered in
   `src/lib/bearer-verifiers.ts` (check 35h); it then acts as a USER key of
   its person and every scope check still runs. A caller for many
@@ -301,14 +313,16 @@ Never change (this is the frame, reviewed centrally):
   (`src/server/services/platform-export-files.ts`, check 35b), never through
   a route of your own; every query there names `organisationId` in its own
   `where` and every yielded file carries its `organisationId`. A renamed tool keeps its old name in `aliases` on
-  its catalogue entry (plain names, no own scope or area; check 35e). The
+  its catalogue entry only, never in the manifest (plain names, no own scope or area; check 35e; describe lists it too). The
   dev port lives once in `LAB_DEV_PORT` (`src/lib/lab.ts`) and must equal
   package.json `"dev"` (check 35g). A raw probe of a platform edge lives
   only in `src/lib/contract-check.ts`: paths from `CONTRACT_PROBE_EDGES`,
-  `maxTokens` at most 8 or at least 1024 (`/api/llm/route` is the free routing question), guarded by `contractProbeAllowed()` (blocks 25/27). Media (image, speech, music, video jobs and their download) only through `src/lib/platform/media.ts`, a video always with its `callerKey` (check 35q). Absolute links from `publicBaseUrl()`, a self-call from `selfBaseUrl()` (`src/lib/self-address.ts`, the one loopback literal; block 29). A colour the customer stored only through `customerColourStyle()` / `<CustomerColour>`, never another colour in an inline style (block 13). Destructive actions ask with `<ConfirmForm>` and check `isConfirmed(formData)` on the server. A daily backup only as `pre-deploy-dump.sh dump <dir> -- <command>` per part (block 22). Alert flags may sit in a bash array that always holds all three (block 17). `PLATFORM_SSO_URL` only as the fallback in one file until 2027-01-31 (block 4). The legal footer is the frame's; a Lab adds none. A change between two values is written in words ("moved from {from} to {to}"), never with an arrow. Public pages under a
+  `maxTokens` at most 8 or at least 1024 (`/api/llm/route` is the free routing question), guarded by `contractProbeAllowed()` (blocks 25/27). Media (image, speech, music, video jobs and their download) only through `src/lib/platform/media.ts`, a video always with its `callerKey` (check 35q). Absolute links from `publicBaseUrl()`, a self-call from `selfBaseUrl()` (`src/lib/self-address.ts`, the one loopback literal; block 29). A colour the customer stored only through `customerColourStyle()` / `<CustomerColour>`, never another colour in an inline style (block 13). Destructive actions ask with `<ConfirmForm>` (`disabled`, `triggerTestId` allowed) and check `isConfirmed(formData)` on the server. A daily backup only as `pre-deploy-dump.sh dump <dir> -- <command>` per part (block 22). Alert flags may sit in a bash array that always holds all three, also through a spread of an unchanged array set on an earlier line (block 17). `PLATFORM_SSO_URL` only as the fallback in one file until 2027-01-31 (block 4). The legal footer is the frame's; a Lab adds none. A change between two values is written in words ("moved from {from} to {to}"), never with an arrow. Public pages under a
   customer's own domain: switch on `CUSTOMER_DOMAINS_ENABLED` in
   `src/lib/customer-domains.ts` and match only verified domains; such a host
-  reaches only `LAB_PUBLIC_PATHS` (check 35f). The host is read only by
+  reaches only `LAB_PUBLIC_PATHS` (check 35f). Domains kept in the database:
+  `CUSTOMER_DOMAINS_FROM_DATABASE = true` and `resolveCustomerHost()` from
+  `src/lib/customer-host.ts` (verified rows only) in the public page. The host is read only by
   `src/lib/request-host.ts`, never for callbacks, mail or addresses.
 - **Secrets never in git.** `.env` is ignored; `.env.example` has names only.
 

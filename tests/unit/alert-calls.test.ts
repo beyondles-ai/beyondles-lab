@@ -97,18 +97,22 @@ describe("check-frame block 17", () => {
   });
 });
 
-describe("the template's own scripts", () => {
-  it("pass the rule", async () => {
-    const { readFileSync, readdirSync } = await import("node:fs");
+describe("this repo's own scripts", () => {
+  it("pass the rule (every shell script in ops/, scripts/ and docker/ that exists, as block 17 reads them)", async () => {
+    const { existsSync, readFileSync, readdirSync } = await import("node:fs");
     const root = path.resolve(__dirname, "..", "..");
-    const files = ["ops/deploy", "ops/cron", "ops/submission"].flatMap((dir) =>
-      readdirSync(path.join(root, dir))
-        .filter((f) => f.endsWith(".sh"))
-        .map((f) => ({ rel: `${dir}/${f}`, text: readFileSync(path.join(root, dir, f), "utf8") })),
-    );
-    expect(files.length).toBeGreaterThan(0);
+    const walk = (dir: string): string[] =>
+      !existsSync(path.join(root, dir))
+        ? []
+        : readdirSync(path.join(root, dir), { withFileTypes: true }).flatMap((e) =>
+            e.isDirectory() ? (e.name === "node_modules" ? [] : walk(`${dir}/${e.name}`)) : e.name.endsWith(".sh") ? [`${dir}/${e.name}`] : [],
+          );
+    const files = ["ops", "scripts", "docker"].flatMap(walk).map((rel) => ({ rel, text: readFileSync(path.join(root, rel), "utf8") }));
     expect(alertCallFindings(files)).toEqual([]);
-    expect(files.some((f) => alertCalls(f.text).length > 0)).toBe(true);
+    // Where a script names the client, the reader must see its call (guards the reader itself).
+    for (const f of files.filter((x) => /^[^#\n]*alert-mail\.sh/m.test(x.text) && /--check/.test(x.text))) {
+      expect(alertCalls(f.text).length, f.rel).toBeGreaterThan(0);
+    }
   });
 });
 
@@ -133,5 +137,24 @@ describe("block 17: flags passed through a bash array", () => {
     expect(alertCalls(element)[0].missing).toHaveLength(3);
     const unknown = head + '"$MAILER" "${OTHER[@]}" s\n';
     expect(alertCalls(unknown)[0].missing).toHaveLength(3);
+  });
+  it("follows an array built by spreading another array of the same file", () => {
+    const text =
+      head +
+      'DESK_CHECK=(--check "server.labs.x" --environment "$ENVIRONMENT")\n' +
+      'DESK=("${DESK_CHECK[@]}" --level 2 --after 3)\n' +
+      '"$MAILER" --key x "${DESK[@]}" "subject"\n';
+    expect(alertCalls(text).map((c) => c.missing)).toEqual([[]]);
+  });
+  it("still fails a spread of an array that is changed, assigned twice differently, unknown or circular", () => {
+    const tail = 'DESK=("${DESK_CHECK[@]}" --level 2)\n"$MAILER" "${DESK[@]}" s\n';
+    const changed = head + 'DESK_CHECK=(--check c --environment e)\nDESK_CHECK[1]=x\n' + tail;
+    expect(alertCalls(changed)[0].missing).toHaveLength(3);
+    const twice = head + 'DESK_CHECK=(--check c --environment e)\nDESK_CHECK=(--check c)\n' + tail;
+    expect(alertCalls(twice)[0].missing).toHaveLength(3);
+    const unknown = head + tail;
+    expect(alertCalls(unknown)[0].missing).toHaveLength(3);
+    const circular = head + 'A=("${B[@]}" --check c)\nB=("${A[@]}" --environment e)\nDESK=("${A[@]}" --level 2)\n"$MAILER" "${DESK[@]}" s\n';
+    expect(alertCalls(circular)[0].missing.length).toBeGreaterThan(0);
   });
 });

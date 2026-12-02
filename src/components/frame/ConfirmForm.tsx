@@ -27,6 +27,8 @@ export function ConfirmForm({
   cancelLabel,
   children,
   triggerClassName = "by-app-btn by-app-btn-secondary",
+  disabled = false,
+  triggerTestId,
 }: {
   action: (formData: FormData) => void | Promise<void>;
   title: string;
@@ -37,6 +39,10 @@ export function ConfirmForm({
   /** Hidden inputs of the action (ids). */
   children?: ReactNode;
   triggerClassName?: string;
+  /** The trigger cannot be pressed (for example while the action is not allowed yet). */
+  disabled?: boolean;
+  /** `data-testid` of the trigger button, for end-to-end tests. */
+  triggerTestId?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
@@ -63,6 +69,10 @@ export function ConfirmForm({
       ref={formRef}
       action={action}
       onSubmit={(event) => {
+        if (disabled) {
+          event.preventDefault();
+          return;
+        }
         if (!confirmed) {
           event.preventDefault();
           setOpen(true);
@@ -76,7 +86,7 @@ export function ConfirmForm({
           <input type="checkbox" name={CONFIRM_FIELD} value={CONFIRM_VALUE} required /> {body}
         </label>
       </noscript>
-      <button type="submit" className={triggerClassName}>
+      <button type="submit" className={triggerClassName} disabled={disabled} data-testid={triggerTestId}>
         {triggerLabel}
       </button>
       {open ? (

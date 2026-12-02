@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 
 vi.mock("@/lib/customer-domains", () => ({
   CUSTOMER_DOMAINS_ENABLED: true,
+  CUSTOMER_DOMAINS_FROM_DATABASE: false,
   isCustomerDomain: (host: string) => host === "shop.customer.test",
 }));
 vi.mock("@/lib/public-paths", () => ({

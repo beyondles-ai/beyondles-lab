@@ -34,6 +34,13 @@ export interface ReassignResult {
   revokedApiKeys: number;
 }
 
+/**
+ * The answer's `reassigned` when the same person is on both sides (nothing
+ * moves): the same names as a real hand-over, every count 0, so a caller
+ * reads the same fields either way. Literal zeros only (check 35r).
+ */
+export const UNCHANGED_REASSIGNED: ReassignResult["reassigned"] = { note: 0 };
+
 export async function reassignOwner(
   organisationId: string,
   fromUserId: string,

@@ -38,12 +38,23 @@ describe("Lab-owned health fields", () => {
     expect(body.labFields).toBe("error");
   });
 
-  it("drops non-scalar values", async () => {
+  it("keeps one level of nesting (a plain object or an array of scalars) and drops deeper values", async () => {
     vi.doMock("@/lib/health-extra", () => ({
-      labHealthFields: () => ({ ok: true, nested: { a: 1 } }),
+      labHealthFields: () => ({
+        ok: true,
+        workers: { mail: "ok", video: "unconfigured", deep: { a: 1 }, list: [1] },
+        queues: ["mail", "video"],
+        mixed: ["ok", { a: 1 }],
+        deep: { a: { b: 1 } },
+        date: new Date(0),
+      }),
     }));
     const body = await health();
     expect(body.ok).toBe(true);
-    expect(body).not.toHaveProperty("nested");
+    expect(body.workers).toEqual({ mail: "ok", video: "unconfigured" });
+    expect(body.queues).toEqual(["mail", "video"]);
+    expect(body.mixed).toEqual(["ok"]);
+    expect(body.deep).toEqual({});
+    expect(body).not.toHaveProperty("date");
   });
 });

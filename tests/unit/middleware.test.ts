@@ -93,3 +93,29 @@ describe("middleware", () => {
     expect(response.status).toBe(200);
   });
 });
+
+describe("middleware: Lab entries with a method and a rewrite (check 35c)", () => {
+  it("rewrites a cookie-less POST on a listed path and still sends a GET to the login", async () => {
+    vi.resetModules();
+    vi.doMock("@/lib/public-paths", () => ({
+      LAB_PUBLIC_PATHS: [
+        { path: "/unsubscribe", reason: "one-click unsubscribe", methods: ["POST"], rewriteTo: "/api/public/unsubscribe" },
+        { path: "/share-target", reason: "shared post", methods: ["POST"] },
+      ],
+    }));
+    const mod = await import("@/middleware");
+    const post = mod.middleware(new NextRequest("https://examplelab.test/unsubscribe/tok", { method: "POST" }));
+    expect(post.headers.get("x-middleware-rewrite")).toBe("https://examplelab.test/api/public/unsubscribe/tok");
+    const share = mod.middleware(new NextRequest("https://examplelab.test/share-target", { method: "POST" }));
+    expect(share.headers.get("location")).toBeNull();
+    const get = mod.middleware(new NextRequest("https://examplelab.test/unsubscribe/tok"));
+    expect(get.headers.get("location")).toContain("https://suite.test/login");
+    vi.doUnmock("@/lib/public-paths");
+    vi.resetModules();
+  });
+
+  it("the bare /api/platform-notifications path is not public (only paths below it are)", () => {
+    expect(isPublicPath("/api/platform-notifications")).toBe(false);
+    expect(isPublicPath("/api/platform-notifications/unread")).toBe(true);
+  });
+});

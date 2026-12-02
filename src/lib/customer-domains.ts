@@ -10,6 +10,14 @@
  */
 export const CUSTOMER_DOMAINS_ENABLED = false;
 
+/**
+ * Domains the customer verifies at run time and the Lab keeps in its
+ * database: the middleware only forwards the host on LAB_PUBLIC_PATHS, and
+ * the page resolves it with `resolveCustomerHost()` from
+ * src/lib/customer-host.ts, which accepts only a verified row. A literal.
+ */
+export const CUSTOMER_DOMAINS_FROM_DATABASE = false;
+
 export function isCustomerDomain(host: string): boolean {
   void host; // no customer domain until the Lab lists verified ones
   return false;

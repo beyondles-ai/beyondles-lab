@@ -1,8 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { platformCookieName } from "@/lib/session-cookies";
-import { isPublicPath as isPublicPathIn, matchesPublicPath } from "@/lib/public-paths-rules";
+import { isPublicPath as isPublicPathIn, labEntryApplies, publicRewrite } from "@/lib/public-paths-rules";
 import { requestHost } from "@/lib/request-host";
-import { CUSTOMER_DOMAINS_ENABLED, isCustomerDomain } from "@/lib/customer-domains";
+import { CUSTOMER_DOMAINS_ENABLED, CUSTOMER_DOMAINS_FROM_DATABASE, isCustomerDomain } from "@/lib/customer-domains";
 import { LAB_PUBLIC_PATHS } from "@/lib/public-paths";
 
 /**
@@ -17,8 +17,29 @@ import { LAB_PUBLIC_PATHS } from "@/lib/public-paths";
  * Public by whole path segments: the frame list (src/lib/public-paths-rules.ts)
  * plus the Lab's own list (src/lib/public-paths.ts, check 35c).
  */
-export function isPublicPath(pathname: string): boolean {
-  return isPublicPathIn(pathname, LAB_PUBLIC_PATHS);
+export function isPublicPath(pathname: string, method = "GET"): boolean {
+  return isPublicPathIn(pathname, LAB_PUBLIC_PATHS, method);
+}
+
+/** A listed cookie-less POST goes to the Lab's own route (`rewriteTo`, check 35c). */
+function passPublic(request: NextRequest, headers?: Headers): NextResponse {
+  const target = publicRewrite(request.nextUrl.pathname, request.method, LAB_PUBLIC_PATHS);
+  if (!target) return headers ? NextResponse.next({ request: { headers } }) : withoutLabHost(request);
+  const url = request.nextUrl.clone();
+  url.pathname = target;
+  if (headers) return NextResponse.rewrite(url, { request: { headers } });
+  const clean = new Headers(request.headers);
+  clean.delete("x-lab-host");
+  return NextResponse.rewrite(url, { request: { headers: clean } });
+}
+
+/** This Lab's own host name from NEXT_PUBLIC_APP_URL, or null. */
+function ownHost(): string | null {
+  try {
+    return new URL(process.env.NEXT_PUBLIC_APP_URL ?? "").hostname.toLowerCase();
+  } catch {
+    return null;
+  }
 }
 
 /** Drops a client-sent x-lab-host; set only for a verified customer domain. */
@@ -37,16 +58,28 @@ export function middleware(request: NextRequest) {
   if (CUSTOMER_DOMAINS_ENABLED) {
     const host = requestHost(request);
     if (host && isCustomerDomain(host)) {
-      if (!LAB_PUBLIC_PATHS.some(({ path }) => matchesPublicPath(pathname, path))) {
+      if (!LAB_PUBLIC_PATHS.some((entry) => labEntryApplies(entry, pathname, request.method))) {
         return new NextResponse("Not found.", { status: 404 });
       }
       const headers = new Headers(request.headers);
       headers.set("x-lab-host", host);
-      return NextResponse.next({ request: { headers } });
+      return passPublic(request, headers);
     }
   }
 
-  if (isPublicPath(pathname)) return withoutLabHost(request);
+  // Customer domains kept in the database (check 35f): the edge cannot read
+  // them, so a host that is not this Lab's own is forwarded as a claim on the
+  // Lab's public paths only; resolveCustomerHost() verifies it on the server.
+  if (CUSTOMER_DOMAINS_FROM_DATABASE) {
+    const host = requestHost(request);
+    if (host && host !== ownHost() && LAB_PUBLIC_PATHS.some((entry) => labEntryApplies(entry, pathname, request.method))) {
+      const headers = new Headers(request.headers);
+      headers.set("x-lab-host", host);
+      return passPublic(request, headers);
+    }
+  }
+
+  if (isPublicPath(pathname, request.method)) return passPublic(request);
 
   // The Suite cookie of THIS environment (card #466, `src/lib/session-cookies.ts`):
   // with a suffix set, the production cookie arrives under its own name and is

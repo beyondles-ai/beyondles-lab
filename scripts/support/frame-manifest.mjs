@@ -11,7 +11,6 @@
  * docs/OFFEN.md; a frame file changes only by taking the template's version.
  *
  * Deliberately NOT listed (each with its reason):
- *   src/middleware.ts, src/lib/api-errors.ts   no extension point yet for public paths and error codes
  *   src/lib/scopes.ts                          LAB_SCOPES: the Lab's own scopes
  *   src/lib/access-rules.ts                    typed on the Lab's own Prisma model
  *   src/lib/audit.ts                           the Lab's default object type
@@ -70,6 +69,9 @@ export const FRAME_FILES = [
   "src/lib/bearer-door.ts",
   "src/lib/lab-platform-door.ts",
   "src/lib/request-host.ts",
+  "src/lib/customer-host.ts",
+  "src/middleware.ts",
+  "src/lib/api-errors.ts",
   "src/lib/self-address.ts",
   "src/lib/customer-colour.ts",
   "src/lib/confirm.ts",

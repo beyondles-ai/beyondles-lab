@@ -46,6 +46,8 @@ export type ApiErrorCode =
   /** Dev #496: `MCP_ENABLED=false` closed the MCP door and its describe route. */
   | "mcp_disabled"
   | "internal_error"
+  /** Only when the Lab chose it in src/lib/lab-error-codes.ts (LAB_CONTAINER_REQUIRED_CODE). */
+  | "container_required"
   /** A Lab's own stable code (src/lib/lab-error-codes.ts, check 35k). */
   | LabErrorCode;
 

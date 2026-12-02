@@ -63,11 +63,15 @@ export type MailResult =
 
 const TIMEOUT_MS = 15_000;
 
+type DoorEnv = Parameters<typeof readDoorConfig>[0];
+
 export async function sendMail(
   request: MailRequest,
   fetchImpl: typeof fetch = fetch,
+  /** The server settings to read the door from; default the process settings (tests and jobs inject theirs). */
+  env?: DoorEnv,
 ): Promise<MailResult> {
-  const config = readDoorConfig();
+  const config = readDoorConfig(env);
   if (!config) {
     return { ok: false, status: 503, code: "DOOR_NOT_CONFIGURED", message: "The platform door is not configured." };
   }
@@ -146,13 +150,16 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /**
  * The delivery status of one message the Lab sent:
  * `GET /api/mail/status/:messageId` (queued, sent, delivered, bounced, ...).
- * The door shows a Lab only its own messages. Never throws.
+ * The door shows a Lab only its own messages. Never throws. The platform
+ * answers only for a uuid (the `messageId` that `sendMail` returned); any
+ * other id is refused here with 400 before a call, as the door would.
  */
 export async function getMailStatus(
   messageId: string,
   fetchImpl: typeof fetch = fetch,
+  env?: DoorEnv,
 ): Promise<MailStatusResult> {
-  const config = readDoorConfig();
+  const config = readDoorConfig(env);
   if (!config) {
     return { ok: false, status: 503, code: "DOOR_NOT_CONFIGURED", message: "The platform door is not configured." };
   }

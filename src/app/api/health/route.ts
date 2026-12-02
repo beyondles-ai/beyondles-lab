@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { healthAccessField } from "@/lib/platform-client/next/health";
-import { labHealthFields, type HealthValue } from "@/lib/health-extra";
+import { labHealthFields, type HealthScalar, type HealthValue } from "@/lib/health-extra";
 import { LAB_KEY } from "@/lib/lab";
 import { door } from "@/lib/platform/door";
 import { brainHealthField } from "@/lib/platform/memory";
@@ -24,11 +24,28 @@ import { oboDoorState } from "@/lib/tool-door/obo-door";
  */
 export const dynamic = "force-dynamic";
 
+function isScalar(value: unknown): value is HealthScalar {
+  return value === null || ["string", "number", "boolean"].includes(typeof value);
+}
+
+/** A scalar, an array of scalars or a plain object of scalars; anything deeper is dropped. */
+function oneLevel(value: unknown): HealthValue | undefined {
+  if (isScalar(value)) return value;
+  if (Array.isArray(value)) return value.filter(isScalar);
+  if (value && Object.getPrototypeOf(value) === Object.prototype) {
+    const out: Record<string, HealthScalar> = {};
+    for (const [name, inner] of Object.entries(value)) if (isScalar(inner)) out[name] = inner;
+    return out;
+  }
+  return undefined;
+}
+
 function labFields(): Record<string, HealthValue> {
   try {
     const out: Record<string, HealthValue> = {};
     for (const [name, value] of Object.entries(labHealthFields())) {
-      if (value === null || ["string", "number", "boolean"].includes(typeof value)) out[name] = value;
+      const kept = oneLevel(value);
+      if (kept !== undefined) out[name] = kept;
     }
     return out;
   } catch {
