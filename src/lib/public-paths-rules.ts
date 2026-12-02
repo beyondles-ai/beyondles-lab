@@ -23,6 +23,8 @@ export const FRAME_PUBLIC_PATHS: readonly string[] = [
   "/api/mcp",
   /** Platform calls: `X-API-Key` checked in each route, one key per purpose. */
   "/api/platform/",
+  /** Lab platform routes (check 35i): each route checks its own named key first. */
+  "/api/lab-platform/",
   /** Notification bell proxy: the route reads the cookie itself and answers 401. */
   "/api/platform-notifications/",
 ];

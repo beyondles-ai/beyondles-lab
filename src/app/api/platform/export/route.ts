@@ -18,10 +18,14 @@ import { EXPORT_FILES, type ExportFile } from "@/server/services/platform-export
  *  - an organisation this Lab never saw is NOT an error: `200` + `entities: {}`;
  *  - `Cache-Control: no-store` on EVERY answer, errors included;
  *  - answer within 120 s.
- *  - files (docs/FRAME.md 7c, item 4): only when the Lab sets EXPORT_FILES AND
- *    the caller sends `Accept: application/zip`, the answer is a streamed
- *    ZIP: `export.json` first, files under `files/`, `incomplete.json` last
- *    (`{ incomplete: [paths] }` for unsafe paths and failed reads).
+ *  - files (docs/FRAME.md 7c, item 4): when the Lab sets EXPORT_FILES the
+ *    answer is a streamed ZIP unless the caller asks for JSON only
+ *    (`wantsJsonOnly`); without EXPORT_FILES it is always JSON. The platform
+ *    sends `Accept: application/json, application/zip` and tells the two by
+ *    `Content-Type`; the ZIP carries `X-Organisation-Id`, which the platform
+ *    compares. Layout: `export.json` first, files under `files/`,
+ *    `incomplete.json` last (`{ incomplete: [paths] }` for unsafe paths and
+ *    failed reads).
  */
 export const dynamic = "force-dynamic";
 
@@ -46,16 +50,16 @@ export async function GET(request: NextRequest): Promise<Response> {
   });
   if (!parsed.success) return fail(400, "VALIDATION", "organisationId (uuid) missing or invalid.");
 
-  const wantsZip = (request.headers.get("accept") ?? "").toLowerCase().includes("application/zip");
   try {
     const data = await exportOrganisation(parsed.data.organisationId);
-    if (wantsZip && EXPORT_FILES) {
+    if (EXPORT_FILES && !wantsJsonOnly(request.headers.get("accept"))) {
       const files = EXPORT_FILES(parsed.data.organisationId);
       return new Response(zipStream(zipEntries(data, files, parsed.data.organisationId)), {
         headers: {
           "Content-Type": "application/zip",
           "Content-Disposition": 'attachment; filename="export.zip"',
           "Cache-Control": "no-store",
+          "X-Organisation-Id": parsed.data.organisationId,
         },
       });
     }
@@ -64,6 +68,25 @@ export async function GET(request: NextRequest): Promise<Response> {
     console.error("[platform/export] export failed:", error);
     return fail(500, "INTERNAL", "Export failed.");
   }
+}
+
+/**
+ * True only when the caller explicitly accepts JSON and nothing a ZIP could
+ * be: `application/json` named, and no `application/zip`, `application/*`
+ * or any-type wildcard with a quality above 0. No header = not JSON only.
+ */
+function wantsJsonOnly(accept: string | null): boolean {
+  const types = (accept ?? "")
+    .split(",")
+    .map((part) => {
+      const [type = "", ...params] = part.trim().toLowerCase().split(";");
+      const q = params.map((p) => p.trim()).find((p) => p.startsWith("q="));
+      return { type: type.trim(), q: q ? Number(q.slice(2)) : 1 };
+    })
+    .filter((t) => t.type !== "" && !(t.q <= 0));
+  const names = types.map((t) => t.type);
+  if (!names.includes("application/json")) return false;
+  return !names.some((t) => t === "application/zip" || t === "application/*" || t === "*/*");
 }
 
 async function* readFile(file: ExportFile): AsyncIterable<Uint8Array> {

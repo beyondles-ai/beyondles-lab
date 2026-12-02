@@ -892,7 +892,11 @@ function labExtensions(ctx) {
     rel,
     text: ctx.read(rel),
   }));
-  return labExtensionFindings({ files, pkg: ctx.pkg });
+  return labExtensionFindings({
+    files,
+    pkg: ctx.pkg,
+    envExample: ctx.exists(".env.example") ? ctx.read(".env.example") : "",
+  });
 }
 
 /** The md5 of the template's generic icon (fallback when the manifest has no assets). */

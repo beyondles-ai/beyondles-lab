@@ -224,6 +224,23 @@ export async function getSession(): Promise<PlatformSession | null> {
   return introspect(token);
 }
 
+/**
+ * A Suite access token handed over as a value (docs/FRAME.md 7c, registered
+ * bearer verifiers): exactly the check of the cookie, same mode, same issuer
+ * and audience, same introspection. Expired, revoked or foreign = `null`.
+ */
+export async function verifySuiteToken(token: string): Promise<PlatformSession | null> {
+  const clean = token.trim();
+  if (clean === "") return null;
+  const secret = localJwtSecret();
+  if (secret) return verifyLocally(clean, secret);
+  return introspect(clean);
+}
+
+/** The issuer and audience a Suite access token carries (read before routing, never trusted). */
+export const SUITE_TOKEN_ISSUER = JWT_ISSUER;
+export const SUITE_TOKEN_AUDIENCE = JWT_AUDIENCE;
+
 /** Tests only. */
 export function __clearIntrospectionCacheForTests(): void {
   introspectionCache.clear();
