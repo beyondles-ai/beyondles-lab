@@ -97,6 +97,7 @@ describe("blocks 5 and 5b: one platform key per purpose", () => {
     "ON_BEHALF_ISSUER=",
     "MCP_SELF_BASE_URL=",
     "MCP_ENABLED=",
+    "CONTRACT_CHECK=",
     "API_RATE_LIMIT_PER_MINUTE=",
     "MCP_RATE_LIMIT_PER_MINUTE=",
     "ON_BEHALF_RATE_LIMIT_PER_MINUTE=",

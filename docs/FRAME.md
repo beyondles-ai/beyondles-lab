@@ -1349,6 +1349,19 @@ differs from the port in package.json `"dev"` (`next dev -p <port>`), is
 missing, or the dev script names no port: two Labs on one port would send
 a key to the wrong Lab. `tests/unit/lab-extensions.test.ts`.
 
+**Raw contract probe (blocks 25 and 27, one file).** A Lab that probes a
+platform edge itself (one cheap real call to see the door answers) puts
+that code in `src/lib/contract-check.ts`, and only there. In that one file
+block 27 accepts a literal door path that is in `CONTRACT_PROBE_EDGES`
+(`src/lib/platform/door.ts`: `/api/llm/complete`, `/api/embeddings`),
+block 25 accepts `maxTokens` from 1 to 8 (bounded cost; 9 to 1023 still
+fail), and block 27 fails the file unless it calls `contractProbeAllowed()`,
+which refuses in production unless the contract script sets
+`CONTRACT_CHECK=1`. Any other path in it, or the same code in any other
+file, still fails. The frame's own probe (`src/server/jobs/contract-edges.ts`)
+is unchanged. `tests/unit/check-frame-code.test.ts`,
+`tests/unit/contract-probe.test.ts`.
+
 ## 8. What the frame does NOT do
 
 It does not write your product. Replace `Note` with your objects, keep the

@@ -212,7 +212,7 @@ Never change (this is the frame, reviewed centrally):
 - **AI door.** Calls to `/api/llm`, `/api/media`, `/api/embeddings` and
   `/api/mail/send` only from `src/lib/platform/`; pages, layouts and
   read-only routes never import the paid clients (block 27). A literal
-  `maxTokens` is at least 1024 (block 25). No model id anywhere (block 26).
+  `maxTokens` is at least 1024 (block 25; the one exception is the contract probe, section 7c). No model id anywhere (block 26).
 - **No own login.** No login, registration or password route, no auth or
   password library, no session cookie of the Suite named by hand: read it
   with `platformCookieName()` / `sessionCookies()` from
@@ -257,7 +257,9 @@ Never change (this is the frame, reviewed centrally):
   a route of your own. A renamed tool keeps its old name in `aliases` on
   its catalogue entry (plain names, no own scope or area; check 35e). The
   dev port lives once in `LAB_DEV_PORT` (`src/lib/lab.ts`) and must equal
-  package.json `"dev"` (check 35g).
+  package.json `"dev"` (check 35g). A raw probe of a platform edge lives
+  only in `src/lib/contract-check.ts`: paths from `CONTRACT_PROBE_EDGES`,
+  `maxTokens` at most 8, guarded by `contractProbeAllowed()` (blocks 25/27).
 - **Secrets never in git.** `.env` is ignored; `.env.example` has names only.
 
 ## 3. How to add a function (the recipe)

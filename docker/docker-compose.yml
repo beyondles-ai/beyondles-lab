@@ -76,6 +76,7 @@ services:
       # the Lab cannot ask the platform about anybody and lets NOBODY in.
       PLATFORM_API_URL: ${PLATFORM_API_URL:-}
       PLATFORM_API_KEY: ${PLATFORM_API_KEY:-}
+      CONTRACT_CHECK: ${CONTRACT_CHECK:-}
       # Tenant export for the platform (GET /api/platform/export).
       PLATFORM_EXPORT_KEY: ${PLATFORM_EXPORT_KEY:-}
       PLATFORM_DELETE_KEY: ${PLATFORM_DELETE_KEY:-}
@@ -141,6 +142,7 @@ services:
       NEXT_PUBLIC_PLATFORM_URL: ${NEXT_PUBLIC_PLATFORM_URL:?NEXT_PUBLIC_PLATFORM_URL missing in .env}
       PLATFORM_API_URL: ${PLATFORM_API_URL:-}
       PLATFORM_API_KEY: ${PLATFORM_API_KEY:-}
+      CONTRACT_CHECK: ${CONTRACT_CHECK:-}
       # Jobs that write to or forget in The Brain run here too.
       BRAIN_API_URL: ${BRAIN_API_URL:-}
       ON_BEHALF_ISSUER: ${ON_BEHALF_ISSUER:-}

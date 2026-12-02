@@ -237,6 +237,52 @@ describe("block 25: token floor", () => {
   });
 });
 
+describe("blocks 25 and 27: the Lab's contract probe (src/lib/contract-check.ts)", () => {
+  const guarded =
+    'import { CONTRACT_PROBE_EDGES, contractProbeAllowed } from "@/lib/platform/door";\nif (!contractProbeAllowed()) throw new Error("off");\n';
+
+  it("passes a guarded probe of a listed edge with at most 8 tokens", () => {
+    const ctx = ctxOf({
+      "src/lib/contract-check.ts":
+        guarded +
+        "await fetch(`${base}/api/llm/complete`, { body: JSON.stringify({ maxTokens: 8 }) });\n",
+    });
+    expect(tokenFloorFindings(ctx)).toEqual([]);
+    expect(doorCallFindings(ctx)).toEqual([]);
+  });
+
+  it("still fails 9 tokens, an unlisted edge and a probe without the production guard", () => {
+    const ctx = ctxOf({
+      "src/lib/contract-check.ts":
+        'import { CONTRACT_PROBE_EDGES } from "@/lib/platform/door";\n' +
+        "await fetch(`${base}/api/mail/send`, { body: JSON.stringify({ maxTokens: 9 }) });\n",
+    });
+    expect(tokenFloorFindings(ctx)).toEqual([
+      expect.stringMatching(
+        /^src\/lib\/contract-check\.ts:2: maxTokens: 9 is below 1024/,
+      ),
+    ]);
+    expect(doorCallFindings(ctx)).toEqual([
+      expect.stringMatching(
+        /^src\/lib\/contract-check\.ts: the contract probe never calls contractProbeAllowed/,
+      ),
+      expect.stringMatching(
+        /^src\/lib\/contract-check\.ts:2: probes a door path that is not in CONTRACT_PROBE_EDGES/,
+      ),
+    ]);
+  });
+
+  it("keeps the allowance to that one file", () => {
+    const ctx = ctxOf({
+      "src/server/contract-check.ts":
+        guarded +
+        "await fetch(`${b}/api/llm/complete`, { body: JSON.stringify({ maxTokens: 8 }) });\n",
+    });
+    expect(tokenFloorFindings(ctx)).toHaveLength(1);
+    expect(doorCallFindings(ctx)).toHaveLength(1);
+  });
+});
+
 describe("block 26: no model ids", () => {
   it("passes useCase and level, an HTML id and the speech stack", () => {
     expect(

@@ -119,6 +119,23 @@ export function door(env: Env = currentEnv()): Door {
   });
 }
 
+/**
+ * The platform paths a Lab's own contract probe (`src/lib/contract-check.ts`)
+ * may call raw, with at most 8 tokens (docs/FRAME.md 7c, blocks 25 and 27).
+ * Kept equal to CONTRACT_PROBE_EDGES in scripts/support/door-use.mjs.
+ */
+export const CONTRACT_PROBE_EDGES = ["/api/llm/complete", "/api/embeddings"] as const;
+
+/**
+ * May the contract probe run here? Always outside production; in production
+ * only when the contract script sets `CONTRACT_CHECK=1`, so a page view or a
+ * stray import never spends money.
+ */
+export function contractProbeAllowed(env: Env = currentEnv()): boolean {
+  if ((env.NODE_ENV ?? "").trim().toLowerCase() !== "production") return true;
+  return env.CONTRACT_CHECK === "1";
+}
+
 /** The state of the door in one word, for `/api/health`, the boot check and the pages. */
 export function accessDoorState(env: Env = currentEnv()): DoorState {
   return door(env).state;
