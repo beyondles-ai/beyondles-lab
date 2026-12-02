@@ -46,18 +46,40 @@ const CATALOGUE = "src/server/function-catalogue.ts";
 const areas = real.read(AREAS_FILE);
 const manifest = real.read(MANIFEST);
 /**
- * The cases mutate this Lab's own files, so they name no example area: A is
- * the first area that is not the frame's "keys", B another one.
+ * The function entry that names `area: "<area>"` first, found by brace depth
+ * so it works for a manifest written one entry per line or spread over
+ * several lines. `at` is the index of the area property in the manifest.
  */
-const A = AREAS.find((a) => (a.id as string) !== "keys") ?? AREAS[0];
+function entryInArea(area: string, source = manifest): { name: string; at: number; prop: string } | null {
+  const prop = new RegExp(String.raw`(?<![\w$])area:\s*"${area}",?[ \t]*`).exec(source);
+  if (!prop) return null;
+  let depth = 0;
+  for (let i = prop.index - 1; i >= 0; i--) {
+    const c = source[i];
+    if (c === "}") depth++;
+    else if (c === "{" && depth-- === 0) {
+      const name = /(\w+)\s*:\s*$/.exec(source.slice(0, i));
+      return name ? { name: name[1], at: prop.index, prop: prop[0] } : null;
+    }
+  }
+  return null;
+}
+
+/**
+ * The cases mutate this Lab's own files, so they name no example area: A is
+ * the first area that is not the frame's "keys" and has a function, B another one.
+ */
+const A = AREAS.find((a) => (a.id as string) !== "keys" && entryInArea(a.id)) ?? AREAS[0];
 const B = AREAS.find((a) => a.id !== A.id)!;
 
-/** The manifest text of the first function in area `area` (one entry, up to its area line). */
-function entryInArea(area: string): { name: string; text: string } {
-  const re = new RegExp(String.raw`\n[ \t]+(\w+): \{\n(?:(?![ \t]+\w+: \{\n)[^\n]*\n)*?[ \t]+area: "${area}",\n`);
-  const m = re.exec(manifest);
-  if (!m) throw new Error(`no function in area "${area}" in ${MANIFEST}`);
-  return { name: m[1], text: m[0] };
+/** The manifest with the area property of A's first function replaced. */
+function withAreaOfA(replacement: string): { name: string; text: string } {
+  const entry = entryInArea(A.id);
+  if (!entry) throw new Error(`no function in area "${A.id}" in ${MANIFEST}`);
+  return {
+    name: entry.name,
+    text: manifest.slice(0, entry.at) + replacement + manifest.slice(entry.at + entry.prop.length),
+  };
 }
 
 /**
@@ -72,6 +94,14 @@ const findingsWith = (overrides: Record<string, string | null>) =>
 describe("key areas rule (check:frame block 32)", () => {
   it("passes on this repo", () => {
     expect(keyAreaFindings(real)).toEqual([]);
+  });
+
+  it("finds a function's area in a manifest written on one line, whatever the area is called", () => {
+    const oneLine =
+      'export const FUNCTIONS = { listThings: { doors: { screen: "a", rest: "b" }, area: "stock", scopes: ["read"] }, sendThing: { area: "outbox" } };';
+    expect(entryInArea("stock", oneLine)?.name).toBe("listThings");
+    expect(entryInArea("outbox", oneLine)?.name).toBe("sendThing");
+    expect(entryInArea("missing", oneLine)).toBeNull();
   });
 
   it("reads the same areas as the runtime list", () => {
@@ -112,14 +142,13 @@ describe("key areas rule (check:frame block 32)", () => {
   });
 
   it("fails a function without an area and a function in an unknown area", () => {
-    const { name, text } = entryInArea(A.id);
-    const without = manifest.replace(text, text.replace(new RegExp(String.raw`[ \t]+area: "${A.id}",\n$`), ""));
+    const { name, text: without } = withAreaOfA("");
     expect(without).not.toBe(manifest);
     expect(keyAreaFindings(repoWith({ [MANIFEST]: without }))).toEqual([
       `${MANIFEST}: ${name} declares no area (area: "<id>" from ${AREAS_FILE})`,
     ]);
 
-    const unknown = manifest.replace(text, text.replace(`area: "${A.id}",`, `area: "elsewhere",`));
+    const { text: unknown } = withAreaOfA(`area: "elsewhere", `);
     expect(unknown).not.toBe(manifest);
     expect(findingsWith({ [MANIFEST]: unknown })).toMatch(
       new RegExp(`${name} names the unknown area "elsewhere"`),

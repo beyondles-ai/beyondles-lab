@@ -115,8 +115,9 @@ function namesRead(files: string[], envParameter = false): string[] {
   return [...names].sort();
 }
 
+/** Code of the `app` service: all of src, except an extra service's own folder (see EXTRA_SERVICES). */
 function variablesRead(): string[] {
-  return namesRead(sourceFiles("src", /\.(ts|tsx)$/));
+  return namesRead(sourceFiles("src", /\.(ts|tsx)$/, EXTRA_SERVICE_DIRS));
 }
 
 /** Everything in the repo that reads the environment: the app, the scripts, the MCP client. */
@@ -137,6 +138,103 @@ function variablesReadByJobs(): string[] {
     true,
   );
 }
+
+/**
+ * Long-running services besides `app` and `toolchain` (a queue `worker`, a
+ * `jobs` runner): each names its entry file, in its Compose block (command,
+ * health check) or in the CMD of the Dockerfile stage it builds. Pure, so the
+ * fixtures below can feed it.
+ */
+function extraServices(compose: string, dockerfile: string): { service: string; entry: string }[] {
+  const out: { service: string; entry: string }[] = [];
+  const heads = [...compose.matchAll(/^ {2}([a-z][a-z0-9_-]*):\s*$/gm)];
+  const top = compose.search(/^volumes:|^networks:/m);
+  heads.forEach((m, i) => {
+    const service = m[1];
+    if (top !== -1 && m.index > top) return;
+    if (["app", "toolchain", "postgres", "redis"].includes(service)) return;
+    const block = compose.slice(m.index, heads[i + 1]?.index ?? (top === -1 ? compose.length : top));
+    let entry = /\bsrc\/[\w./-]+\.ts\b/.exec(block)?.[0];
+    const target = /^\s+target:\s*([\w-]+)/m.exec(block)?.[1];
+    if (!entry && target) {
+      const stage = new RegExp(String.raw`^FROM\s+\S+\s+AS\s+${target}\s*$([\s\S]*?)(?=^FROM\s|$(?![\s\S]))`, "mi").exec(dockerfile);
+      entry = stage ? /\bsrc\/[\w./-]+\.ts\b/.exec(stage[1])?.[0] : undefined;
+    }
+    if (entry) out.push({ service, entry });
+  });
+  return out;
+}
+
+/** The repo files an entry file reaches through its imports (`@/` and relative). */
+function importClosure(entry: string): string[] {
+  const seen = new Set<string>();
+  const resolve = (from: string, spec: string): string | undefined => {
+    const base = spec.startsWith("@/") ? path.join(root, "src", spec.slice(2)) : spec.startsWith(".") ? path.resolve(path.dirname(from), spec) : undefined;
+    if (!base) return undefined;
+    return [base, `${base}.ts`, `${base}.tsx`, path.join(base, "index.ts")].find((f) => existsSync(f) && statSync(f).isFile());
+  };
+  const visit = (file: string) => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    const text = readFileSync(file, "utf8");
+    for (const m of text.matchAll(/(?:from\s+|import\s*\(\s*|import\s+)["']([^"']+)["']/g)) {
+      const next = resolve(file, m[1]);
+      if (next) visit(next);
+    }
+  };
+  const start = path.join(root, entry);
+  if (existsSync(start)) visit(start);
+  return [...seen];
+}
+
+function readText(rel: string): string {
+  const full = path.join(root, rel);
+  return existsSync(full) ? readFileSync(full, "utf8") : "";
+}
+
+const EXTRA_SERVICES = extraServices(readText("docker/docker-compose.yml"), readText("docker/Dockerfile"));
+/** Folders that hold only an extra service's own code: not read by `app`. */
+const EXTRA_SERVICE_DIRS = EXTRA_SERVICES.map((s) => path.posix.dirname(s.entry)).filter((d) => d !== "src");
+
+describe("several services: each variable against the service whose code reads it", () => {
+  const compose = [
+    "services:",
+    "  postgres:",
+    "    image: postgres",
+    "  app:",
+    "    environment:",
+    "  worker:",
+    "    build:",
+    "      target: worker",
+    "  jobs:",
+    '    command: ["node_modules/.bin/tsx", "src/jobs/runner.ts"]',
+    "  toolchain:",
+    "    environment:",
+    "volumes:",
+    "  data:",
+  ].join("\n");
+  const dockerfile = 'FROM node:22 AS deps\nFROM deps AS worker\nCMD ["npx", "tsx", "src/worker/index.ts"]\nFROM deps AS runtime\nCMD ["node", "server.js"]\n';
+
+  it("finds each extra service with its entry, from its command or its Dockerfile stage", () => {
+    expect(extraServices(compose, dockerfile)).toEqual([
+      { service: "worker", entry: "src/worker/index.ts" },
+      { service: "jobs", entry: "src/jobs/runner.ts" },
+    ]);
+  });
+
+  it("finds none in a stack with only app and toolchain, and ignores a service without an entry", () => {
+    expect(extraServices("services:\n  app:\n    image: x\n  toolchain:\n    image: y\n", dockerfile)).toEqual([]);
+    expect(extraServices("services:\n  cache:\n    image: redis\n", "")).toEqual([]);
+  });
+
+  it("this repo: every variable an extra service's code reads is passed to that service", () => {
+    for (const { service, entry } of EXTRA_SERVICES) {
+      const env = serviceEnvironmentBlock(service);
+      const missing = namesRead(importClosure(entry)).filter((name) => !NOT_IN_CONTAINER.has(name) && !passes(env, name));
+      expect(missing, `read by ${entry} but not passed to service ${service}: ${missing.join(", ")}`).toEqual([]);
+    }
+  });
+});
 
 describe("docker-compose passes every variable the code reads", () => {
   it("the door variables are visible to this guard at all", () => {

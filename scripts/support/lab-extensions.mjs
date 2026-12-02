@@ -514,13 +514,44 @@ const SESSION_FRAME = new Set([
 const NULL_SESSION_CALL = /\b(?:getSession|verifySuiteToken)\s*\(/;
 const ANSWERS_401 = /\bstatus\s*:\s*401\b|\(\s*401\s*,|\bstatus\s*===?\s*401\b/;
 
+/**
+ * True when no getSession()/verifySuiteToken() result can decide anything:
+ * every call is either `(await call(...))?.` / `?? `, or `const X = await
+ * call(...)` whose every later use is `X?.` or `X ??`. Such a file reads the
+ * session for display only, so its 401 comes from elsewhere (35j).
+ */
+function displayOnlySessionReads(code) {
+  const calls = [...code.matchAll(/\b(?:getSession|verifySuiteToken)\s*\(/g)];
+  const names = new Set();
+  for (const m of calls) {
+    const before = code.slice(0, m.index);
+    const assigned = /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*await\s*$/.exec(before);
+    if (assigned) {
+      names.add(assigned[1]);
+      continue;
+    }
+    const after = code.slice(m.index);
+    const inline = /^\w+\s*\([^()]*\)\s*\)\s*(?:\?\.|\?\?)/.test(after) && /\(\s*await\s*$/.test(before);
+    if (!inline) return false;
+  }
+  for (const name of names) {
+    const uses = [...code.matchAll(new RegExp(String.raw`(?<![\w$.])${name.replace(/\$/g, "\\$")}(?![\w$])`, "g"))];
+    for (const u of uses) {
+      const rest = code.slice(u.index + name.length);
+      const declaration = /(?:const|let|var)\s+$/.test(code.slice(0, u.index));
+      if (!declaration && !/^\s*(?:\?\.|\?\?)/.test(rest)) return false;
+    }
+  }
+  return true;
+}
+
 /** 35j: "the Suite could not be asked" never becomes a 401. */
 export function sessionStateFindings(files) {
   const out = [];
   for (const { rel, text } of files) {
     if (!rel.startsWith("src/") || SESSION_FRAME.has(rel) || GENERATED.test(rel)) continue;
     const code = codeOnly(text);
-    if (NULL_SESSION_CALL.test(code) && ANSWERS_401.test(code))
+    if (NULL_SESSION_CALL.test(code) && ANSWERS_401.test(code) && !displayOnlySessionReads(code))
       out.push(
         `${rel}: answers 401 from getSession()/verifySuiteToken(), which also say null when the Suite could not be asked; use getSessionState()/verifySuiteTokenState() and answer 503 on "unavailable" (docs/FRAME.md 7c, check 35j)`,
       );

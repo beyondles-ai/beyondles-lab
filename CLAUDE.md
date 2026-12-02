@@ -300,7 +300,7 @@ Never change (this is the frame, reviewed centrally):
   credentials are read only by `readCredential()` (`src/lib/credential.ts`,
   check 35a), never by a route itself. A route that answers 401 reads the session with
   `getSessionState()` / `verifySuiteTokenState()` and answers 503 when the
-  Suite is `unavailable`, never 401 (check 35j); `signed-out` has a `reason`
+  Suite is `unavailable`, never 401 (check 35j; a session read only through `?.`/`??` for display is not a decision); `signed-out` has a `reason`
   for the Lab's own log only. A token that is not a key (the Lab's
   OAuth door, a forwarded Suite token) is accepted only when registered in
   `src/lib/bearer-verifiers.ts` (check 35h); it then acts as a USER key of
@@ -313,11 +313,11 @@ Never change (this is the frame, reviewed centrally):
   (`src/server/services/platform-export-files.ts`, check 35b), never through
   a route of your own; every query there names `organisationId` in its own
   `where` and every yielded file carries its `organisationId`. A renamed tool keeps its old name in `aliases` on
-  its catalogue entry (plain names, no own scope or area; check 35e). The
+  its catalogue entry only, never in the manifest (plain names, no own scope or area; check 35e; describe lists it too). The
   dev port lives once in `LAB_DEV_PORT` (`src/lib/lab.ts`) and must equal
   package.json `"dev"` (check 35g). A raw probe of a platform edge lives
   only in `src/lib/contract-check.ts`: paths from `CONTRACT_PROBE_EDGES`,
-  `maxTokens` at most 8 or at least 1024 (`/api/llm/route` is the free routing question), guarded by `contractProbeAllowed()` (blocks 25/27). Media (image, speech, music, video jobs and their download) only through `src/lib/platform/media.ts`, a video always with its `callerKey` (check 35q). Absolute links from `publicBaseUrl()`, a self-call from `selfBaseUrl()` (`src/lib/self-address.ts`, the one loopback literal; block 29). A colour the customer stored only through `customerColourStyle()` / `<CustomerColour>`, never another colour in an inline style (block 13). Destructive actions ask with `<ConfirmForm>` (`disabled`, `triggerTestId` allowed) and check `isConfirmed(formData)` on the server. A daily backup only as `pre-deploy-dump.sh dump <dir> -- <command>` per part (block 22). Alert flags may sit in a bash array that always holds all three (block 17). `PLATFORM_SSO_URL` only as the fallback in one file until 2027-01-31 (block 4). The legal footer is the frame's; a Lab adds none. A change between two values is written in words ("moved from {from} to {to}"), never with an arrow. Public pages under a
+  `maxTokens` at most 8 or at least 1024 (`/api/llm/route` is the free routing question), guarded by `contractProbeAllowed()` (blocks 25/27). Media (image, speech, music, video jobs and their download) only through `src/lib/platform/media.ts`, a video always with its `callerKey` (check 35q). Absolute links from `publicBaseUrl()`, a self-call from `selfBaseUrl()` (`src/lib/self-address.ts`, the one loopback literal; block 29). A colour the customer stored only through `customerColourStyle()` / `<CustomerColour>`, never another colour in an inline style (block 13). Destructive actions ask with `<ConfirmForm>` (`disabled`, `triggerTestId` allowed) and check `isConfirmed(formData)` on the server. A daily backup only as `pre-deploy-dump.sh dump <dir> -- <command>` per part (block 22). Alert flags may sit in a bash array that always holds all three, also through a spread of an unchanged array set on an earlier line (block 17). `PLATFORM_SSO_URL` only as the fallback in one file until 2027-01-31 (block 4). The legal footer is the frame's; a Lab adds none. A change between two values is written in words ("moved from {from} to {to}"), never with an arrow. Public pages under a
   customer's own domain: switch on `CUSTOMER_DOMAINS_ENABLED` in
   `src/lib/customer-domains.ts` and match only verified domains; such a host
   reaches only `LAB_PUBLIC_PATHS` (check 35f). Domains kept in the database:

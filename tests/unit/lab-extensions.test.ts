@@ -422,6 +422,21 @@ describe("check 35j: an unavailable Suite is not 'signed out'", () => {
     expect(findings).toHaveLength(2);
     expect(findings[0]).toContain("check 35j");
   });
+
+  it("passes a file whose 401 comes from elsewhere and that reads getSession() only for display, through ?. and ??", () => {
+    const text =
+      'const caller = await openMachineDoor(request, fn); if (!caller.userId) return NextResponse.json({}, { status: 401 });\n' +
+      "const session = await getSession();\nconst name = session?.name ?? session?.email ?? caller.label;\n" +
+      "const mail = (await getSession())?.email ?? caller.label;";
+    expect(sessionStateFindings([{ rel: "src/lib/chat-endpoint.ts", text }])).toEqual([]);
+  });
+
+  it("still fails when any getSession() result is branched on, read without ?., or the call is not assigned", () => {
+    const base = 'return NextResponse.json({}, { status: 401 });\nconst session = await getSession();\nconst n = session?.name;\n';
+    for (const extra of ["if (!session) return null;", "const e = session.email;", "if (session === null) x();", "const ok = Boolean(await getSession());"]) {
+      expect(sessionStateFindings([{ rel: "src/lib/x.ts", text: base + extra }]), extra).toHaveLength(1);
+    }
+  });
 });
 
 describe("check 35c: the OAuth door's endpoints are frame ground", () => {

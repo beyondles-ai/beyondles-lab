@@ -1397,8 +1397,12 @@ the canonical tool. Check 35e fails an alias that is not a plain string
 literal of lowercase letters, digits and `_`, a duplicate, another tool's
 name with or without the Lab prefix (`<labkey>_<name>`), and any own scope or
 area. `tools/list` never lists an alias that equals a real tool name, so a
-read tool's annotations can never be shown for a destructive tool. `tests/unit/mcp-server.test.ts`,
-`tests/unit/lab-extensions.test.ts`.
+read tool's annotations can never be shown for a destructive tool. The
+catalogue entry is the one place for an alias: `GET /api/mcp/describe` lists
+each alias the same way ("(old name)", German "(alter Name)") with the
+availability of its tool, area included; the manifest's `mcp` door names only
+the tool (the shared type refuses `aliases` there). `tests/unit/mcp-server.test.ts`,
+`tests/unit/lab-extensions.test.ts`, `tests/unit/describe-aliases.test.ts`.
 
 **Registered bearer verifiers (check 35h).** A Lab whose customers' programs
 already sent a token that is not a Lab key (an MCP client signed in through
@@ -1471,6 +1475,9 @@ token at an API door answers 503 `token_check_unavailable`. `getSession()` and
 `verifySuiteToken()` stay and still say `null` for both. A Lab file that
 answers 401 uses the state functions and answers 503 on `unavailable`; check
 35j fails a file that answers 401 from `getSession()` or `verifySuiteToken()`.
+A file whose every such result is read only through `?.` or `??` (a name or
+address for display, after another check decided the 401) is not affected;
+any branch on the result, a plain `.` read or an unassigned call still fails.
 A Lab never asks the Suite's `/api/auth/me` itself. `signed-out` carries a
 `reason` (`no_token`, `rejected` by the Suite, `invalid` token) that a Lab may
 write into its own log line; it never changes the answer. "Signed in for
@@ -1712,7 +1719,12 @@ copy). `tests/unit/check-frame-ops.test.ts`.
 "$ENVIRONMENT" --level 2)` with `"$MAILER" "${DESK[@]}"` passes when every
 assignment of the array in the file is a whole list with the three flags. An
 array that is emptied (`DESK=()`), partly set, changed by element, unset or
-read from input does not count. `tests/unit/alert-calls.test.ts`.
+read from input does not count. An array may be built by spreading another
+(`DESK=("${DESK_CHECK[@]}" --level 2)`): the spread counts only when the other
+array is never changed, every assignment of it is the same list, and all of
+them stand on earlier lines (bash reads it at that moment). The tests read
+every shell script in `ops/`, `scripts/` and `docker/` that exists, as block 17
+does. `tests/unit/alert-calls.test.ts`.
 
 **Header dumps (check 35a).** Only real request headers count: `x.headers`,
 `headers()` of next/headers, `new Headers(...)` and a variable assigned from
