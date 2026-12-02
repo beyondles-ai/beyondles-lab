@@ -11,8 +11,8 @@
  * `methods: ["POST"]` opens the path for a cookie-less POST only (a GET still
  * goes to the Suite login): an RFC 8058 one-click unsubscribe or a share
  * target. `rewriteTo` (only with POST) hands that POST to the Lab's own route
- * below `/api/`, keeping the rest of the path: "/unsubscribe/<token>" becomes
- * "/api/unsubscribe/<token>". Check 35c keeps both narrow.
+ * below `/api/public/`, keeping the rest of the path: "/unsubscribe/<token>"
+ * becomes "/api/public/unsubscribe/<token>". Check 35c keeps both narrow.
  */
 export type PublicPath = {
   path: string;
@@ -80,6 +80,11 @@ export function isPublicPath(pathname: string, labPaths: readonly PublicPath[], 
 export function publicRewrite(pathname: string, method: string, labPaths: readonly PublicPath[]): string | null {
   const entry = labPaths.find((e) => e.rewriteTo && e.methods && labEntryApplies(e, pathname, method));
   if (!entry?.rewriteTo) return null;
-  const base = entry.path.replace(/\/+$/, "");
-  return `${entry.rewriteTo.replace(/\/+$/, "")}${pathname.slice(base.length)}`;
+  const target = entry.rewriteTo.replace(/\/+$/, "");
+  // Same rule as check 35c, enforced again at run time: a dedicated route
+  // below /api/public/, and no "//" or dot segment in the request rest.
+  if (!/^\/api\/public(\/[a-z0-9][a-z0-9_-]*)+$/.test(target)) return null;
+  const rest = pathname.slice(entry.path.replace(/\/+$/, "").length);
+  if (/\/\/|\/\./.test(rest)) return null;
+  return `${target}${rest}`;
 }

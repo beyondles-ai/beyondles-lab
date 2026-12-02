@@ -99,13 +99,13 @@ describe("middleware: Lab entries with a method and a rewrite (check 35c)", () =
     vi.resetModules();
     vi.doMock("@/lib/public-paths", () => ({
       LAB_PUBLIC_PATHS: [
-        { path: "/unsubscribe", reason: "one-click unsubscribe", methods: ["POST"], rewriteTo: "/api/unsubscribe" },
+        { path: "/unsubscribe", reason: "one-click unsubscribe", methods: ["POST"], rewriteTo: "/api/public/unsubscribe" },
         { path: "/share-target", reason: "shared post", methods: ["POST"] },
       ],
     }));
     const mod = await import("@/middleware");
     const post = mod.middleware(new NextRequest("https://examplelab.test/unsubscribe/tok", { method: "POST" }));
-    expect(post.headers.get("x-middleware-rewrite")).toBe("https://examplelab.test/api/unsubscribe/tok");
+    expect(post.headers.get("x-middleware-rewrite")).toBe("https://examplelab.test/api/public/unsubscribe/tok");
     const share = mod.middleware(new NextRequest("https://examplelab.test/share-target", { method: "POST" }));
     expect(share.headers.get("location")).toBeNull();
     const get = mod.middleware(new NextRequest("https://examplelab.test/unsubscribe/tok"));

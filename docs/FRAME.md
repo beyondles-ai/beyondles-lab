@@ -1335,12 +1335,18 @@ without a reason. A static file keeps one extension in its last segment
 (`/embed.js` for an embed script on customers' sites; any other dot fails).
 Two optional keys, both fixed: `methods: ["POST"]` opens the path for a
 cookie-less POST only, a GET still goes to the Suite login (a share target
-that keeps the shared post across the sign-in); `rewriteTo: "/api/<route>"`
-(only together with `methods: ["POST"]`) hands that POST to the Lab's own
-route with the rest of the path, so an RFC 8058 one-click unsubscribe POST to
-the page address `/unsubscribe/<token>` reaches `/api/unsubscribe/<token>`.
-Check 35c fails any other method, a `rewriteTo` without POST, and a target
-that is not a literal path below `/api/` or that touches frame ground. A
+that keeps the shared post across the sign-in); `rewriteTo: "/api/public/<route>"`
+(only together with `methods: ["POST"]`) hands that POST to a dedicated Lab
+route below `/api/public/` with the rest of the path, so an RFC 8058
+one-click unsubscribe POST to the page address `/unsubscribe/<token>` reaches
+`/api/public/unsubscribe/<token>`. Check 35c fails any other method, a
+`rewriteTo` without POST, a target that is not a literal route below
+`/api/public/`, and a target equal to the entry's own path. The middleware
+checks the target again at run time and does not rewrite a request whose
+rest holds `//` or a dot segment. Check 35c also fails a frame page
+(`/settings`), a segment that starts with a dot (`/.env`) and an empty
+segment (`//`). A Lab's own API path below `/api/` that is not frame ground
+(a webhook, `/api/public/...`) stays allowed as a plain entry. A
 dynamic segment needs no pattern: `/unsubscribe` already opens every
 `/unsubscribe/<token>`. The bare `/api/platform-notifications` is not public
 (only the paths below it are; there is no route at the bare path).

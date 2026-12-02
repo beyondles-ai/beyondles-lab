@@ -28,7 +28,7 @@ describe("public paths (Dev #496, item 5)", () => {
 });
 
 describe("public paths: one method, an optional rewrite, a static file", () => {
-  const unsubscribe = { path: "/unsubscribe", reason: "one-click unsubscribe", methods: ["POST"] as const, rewriteTo: "/api/unsubscribe" };
+  const unsubscribe = { path: "/unsubscribe", reason: "one-click unsubscribe", methods: ["POST"] as const, rewriteTo: "/api/public/unsubscribe" };
   const share = { path: "/share-target", reason: "shared post kept across sign-in", methods: ["POST"] as const };
   const embed = { path: "/embed.js", reason: "embed script on customer sites" };
 
@@ -46,9 +46,19 @@ describe("public paths: one method, an optional rewrite, a static file", () => {
 
   it("publicRewrite maps the POST onto the Lab route with the same rest", async () => {
     const { publicRewrite } = await import("@/lib/public-paths-rules");
-    expect(publicRewrite("/unsubscribe/tok", "POST", [unsubscribe])).toBe("/api/unsubscribe/tok");
+    expect(publicRewrite("/unsubscribe/tok", "POST", [unsubscribe])).toBe("/api/public/unsubscribe/tok");
     expect(publicRewrite("/unsubscribe/tok", "GET", [unsubscribe])).toBeNull();
     expect(publicRewrite("/share-target", "POST", [share])).toBeNull();
+  });
+
+  it("publicRewrite refuses a target outside /api/public/ or with \"//\" even if the check was skipped", async () => {
+    const { publicRewrite } = await import("@/lib/public-paths-rules");
+    const to = (rewriteTo: string) => [{ path: "/u", reason: "r", methods: ["POST"] as const, rewriteTo }];
+    expect(publicRewrite("/u/t", "POST", to("/api/x"))).toBeNull();
+    expect(publicRewrite("/u/t", "POST", to("/api/mcp-tools"))).toBeNull();
+    expect(publicRewrite("/u/t", "POST", to("/api/public/x//v1"))).toBeNull();
+    expect(publicRewrite("/u//t", "POST", to("/api/public/u"))).toBeNull();
+    expect(publicRewrite("/u/../t", "POST", to("/api/public/u"))).toBeNull();
   });
 });
 

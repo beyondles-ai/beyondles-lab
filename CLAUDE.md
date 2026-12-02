@@ -97,9 +97,9 @@ Change freely (this is the product):
   kept only so export and deletion cover its old rows (`{ model, reason }`,
   in both platform-export and platform-delete, nothing writes to it; block 33).
 - `src/lib/public-paths.ts` — the Lab's own public paths (`{ path, reason }`,
-  optional `methods: ["POST"]` and then `rewriteTo: "/api/..."`, one file
+  optional `methods: ["POST"]` and then `rewriteTo: "/api/public/..."`, one file
   extension allowed in the last segment; no imports, never at or above a
-  frame path); each route there answers 401 or 404 itself, never a redirect
+  frame path or frame page, no dot segment or `//`); each route there answers 401 or 404 itself, never a redirect
   (check 35c).
 - `README.md` (the one sentence and the product description), `docs/OFFEN.md`.
 

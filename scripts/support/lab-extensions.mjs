@@ -157,6 +157,8 @@ const RESERVED_PATHS = [
   "/api/platform-notifications",
   "/api/lab-platform",
   "/kein-zugriff",
+  // Frame pages under src/app/(app): the signed-in settings page.
+  "/settings",
   "/.well-known/oauth-authorization-server",
   "/.well-known/oauth-protected-resource",
   "/oauth/register",
@@ -189,6 +191,8 @@ export function publicPathFindings(files) {
     if (!path.startsWith("/")) out.push(`${PUBLIC_PATHS_FILE}: ${name} must start with "/" ${why}`);
     else if (path === "/") out.push(`${PUBLIC_PATHS_FILE}: ${name} opens the root, so every page ${why}`);
     else if (/[*?()[\]{}+\\$^]|:\w/.test(path)) out.push(`${PUBLIC_PATHS_FILE}: ${name} holds a wildcard or pattern; list literal paths ${why}`);
+    else if (/\/\.|\/\//.test(path))
+      out.push(`${PUBLIC_PATHS_FILE}: ${name} has a segment that starts with a dot or an empty segment ("//") ${why}`);
     else if (/\.[^/]*\//.test(path) || /\.[^.]*\./.test(path) || /\.$/.test(path))
       out.push(`${PUBLIC_PATHS_FILE}: ${name} has a dot outside one extension of its last segment ${why}`);
     else {
@@ -203,8 +207,10 @@ export function publicPathFindings(files) {
     if (m[7] !== undefined) {
       const target = m[7].replace(/\/+$/, "");
       if (!methods) out.push(`${PUBLIC_PATHS_FILE}: ${name} has rewriteTo without methods: ["POST"] ${why}`);
-      if (!/^\/api\/[a-z0-9][a-z0-9/_-]*$/.test(target) || RESERVED_PATHS.some((r) => segmentOverlap(target, r)))
-        out.push(`${PUBLIC_PATHS_FILE}: ${name} rewrites to "${m[7]}", which is not a literal Lab route below /api/ off frame ground ${why}`);
+      // The target is a dedicated route below /api/public/ (security review, round 6):
+      // never any other Lab route, never the entry's own path, never "//".
+      if (!/^\/api\/public(\/[a-z0-9][a-z0-9_-]*)+$/.test(target) || target === path.replace(/\/+$/, ""))
+        out.push(`${PUBLIC_PATHS_FILE}: ${name} rewrites to "${m[7]}", which is not a dedicated literal route below /api/public/ ${why}`);
     }
   }
   if (parsed !== listed)

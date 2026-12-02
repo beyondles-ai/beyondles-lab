@@ -7,9 +7,12 @@ describe("check 35c: a method, a rewrite and a static file name", () => {
   it("passes a POST-only entry, a POST rewrite into the Lab's api and a file name", () => {
     expect(
       of(
-        '{ path: "/unsubscribe", reason: "one-click unsubscribe", methods: ["POST"], rewriteTo: "/api/unsubscribe" }, { path: "/share-target", reason: "shared post", methods: ["POST"] }, { path: "/embed.js", reason: "embed script" }',
+        '{ path: "/unsubscribe", reason: "one-click unsubscribe", methods: ["POST"], rewriteTo: "/api/public/unsubscribe" }, { path: "/share-target", reason: "shared post", methods: ["POST"] }, { path: "/embed.js", reason: "embed script" }',
       ),
     ).toEqual([]);
+  });
+  it("still passes a Lab's own public api path and a webhook (existing Lab use)", () => {
+    expect(of('{ path: "/api/public", reason: "r" }, { path: "/api/webhooks/email", reason: "r" }')).toEqual([]);
   });
   it("fails other methods, a rewrite without POST, a rewrite outside /api or onto frame ground, and a dot in the middle", () => {
     for (const body of [
@@ -18,6 +21,16 @@ describe("check 35c: a method, a rewrite and a static file name", () => {
       '{ path: "/a", reason: "r", methods: ["POST"], rewriteTo: "/other/a" }',
       '{ path: "/a", reason: "r", methods: ["POST"], rewriteTo: "/api/v1/a" }',
       '{ path: "/a.b/c", reason: "r" }',
+      // Security review: frame pages, dot files, a target outside /api/public/, onto itself, or with "//".
+      '{ path: "/settings", reason: "r" }',
+      '{ path: "/settings/x", reason: "r" }',
+      '{ path: "/.env", reason: "r" }',
+      '{ path: "/x/.git", reason: "r" }',
+      '{ path: "/a//b", reason: "r" }',
+      '{ path: "/a", reason: "r", methods: ["POST"], rewriteTo: "/api/a" }',
+      '{ path: "/api/public/x", reason: "r", methods: ["POST"], rewriteTo: "/api/public/x" }',
+      '{ path: "/a", reason: "r", methods: ["POST"], rewriteTo: "/api/public/x//v1" }',
+      '{ path: "/a", reason: "r", methods: ["POST"], rewriteTo: "/api/public" }',
     ]) {
       expect(of(body).join(), body).toContain("check 35c");
     }
