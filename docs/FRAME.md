@@ -1643,8 +1643,10 @@ test; only the rest is review.
 - **7b Formal German.** No "du" or informal plural in `messages/de.json`.
   Why: the whole platform addresses customers with "Sie". Enforced by: check
   block 7b and `tests/unit/i18n.test.ts`.
-- **8 Renamed and example replaced.** A real Lab carries no `examplelab` or
-  `ExampleLab` outside the generated shared copies, and no template example
+- **8 Renamed and example replaced.** A real Lab carries no template key or
+  display name (the words `example` and `lab` written together, in any case;
+  spelled apart here so that `npm run rename` leaves this sentence naming the
+  template) outside the generated shared copies, and no template example
   file with its unchanged template content, none of the four icons is still the
   template's and `design/app-icon.svg` no longer holds the template
   placeholder. Why: leftovers ship the template's demo object and icon to

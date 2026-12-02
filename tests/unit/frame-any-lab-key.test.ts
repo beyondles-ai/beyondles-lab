@@ -80,3 +80,25 @@ describe("block 18 holds for a Lab with any key", () => {
     expect(mismatched).toEqual([]);
   });
 });
+
+describe("the rename keeps the places that name the template", () => {
+  const manifestScript = "scripts/support/frame-manifest.mjs";
+
+  it.each(KEYS)("after a rename to %s the refusal still names the template", (key) => {
+    const text = renamed(manifestScript, key, display(key));
+    const refusal = text.match(/"refused: [^\n]*|`refused: [^\n]*/)?.[0] ?? "";
+    expect(refusal).toContain("LAB_KEY ${TEMPLATE.key}");
+    expect(refusal).not.toContain(key);
+    expect(text).toMatch(/key:\s*\["example",\s*"lab"\]\.join\(""\)/);
+    expect(text).toMatch(/name:\s*\["Example",\s*"Lab"\]\.join\(""\)/);
+    // The comments name the template too, never the Lab.
+    expect(text).not.toMatch(new RegExp(`\b${key}\b`, "i"));
+  });
+
+  it.each(KEYS)("after a rename to %s docs/FRAME.md block 8 still describes the template's names", (key) => {
+    const text = renamed("docs/FRAME.md", key, display(key));
+    const rule = text.slice(text.indexOf("- **8 Renamed and example replaced.**"));
+    expect(rule.slice(0, 300)).toMatch(/no template key or\s+display name/);
+    expect(rule.slice(0, 300)).not.toContain(key);
+  });
+});
