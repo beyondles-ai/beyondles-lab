@@ -196,11 +196,13 @@ export async function ensureOrganisation(session: PlatformSession): Promise<void
   const slug = session.organisationSlug;
   const existing = await db.organisation.findUnique({ where: { id } });
   if (!existing) {
-    await db.organisation.upsert({
-      where: { id },
-      create: { id, slug, name: organisationDisplayName(session) },
-      update: {},
-    });
+    await createIfMissing(() =>
+      db.organisation.upsert({
+        where: { id },
+        create: { id, slug, name: organisationDisplayName(session) },
+        update: {},
+      }),
+    );
     return;
   }
   const data: { slug?: string; name?: string } = {};
@@ -219,9 +221,35 @@ export async function ensureOrganisation(session: PlatformSession): Promise<void
  * left alone, and a later Suite sign-in overwrites slug and name as above.
  */
 export async function ensureOrganisationById(organisationId: string): Promise<void> {
-  await db.organisation.upsert({
-    where: { id: organisationId },
-    create: { id: organisationId, slug: organisationId, name: organisationId },
-    update: {},
-  });
+  await createIfMissing(() =>
+    db.organisation.upsert({
+      where: { id: organisationId },
+      create: { id: organisationId, slug: organisationId, name: organisationId },
+      update: {},
+    }),
+  );
+}
+
+/** Prisma's code for a unique-constraint violation. */
+export function isUniqueViolation(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002";
+}
+
+/**
+ * Runs a "create if missing" write (an upsert or a create) so that parallel
+ * requests of the same new person or organisation are safe. A page load fires
+ * many requests at once; each sees "no row", each tries to create it, the
+ * database lets one win and refuses the others with P2002 (Prisma does not
+ * turn every upsert into one atomic statement). Losing that race means the row
+ * now exists, which is what the caller wanted, so P2002 resolves to `null`;
+ * re-read the row if you need it. Every other error is thrown. Use it for every
+ * create-if-missing of a mirror row in a Lab (user, organisation, membership).
+ */
+export async function createIfMissing<T>(write: () => Promise<T>): Promise<T | null> {
+  try {
+    return await write();
+  } catch (error) {
+    if (isUniqueViolation(error)) return null;
+    throw error;
+  }
 }

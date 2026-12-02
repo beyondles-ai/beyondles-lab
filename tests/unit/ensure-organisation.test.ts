@@ -27,7 +27,7 @@ vi.mock("@/lib/db", () => ({
 }));
 
 import type { PlatformSession } from "@/lib/auth";
-import { ensureOrganisation } from "@/lib/rbac";
+import { ensureOrganisation, ensureOrganisationById } from "@/lib/rbac";
 
 const ORG = "11111111-1111-4111-8111-111111111111";
 
@@ -89,5 +89,52 @@ describe("ensureOrganisation", () => {
     h.row = { id: ORG, slug: ORG, name: ORG };
     await ensureOrganisation(session());
     expect(h.update).toHaveBeenCalledWith({ where: { id: ORG }, data: { slug: "acme", name: "acme" } });
+  });
+});
+
+/**
+ * A page load fires many requests at once. For a brand-new organisation each
+ * of them sees "no row" and tries to create it; the database lets one win and
+ * refuses the rest with a unique violation (Prisma P2002). None of those
+ * requests may fail because of that, and no other error may be swallowed.
+ */
+describe("first visit under parallel requests", () => {
+  function uniqueViolation(): Error {
+    return Object.assign(new Error("Unique constraint failed on the fields: (`id`)"), { code: "P2002" });
+  }
+
+  function raceLikeTheDatabase(): void {
+    // Every caller reads "missing" before any insert lands, the first insert
+    // wins, the others hit the unique constraint.
+    let created = false;
+    h.findUnique.mockImplementation(async () => (created ? h.row : null));
+    h.upsert.mockImplementation(async (args: { create: { id: string; slug: string; name: string } }) => {
+      await new Promise((r) => setTimeout(r, 1));
+      if (created) throw uniqueViolation();
+      created = true;
+      h.row = args.create;
+      return h.row;
+    });
+  }
+
+  it("ensureOrganisation: 12 parallel first visits all succeed", async () => {
+    raceLikeTheDatabase();
+    const results = await Promise.allSettled(
+      Array.from({ length: 12 }, () => ensureOrganisation(session({ organisationName: "Acme GmbH" }))),
+    );
+    expect(results.filter((r) => r.status === "rejected")).toEqual([]);
+    expect(h.row).toEqual({ id: ORG, slug: "acme", name: "Acme GmbH" });
+  });
+
+  it("ensureOrganisationById: 12 parallel first calls all succeed", async () => {
+    raceLikeTheDatabase();
+    const results = await Promise.allSettled(Array.from({ length: 12 }, () => ensureOrganisationById(ORG)));
+    expect(results.filter((r) => r.status === "rejected")).toEqual([]);
+  });
+
+  it("still fails on any other database error", async () => {
+    h.upsert.mockRejectedValue(Object.assign(new Error("connection lost"), { code: "P1001" }));
+    await expect(ensureOrganisation(session())).rejects.toThrow("connection lost");
+    await expect(ensureOrganisationById(ORG)).rejects.toThrow("connection lost");
   });
 });
