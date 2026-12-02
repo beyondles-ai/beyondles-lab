@@ -562,6 +562,24 @@ export function describeExtraFindings(files) {
   return out;
 }
 
+/**
+ * Check 35m (docs/FRAME.md 7c): the mail door has one extension point,
+ * src/lib/platform/mail.ts (send with attachments and userId, status lookup).
+ * No other file under src calls /api/mail/, so no Lab grows its own wrapper.
+ */
+const MAIL_MODULE = "src/lib/platform/mail.ts";
+
+export function mailDoorFindings(files) {
+  const why = "(docs/FRAME.md 7c, check 35m)";
+  const out = [];
+  for (const f of files) {
+    if (f.rel === MAIL_MODULE || !/^src\/.*\.(ts|tsx|js|mjs)$/.test(f.rel)) continue;
+    if (/\/api\/mail\//.test(codeOnly(f.text)))
+      out.push(`${f.rel}: calls the platform mail door itself; use sendMail / getMailStatus from ${MAIL_MODULE} ${why}`);
+  }
+  return out;
+}
+
 /** Block 35: every Lab extension rule. */
 export function labExtensionFindings({ files, pkg, envExample = "" }) {
   return [
@@ -571,6 +589,7 @@ export function labExtensionFindings({ files, pkg, envExample = "" }) {
     ...sessionStateFindings(files),
     ...labErrorCodeFindings(files),
     ...describeExtraFindings(files),
+    ...mailDoorFindings(files),
     ...exportFilesFindings(files),
     ...healthExtraFindings(files),
     ...publicPathFindings(files),

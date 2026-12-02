@@ -1466,6 +1466,17 @@ real call keeps its own refusal. Check 35l fails the file when it imports
 anything but `import type` from `@/lib/api-auth`, uses async, `fetch` or
 `process.env`, or does not export `TOOL_EXTRA_RIGHTS`, and fails any other
 file than the describe route that reads it.
+
+**One mail door (check 35m).** The platform mail door offers attachments (at
+most 10, 7 MB in total, plain file names), the acting person's `userId` and a
+status lookup per message. All three go through the frame's
+`src/lib/platform/mail.ts`: `sendMail({ ..., userId, attachments })` and
+`getMailStatus(messageId)`. The door has no per-call budget for mail, no
+operator address and no frame-owned default sender; a Lab does not build one.
+Mail to staff goes through the reporting desk (block 30), a sender name
+through `sendCustomerMail`'s `sender.name`. Check 35m fails every file under
+`src` other than `mail.ts` that calls `/api/mail/` itself. Tests:
+`tests/unit/platform-mail.test.ts`.
 `tests/unit/lab-error-codes.test.ts`.
 
 **Dev port of the MCP self-call (check 35g).** Without `MCP_SELF_BASE_URL`

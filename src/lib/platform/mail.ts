@@ -45,6 +45,16 @@ export interface MailRequest {
   strictFrom?: boolean;
   headers?: Record<string, string>;
   metadata?: Record<string, string>;
+  /** The acting person, booked with the message by the platform. */
+  userId?: string;
+  /** Up to 10 files, 7 MB in total (checked by the door), plain file names. */
+  attachments?: MailAttachment[];
+}
+
+export interface MailAttachment {
+  filename: string;
+  contentBase64: string;
+  contentType: string;
 }
 
 export type MailResult =
@@ -63,6 +73,9 @@ export async function sendMail(
   }
   if (!request.idempotencyKey || request.idempotencyKey.length > 128) {
     return { ok: false, status: 400, code: "VALIDATION", message: "idempotencyKey is required (1–128 characters)." };
+  }
+  if (request.attachments?.some((a) => !a.filename.trim() || /[/\\]/.test(a.filename))) {
+    return { ok: false, status: 400, code: "VALIDATION", message: "An attachment needs a plain file name." };
   }
 
   const attempts = 2; // one retry on a network error — the key makes it safe
@@ -87,6 +100,8 @@ export async function sendMail(
           strictFrom: request.strictFrom,
           headers: request.headers,
           metadata: request.metadata,
+          userId: request.userId,
+          attachments: request.attachments,
         }),
         cache: "no-store",
         signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -120,4 +135,47 @@ export async function sendMail(
     if (res.status !== 429 && res.status !== 503) return last;
   }
   return last;
+}
+
+export type MailStatusResult =
+  | { ok: true; messageId: string; status: string }
+  | { ok: false; status: number; code: string; message: string };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The delivery status of one message the Lab sent:
+ * `GET /api/mail/status/:messageId` (queued, sent, delivered, bounced, ...).
+ * The door shows a Lab only its own messages. Never throws.
+ */
+export async function getMailStatus(
+  messageId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<MailStatusResult> {
+  const config = readDoorConfig();
+  if (!config) {
+    return { ok: false, status: 503, code: "DOOR_NOT_CONFIGURED", message: "The platform door is not configured." };
+  }
+  if (!UUID.test(messageId)) return { ok: false, status: 400, code: "VALIDATION", message: "messageId must be a uuid." };
+  try {
+    const res = await fetchImpl(`${config.baseUrl}/api/mail/status/${messageId}`, {
+      headers: { "X-API-Key": config.apiKey },
+      cache: "no-store",
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    const envelope = (await res.json().catch(() => null)) as
+      | { success?: boolean; data?: { status?: unknown }; error?: { code?: string; message?: string } }
+      | null;
+    if (res.ok && envelope?.success === true && typeof envelope.data?.status === "string") {
+      return { ok: true, messageId, status: envelope.data.status };
+    }
+    return {
+      ok: false,
+      status: res.status,
+      code: envelope?.error?.code ?? `HTTP_${res.status}`,
+      message: envelope?.error?.message ?? `The platform answered HTTP ${res.status}.`,
+    };
+  } catch (error) {
+    return { ok: false, status: 0, code: "NETWORK", message: error instanceof Error ? error.message : "network error" };
+  }
 }
