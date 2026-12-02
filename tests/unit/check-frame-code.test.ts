@@ -269,6 +269,25 @@ describe("blocks 25 and 27: the Lab's contract probe (src/lib/contract-check.ts)
     expect(doorCallFindings(ctx)).toEqual([]);
   });
 
+  it("the probe may also give a reasoning model the full 1024; every other file keeps the floor", () => {
+    expect(
+      tokenFloorFindings(ctxOf({ "src/lib/contract-check.ts": guarded + "complete({ maxTokens: 1024 });\n" })),
+    ).toEqual([]);
+    const elsewhere = tokenFloorFindings(
+      ctxOf({
+        "src/lib/contract-check-helper.ts": "complete({ maxTokens: 8 });\n",
+        "src/server/jobs/contract-check.ts": "complete({ maxTokens: 8 });\n",
+        "src/lib/contract-check.ts": guarded + "complete({ maxTokens: 0 });\ncomplete({ maxTokens: 16 });\n",
+      }),
+    );
+    expect(elsewhere.map((f: string) => f.split(": ")[0]).sort()).toEqual([
+      "src/lib/contract-check-helper.ts:1",
+      "src/lib/contract-check.ts:3",
+      "src/lib/contract-check.ts:4",
+      "src/server/jobs/contract-check.ts:1",
+    ]);
+  });
+
   it("still fails 9 tokens, an unlisted edge and a probe without the production guard", () => {
     const ctx = ctxOf({
       "src/lib/contract-check.ts":

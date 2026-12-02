@@ -649,6 +649,29 @@ export function modelCatalogueFindings(files) {
   return out;
 }
 
+/**
+ * Check 35q (docs/FRAME.md 7c): the media door (image, speech, music, video
+ * jobs and their download) is named only by src/lib/platform/media.ts. Block
+ * 27 already keeps the literal path out of files outside src/lib/platform;
+ * this rule also covers the split form and a second file inside
+ * src/lib/platform, so no Lab grows its own media client.
+ */
+const MEDIA_MODULE = "src/lib/platform/media.ts";
+
+export function mediaDoorFindings(files) {
+  const why = "(docs/FRAME.md 7c, check 35q)";
+  const out = [];
+  for (const f of files) {
+    if (f.rel === MEDIA_MODULE || !/^src\/.*\.(ts|tsx|js|mjs)$/.test(f.rel)) continue;
+    const code = codeOnly(f.text);
+    if (/\/api\/media\b/.test(code) || splitDoorPath(code, "media"))
+      out.push(
+        `${f.rel}: calls the platform media door itself; use generateImage, transcribe, generateSpeech, generateMusic, startVideo, getMediaJob, findVideoJob or downloadMediaJob from ${MEDIA_MODULE} ${why}`,
+      );
+  }
+  return out;
+}
+
 /** Block 35: every Lab extension rule. */
 export function labExtensionFindings({ files, pkg, envExample = "" }) {
   return [
@@ -662,6 +685,7 @@ export function labExtensionFindings({ files, pkg, envExample = "" }) {
     ...retentionFindings(files),
     ...memberListFindings(files),
     ...modelCatalogueFindings(files),
+    ...mediaDoorFindings(files),
     ...exportFilesFindings(files),
     ...healthExtraFindings(files),
     ...publicPathFindings(files),
