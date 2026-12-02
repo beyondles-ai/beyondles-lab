@@ -64,6 +64,14 @@ export default async function NoAccessPage() {
     );
   }
 
+  // The page title as h1 for screen readers; PageState shows it visibly.
+  const pageTitle =
+    reason === "allowed"
+      ? t("titleAllowed")
+      : reason === "unreachable"
+        ? t("titleUnreachable")
+        : t("titleNotConfigured");
+
   const content =
     reason === "allowed" ? (
       <PageState
@@ -103,6 +111,7 @@ export default async function NoAccessPage() {
       sessionHint={frame.sessionHint}
       sessionHintCookie={frame.sessionHintCookie}
     >
+      <h1 className="by-app-sr">{pageTitle}</h1>
       {content}
     </AppShell>
   );
