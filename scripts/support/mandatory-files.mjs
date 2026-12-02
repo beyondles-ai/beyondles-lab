@@ -52,6 +52,11 @@ export const MANDATORY_FILES = [
   "tests/unit/session-cookies.test.ts",
   // Check 35f: an unlisted host is never a customer domain (docs/FRAME.md 7c).
   "src/lib/customer-domains.ts",
+  // Checks 35h and 35i: the Lab-owned registrations of extra bearer tokens and platform routes.
+  "src/lib/bearer-verifiers.ts",
+  "src/lib/lab-platform-routes.ts",
+  "tests/unit/bearer-verifiers.test.ts",
+  "tests/unit/lab-platform-door.test.ts",
   "tests/unit/customer-domains.test.ts",
   // The notification bell's same-origin route and its test (docs/FRAME.md 9.7,
   // block 33). The type list is optional: a Lab without member events deletes it.

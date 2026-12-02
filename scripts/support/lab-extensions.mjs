@@ -32,6 +32,18 @@
  *       it filters by a `verified` flag. Only the middleware imports
  *       src/lib/request-host.ts.
  *  35g  src/lib/lab.ts LAB_DEV_PORT equals the package.json dev port.
+ *  35h  src/lib/bearer-verifiers.ts (Lab-owned) lists BEARER_VERIFIERS as
+ *       calls of oauthDoorVerifier / suiteSessionVerifier only, with the keys
+ *       name, door, doors, scopes and nothing inline (no function, arrow,
+ *       class, fetch, setting, spread, no "*"); a `door` comes from a Lab
+ *       module built with createOAuthDoor from @/lib/oauth-door. No other Lab
+ *       file uses the verifier factories, so no verifier exists elsewhere.
+ *  35i  src/lib/lab-platform-routes.ts (Lab-owned) lists literal
+ *       { id, keyVariable, reason } entries; every listed id has
+ *       src/app/api/lab-platform/<id>/route.ts and every such route is
+ *       listed; each exported handler starts with checkLabPlatformKey(request,
+ *       "<id>"); the route never opens the machine door; every key variable
+ *       is LAB_PLATFORM_<NAME>_KEY, unique, and in .env.example.
  *
  * Text rules on purpose (no parser): comments are blanked first, so a
  * comment may NAME a rule. A finding names the file and the rule.
@@ -111,6 +123,7 @@ const RESERVED_PATHS = [
   "/api/mcp",
   "/api/platform",
   "/api/platform-notifications",
+  "/api/lab-platform",
   "/kein-zugriff",
 ];
 const ENTRY = /\{\s*path\s*:\s*(["'`])([^"'`]*)\1\s*,\s*reason\s*:\s*(["'`])([^"'`]*)\3\s*,?\s*\}/g;
@@ -286,9 +299,163 @@ export function customerDomainFindings(files) {
   return out;
 }
 
+const BEARER_FILE = "src/lib/bearer-verifiers.ts";
+const BEARER_FRAME = new Set(["src/lib/bearer-door.ts", "src/lib/credential.ts", "src/lib/api-auth.ts", BEARER_FILE]);
+const FACTORIES = ["oauthDoorVerifier", "suiteSessionVerifier"];
+const BEARER_KEYS = new Set(["name", "door", "doors", "scopes"]);
+const BEARER_FORBIDDEN = [
+  [/=>/, "an arrow function"],
+  [/\bfunction\b/, "a function"],
+  [/\b(?:async|await)\b/, "async code"],
+  [/\bclass\b/, "a class"],
+  [/\bnew\s+[A-Z]/, "a constructed object"],
+  [/\bfetch\s*\(/, "fetch"],
+  [/process\.env/, "a setting"],
+  [/\b(?:matches|verify|verifyBearer|kind)\s*:/, "an inline verifier part"],
+  [/["'`]\*["'`]/, 'the scope "*"'],
+  [/\.\.\./, "a spread"],
+];
+
+/** Top-level elements of the array literal after `<name> ... = [`, or null. */
+function arrayElements(code, name) {
+  const start = code.search(new RegExp(`\\b${name}\\b[^=;]*=\\s*\\[`));
+  if (start < 0) return null;
+  let i = code.indexOf("[", code.indexOf("=", start)) + 1;
+  const out = [];
+  let depth = 0;
+  let current = "";
+  for (; i < code.length; i++) {
+    const c = code[i];
+    if (depth === 0 && c === "]") break;
+    if ("([{".includes(c)) depth++;
+    if (")]}".includes(c)) depth--;
+    if (depth === 0 && c === ",") {
+      if (current.trim()) out.push(current.trim());
+      current = "";
+    } else current += c;
+  }
+  if (current.trim()) out.push(current.trim());
+  return out;
+}
+
+/** 35h: extra Bearer tokens only through the frame's two verifiers. */
+export function bearerVerifierFindings(files) {
+  const why = "(docs/FRAME.md 7c, check 35h)";
+  const out = [];
+  for (const f of files) {
+    if (BEARER_FRAME.has(f.rel) || GENERATED.test(f.rel) || !f.rel.startsWith("src/")) continue;
+    if (/\b(?:oauthDoorVerifier|suiteSessionVerifier|selectVerifier)\b/.test(codeOnly(f.text)))
+      out.push(`${f.rel}: uses the bearer verifier factories; register verifiers only in ${BEARER_FILE} ${why}`);
+  }
+  const file = files.find((f) => f.rel === BEARER_FILE);
+  if (!file) return out;
+  const code = codeOnly(file.text);
+  if (!/export\s+const\s+BEARER_VERIFIERS\b/.test(code)) {
+    out.push(`${BEARER_FILE}: does not export BEARER_VERIFIERS ${why}`);
+    return out;
+  }
+  for (const [re, what] of BEARER_FORBIDDEN)
+    if (re.test(code)) out.push(`${BEARER_FILE}: contains ${what}; only factory calls from @/lib/bearer-door belong here ${why}`);
+  const imports = new Map();
+  for (const m of code.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+["']([^"']+)["']/g))
+    for (const n of m[1].split(",").map((x) => x.trim().split(/\s+as\s+/).pop()).filter(Boolean)) imports.set(n, m[2]);
+  const elements = arrayElements(code, "BEARER_VERIFIERS");
+  if (elements === null) out.push(`${BEARER_FILE}: BEARER_VERIFIERS is not a literal list ${why}`);
+  for (const el of elements ?? []) {
+    const call = /^(\w+)\s*\(\s*\{([\s\S]*)\}\s*\)$/.exec(el);
+    if (!call || !FACTORIES.includes(call[1])) {
+      out.push(`${BEARER_FILE}: entry "${el.slice(0, 40)}" is not a call of ${FACTORIES.join(" or ")} ${why}`);
+      continue;
+    }
+    for (const k of call[2].matchAll(/(?:^|[,{])\s*(\w+)\s*:/g))
+      if (!BEARER_KEYS.has(k[1]))
+        out.push(`${BEARER_FILE}: ${call[1]} has the key "${k[1]}"; allowed are ${[...BEARER_KEYS].join(", ")} ${why}`);
+    if (!/\bscopes\s*:\s*\[/.test(call[2])) out.push(`${BEARER_FILE}: ${call[1]} names no literal scopes list ${why}`);
+    if (call[1] === "oauthDoorVerifier") {
+      const door = /\bdoor\s*:\s*(\w+)/.exec(call[2])?.[1];
+      const from = door ? imports.get(door) : undefined;
+      const rel = from?.startsWith("@/") ? `src/${from.slice(2)}` : null;
+      const mod = rel ? files.find((f) => f.rel === `${rel}.ts` || f.rel === `${rel}/index.ts`) : undefined;
+      const modCode = mod ? codeOnly(mod.text) : "";
+      if (!mod || !/from\s+["']@\/lib\/oauth-door["']/.test(modCode) || !/\bcreateOAuthDoor\s*\(/.test(modCode))
+        out.push(
+          `${BEARER_FILE}: the door of oauthDoorVerifier must be imported from a Lab module that builds it with createOAuthDoor from @/lib/oauth-door ${why}`,
+        );
+    }
+  }
+  return out;
+}
+
+const PLATFORM_ROUTES_FILE = "src/lib/lab-platform-routes.ts";
+const PLATFORM_ROUTE_DIR = /^src\/app\/api\/lab-platform\/([^/]+)\/route\.ts$/;
+const PLATFORM_ENTRY =
+  /^\{\s*id\s*:\s*(["'`])([^"'`]*)\1\s*,\s*keyVariable\s*:\s*(["'`])([^"'`]*)\3\s*,\s*reason\s*:\s*(["'`])([^"'`]*)\5\s*,?\s*\}$/;
+
+/** 35i: routes for platform-wide callers stay listed, keyed and outside the machine door. */
+export function labPlatformRouteFindings(files, envExample = "") {
+  const why = "(docs/FRAME.md 7c, check 35i)";
+  const out = [];
+  const listFile = files.find((f) => f.rel === PLATFORM_ROUTES_FILE);
+  const routes = files.filter((f) => PLATFORM_ROUTE_DIR.test(f.rel));
+  const entries = [];
+  if (listFile) {
+    const code = codeOnly(listFile.text);
+    if (/\bimport\b/.test(code)) out.push(`${PLATFORM_ROUTES_FILE}: imports something; the list is literal ${why}`);
+    const elements = arrayElements(code, "LAB_PLATFORM_ROUTES");
+    if (elements === null) out.push(`${PLATFORM_ROUTES_FILE}: does not define LAB_PLATFORM_ROUTES as a literal list ${why}`);
+    for (const el of elements ?? []) {
+      const m = PLATFORM_ENTRY.exec(el);
+      if (!m) {
+        out.push(`${PLATFORM_ROUTES_FILE}: entry "${el.slice(0, 40)}" is not a literal { id, keyVariable, reason } ${why}`);
+        continue;
+      }
+      entries.push({ id: m[2], keyVariable: m[4], reason: m[6] });
+    }
+  }
+  const ids = new Set();
+  const vars = new Set();
+  for (const e of entries) {
+    if (!/^[a-z][a-z0-9-]{1,31}$/.test(e.id)) out.push(`${PLATFORM_ROUTES_FILE}: id "${e.id}" must be lower case, digits and "-" ${why}`);
+    if (ids.has(e.id)) out.push(`${PLATFORM_ROUTES_FILE}: id "${e.id}" listed twice ${why}`);
+    ids.add(e.id);
+    if (!/^LAB_PLATFORM_[A-Z0-9_]+_KEY$/.test(e.keyVariable))
+      out.push(`${PLATFORM_ROUTES_FILE}: key variable "${e.keyVariable}" must be LAB_PLATFORM_<NAME>_KEY ${why}`);
+    if (vars.has(e.keyVariable)) out.push(`${PLATFORM_ROUTES_FILE}: key variable "${e.keyVariable}" used twice; one key per route ${why}`);
+    vars.add(e.keyVariable);
+    if (e.reason.trim().length < 10) out.push(`${PLATFORM_ROUTES_FILE}: "${e.id}" names no reason ${why}`);
+    if (!new RegExp(`^${e.keyVariable}=`, "m").test(envExample))
+      out.push(`.env.example: ${e.keyVariable} (platform route "${e.id}") is missing ${why}`);
+    if (!routes.some((r) => PLATFORM_ROUTE_DIR.exec(r.rel)[1] === e.id))
+      out.push(`${PLATFORM_ROUTES_FILE}: "${e.id}" has no route src/app/api/lab-platform/${e.id}/route.ts ${why}`);
+  }
+  for (const r of routes) {
+    const id = PLATFORM_ROUTE_DIR.exec(r.rel)[1];
+    const code = codeOnly(r.text);
+    if (!ids.has(id)) out.push(`${r.rel}: platform route not listed in ${PLATFORM_ROUTES_FILE} ${why}`);
+    if (/\b(?:openMachineDoor|requireApiKey|readCredential)\b/.test(code))
+      out.push(`${r.rel}: a platform route never opens the machine door ${why}`);
+    if (/export\s+(?:const|let|var)\s+(?:GET|POST|PUT|PATCH|DELETE)\b|export\s*\{/.test(code))
+      out.push(`${r.rel}: write each handler as "export async function <METHOD>" so its first statement can be checked ${why}`);
+    const handlers = [...code.matchAll(/export\s+(?:async\s+)?function\s+(GET|POST|PUT|PATCH|DELETE)\s*\(([^)]*)\)[^{]*\{\s*([^;]*;)/g)];
+    for (const h of handlers) {
+      const param = /^\s*(\w+)/.exec(h[2])?.[1] ?? "request";
+      const first = new RegExp(`checkLabPlatformKey\\(\\s*${param}\\s*,\\s*["'\`]${id}["'\`]\\s*\\)`);
+      if (!first.test(h[3])) out.push(`${r.rel}: ${h[1]} does not start with checkLabPlatformKey(${param}, "${id}") ${why}`);
+    }
+  }
+  for (const f of files) {
+    if (f.rel === "src/lib/lab-platform-door.ts" || PLATFORM_ROUTE_DIR.test(f.rel) || !f.rel.startsWith("src/")) continue;
+    if (/\bcheckLabPlatformKey\b/.test(codeOnly(f.text)))
+      out.push(`${f.rel}: uses checkLabPlatformKey outside src/app/api/lab-platform/ ${why}`);
+  }
+  return out;
+}
+
 /** Block 35: every Lab extension rule. */
-export function labExtensionFindings({ files, pkg }) {
+export function labExtensionFindings({ files, pkg, envExample = "" }) {
   return [
+    ...bearerVerifierFindings(files),
+    ...labPlatformRouteFindings(files, envExample),
     ...credentialReaderFindings(files),
     ...exportFilesFindings(files),
     ...healthExtraFindings(files),

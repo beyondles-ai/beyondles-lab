@@ -1,0 +1,275 @@
+import jwt from "jsonwebtoken";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+
+const h = vi.hoisted(() => ({
+  verifiers: [] as unknown[],
+  released: true,
+  access: { ok: true } as { ok: boolean; reason?: string },
+  accessCalls: [] as unknown[],
+  ensured: [] as string[],
+}));
+
+vi.mock("@/lib/db", () => ({ db: { apiKey: { findUnique: vi.fn(async () => null), update: vi.fn() } } }));
+vi.mock("@/lib/bearer-verifiers", () => ({
+  get BEARER_VERIFIERS() {
+    return h.verifiers;
+  },
+}));
+vi.mock("@/lib/tool-door/release-gate", () => ({
+  checkLabReleased: vi.fn(async () =>
+    h.released ? { ok: true } : { ok: false, status: 403, code: "lab_not_released", message: "not released" },
+  ),
+}));
+vi.mock("@/lib/rbac", () => ({ ensureOrganisationById: vi.fn(async (id: string) => void h.ensured.push(id)) }));
+vi.mock("@/lib/platform/access", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/lib/platform/access")>();
+  return {
+    ...original,
+    localFallbackAllowed: () => true,
+    getApiKeyAccessContext: vi.fn(async (input: { organisationId: string; createdByUserId: string }) => {
+      h.accessCalls.push(input);
+      return h.access.ok
+        ? { ok: true, context: { userId: input.createdByUserId, organisationId: input.organisationId } }
+        : { ok: false, reason: h.access.reason };
+    }),
+  };
+});
+
+import { requireApiKey, requireScope } from "@/lib/api-auth";
+import { ApiError } from "@/lib/api-errors";
+import {
+  oauthDoorVerifier,
+  selectVerifier,
+  suiteSessionVerifier,
+  verifierProblems,
+  type OAuthDoorLike,
+  type OAuthDoorVerdict,
+} from "@/lib/bearer-door";
+import { BEARER_VERIFIERS } from "@/lib/bearer-verifiers";
+import { readCredential } from "@/lib/credential";
+import { API_KEY_PREFIX } from "@/lib/lab";
+import { __resetRateLimitForTests } from "@/lib/rate-limit";
+import { FUNCTIONS } from "@/server/functions.manifest";
+
+const ORG = "11111111-1111-4111-8111-111111111111";
+const OTHER_ORG = "22222222-2222-4222-8222-222222222222";
+const USER = "33333333-3333-4333-8333-333333333333";
+const SECRET = "test-secret-for-suite-tokens-only";
+const live = `xla_${"a".repeat(64)}`;
+const expired = `xla_${"b".repeat(64)}`;
+const revoked = `xla_${"c".repeat(64)}`;
+const refresh = `xlr_${"a".repeat(64)}`;
+
+/** A fake of the shared oauth-door: a store with three tokens, as `verifyBearer` answers. */
+function fakeDoor(prefix = { access: "xla", refresh: "xlr" }): OAuthDoorLike & { seen: string[] } {
+  const seen: string[] = [];
+  return {
+    seen,
+    settings: () => ({ tokenPrefixes: prefix }),
+    unauthorized: () =>
+      new Response(null, { status: 401, headers: { "WWW-Authenticate": 'Bearer resource_metadata="x", error="invalid_token"' } }),
+    async verifyBearer(token: string): Promise<OAuthDoorVerdict> {
+      seen.push(token);
+      if (token === live) {
+        return { ok: true, grant: { organisationId: ORG, userId: USER }, tokenId: "t1", clientId: "c1", issuedAt: new Date() };
+      }
+      if (token === expired) return { ok: false, reason: "expired" };
+      if (token === revoked) return { ok: false, reason: "revoked" };
+      if (token.startsWith("xlr_")) return { ok: false, reason: "wrong_kind" };
+      return { ok: false, reason: "unknown" };
+    },
+  };
+}
+
+function suiteToken(claims: Record<string, unknown> = {}, options: jwt.SignOptions = {}): string {
+  return jwt.sign(
+    { type: "access", userId: USER, email: "p@example.test", organisationId: ORG, ...claims },
+    SECRET,
+    { issuer: "company-brain", audience: "brain-app", expiresIn: 300, ...options },
+  );
+}
+
+function req(path: string, headers: Record<string, string>, method = "GET"): Request {
+  return new Request(`http://lab.test${path}`, { headers, method });
+}
+
+async function status(promise: Promise<unknown>): Promise<string> {
+  try {
+    await promise;
+    return "ok";
+  } catch (error) {
+    if (error instanceof ApiError) return `${error.status}:${error.code}`;
+    throw error;
+  }
+}
+
+let door: ReturnType<typeof fakeDoor>;
+
+beforeEach(() => {
+  door = fakeDoor();
+  h.verifiers = [
+    oauthDoorVerifier({ name: "oauth", door, doors: ["v1", "mcp"], scopes: ["read"] }),
+    suiteSessionVerifier({ name: "suite-session", doors: ["v1"], scopes: ["read", "write"] }),
+  ];
+  h.released = true;
+  h.access = { ok: true };
+  h.accessCalls = [];
+  h.ensured = [];
+  process.env.JWT_SECRET = SECRET;
+  process.env.ALLOW_LOCAL_JWT = "true";
+  __resetRateLimitForTests();
+});
+
+afterEach(() => {
+  delete process.env.JWT_SECRET;
+  delete process.env.ALLOW_LOCAL_JWT;
+});
+
+describe("the template registers no extra bearer", () => {
+  it("ships an empty, valid list", async () => {
+    const actual = await vi.importActual<typeof import("@/lib/bearer-verifiers")>("@/lib/bearer-verifiers");
+    expect(actual.BEARER_VERIFIERS).toEqual([]);
+    expect(verifierProblems(actual.BEARER_VERIFIERS)).toEqual([]);
+  });
+
+  it("without a registration a foreign bearer is no credential (nothing new accepted)", () => {
+    expect(readCredential(req("/api/v1/notes", { authorization: `Bearer ${live}` }), [])).toEqual({ kind: "none" });
+    expect(readCredential(req("/api/v1/notes", { authorization: `Bearer ${suiteToken()}` }), [])).toEqual({ kind: "none" });
+  });
+});
+
+describe("selection by one property, never trial and error", () => {
+  it("routes an oauth token only to the oauth verifier and a Suite token only to the Suite verifier", () => {
+    expect(selectVerifier(live, BEARER_VERIFIERS as never)?.name).toBe("oauth");
+    expect(selectVerifier(refresh, BEARER_VERIFIERS as never)?.name).toBe("oauth");
+    expect(selectVerifier(suiteToken(), BEARER_VERIFIERS as never)?.name).toBe("suite-session");
+    expect(selectVerifier("random-value", BEARER_VERIFIERS as never)).toBeNull();
+    expect(selectVerifier(`${API_KEY_PREFIX}${"a".repeat(32)}`, BEARER_VERIFIERS as never)).toBeNull();
+  });
+
+  it("a Lab key prefix still wins and an x-api-key next to a registered bearer is ambiguous", () => {
+    expect(readCredential(req("/api/v1/notes", { authorization: `Bearer ${API_KEY_PREFIX}abc` })).kind).toBe("key");
+    expect(() => readCredential(req("/api/v1/notes", { authorization: `Bearer ${live}`, "x-api-key": "k" }))).toThrow(
+      ApiError,
+    );
+  });
+
+  it("an unknown token is verified by its one verifier only", async () => {
+    expect(await status(requireApiKey(req("/api/v1/notes", { authorization: `Bearer xla_${"f".repeat(64)}` })))).toBe(
+      "401:unauthorized",
+    );
+    expect(door.seen).toEqual([`xla_${"f".repeat(64)}`]);
+  });
+
+  it("refuses a registration with two verifiers of one kind, '*' or mcp without v1", () => {
+    const problems = verifierProblems([
+      oauthDoorVerifier({ name: "a", door, doors: ["mcp"], scopes: ["*" as never] }),
+      oauthDoorVerifier({ name: "b", door, doors: ["v1"], scopes: [] }),
+    ]);
+    expect(problems.join("\n")).toMatch(/mcp needs v1/);
+    expect(problems.join("\n")).toMatch(/"\*"/);
+    expect(problems.join("\n")).toMatch(/second oauth-door/);
+    expect(() => selectVerifier(live, [
+      oauthDoorVerifier({ name: "a", door, doors: ["v1"], scopes: [] }),
+      oauthDoorVerifier({ name: "b", door, doors: ["v1"], scopes: [] }),
+    ])).toThrow(/two registered verifiers/);
+  });
+});
+
+describe("a verified token is a person in an organisation with scopes, and every check still runs", () => {
+  it("an oauth access token yields person, organisation and the registered scopes", async () => {
+    const key = await requireApiKey(req("/api/v1/notes", { authorization: `Bearer ${live}` }));
+    expect(key).toMatchObject({
+      organisationId: ORG,
+      createdByUserId: USER,
+      kind: "user",
+      via: "bearer",
+      keyId: "oauth:t1",
+      scopes: ["read"],
+      bearer: { verifier: "oauth", tokenId: "t1", clientId: "c1" },
+    });
+    expect(h.accessCalls).toHaveLength(1);
+  });
+
+  it("the function's scope check still runs: a read-only oauth token cannot write", async () => {
+    const key = await requireApiKey(req("/api/v1/notes", { authorization: `Bearer ${live}` }, "POST"));
+    expect(() => requireScope(key, FUNCTIONS.createNote)).toThrow(/insufficient|lacks/);
+    expect(() => requireScope(key, FUNCTIONS.listNotes)).not.toThrow();
+  });
+
+  it("the release gate and the person's access still decide", async () => {
+    h.released = false;
+    expect(await status(requireApiKey(req("/api/v1/notes", { authorization: `Bearer ${live}` })))).toBe(
+      "403:lab_not_released",
+    );
+    h.released = true;
+    h.access = { ok: false, reason: "KEY_OWNER_NO_ACCESS" };
+    expect(await status(requireApiKey(req("/api/v1/notes", { authorization: `Bearer ${live}` })))).toBe(
+      "403:no_product_access",
+    );
+    h.access = { ok: false, reason: "PERSON_GONE" };
+    expect(await status(requireApiKey(req("/api/v1/notes", { authorization: `Bearer ${live}` })))).toBe(
+      "401:person_gone",
+    );
+  });
+
+  it("a Suite token yields its person and organisation at /api/v1 and nothing at /api/mcp (not registered there)", async () => {
+    const key = await requireApiKey(req("/api/v1/notes", { authorization: `Bearer ${suiteToken()}` }));
+    expect(key).toMatchObject({ organisationId: ORG, createdByUserId: USER, via: "bearer", scopes: ["read", "write"] });
+    expect(await status(requireApiKey(req("/api/mcp", { authorization: `Bearer ${suiteToken()}` }, "POST")))).toBe(
+      "401:unauthorized",
+    );
+  });
+
+  it("a write mirrors the organisation of the token, never one from elsewhere", async () => {
+    await requireApiKey(req(`/api/v1/notes?organisationId=${OTHER_ORG}`, { authorization: `Bearer ${live}` }, "POST"));
+    expect(h.ensured).toEqual([ORG]);
+  });
+});
+
+describe("refusals", () => {
+  it("expired, revoked and refresh oauth tokens are refused with the door's challenge", async () => {
+    for (const token of [expired, revoked, refresh]) {
+      try {
+        await requireApiKey(req("/api/v1/notes", { authorization: `Bearer ${token}` }));
+        throw new Error("accepted");
+      } catch (error) {
+        expect(error).toBeInstanceOf(ApiError);
+        expect((error as ApiError).status).toBe(401);
+        expect((error as ApiError).headers?.["WWW-Authenticate"]).toContain("resource_metadata");
+      }
+    }
+  });
+
+  it("a token of another Lab's door (other prefix) is not this Lab's and gets no verifier", () => {
+    expect(readCredential(req("/api/v1/notes", { authorization: `Bearer zza_${"a".repeat(64)}` })).kind).toBe("none");
+  });
+
+  it("an expired Suite token and one for another audience or issuer are refused", async () => {
+    const old = suiteToken({}, { expiresIn: -10 });
+    expect(await status(requireApiKey(req("/api/v1/notes", { authorization: `Bearer ${old}` })))).toBe("401:unauthorized");
+    const otherAud = jwt.sign({ type: "access", userId: USER, organisationId: ORG }, SECRET, {
+      issuer: "company-brain",
+      audience: "other-app",
+      expiresIn: 300,
+    });
+    expect(readCredential(req("/api/v1/notes", { authorization: `Bearer ${otherAud}` })).kind).toBe("none");
+  });
+
+  it("a forged Suite token (wrong signature) is refused", async () => {
+    const forged = jwt.sign({ type: "access", userId: USER, organisationId: OTHER_ORG }, "not-the-secret", {
+      issuer: "company-brain",
+      audience: "brain-app",
+      expiresIn: 300,
+    });
+    expect(await status(requireApiKey(req("/api/v1/notes", { authorization: `Bearer ${forged}` })))).toBe("401:unauthorized");
+    expect(h.accessCalls).toHaveLength(0);
+  });
+
+  it("a Suite token without an organisation is refused", async () => {
+    const token = suiteToken({ organisationId: "" });
+    expect(await status(requireApiKey(req("/api/v1/notes", { authorization: `Bearer ${token}` })))).toBe("401:unauthorized");
+  });
+});

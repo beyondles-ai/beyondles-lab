@@ -65,8 +65,10 @@ function receivedCredential(request: Request, key: ApiKeyContext): McpCredential
   // readCredential already ran (and passed) in requireApiKey. A Lab key sent as
   // Bearer is forwarded in x-api-key, so the self-call sees one plain key.
   const credential = readCredential(request);
-  if (key.via === "on-behalf") {
-    const token = credential.kind === "on-behalf" ? credential.token : "";
+  if (key.via === "on-behalf" || key.via === "bearer") {
+    // An on-behalf token or a registered bearer token goes on unchanged.
+    const token =
+      credential.kind === "on-behalf" || credential.kind === "registered-bearer" ? credential.token : "";
     return { header: "authorization", value: `Bearer ${token}` };
   }
   return { header: "x-api-key", value: credential.kind === "key" ? credential.value : "" };
@@ -89,7 +91,8 @@ export async function POST(request: NextRequest): Promise<Response> {
     baseUrl: resolveSelfBaseUrl(),
     credential: receivedCredential(request, key),
     caller: {
-      via: key.via,
+      // The shared call log knows two kinds; a registered bearer acts as a USER key of its person.
+      via: key.via === "bearer" ? "api-key" : key.via,
       callingProduct: key.onBehalf?.callingProduct ?? null,
       organisationId: key.organisationId,
       userId: callLogSub(key),

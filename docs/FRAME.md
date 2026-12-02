@@ -1299,10 +1299,10 @@ without a token `sub` the line says `-`.
 `src/lib/credential.ts` is the one reader of the caller's credential. A
 `Authorization: Bearer` value that starts with this Lab's `API_KEY_PREFIX` is
 a Lab key, exactly like `x-api-key`; both headers with different values
-answer `400 ambiguous_credential`. Any other Bearer value stays on the
-on-behalf path, so no token ever goes to two verifiers and no new credential
-class opens (Suite session tokens and Lab OAuth tokens stay refused; stricter
-wins). The MCP self-call forwards such a key in `x-api-key`. Block 35, check
+answer `400 ambiguous_credential`. A Bearer whose JWS header names an
+on-behalf type goes to the on-behalf path; one that carries the property of a
+registered verifier goes to that verifier (check 35h, below); any other
+Bearer counts as no credential. So no token ever goes to two verifiers. The MCP self-call forwards such a key in `x-api-key`. Block 35, check
 35a, fails any other file in `src/` that reads the `Authorization` header:
 `.get("authorization")`, the name kept in a variable or used as an index,
 and every way to read all headers at once (`Object.fromEntries(headers)`,
@@ -1325,13 +1325,19 @@ without a reason. `tests/unit/public-paths.test.ts`,
 **Tenant export with files (check 35b).** A Lab that stores files sets
 `EXPORT_FILES` in the Lab-owned `src/server/services/platform-export-files.ts`
 to an async generator of `{ organisationId, path, read }` for ONE organisation (default
-`null`). Only then, and only when the caller sends `Accept: application/zip`,
-`/api/platform/export` answers with a streamed ZIP (stored, ZIP64, one chunk
+`null`). Then `/api/platform/export` answers with a streamed ZIP unless the
+caller asks for JSON only (`application/json` named and no `application/zip`,
+`application/*` or `*/*` with a quality above 0); without `EXPORT_FILES` the
+answer is always JSON. The platform's collector sends
+`Accept: application/json, application/zip`, tells the answers apart by
+`Content-Type` and compares `X-Organisation-Id`, which the ZIP carries; it
+stores the ZIP as it is. The ZIP (stored, ZIP64, one chunk
 in memory, `src/lib/zip-stream.ts`): `export.json` first (the same envelope as
 the JSON answer), the files under `files/`, `incomplete.json` last with
 `{ incomplete: [paths] }` for unsafe paths (traversal, absolute, control
-characters) and failed reads. Without the header the JSON answer is
-unchanged. Key and organisation checks come first, as before. Check 35b
+characters) and failed reads. `tests/unit/platform-export-zip.test.ts`
+covers no header, the platform's header, `*/*`, JSON only and a Lab without
+files. Key and organisation checks come first, as before. Check 35b
 fails a missing `EXPORT_FILES` export, a non-null value without a query,
 any Prisma read (`findMany`, `findFirst`, `findUnique`, `groupBy`,
 `aggregate`) whose own `where` does not name `organisationId` plainly
@@ -1367,6 +1373,58 @@ name with or without the Lab prefix (`<labkey>_<name>`), and any own scope or
 area. `tools/list` never lists an alias that equals a real tool name, so a
 read tool's annotations can never be shown for a destructive tool. `tests/unit/mcp-server.test.ts`,
 `tests/unit/lab-extensions.test.ts`.
+
+**Registered bearer verifiers (check 35h).** A Lab whose customers' programs
+already sent a token that is not a Lab key (an MCP client signed in through
+the Lab's own OAuth door, a Suite token forwarded by another Beyondles
+product) registers it in the Lab-owned `src/lib/bearer-verifiers.ts`. Only
+two verifiers exist, both built by the frame (`src/lib/bearer-door.ts`):
+`oauthDoorVerifier({ name, door, doors, scopes })` for the door made with
+`createOAuthDoor` of the shared module `oauth-door` (chosen by the door's
+`<access>_` / `<refresh>_` + 64 hex form, verified by the door's own
+`verifyBearer`: hash lookup in this Lab's store, ACCESS kind, not revoked, not
+expired; a token of another Lab's door is unknown here), and
+`suiteSessionVerifier({ name, doors, scopes })` (chosen by the unverified
+`iss` `company-brain`, `aud` `brain-app`, `type` `access`, verified with
+exactly the cookie check, `verifySuiteToken` in `src/lib/auth.ts`). A token
+goes to the one verifier whose property it carries, never to a second one;
+one verifier per kind. A verified token is a person in an organisation and
+then runs every check of a USER key: the door list (`v1`, `mcp`; `mcp` needs
+`v1`, unlisted door = 401), release gate, rate limit, the person's access at
+the platform (no access 403, gone or withdrawn 401), the organisation mirror on
+writes, and every function's own scope check against the registered `scopes`
+(never `*`). `via` is `bearer`, `bearer` names verifier, token id and client;
+the tool-door call log writes it as `api-key`. Register only what the Lab
+accepted before. Check 35h fails anything but the two factory calls in the
+list, any key besides `name`, `door`, `doors`, `scopes`, a missing literal
+scope list, `*`, inline code (function, arrow, class, `fetch`, a setting,
+`matches:`, `verify:`, spread), a `door` that is not imported from a Lab module
+built with `createOAuthDoor` from `@/lib/oauth-door`, and any other Lab file
+that uses the factories. `tests/unit/bearer-verifiers.test.ts`,
+`tests/unit/lab-extensions.test.ts`.
+
+**Platform routes for callers of many organisations (check 35i).** The
+machine door is per organisation; no key there ever reads across
+organisations in one call. A Beyondles product that feeds or reads a Lab for
+many organisations at once (an event relay, platform-wide figures) therefore
+gets a Lab platform route instead, like the frame's `/api/platform/*`: listed
+in the Lab-owned `src/lib/lab-platform-routes.ts` as literal
+`{ id, keyVariable, reason }`, served at
+`src/app/api/lab-platform/<id>/route.ts`, every exported handler starting with
+`checkLabPlatformKey(request, "<id>")` (`src/lib/lab-platform-door.ts`):
+`X-API-Key` against the route's own setting `LAB_PLATFORM_<NAME>_KEY`, constant
+time; unset, shorter than 32 characters, shaped like a Lab key or a Beyondles
+key, or equal to another key setting = `503`, never open. One key per route:
+it opens no other route and no customer function (it is no Lab key, so the
+machine door answers 401). Such a route never opens the machine door, is not
+in the manifest or the MCP catalogue, and where it writes per organisation it
+takes the organisation from a validated body field and names it in every
+`where`. The middleware lets `/api/lab-platform/` through (the route checks
+its key). Check 35i fails an unlisted route, a listed id without a route, a
+handler that does not start with the key check, the machine door in such a
+route, a bad or repeated key variable, a key variable missing in
+`.env.example`, and the key check anywhere else.
+`tests/unit/lab-platform-door.test.ts`, `tests/unit/lab-extensions.test.ts`.
 
 **Dev port of the MCP self-call (check 35g).** Without `MCP_SELF_BASE_URL`
 and `PORT`, the MCP self-call goes to `http://127.0.0.1:<LAB_DEV_PORT>`.

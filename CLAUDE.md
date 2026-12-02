@@ -67,6 +67,12 @@ Change freely (this is the product):
   state words only, synchronous, no database or network (check 35d).
 - `src/lib/customer-domains.ts` — customer domains for public pages, off
   by default; verified domains only (check 35f).
+- `src/lib/bearer-verifiers.ts` — extra Bearer tokens the Lab already
+  accepted (its OAuth door, a forwarded Suite token), only as
+  `oauthDoorVerifier` / `suiteSessionVerifier` calls (check 35h).
+- `src/lib/lab-platform-routes.ts` and `src/app/api/lab-platform/<id>/route.ts`
+  — routes for a Beyondles product acting for many organisations, each with
+  its own `LAB_PLATFORM_<NAME>_KEY` and `checkLabPlatformKey` first (check 35i).
 - `src/lib/public-paths.ts` — the Lab's own public paths (`{ path, reason }`,
   no imports, never at or above a frame path); each route there answers 401
   or 404 itself, never a redirect (check 35c).
@@ -76,7 +82,7 @@ Never change (this is the frame, reviewed centrally):
 - `src/lib/auth.ts`, `src/middleware.ts`, `src/lib/jwt-guard.ts`,
   `src/instrumentation.ts`, `src/lib/rbac.ts`, `src/lib/access-rules.ts`,
   `src/lib/platform-access.ts`, `src/lib/platform/**`, `src/lib/api-auth.ts`,
-  `src/lib/api-keys.ts`, `src/lib/credential.ts`, `src/lib/request-host.ts`, `src/lib/public-paths-rules.ts`, `src/lib/zip-stream.ts`, `src/lib/api-errors.ts`, `src/lib/service-errors.ts`,
+  `src/lib/api-keys.ts`, `src/lib/credential.ts`, `src/lib/bearer-door.ts`, `src/lib/lab-platform-door.ts`, `src/lib/request-host.ts`, `src/lib/public-paths-rules.ts`, `src/lib/zip-stream.ts`, `src/lib/api-errors.ts`, `src/lib/service-errors.ts`,
   `src/lib/scopes.ts` (except `LAB_SCOPES` and `LAB_SCOPE_FLAGS`), `src/lib/rate-limit.ts`, `src/lib/actor.ts`,
   `src/lib/audit.ts`, `src/lib/subject-erasure.ts`, `src/lib/tool-door/**`, `src/lib/platform-client/**`,
   `src/lib/brain-client/**`, `src/lib/doors/**` and `src/lib/notifications/**`
@@ -254,7 +260,13 @@ Never change (this is the frame, reviewed centrally):
   only on the address go into `ADDRESS_PLAN` with an executor in
   `ADDRESS_EXECUTORS` (organisation and address in every `where`). A Lab key also works as `Authorization: Bearer <key>`;
   credentials are read only by `readCredential()` (`src/lib/credential.ts`,
-  check 35a), never by a route itself. A page open without sign-in goes into
+  check 35a), never by a route itself. A token that is not a key (the Lab's
+  OAuth door, a forwarded Suite token) is accepted only when registered in
+  `src/lib/bearer-verifiers.ts` (check 35h); it then acts as a USER key of
+  its person and every scope check still runs. A caller for many
+  organisations never gets a machine-door key: it gets a listed Lab platform
+  route with its own key (check 35i). With `EXPORT_FILES` set the tenant
+  export answers the ZIP unless the caller asks for JSON only. A page open without sign-in goes into
   `LAB_PUBLIC_PATHS` (`src/lib/public-paths.ts`, check 35c), never into the
   middleware. Stored files join the tenant export through `EXPORT_FILES`
   (`src/server/services/platform-export-files.ts`, check 35b), never through

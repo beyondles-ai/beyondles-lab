@@ -46,17 +46,39 @@ describe("export route: streamed ZIP", () => {
     state.files = null;
   });
 
-  it("keeps the JSON answer without Accept: application/zip, even with files", async () => {
+  it("answers the ZIP when the Lab has files and the caller sends no Accept header", async () => {
     vi.stubEnv("PLATFORM_EXPORT_KEY", "k");
     state.files = async function* () {};
     const res = await GET(request());
-    expect(res.headers.get("content-type")).toContain("application/json");
+    expect(res.headers.get("content-type")).toBe("application/zip");
+    expect(res.headers.get("x-organisation-id")).toBe(ORG);
   });
 
-  it("keeps the JSON answer when the Lab has no files (EXPORT_FILES null)", async () => {
+  it("answers the ZIP for the platform's own Accept header and for */*", async () => {
     vi.stubEnv("PLATFORM_EXPORT_KEY", "k");
-    const res = await GET(request("application/zip"));
-    expect(res.headers.get("content-type")).toContain("application/json");
+    state.files = async function* () {};
+    for (const accept of ["application/json, application/zip", "*/*", "application/json, */*;q=0.1", "application/*"]) {
+      const res = await GET(request(accept));
+      expect(res.headers.get("content-type"), accept).toBe("application/zip");
+    }
+  });
+
+  it("answers JSON when the caller asks for application/json only", async () => {
+    vi.stubEnv("PLATFORM_EXPORT_KEY", "k");
+    state.files = async function* () {};
+    for (const accept of ["application/json", "application/json; charset=utf-8", "application/json, application/zip;q=0"]) {
+      const res = await GET(request(accept));
+      expect(res.headers.get("content-type"), accept).toContain("application/json");
+    }
+  });
+
+  it("keeps the JSON answer when the Lab has no files (EXPORT_FILES null), whatever the caller accepts", async () => {
+    vi.stubEnv("PLATFORM_EXPORT_KEY", "k");
+    for (const accept of [undefined, "application/zip", "application/json, application/zip"]) {
+      const res = await GET(request(accept));
+      expect(res.headers.get("content-type")).toContain("application/json");
+      expect(res.headers.get("x-organisation-id")).toBeNull();
+    }
   });
 
   it("streams export.json first, files, then incomplete.json for unsafe or failed files", async () => {
@@ -98,7 +120,10 @@ describe("export route: streamed ZIP", () => {
   it("checks the key before anything, also for a ZIP request", async () => {
     vi.stubEnv("PLATFORM_EXPORT_KEY", "other");
     state.files = async function* () {};
-    const res = await GET(request("application/zip"));
-    expect(res.status).toBe(401);
+    for (const accept of ["application/zip", undefined]) {
+      const res = await GET(request(accept));
+      expect(res.status).toBe(401);
+      expect(res.headers.get("content-type")).toContain("application/json");
+    }
   });
 });

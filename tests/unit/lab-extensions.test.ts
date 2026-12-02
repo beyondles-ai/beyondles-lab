@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { credentialReaderFindings, exportFilesFindings, healthExtraFindings, publicPathFindings, toolAliasFindings, devPortFindings, customerDomainFindings } from "../../scripts/support/lab-extensions.mjs";
+import { credentialReaderFindings, exportFilesFindings, healthExtraFindings, publicPathFindings, toolAliasFindings, devPortFindings, customerDomainFindings, bearerVerifierFindings, labPlatformRouteFindings } from "../../scripts/support/lab-extensions.mjs";
 
 describe("check 35a: one reader of the Authorization header", () => {
   it("passes the frame helper and a route that uses readCredential", () => {
@@ -234,5 +234,98 @@ describe("block 35 hardening: bypasses found in review stay closed", () => {
     const text =
       "export const CUSTOMER_DOMAINS_ENABLED = true;\nconst verified = true;\nexport function isCustomerDomain(h: string): boolean { return verified; }\n";
     expect(customerDomainFindings([{ rel: "src/lib/customer-domains.ts", text }]).join("\n")).toContain("verified flag");
+  });
+});
+
+
+describe("check 35h: registered bearer verifiers", () => {
+  const rel = "src/lib/bearer-verifiers.ts";
+  const oauthModule = {
+    rel: "src/lib/oauth.ts",
+    text: 'import { createOAuthDoor } from "@/lib/oauth-door";\nexport const oauthDoor = createOAuthDoor({ settings, store, session, checkPerson });',
+  };
+  it("passes the empty template list and the two factories with a door built by the shared module", () => {
+    expect(bearerVerifierFindings([{ rel, text: "export const BEARER_VERIFIERS: readonly BearerVerifier[] = [];" }])).toEqual([]);
+    expect(
+      bearerVerifierFindings([
+        oauthModule,
+        {
+          rel,
+          text: [
+            'import { oauthDoorVerifier, suiteSessionVerifier, type BearerVerifier } from "@/lib/bearer-door";',
+            'import { oauthDoor } from "@/lib/oauth";',
+            "export const BEARER_VERIFIERS: readonly BearerVerifier[] = [",
+            '  oauthDoorVerifier({ name: "oauth", door: oauthDoor, doors: ["v1", "mcp"], scopes: ["read", "write"] }),',
+            '  suiteSessionVerifier({ name: "suite-session", doors: ["v1"], scopes: ["read"] }),',
+            "];",
+          ].join("\n"),
+        },
+      ]),
+    ).toEqual([]);
+  });
+
+  it("fails an inline verifier, a skipped scope list, '*' and a door not built by the shared module", () => {
+    const findings = bearerVerifierFindings([
+      { rel: "src/lib/my-door.ts", text: "export const myDoor = { verifyBearer: async () => ({ ok: true }) };" },
+      {
+        rel,
+        text: [
+          'import { oauthDoorVerifier } from "@/lib/bearer-door";',
+          'import { myDoor } from "@/lib/my-door";',
+          "export const BEARER_VERIFIERS = [",
+          '  { kind: "oauth-door", name: "x", matches: () => true, verify: async () => ({ ok: true }) },',
+          '  oauthDoorVerifier({ name: "o", door: myDoor, doors: ["v1"], skipScopeCheck: true }),',
+          '  oauthDoorVerifier({ name: "p", door: myDoor, doors: ["v1"], scopes: ["*"] }),',
+          "];",
+        ].join("\n"),
+      },
+    ]).join("\n");
+    expect(findings).toMatch(/arrow function/);
+    expect(findings).toMatch(/inline verifier part/);
+    expect(findings).toMatch(/is not a call of/);
+    expect(findings).toMatch(/key "skipScopeCheck"/);
+    expect(findings).toMatch(/no literal scopes list/);
+    expect(findings).toMatch(/scope "\*"/);
+    expect(findings).toMatch(/createOAuthDoor/);
+    expect(findings).toMatch(/check 35h/);
+  });
+
+  it("fails a Lab file that builds a verifier outside the registration", () => {
+    const findings = bearerVerifierFindings([
+      { rel: "src/app/api/v1/x/route.ts", text: 'import { suiteSessionVerifier } from "@/lib/bearer-door";\nsuiteSessionVerifier({});' },
+    ]);
+    expect(findings).toHaveLength(1);
+  });
+});
+
+describe("check 35i: Lab platform routes", () => {
+  const list = (body: string) => ({ rel: "src/lib/lab-platform-routes.ts", text: `export const LAB_PLATFORM_ROUTES: readonly LabPlatformRoute[] = [${body}];` });
+  const entry = '{ id: "events", keyVariable: "LAB_PLATFORM_EVENTS_KEY", reason: "event feed of a product for all organisations" }';
+  const route = (text: string) => ({ rel: "src/app/api/lab-platform/events/route.ts", text });
+  const good =
+    'import { checkLabPlatformKey } from "@/lib/lab-platform-door";\nexport async function POST(request: Request) {\n  const auth = checkLabPlatformKey(request, "events");\n  if (!auth.ok) return fail(auth);\n}';
+
+  it("passes the empty template list and a listed, keyed route", () => {
+    expect(labPlatformRouteFindings([list("")])).toEqual([]);
+    expect(labPlatformRouteFindings([list(entry), route(good)], "LAB_PLATFORM_EVENTS_KEY=\n")).toEqual([]);
+  });
+
+  it("fails an unlisted route, a missing key check, the machine door, a bad key name and a missing .env.example line", () => {
+    const findings = labPlatformRouteFindings(
+      [
+        list('{ id: "events", keyVariable: "EVENTS_SECRET", reason: "event feed of a product" }'),
+        route('export async function GET(request: Request) {\n  const caller = await openMachineDoor(request, "listEvents");\n}'),
+        { rel: "src/app/api/lab-platform/other/route.ts", text: good },
+        { rel: "src/app/api/v1/x/route.ts", text: 'checkLabPlatformKey(request, "events");' },
+      ],
+      "",
+    ).join("\n");
+    expect(findings).toMatch(/LAB_PLATFORM_<NAME>_KEY/);
+    expect(findings).toMatch(/\.env\.example/);
+    expect(findings).toMatch(/never opens the machine door/);
+    expect(findings).toMatch(/GET does not start with checkLabPlatformKey/);
+    expect(findings).toMatch(/other\/route\.ts: platform route not listed/);
+    expect(findings).toMatch(/outside src\/app\/api\/lab-platform/);
+    expect(findings).toMatch(/check 35i/);
   });
 });
