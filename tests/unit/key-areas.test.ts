@@ -49,7 +49,7 @@ const manifest = real.read(MANIFEST);
  * The cases mutate this Lab's own files, so they name no example area: A is
  * the first area that is not the frame's "keys", B another one.
  */
-const A = AREAS.find((a) => a.id !== "keys") ?? AREAS[0];
+const A = AREAS.find((a) => (a.id as string) !== "keys") ?? AREAS[0];
 const B = AREAS.find((a) => a.id !== A.id)!;
 
 /** The manifest text of the first function in area `area` (one entry, up to its area line). */

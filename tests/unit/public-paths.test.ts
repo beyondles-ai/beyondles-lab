@@ -18,7 +18,10 @@ describe("public paths (Dev #496, item 5)", () => {
     expect(isPublicPath("/dashboard", [{ path: "/share", reason: "x" }])).toBe(false);
   });
 
-  it("the template ships an empty Lab list", () => {
-    expect(LAB_PUBLIC_PATHS).toEqual([]);
+  it("every Lab entry is a plain path with a reason (a Lab may list its own)", () => {
+    for (const entry of LAB_PUBLIC_PATHS) {
+      expect(entry.path).toMatch(/^\/[a-z0-9][a-z0-9/_-]*$/);
+      expect(entry.reason.trim().length).toBeGreaterThan(0);
+    }
   });
 });
