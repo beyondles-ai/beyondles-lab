@@ -176,12 +176,35 @@ describe("block 6: no hard-coded Suite address", () => {
   });
 });
 
+describe("block 29: the one self-address helper (src/lib/self-address.ts)", () => {
+  it("a loopback literal anywhere else still fails, the MCP server and the middleware included", () => {
+    const out = requestAddressFindings(
+      ctxOf({
+        "src/lib/mcp/server.ts": "return `http://127.0.0.1:${port}`;\n",
+        "src/middleware.ts": 'const base = process.env.EMBED_LOOKUP_BASE ?? "http://127.0.0.1:3000";\n',
+        "src/lib/self-address-extra.ts": 'return "http://localhost:3390";\n',
+      }),
+    );
+    expect(out.map((f: string) => f.split(":")[0]).sort()).toEqual([
+      "src/lib/mcp/server.ts",
+      "src/lib/self-address-extra.ts",
+      "src/middleware.ts",
+    ]);
+  });
+  it("the helper itself may not read the request", () => {
+    const out = requestAddressFindings(
+      ctxOf({ "src/lib/self-address.ts": "export const x = (r: NextRequest) => r.nextUrl.origin;\n" }),
+    );
+    expect(out).toHaveLength(1);
+  });
+});
+
 describe("block 29: no request-derived or local addresses", () => {
-  it("passes the MCP self-call default, a configured origin and an outside address", () => {
+  it("passes the frame's self-address helper, a configured origin and an outside address", () => {
     expect(
       requestAddressFindings(
         ctxOf({
-          "src/lib/mcp/server.ts": 'return "http://127.0.0.1:3390";\n',
+          "src/lib/self-address.ts": 'return "http://127.0.0.1:3390";\n',
           "src/lib/a.ts":
             "const o = new URL(process.env.NEXT_PUBLIC_APP_URL!).origin;\nconst s = new URL(record.sourceUrl).origin;\n",
           "src/app/api/v1/search/route.ts":
@@ -267,6 +290,25 @@ describe("blocks 25 and 27: the Lab's contract probe (src/lib/contract-check.ts)
     });
     expect(tokenFloorFindings(ctx)).toEqual([]);
     expect(doorCallFindings(ctx)).toEqual([]);
+  });
+
+  it("the probe may also give a reasoning model the full 1024; every other file keeps the floor", () => {
+    expect(
+      tokenFloorFindings(ctxOf({ "src/lib/contract-check.ts": guarded + "complete({ maxTokens: 1024 });\n" })),
+    ).toEqual([]);
+    const elsewhere = tokenFloorFindings(
+      ctxOf({
+        "src/lib/contract-check-helper.ts": "complete({ maxTokens: 8 });\n",
+        "src/server/jobs/contract-check.ts": "complete({ maxTokens: 8 });\n",
+        "src/lib/contract-check.ts": guarded + "complete({ maxTokens: 0 });\ncomplete({ maxTokens: 16 });\n",
+      }),
+    );
+    expect(elsewhere.map((f: string) => f.split(": ")[0]).sort()).toEqual([
+      "src/lib/contract-check-helper.ts:1",
+      "src/lib/contract-check.ts:3",
+      "src/lib/contract-check.ts:4",
+      "src/server/jobs/contract-check.ts:1",
+    ]);
   });
 
   it("still fails 9 tokens, an unlisted edge and a probe without the production guard", () => {
@@ -609,5 +651,29 @@ describe("block 15: no usage figure in a Lab", () => {
       "src/app/(app)/page.tsx:2: renders a usage tile (packageUsageTile)",
       "src/app/(app)/page.tsx:3: calls the Suite's usage endpoint (/api/platform/usage-status)",
     ]);
+  });
+});
+
+describe("block 4: the retired PLATFORM_SSO_URL until its end date", () => {
+  const reader =
+    'const NEW_NAME = "NEXT_PUBLIC_PLATFORM_URL";\nconst OLD_NAME = "PLATFORM_SSO_URL";\nexport const url = () => process.env[NEW_NAME] ?? process.env[OLD_NAME];\n';
+  const before = new Date("2027-01-15T12:00:00Z");
+  const after = new Date("2027-02-01T00:00:00Z");
+  const sso = (out: string[]) => out.filter((f) => f.includes("PLATFORM_SSO_URL"));
+
+  it("passes one src file that reads it only as the fallback of NEXT_PUBLIC_PLATFORM_URL, before the end date", () => {
+    expect(sso(providerFindings(ctxOf({ "src/lib/platform/url.ts": reader }), { today: before }))).toEqual([]);
+  });
+  it("still fails after the end date, in a second file, without the new name, or as a setting", () => {
+    expect(sso(providerFindings(ctxOf({ "src/lib/platform/url.ts": reader }), { today: after }))).toHaveLength(1);
+    expect(
+      sso(providerFindings(ctxOf({ "src/lib/platform/url.ts": reader, "src/lib/b.ts": reader }), { today: before })),
+    ).toHaveLength(2);
+    expect(
+      sso(providerFindings(ctxOf({ "src/lib/a.ts": 'const u = process.env.PLATFORM_SSO_URL;\n' }), { today: before })),
+    ).toHaveLength(1);
+    expect(
+      sso(providerFindings(ctxOf({ ".env.example": "PLATFORM_SSO_URL=\n", "docker/docker-compose.yml": "PLATFORM_SSO_URL: x\n" }), { today: before })),
+    ).toHaveLength(2);
   });
 });

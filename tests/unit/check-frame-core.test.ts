@@ -764,7 +764,9 @@ describe("the command line", () => {
     delete env.GITHUB_BASE_REF;
     delete env.GITHUB_HEAD_REF;
     const run = spawnSync(process.execPath, [script], { encoding: "utf8", env });
-    expect(run.status).toBe(0);
+    // Red in a Lab while `npm run check:frame` still has findings: fix those
+    // first, this case then turns green by itself.
+    expect(run.status, `check:frame has findings (this case is red until they are fixed):\n${run.stdout.slice(-2000)}`).toBe(0);
     // The template skips the real-Lab blocks (8, 10b) and names them.
     // In a Lab block 8 runs, so only 10b is skipped there.
     expect(run.stdout).toMatch(/Frame check passed \(skipped: (8, )?10b\)\./);

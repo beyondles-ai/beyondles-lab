@@ -188,6 +188,46 @@ describe("block 22: deploy and shell scripts", () => {
   });
 });
 
+describe("block 22: a Lab's daily full backup", () => {
+  it("passes the one supported way: each part through the host's encrypted dump call", () => {
+    const out = deployFindings(
+      ctxOf({
+        "ops/cron/daily-backup.sh": [
+          'DAILY="$BACKUPS/daily"',
+          '/opt/scripts/pre-deploy-dump.sh dump "$DAILY" -- \\',
+          "  docker exec examplelab-production-postgres-1 pg_dump -U examplelab -d examplelab -Fc",
+          '/opt/scripts/pre-deploy-dump.sh dump "$DAILY/files" -- tar -C /opt/examplelab -cf - storage .env',
+          'PRE_DEPLOY_DUMP_KEEP=7 /opt/scripts/pre-deploy-dump.sh dump "$DAILY" -- bash -c "pg_dump -Fc x | cat"',
+        ].join("\n"),
+      }),
+    );
+    expect(out).toEqual([]);
+  });
+
+  it("still fails a dump or an archive of .env that only stands next to the call", () => {
+    const out = deployFindings(
+      ctxOf({
+        "scripts/backup.sh": [
+          "echo /opt/scripts/pre-deploy-dump.sh; pg_dump -Fc x > /tmp/x.dump",
+          "pg_dump -Fc x > /tmp/x.dump # pre-deploy-dump.sh",
+          "tar -czf /opt/examplelab/backups/full.tgz storage .env",
+          'pre-deploy-dump.sh dump "$D" -- true && pg_dump x > y',
+          "pre-deploy-dump.sh dump \"$D\" -- sh -c 'pg_dump x > /tmp/plain; cat /tmp/plain'",
+          'pre-deploy-dump.sh dump "$D" -- pg_dump x | tee /tmp/plain',
+        ].join("\n"),
+      }),
+    );
+    expect(out.map((f: string) => f.split(" outside")[0])).toEqual([
+      "scripts/backup.sh:1: a database dump",
+      "scripts/backup.sh:2: a database dump",
+      "scripts/backup.sh:3: an archive of .env or the storage",
+      "scripts/backup.sh:4: a database dump",
+      "scripts/backup.sh:5: a database dump",
+      "scripts/backup.sh:6: a database dump",
+    ]);
+  });
+});
+
 describe("block 23: Compose services", () => {
   it("passes the template's stack with its staging override and the one-shot toolchain", () => {
     expect(

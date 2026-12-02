@@ -111,3 +111,27 @@ describe("the template's own scripts", () => {
     expect(files.some((f) => alertCalls(f.text).length > 0)).toBe(true);
   });
 });
+
+describe("block 17: flags passed through a bash array", () => {
+  const head = 'MAILER=/opt/scripts/alert-mail.sh\n';
+  it("passes an array whose every assignment carries the three flags", () => {
+    const text =
+      head +
+      'DESK=(--check "server.labs.x" --environment "$ENVIRONMENT" --level 2 --after 3)\n' +
+      '"$MAILER" --key x "${DESK[@]}" --resolve "ok"\n' +
+      'printf "x" | "$MAILER" --key x "${DESK[@]}" "subject"\n';
+    expect(alertCalls(text).map((c) => c.missing)).toEqual([[], []]);
+  });
+  it("still fails when an assignment drops a flag, empties the array or unsets it", () => {
+    const emptied = head + 'DESK=(--check c --environment e --level 2)\ngrep -q x "$MAILER" || DESK=()\n"$MAILER" "${DESK[@]}" s\n';
+    expect(alertCalls(emptied)[0].missing).toEqual(["--check", "--environment", "--level"]);
+    const partial = head + 'DESK=(--check c --level 2)\n"$MAILER" "${DESK[@]}" s\n';
+    expect(alertCalls(partial)[0].missing).toHaveLength(3);
+    const unset = head + 'DESK=(--check c --environment e --level 2)\nunset DESK\n"$MAILER" "${DESK[@]}" s\n';
+    expect(alertCalls(unset)[0].missing).toHaveLength(3);
+    const element = head + 'DESK=(--check c --environment e --level 2)\nDESK[1]=--other\n"$MAILER" "${DESK[@]}" s\n';
+    expect(alertCalls(element)[0].missing).toHaveLength(3);
+    const unknown = head + '"$MAILER" "${OTHER[@]}" s\n';
+    expect(alertCalls(unknown)[0].missing).toHaveLength(3);
+  });
+});

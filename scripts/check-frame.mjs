@@ -127,6 +127,7 @@ import {
   maskCustomerColourHex,
   maskLineIndexes,
   nativeDialogHits,
+  inlineStyleColourHits,
   publicPathsOf,
 } from "./support/design-rules.mjs";
 
@@ -771,6 +772,9 @@ function design(ctx) {
         .join("\n");
       for (const { n, what } of inlineColourHits(codeText))
         out.push(`${rel}:${n}: ${what}${usedNote(rel)}`);
+      if (/\.[jt]sx$/.test(rel))
+        for (const { n, what } of inlineStyleColourHits(codeOnly(ctx.read(rel))))
+          out.push(`${rel}:${n}: ${what}${usedNote(rel)}`);
     }
     if (/\.tsx$/.test(rel)) {
       const jsx = codeOnly(ctx.read(rel));

@@ -302,6 +302,85 @@ export function inlineColourHits(code) {
   return out;
 }
 
+/**
+ * A colour set in an inline style object of a closed page
+ * (`style={{ background: stage.color }}`). A colour the customer stored is
+ * data and goes through `customerColourStyle()` / `<CustomerColour>`
+ * (src/lib/customer-colour.ts), which checks it is a hex colour; a UI colour
+ * is a Beyondles class. Passes: a theme variable (`"var(--bad)"`), the
+ * keywords `transparent`, `currentColor`, `inherit`, and a spread of the
+ * helper (`{ ...customerColourStyle(label.colour), width: 8 }`). A style
+ * object built in a variable first is left to the review.
+ */
+const STYLE_COLOUR_PROPS =
+  /(?<![\w-])(color|background|backgroundColor|borderColor|border(?:Top|Right|Bottom|Left)Color|outlineColor|fill|stroke|accentColor|caretColor|textDecorationColor)\s*:\s*/g;
+const STYLE_COLOUR_OK = /^(["'`])(?:var\(--[\w-]+\)|transparent|currentColor|inherit)\1$/;
+
+export function inlineStyleColourHits(code) {
+  const out = [];
+  for (const m of code.matchAll(/\bstyle\s*=\s*\{\s*\{/g)) {
+    const start = m.index + m[0].length;
+    let depth = 1;
+    let i = start;
+    let quote = null;
+    for (; i < code.length && depth > 0; i += 1) {
+      const c = code[i];
+      if (quote) {
+        if (c === "\\") i += 1;
+        else if (c === quote) quote = null;
+        continue;
+      }
+      if (c === '"' || c === "'" || c === "`") quote = c;
+      else if (c === "{" || c === "(" || c === "[") depth += 1;
+      else if (c === "}" || c === ")" || c === "]") depth -= 1;
+    }
+    const body = code.slice(start, i - 1);
+    // A spread that brings its own colour (`...{ color: x }`,
+    // `...(on ? { background: x } : {})`) is a colour from code too; only a
+    // spread of the helper passes.
+    for (const s of body.matchAll(/\.\.\.\s*/g)) {
+      const before = body.slice(0, s.index);
+      const level = [...before].reduce((d, c) => d + ("{([".includes(c) ? 1 : ")}]".includes(c) ? -1 : 0), 0);
+      if (level !== 0) continue;
+      const rest = body.slice(s.index + s[0].length);
+      let d = 0;
+      let end = rest.length;
+      for (let k = 0; k < rest.length; k += 1) {
+        const c = rest[k];
+        if ("{([".includes(c)) d += 1;
+        else if (")}]".includes(c)) d -= 1;
+        else if (c === "," && d === 0) {
+          end = k;
+          break;
+        }
+      }
+      const expr = rest.slice(0, end);
+      if (/^customerColourStyle\s*\(/.test(expr)) continue;
+      if (new RegExp(STYLE_COLOUR_PROPS.source).test(expr))
+        out.push({
+          n: lineOf(code, start + s.index),
+          what: "inline colour from code (a spread that sets a colour): a colour the customer stored goes through customerColourStyle() or <CustomerColour> (src/lib/customer-colour.ts)",
+        });
+    }
+    for (const p of body.matchAll(STYLE_COLOUR_PROPS)) {
+      // Only properties at the top level of the object.
+      const before = body.slice(0, p.index);
+      const level = [...before].reduce((d, c) => d + ("{([".includes(c) ? 1 : ")}]".includes(c) ? -1 : 0), 0);
+      if (level !== 0) continue;
+      const rest = body.slice(p.index + p[0].length);
+      const value = rest.split(/,(?![^(]*\))|\n/)[0].trim();
+      if (STYLE_COLOUR_OK.test(value)) continue;
+      // A quoted hex literal is already the raw hex rule's finding (one finding per cause).
+      if (/^(["'`])#[0-9a-fA-F]{3,8}\1$/.test(value)) continue;
+      out.push({
+        n: lineOf(code, start + p.index),
+        what: `inline colour from code (${p[1]}: ${value}): a UI colour is a Beyondles class; a colour the customer stored goes through customerColourStyle() or <CustomerColour> (src/lib/customer-colour.ts)`,
+      });
+    }
+  }
+  return out;
+}
+
 const DIALOG =
   /(?<![\w.$])(confirm|alert|prompt)\s*\(|\bwindow\.(confirm|alert|prompt)\s*\(/;
 

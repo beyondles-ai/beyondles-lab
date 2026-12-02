@@ -12,8 +12,10 @@
  * Why 29: the Host and X-Forwarded-* headers are set by whoever sends the
  * request. A callback, link or redirect built from them can point anywhere;
  * a localhost literal breaks the moment the code runs in a container. The
- * Lab's own address comes from NEXT_PUBLIC_APP_URL. src/lib/mcp/server.ts is
- * the documented exception: its in-container self-call defaults to 127.0.0.1.
+ * Lab's own address comes from NEXT_PUBLIC_APP_URL (publicBaseUrl). A call of
+ * the Lab to itself inside its container uses selfBaseUrl() from
+ * src/lib/self-address.ts, the one file that may hold a loopback literal;
+ * every other rule still applies to it.
  */
 import { codeFilesIn, grepCode, isTestFile } from "./driver.mjs";
 
@@ -39,7 +41,10 @@ export function suiteAddressFindings(ctx) {
   );
 }
 
-export const REQUEST_ADDRESS_EXCEPTIONS = ["src/lib/mcp/server.ts"];
+/** The one file allowed a loopback literal (and nothing else of block 29). */
+export const SELF_ADDRESS_FILE = "src/lib/self-address.ts";
+export const REQUEST_ADDRESS_EXCEPTIONS = [];
+const LOOPBACK_RULE = 3;
 
 const RULES = [
   [
@@ -80,10 +85,12 @@ export function requestAddressFindings(ctx) {
   for (const { rel, n, line } of grepCode(ctx, files, (l) =>
     RULES.some(([re]) => re.test(l)),
   )) {
-    const what = RULES.find(([re]) => re.test(line))[1];
+    const hits = RULES.filter(([re]) => re.test(line));
+    if (rel === SELF_ADDRESS_FILE && hits.length === 1 && hits[0] === RULES[LOOPBACK_RULE]) continue;
+    const what = hits[0][1];
     if (rel === HOST_READER && PLAIN_HOST_READ.test(line) && RULES.filter(([re]) => re.test(line)).length === 1 && !/x-forwarded/i.test(line)) continue;
     out.push(
-      `${rel}:${n}: ${what}; take the Lab's own address from NEXT_PUBLIC_APP_URL (and the Suite's from NEXT_PUBLIC_PLATFORM_URL); for a same-origin check compare the Origin header with new URL(process.env.NEXT_PUBLIC_APP_URL).host`,
+      `${rel}:${n}: ${what}; take the Lab's own address from NEXT_PUBLIC_APP_URL (publicBaseUrl), a self-call from selfBaseUrl() in src/lib/self-address.ts (and the Suite's from NEXT_PUBLIC_PLATFORM_URL); for a same-origin check compare the Origin header with new URL(process.env.NEXT_PUBLIC_APP_URL).host`,
     );
   }
   return out;

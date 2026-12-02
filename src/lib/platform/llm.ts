@@ -286,6 +286,12 @@ export interface DoorCallOptions {
    * may already have run and been billed when the answer got lost.
    */
   retryOnNetworkError?: boolean;
+  /**
+   * Never repeat the call, not even on 429/503: for a call where a 503 may
+   * already have cost money (a video job start, platform-api docs "Video
+   * jobs"). The caller repeats it itself with the same idempotency key.
+   */
+  noRetry?: boolean;
   /** The door's body limit for this path: a larger JSON body is refused as `VALIDATION` without a call. */
   maxBodyBytes?: number;
   /** Tests: the pause between attempts. */
@@ -356,7 +362,7 @@ export async function postDoor(
       message: envelope?.error?.message ?? `The platform answered HTTP ${res.status}.`,
     };
     // A refusal is a decision (see AI_REFUSAL_CODES): the same answer again, never a retry.
-    if (!RETRY_STATUSES.has(res.status) || aiRefusalCode(last)) return last;
+    if (options.noRetry || !RETRY_STATUSES.has(res.status) || aiRefusalCode(last)) return last;
     if (attempt < MAX_ATTEMPTS) await sleep(500 * attempt);
   }
   return last;

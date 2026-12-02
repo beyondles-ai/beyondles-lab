@@ -98,9 +98,39 @@ function commandStart(segment) {
   }
 }
 
+/**
+ * Bash arrays that carry the three flags (`DESK=(--check ... --environment
+ * ... --level 2)`, called as `"$MAILER" "${DESK[@]}"`). An array counts only
+ * when EVERY assignment of it in the file is a whole `NAME=( ... )` list that
+ * names all three flags: an emptied (`DESK=()`), partial, element-wise
+ * (`DESK[1]=`), appended-to-elsewhere-only or unset array does not count, so a
+ * script that can drop the flags on some path still fails. Returns the
+ * array name mapped to its (first) list text.
+ */
+export function flagArrays(text) {
+  const lists = new Map();
+  const broken = new Set();
+  const code = shellCommandLines(text).map((l) => l.text).join("\n");
+  for (const m of code.matchAll(/(?:^|[\s;&|(])(?:(?:local|declare|readonly)\s+(?:-a\s+)?)?([A-Za-z_]\w*)(\+?)=\(([^)]*)\)/g)) {
+    const [, name, plus, body] = m;
+    if (plus) continue; // `+=` only adds
+    const whole = ALERT_FLAGS.every((flag) => new RegExp(String.raw`(?:^|\s)${flag}(?:[\s=]|$)`).test(body));
+    if (!whole) broken.add(name);
+    else if (!lists.has(name)) lists.set(name, body);
+  }
+  for (const m of code.matchAll(/(?:^|[\s;&|])([A-Za-z_]\w*)\[[^\]]*\]=/g)) broken.add(m[1]);
+  for (const m of code.matchAll(/\bunset\s+([A-Za-z_]\w*)/g)) broken.add(m[1]);
+  for (const m of code.matchAll(/\b(?:read|mapfile|readarray)\b[^\n]*?\s([A-Za-z_]\w*)\s*$/gm)) broken.add(m[1]);
+  for (const name of broken) lists.delete(name);
+  return lists;
+}
+
 /** The calls of the alert client in one script: `{ line, flags missing }`. */
 export function alertCalls(text) {
   const variables = alertClientVariables(text);
+  const arrays = flagArrays(text);
+  const expand = (segment) =>
+    segment.replace(/"?\$\{([A-Za-z_]\w*)\[[@*]\]\}"?/g, (all, name) => (arrays.has(name) ? ` ${arrays.get(name)} ` : all));
   const direct = new RegExp(String.raw`^["']?${CLIENT}["']?(?:\s|$)`);
   const calls = [];
   for (const { line, text: logical } of shellCommandLines(text)) {
@@ -109,7 +139,7 @@ export function alertCalls(text) {
       const variable = /^["']?\$(?:\{(\w+)\}|(\w+))["']?(?:\s|$)/.exec(start);
       const isCall = direct.test(start) || (variable && variables.has((variable[1] ?? variable[2]).toLowerCase()));
       if (!isCall) continue;
-      const missing = ALERT_FLAGS.filter((flag) => !new RegExp(String.raw`(?:^|\s)${flag}(?:[\s=]|$)`).test(segment));
+      const missing = ALERT_FLAGS.filter((flag) => !new RegExp(String.raw`(?:^|\s)${flag}(?:[\s=]|$)`).test(expand(segment)));
       calls.push({ line, missing });
     }
   }

@@ -21,8 +21,15 @@ function req(key?: string, path = "/api/lab-platform/events"): Request {
 }
 
 describe("Lab platform routes (check 35i)", () => {
-  it("the template lists none", () => {
-    expect(LAB_PLATFORM_ROUTES).toEqual([]);
+  it("every listed route has an id, its own LAB_PLATFORM_<NAME>_KEY and a reason (a Lab may list its own)", () => {
+    const ids = new Set<string>();
+    for (const r of LAB_PLATFORM_ROUTES) {
+      expect(r.id).toMatch(/^[a-z][a-z0-9-]*$/);
+      expect(r.keyVariable).toMatch(/^LAB_PLATFORM_[A-Z0-9_]+_KEY$/);
+      expect(r.reason.trim().length).toBeGreaterThan(0);
+      expect(ids.has(r.id)).toBe(false);
+      ids.add(r.id);
+    }
   });
 
   it("opens a listed route with its own key", () => {

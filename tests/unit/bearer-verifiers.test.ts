@@ -195,8 +195,13 @@ describe("a verified token is a person in an organisation with scopes, and every
 
   it("the function's scope check still runs: a read-only oauth token cannot write", async () => {
     const key = await requireApiKey(req("/api/v1/notes", { authorization: `Bearer ${live}` }, "POST"));
-    expect(() => requireScope(key, FUNCTIONS.createNote)).toThrow(/insufficient|lacks/);
-    expect(() => requireScope(key, FUNCTIONS.listNotes)).not.toThrow();
+    // One read and one write function of THIS Lab's manifest (any Lab's vocabulary).
+    const entries = Object.values(FUNCTIONS) as { scopes: readonly string[] }[];
+    const readOnly = entries.find((f) => f.scopes.length > 0 && f.scopes.every((s) => s === "read"));
+    const writing = entries.find((f) => f.scopes.includes("write"));
+    if (writing) expect(() => requireScope(key, writing as never)).toThrow(/insufficient|lacks/);
+    if (readOnly) expect(() => requireScope(key, readOnly as never)).not.toThrow();
+    expect(readOnly ?? writing).toBeDefined();
   });
 
   it("the release gate and the person's access still decide", async () => {

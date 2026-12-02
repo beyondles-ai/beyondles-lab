@@ -102,6 +102,9 @@ export const PAYING_FUNCTIONS = [
   "postDoor",
   "generateImage",
   "transcribe",
+  "generateSpeech",
+  "generateMusic",
+  "startVideo",
   "embed",
 ];
 /** The door client's paid modules, by alias or relative path. */

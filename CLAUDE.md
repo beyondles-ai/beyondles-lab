@@ -85,6 +85,9 @@ Change freely (this is the product):
 - `src/lib/lab-platform-routes.ts` and `src/app/api/lab-platform/<id>/route.ts`
   — routes for a Beyondles product acting for many organisations, each with
   its own `LAB_PLATFORM_<NAME>_KEY` and `checkLabPlatformKey` first (check 35i).
+- `src/lib/retired-tables.ts` — `RETIRED_TABLES`: an old notification table
+  kept only so export and deletion cover its old rows (`{ model, reason }`,
+  in both platform-export and platform-delete, nothing writes to it; block 33).
 - `src/lib/public-paths.ts` — the Lab's own public paths (`{ path, reason }`,
   no imports, never at or above a frame path); each route there answers 401
   or 404 itself, never a redirect (check 35c).
@@ -94,7 +97,7 @@ Never change (this is the frame, reviewed centrally):
 - `src/lib/auth.ts`, `src/middleware.ts`, `src/lib/jwt-guard.ts`,
   `src/instrumentation.ts`, `src/lib/rbac.ts`, `src/lib/access-rules.ts`,
   `src/lib/platform-access.ts`, `src/lib/platform/**`, `src/lib/api-auth.ts`,
-  `src/lib/api-keys.ts`, `src/lib/credential.ts`, `src/lib/bearer-door.ts`, `src/lib/lab-platform-door.ts`, `src/lib/request-host.ts`, `src/lib/public-paths-rules.ts`, `src/lib/zip-stream.ts`, `src/lib/api-errors.ts`, `src/lib/service-errors.ts`,
+  `src/lib/api-keys.ts`, `src/lib/credential.ts`, `src/lib/bearer-door.ts`, `src/lib/lab-platform-door.ts`, `src/lib/request-host.ts`, `src/lib/self-address.ts`, `src/lib/customer-colour.ts`, `src/lib/confirm.ts`, `src/components/frame/**`, `src/lib/public-paths-rules.ts`, `src/lib/zip-stream.ts`, `src/lib/api-errors.ts`, `src/lib/service-errors.ts`,
   `src/lib/scopes.ts` (except `LAB_SCOPES` and `LAB_SCOPE_FLAGS`), `src/lib/rate-limit.ts`, `src/lib/actor.ts`,
   `src/lib/audit.ts`, `src/lib/subject-erasure.ts`, `src/lib/tool-door/**`, `src/lib/platform-client/**`,
   `src/lib/brain-client/**`, `src/lib/doors/**` and `src/lib/notifications/**`
@@ -302,7 +305,7 @@ Never change (this is the frame, reviewed centrally):
   dev port lives once in `LAB_DEV_PORT` (`src/lib/lab.ts`) and must equal
   package.json `"dev"` (check 35g). A raw probe of a platform edge lives
   only in `src/lib/contract-check.ts`: paths from `CONTRACT_PROBE_EDGES`,
-  `maxTokens` at most 8 (`/api/llm/route` is the free routing question), guarded by `contractProbeAllowed()` (blocks 25/27). Public pages under a
+  `maxTokens` at most 8 or at least 1024 (`/api/llm/route` is the free routing question), guarded by `contractProbeAllowed()` (blocks 25/27). Media (image, speech, music, video jobs and their download) only through `src/lib/platform/media.ts`, a video always with its `callerKey` (check 35q). Absolute links from `publicBaseUrl()`, a self-call from `selfBaseUrl()` (`src/lib/self-address.ts`, the one loopback literal; block 29). A colour the customer stored only through `customerColourStyle()` / `<CustomerColour>`, never another colour in an inline style (block 13). Destructive actions ask with `<ConfirmForm>` and check `isConfirmed(formData)` on the server. A daily backup only as `pre-deploy-dump.sh dump <dir> -- <command>` per part (block 22). Alert flags may sit in a bash array that always holds all three (block 17). `PLATFORM_SSO_URL` only as the fallback in one file until 2027-01-31 (block 4). The legal footer is the frame's; a Lab adds none. A change between two values is written in words ("moved from {from} to {to}"), never with an arrow. Public pages under a
   customer's own domain: switch on `CUSTOMER_DOMAINS_ENABLED` in
   `src/lib/customer-domains.ts` and match only verified domains; such a host
   reaches only `LAB_PUBLIC_PATHS` (check 35f). The host is read only by

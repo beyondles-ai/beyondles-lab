@@ -15,6 +15,7 @@ import {
   MAIL_ENV,
   MAIL_SDKS,
   RETIRED_ENV,
+  retiredGraceFiles,
 } from "./frame-rules.mjs";
 import {
   codeFilesIn,
@@ -88,7 +89,7 @@ const depsOf = (data) => ({
   ...data?.peerDependencies,
 });
 
-export function providerFindings(ctx) {
+export function providerFindings(ctx, { today = new Date() } = {}) {
   const out = [];
   for (const { rel, data } of packageFiles(ctx)) {
     if (!data) {
@@ -118,10 +119,15 @@ export function providerFindings(ctx) {
     .flatMap((d) => ctx.under(d))
     .concat(ctx.files.includes(".env.example") ? [".env.example"] : [])
     .filter((rel) => !isFrameCheck(rel) && !isBinary(rel));
+  const grace = retiredGraceFiles(
+    sources.map((rel) => ({ rel, code: codeLines(ctx.read(rel), kindOf(rel)).map((l) => l.line).join("\n") })),
+    today,
+  );
   for (const rel of sources) {
     const text = ctx.read(rel);
     const kind = kindOf(rel);
-    const hit = codeLines(text, kind).find(({ line }) => forbiddenEnv(line));
+    const inGrace = (line) => grace.has(rel) && !AI_PROVIDER_ENV.test(line) && !MAIL_ENV.test(line);
+    const hit = codeLines(text, kind).find(({ line }) => forbiddenEnv(line) && !inGrace(line));
     if (hit)
       out.push(
         `${rel}:${hit.n}: uses a forbidden variable (${hit.line.trim()}); provider keys and mail settings live on the platform only`,
