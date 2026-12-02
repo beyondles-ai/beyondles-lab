@@ -27,6 +27,12 @@
  *       client, and uses a setting only as a test (`Boolean(process.env.X)`,
  *       `process.env.X ? "ok" : ...`, `=== / !==`), never its value.
  *
+ *  35f  src/lib/customer-domains.ts (Lab-owned) exports CUSTOMER_DOMAINS_ENABLED
+ *       (false by default) and a synchronous isCustomerDomain(); when enabled
+ *       it filters by a `verified` flag. Only the middleware imports
+ *       src/lib/request-host.ts.
+ *  35g  src/lib/lab.ts LAB_DEV_PORT equals the package.json dev port.
+ *
  * Text rules on purpose (no parser): comments are blanked first, so a
  * comment may NAME a rule. A finding names the file and the rule.
  */
@@ -205,6 +211,35 @@ export function devPortFindings(files, pkg) {
   return [];
 }
 
+const CUSTOMER_DOMAINS = "src/lib/customer-domains.ts";
+const HOST_HELPER = "src/lib/request-host.ts";
+
+/**
+ * 35f: customer domains stay off, or match only verified domains, and only
+ * the middleware and the frame helper ever touch the host.
+ */
+export function customerDomainFindings(files) {
+  const why = "(docs/FRAME.md 7c, check 35f)";
+  const out = [];
+  const file = files.find((f) => f.rel === CUSTOMER_DOMAINS);
+  if (!file) return [`missing ${CUSTOMER_DOMAINS} ${why}`];
+  const code = codeOnly(file.text);
+  const flag = code.match(/export\s+const\s+CUSTOMER_DOMAINS_ENABLED\s*=\s*(true|false)\s*;/)?.[1];
+  if (!flag) out.push(`${CUSTOMER_DOMAINS}: export const CUSTOMER_DOMAINS_ENABLED = true | false; is missing ${why}`);
+  if (!/export\s+function\s+isCustomerDomain\s*\(/.test(code))
+    out.push(`${CUSTOMER_DOMAINS}: does not export a synchronous function isCustomerDomain() ${why}`);
+  if (/\bawait\b|\bfetch\s*\(|from\s+["'][^"']*(?:prisma|\/db|doors|platform-client|brain-client)/.test(code))
+    out.push(`${CUSTOMER_DOMAINS}: runs in the middleware; no await, fetch, database or door ${why}`);
+  if (flag === "true" && !/\bverified\b/.test(code))
+    out.push(`${CUSTOMER_DOMAINS}: CUSTOMER_DOMAINS_ENABLED is true but isCustomerDomain() does not filter by a verified flag ${why}`);
+  for (const f of files) {
+    if (f.rel === HOST_HELPER || f.rel === "src/middleware.ts" || GENERATED.test(f.rel)) continue;
+    if (/from\s+["']@\/lib\/request-host["']/.test(codeOnly(f.text)))
+      out.push(`${f.rel}: imports request-host; only the middleware recognises a customer domain, never a callback, mail or address ${why}`);
+  }
+  return out;
+}
+
 /** Block 35: every Lab extension rule. */
 export function labExtensionFindings({ files, pkg }) {
   return [
@@ -213,6 +248,7 @@ export function labExtensionFindings({ files, pkg }) {
     ...healthExtraFindings(files),
     ...publicPathFindings(files),
     ...toolAliasFindings(files),
+    ...customerDomainFindings(files),
     ...(pkg ? devPortFindings(files, pkg) : []),
   ];
 }

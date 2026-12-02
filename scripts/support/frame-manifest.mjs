@@ -63,6 +63,7 @@ export const FRAME_FILES = [
   "src/lib/api-auth.ts",
   "src/lib/api-keys.ts",
   "src/lib/credential.ts",
+  "src/lib/request-host.ts",
   "src/lib/public-paths-rules.ts",
   "src/lib/zip-stream.ts",
   "src/lib/service-errors.ts",

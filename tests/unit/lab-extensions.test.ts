@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { credentialReaderFindings, exportFilesFindings, healthExtraFindings, publicPathFindings, toolAliasFindings, devPortFindings } from "../../scripts/support/lab-extensions.mjs";
+import { credentialReaderFindings, exportFilesFindings, healthExtraFindings, publicPathFindings, toolAliasFindings, devPortFindings, customerDomainFindings } from "../../scripts/support/lab-extensions.mjs";
 
 describe("check 35a: one reader of the Authorization header", () => {
   it("passes the frame helper and a route that uses readCredential", () => {
@@ -153,5 +153,23 @@ describe("check 35g: the MCP self-call dev port equals the dev script", () => {
     expect(devPortFindings([lab("3391")], pkg)[0]).toContain("check 35g");
     expect(devPortFindings([{ rel: "src/lib/lab.ts", text: "" }], pkg)[0]).toContain("check 35g");
     expect(devPortFindings([lab("3390")], { scripts: { dev: "next dev" } })[0]).toContain("check 35g");
+  });
+});
+
+describe("check 35f: customer domains", () => {
+  const cd = (text: string) => ({ rel: "src/lib/customer-domains.ts", text });
+  const imp = { text: 'import { requestHost } from "@/lib/request-host";\n' };
+  const off = "export const CUSTOMER_DOMAINS_ENABLED = false;\nexport function isCustomerDomain(_h: string): boolean { return false; }\n";
+  const on = 'const LIST = [{ host: "a.test", verified: true }];\nexport const CUSTOMER_DOMAINS_ENABLED = true;\nexport function isCustomerDomain(h: string): boolean { return LIST.some((d) => d.verified && d.host === h); }\n';
+  it("passes the default and an enabled list filtered by verified", () => {
+    expect(customerDomainFindings([cd(off)])).toEqual([]);
+    expect(customerDomainFindings([cd(on), { rel: "src/middleware.ts", ...imp }])).toEqual([]);
+  });
+  it("fails an enabled list without verified filter, an await, a missing file and another importer", () => {
+    const unverified = 'export const CUSTOMER_DOMAINS_ENABLED = true;\nexport function isCustomerDomain(h: string): boolean { return h.endsWith(".test"); }\n';
+    expect(customerDomainFindings([cd(unverified)])[0]).toContain("verified flag");
+    expect(customerDomainFindings([cd(off + 'const x = await fetch("u");\n')])[0]).toContain("no await");
+    expect(customerDomainFindings([])[0]).toContain("missing");
+    expect(customerDomainFindings([cd(off), { rel: "src/server/mail.ts", ...imp }])[0]).toContain("src/server/mail.ts");
   });
 });

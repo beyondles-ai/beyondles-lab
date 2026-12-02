@@ -87,7 +87,7 @@ shared number (section 7, block 24).
   `http://localhost`, `http://127.0.0.1` or `http://0.0.0.0` string literal
   (comments are not read). An outside address that is configured or stored
   is not request-derived and passes. The one exception is the documented
-  in-container self-call default of `src/lib/mcp/server.ts` (section 5.7). A
+  in-container self-call default of `src/lib/mcp/server.ts` (section 5.7), and `src/lib/request-host.ts` may read the plain `host` header to recognise a verified customer domain (section 7c, check 35f). A
   request can name any host; an address built from it sends people and
   tokens wherever the caller wants.
 - **No login address without the platform URL.** Without
@@ -1362,6 +1362,27 @@ file, still fails. The frame's own probe (`src/server/jobs/contract-edges.ts`)
 is unchanged. `tests/unit/check-frame-code.test.ts`,
 `tests/unit/contract-probe.test.ts`.
 
+**Customer domains for public pages (check 35f, narrow block 29 relaxation).**
+A Lab whose public pages are opened under a customer's own domain switches
+on `CUSTOMER_DOMAINS_ENABLED` in the Lab-owned `src/lib/customer-domains.ts`
+and implements the synchronous `isCustomerDomain(host)` over a list of
+domains the customer has verified (filtered by a `verified` flag). The
+host comes only from the frame helper `src/lib/request-host.ts`: it reads
+the plain `Host` header, never `X-Forwarded-Host`, lowercased, port
+stripped, plain host names only. On a verified customer host the middleware
+lets through only `LAB_PUBLIC_PATHS` (not the frame's public paths) and
+sets `x-lab-host`; everything else answers 404, with or without a cookie.
+On any other host a client-sent `x-lab-host` is dropped. The host is never
+used for callbacks, mail or absolute addresses: only the middleware imports
+`request-host.ts`. Check 35f fails a missing file, async, fetch, database
+or door code in it, an enabled list without the verified filter, and any
+other importer of the helper. Block 29 accepts the plain `host` read in
+`src/lib/request-host.ts` only; `x-forwarded-*` there and `host` anywhere
+else still fail. This is a narrow relaxation of rule 29 and is on the
+owner's list. `tests/unit/request-host.test.ts`,
+`tests/unit/middleware-customer-domains.test.ts`,
+`tests/unit/lab-extensions.test.ts`, `tests/unit/check-frame-code.test.ts`.
+
 ## 8. What the frame does NOT do
 
 It does not write your product. Replace `Note` with your objects, keep the
@@ -2011,7 +2032,7 @@ test; only the rest is review.
   address literals in `src/`, comments ignored; a configured or stored
   outside address passes. For a same-origin check compare the `Origin`
   header with `new URL(process.env.NEXT_PUBLIC_APP_URL).host`. Why: an address built from the request goes
-  wherever the caller wants. Enforced by: check block 29.
+  wherever the caller wants. Narrow exception: the plain `host` read in `src/lib/request-host.ts` (section 7c, check 35f). Enforced by: check block 29.
 - **30 No staff mail, no own push.** Section 7b. Why: operations go to the
   reporting desk and notifications to the notify door, never to a mailbox
   from a Lab. Enforced by: check block 30 (block 33 holds the rest of the

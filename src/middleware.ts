@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { platformCookieName } from "@/lib/session-cookies";
-import { isPublicPath as isPublicPathIn } from "@/lib/public-paths-rules";
+import { isPublicPath as isPublicPathIn, matchesPublicPath } from "@/lib/public-paths-rules";
+import { requestHost } from "@/lib/request-host";
+import { CUSTOMER_DOMAINS_ENABLED, isCustomerDomain } from "@/lib/customer-domains";
 import { LAB_PUBLIC_PATHS } from "@/lib/public-paths";
 
 /**
@@ -19,9 +21,32 @@ export function isPublicPath(pathname: string): boolean {
   return isPublicPathIn(pathname, LAB_PUBLIC_PATHS);
 }
 
+/** Drops a client-sent x-lab-host; set only for a verified customer domain. */
+function withoutLabHost(request: NextRequest): NextResponse {
+  if (!request.headers.has("x-lab-host")) return NextResponse.next();
+  const headers = new Headers(request.headers);
+  headers.delete("x-lab-host");
+  return NextResponse.next({ request: { headers } });
+}
+
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  if (isPublicPath(pathname)) return NextResponse.next();
+
+  // Dev #496 item 11: a verified customer domain (src/lib/customer-domains.ts,
+  // check 35f) reaches only the Lab's own public paths, everything else 404.
+  if (CUSTOMER_DOMAINS_ENABLED) {
+    const host = requestHost(request);
+    if (host && isCustomerDomain(host)) {
+      if (!LAB_PUBLIC_PATHS.some(({ path }) => matchesPublicPath(pathname, path))) {
+        return new NextResponse("Not found.", { status: 404 });
+      }
+      const headers = new Headers(request.headers);
+      headers.set("x-lab-host", host);
+      return NextResponse.next({ request: { headers } });
+    }
+  }
+
+  if (isPublicPath(pathname)) return withoutLabHost(request);
 
   // The Suite cookie of THIS environment (card #466, `src/lib/session-cookies.ts`):
   // with a suffix set, the production cookie arrives under its own name and is
@@ -31,6 +56,7 @@ export function middleware(request: NextRequest) {
     // so `rbac.requireSession` can send the person back here after signing
     // in. Always overwritten: a value sent by the client is never trusted.
     const headers = new Headers(request.headers);
+    headers.delete("x-lab-host");
     headers.set("x-lab-pathname", `${pathname}${request.nextUrl.search}`);
     return NextResponse.next({ request: { headers } });
   }

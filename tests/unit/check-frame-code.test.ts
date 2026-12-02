@@ -210,6 +210,24 @@ describe("block 29: no request-derived or local addresses", () => {
       "src/server/jobs/send.ts:1: a localhost address in code",
     ]);
   });
+
+  it("lets only src/lib/request-host.ts read the plain Host header (#496 item 11)", () => {
+    expect(
+      requestAddressFindings(ctxOf({ "src/lib/request-host.ts": 'const raw = request.headers.get("host");\n' })),
+    ).toEqual([]);
+    const out = requestAddressFindings(
+      ctxOf({
+        "src/lib/request-host.ts": 'const f = request.headers.get("x-forwarded-host");\n',
+        "src/lib/customer-domains.ts": 'const h = request.headers.get("host");\n',
+        "src/middleware.ts": 'const h = request.headers.get("host");\n',
+      }),
+    );
+    expect(out.map((f: string) => f.split(":")[0]).sort()).toEqual([
+      "src/lib/customer-domains.ts",
+      "src/lib/request-host.ts",
+      "src/middleware.ts",
+    ]);
+  });
 });
 
 describe("block 25: token floor", () => {
