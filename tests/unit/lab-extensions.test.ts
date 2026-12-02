@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { credentialReaderFindings, exportFilesFindings, healthExtraFindings, publicPathFindings } from "../../scripts/support/lab-extensions.mjs";
+import { credentialReaderFindings, exportFilesFindings, healthExtraFindings, publicPathFindings, toolAliasFindings } from "../../scripts/support/lab-extensions.mjs";
 
 describe("check 35a: one reader of the Authorization header", () => {
   it("passes the frame helper and a route that uses readCredential", () => {
@@ -110,5 +110,33 @@ describe("check 35b: Lab export files", () => {
       },
     ]);
     expect(findings).toHaveLength(3);
+  });
+});
+
+describe("check 35e: legacy tool aliases", () => {
+  const rel = "src/lib/mcp/catalog.ts";
+  it("passes a catalogue without aliases and one with narrow, unique aliases", () => {
+    expect(toolAliasFindings([{ rel, text: "name: `${TOOL_PREFIX}list_notes`," }])).toEqual([]);
+    expect(
+      toolAliasFindings([
+        { rel, text: 'name: `${TOOL_PREFIX}list_notes`,\n    aliases: ["notes_list", "list_all_notes"],\n    scopes: ["read"],' },
+      ]),
+    ).toEqual([]);
+  });
+
+  it("fails a bad pattern, a duplicate, another tool's name and an own scope or area", () => {
+    const findings = toolAliasFindings([
+      {
+        rel,
+        text: [
+          "name: `${TOOL_PREFIX}list_notes`,",
+          'aliases: ["Notes-List", "dup", "dup", "get_note"],',
+          "name: `${TOOL_PREFIX}get_note`,",
+          'aliases: [{ name: "old", scopes: ["admin"], area: "x" }],',
+        ].join("\n"),
+      },
+    ]);
+    expect(findings.length).toBeGreaterThanOrEqual(4);
+    expect(findings.every((f) => f.includes("check 35e"))).toBe(true);
   });
 });

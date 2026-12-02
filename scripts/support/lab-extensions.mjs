@@ -18,6 +18,9 @@
  *       not "/" or "/api", has no wildcard, never sits at, below or above a
  *       frame path, and names its reason.
  *
+ *  35e  src/lib/mcp/catalog.ts: legacy tool `aliases` are literal arrays of
+ *       plain names (lowercase, digits, `_`), unique across the catalogue,
+ *       never another tool's name and never carry their own scope or area.
  *  35d  src/lib/health-extra.ts (Lab-owned, public answer) stays cheap and
  *       says only state words: it exports labHealthFields, has no async code,
  *       no fetch, no import of the database, Prisma, a door or a generated
@@ -148,6 +151,43 @@ export function exportFilesFindings(files) {
   return out;
 }
 
+const CATALOG_FILE = "src/lib/mcp/catalog.ts";
+const ALIAS_NAME = /^[a-z][a-z0-9_]{1,63}$/;
+
+/** 35e: legacy tool aliases stay plain names that inherit everything from their tool. */
+export function toolAliasFindings(files) {
+  const file = files.find((f) => f.rel === CATALOG_FILE);
+  if (!file) return [];
+  const why = "(docs/FRAME.md 7c, check 35e)";
+  const code = file.text;
+  const out = [];
+  const toolNames = new Set(
+    [...code.matchAll(/\bname\s*:\s*`\$\{TOOL_PREFIX\}([a-z0-9_]+)`/g)].map((m) => m[1]),
+  );
+  const seen = new Set();
+  for (const m of code.matchAll(/\baliases\s*:\s*\[([^\]]*)\]/g)) {
+    const body = m[1];
+    if (/[{}]|\bscopes?\b|\barea\b/.test(body)) {
+      out.push(`${CATALOG_FILE}: an alias carries its own scope or area; an alias inherits its tool's ${why}`);
+      continue;
+    }
+    const items = body.split(",").map((x) => x.trim()).filter(Boolean);
+    for (const item of items) {
+      const lit = item.match(/^(["'])([^"'`]*)\1$/);
+      if (!lit) {
+        out.push(`${CATALOG_FILE}: alias ${item} is not a plain string literal ${why}`);
+        continue;
+      }
+      const name = lit[2];
+      if (!ALIAS_NAME.test(name)) out.push(`${CATALOG_FILE}: alias "${name}" is not lowercase letters, digits and _ ${why}`);
+      if (seen.has(name)) out.push(`${CATALOG_FILE}: alias "${name}" is listed twice ${why}`);
+      if (toolNames.has(name)) out.push(`${CATALOG_FILE}: alias "${name}" is another tool's name ${why}`);
+      seen.add(name);
+    }
+  }
+  return out;
+}
+
 /** Block 35: every Lab extension rule. */
 export function labExtensionFindings({ files }) {
   return [
@@ -155,5 +195,6 @@ export function labExtensionFindings({ files }) {
     ...exportFilesFindings(files),
     ...healthExtraFindings(files),
     ...publicPathFindings(files),
+    ...toolAliasFindings(files),
   ];
 }

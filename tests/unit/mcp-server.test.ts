@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TOOL_DEFINITIONS, TOOL_NAMES, type ToolDefinition } from "@/lib/mcp/catalog";
-import { callTool, listTools, resolveSelfBaseUrl, type McpServerContext } from "@/lib/mcp/server";
+import { callTool, listTools, resolveSelfBaseUrl, resolveTool, type McpServerContext } from "@/lib/mcp/server";
 import { LAB_KEY } from "@/lib/lab";
 
 const ORG = "11111111-1111-4111-8111-111111111111";
@@ -162,5 +162,34 @@ describe("resolveSelfBaseUrl", () => {
     expect(resolveSelfBaseUrl()).toBe("http://127.0.0.1:3000");
     vi.stubEnv("PORT", "");
     expect(resolveSelfBaseUrl()).toBe("http://127.0.0.1:3390");
+  });
+});
+
+describe("legacy tool names (aliases)", () => {
+  const base: ToolDefinition = {
+    name: `${LAB_KEY}_list_notes`,
+    aliases: ["notes_list"],
+    description: "Test entry: lists notes.",
+    inputSchema: { type: "object", properties: {} },
+    scopes: ["read"],
+    access: "read",
+    idempotent: true,
+    title: { de: "Notizen auflisten", en: "List notes" },
+    toCall: () => ({ method: "GET", path: "/api/v1/notes" }),
+  };
+
+  it("lists an alias as its own tool with '(old name)' in the title and the same marker", () => {
+    const tools = listTools([base]);
+    expect(tools.map((t) => t.name)).toEqual([`${LAB_KEY}_list_notes`, "notes_list"]);
+    const alias = tools[1];
+    expect(alias.title).toBe("List notes (old name)");
+    expect(alias.inputSchema).toEqual(tools[0].inputSchema);
+    expect(alias.annotations?.readOnlyHint).toBe(true);
+  });
+
+  it("resolves an alias to the canonical tool, never the other way round", () => {
+    expect(resolveTool("notes_list", [base])?.name).toBe(`${LAB_KEY}_list_notes`);
+    expect(resolveTool(`${LAB_KEY}_list_notes`, [base])?.name).toBe(`${LAB_KEY}_list_notes`);
+    expect(resolveTool("unknown", [base])).toBeUndefined();
   });
 });

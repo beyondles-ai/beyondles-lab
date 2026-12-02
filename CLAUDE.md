@@ -252,7 +252,8 @@ Never change (this is the frame, reviewed centrally):
   `LAB_PUBLIC_PATHS` (`src/lib/public-paths.ts`, check 35c), never into the
   middleware. Stored files join the tenant export through `EXPORT_FILES`
   (`src/server/services/platform-export-files.ts`, check 35b), never through
-  a route of your own.
+  a route of your own. A renamed tool keeps its old name in `aliases` on
+  its catalogue entry (plain names, no own scope or area; check 35e).
 - **Secrets never in git.** `.env` is ignored; `.env.example` has names only.
 
 ## 3. How to add a function (the recipe)

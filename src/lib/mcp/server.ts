@@ -98,22 +98,41 @@ function shorten(text: string, limit = 500): string {
  * tag only on a tool that has one. Exported for the unit test.
  */
 export function listTools(definitions: readonly ToolDefinition[] = TOOL_DEFINITIONS): Tool[] {
-  return definitions.map((t) => {
+  const entries = definitions.flatMap((t) => [
+    { t, name: t.name, title: t.title.en },
+    ...(t.aliases ?? []).map((alias) => ({ t, name: alias, title: `${t.title.en} (old name)` })),
+  ]);
+  return entries.map(({ t, name, title }) => {
     const meta = toolMeta(t);
     return {
-      name: t.name,
-      title: t.title.en,
+      name,
+      title,
       description: t.description,
       // Literal JSON Schema from the catalogue; the SDK types properties as objects.
       inputSchema: t.inputSchema as Tool["inputSchema"],
-      annotations: toolAnnotations(t),
+      annotations: { ...toolAnnotations(t), title },
       ...(meta ? { _meta: meta } : {}),
     };
   });
 }
 
+/**
+ * The tool behind a called name: its own name, or one of its legacy aliases.
+ * An alias runs the canonical tool unchanged (same scopes, same route).
+ */
+export function resolveTool(
+  name: string,
+  definitions: readonly ToolDefinition[] = TOOL_DEFINITIONS,
+): ToolDefinition | undefined {
+  if (definitions === TOOL_DEFINITIONS) {
+    const own = TOOLS_BY_NAME.get(name);
+    if (own) return own;
+  }
+  return definitions.find((t) => t.name === name) ?? definitions.find((t) => t.aliases?.includes(name));
+}
+
 async function runTool(context: McpServerContext, name: string, args: ToolArguments): Promise<CallToolResult> {
-  const tool = TOOLS_BY_NAME.get(name);
+  const tool = resolveTool(name);
   if (!tool) return asError(`Unknown tool: ${name}. Available: ${TOOL_NAMES.join(", ")}.`);
 
   const call = tool.toCall(args);
@@ -160,7 +179,8 @@ export async function callTool(
     organisationId: context.caller.organisationId,
     userId: context.caller.userId,
     agentLevel: context.caller.agentLevel,
-    tool: name,
+    // An alias is logged as its canonical tool, so one tool has one log name.
+    tool: resolveTool(name)?.name ?? name,
     outcome: result.isError ? "error" : "ok",
     tokenId: context.caller.tokenId,
     keyId: context.caller.keyId ?? null,

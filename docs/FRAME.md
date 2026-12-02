@@ -1326,6 +1326,16 @@ a generated client, and any use of a setting other than as a test
 `===`/`!==`). `tests/unit/health-extra.test.ts`,
 `tests/unit/lab-extensions.test.ts`.
 
+**Legacy tool names (check 35e).** A tool in `src/lib/mcp/catalog.ts` may
+carry `aliases: ["old_name"]` so an older agent keeps working after a
+rename. `tools/list` shows each alias as its own entry titled
+"<title> (old name)" with the same schema and annotations; `tools/call`
+runs the canonical tool with its scopes and area, and the call log names
+the canonical tool. Check 35e fails an alias that is not a plain string
+literal of lowercase letters, digits and `_`, a duplicate, another tool's
+name, and any own scope or area. `tests/unit/mcp-server.test.ts`,
+`tests/unit/lab-extensions.test.ts`.
+
 ## 8. What the frame does NOT do
 
 It does not write your product. Replace `Note` with your objects, keep the
