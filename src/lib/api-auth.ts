@@ -113,6 +113,9 @@ export interface ApiKeyContext {
   beyondlesKeyId: string | null;
 }
 
+/** What a Lab's describe rule may read about the caller (src/lib/describe-extra.ts). */
+export type DescribeCaller = Readonly<Pick<ApiKeyContext, "via" | "kind" | "createdByUserId" | "access" | "scopes">>;
+
 /**
  * 403 `insufficient_scope` unless the credential covers the function's scopes:
  * every scope in `fn.scopes`, where the area scope `<area>:read` / `:write`

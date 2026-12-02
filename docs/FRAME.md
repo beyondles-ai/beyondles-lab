@@ -1455,6 +1455,17 @@ not a literal `snake_case: status`, when the status is not 400, 403, 409 or
 or when it lists a frame code again; a frame code also wins at run time.
 A Lab whose public answer has another shape (`{ error: code }`) keeps that
 contract until its owner decides otherwise; that is listed, not changed here.
+
+**Extra rights in the tool description (check 35l).** When a tool's real call
+needs a right the scopes do not carry (for example a publish right that a
+token never has), the Lab names a synchronous rule for that tool in
+`TOOL_EXTRA_RIGHTS` of the Lab-owned `src/lib/describe-extra.ts`. The frame's
+`/api/mcp/describe` ANDs it with the scope check, so the rule can only turn
+`available` to false, never open a tool; a rule that throws counts as no. The
+real call keeps its own refusal. Check 35l fails the file when it imports
+anything but `import type` from `@/lib/api-auth`, uses async, `fetch` or
+`process.env`, or does not export `TOOL_EXTRA_RIGHTS`, and fails any other
+file than the describe route that reads it.
 `tests/unit/lab-error-codes.test.ts`.
 
 **Dev port of the MCP self-call (check 35g).** Without `MCP_SELF_BASE_URL`

@@ -69,6 +69,8 @@ Change freely (this is the product):
 - `src/lib/lab-error-codes.ts` — `LAB_ERROR_CODES`: the Lab's own stable
   error codes (`owner_required: 409`), status 400, 403, 409 or 422, never a
   frame code; thrown as `ServiceError(code, …)` (check 35k).
+- `src/lib/describe-extra.ts` — `TOOL_EXTRA_RIGHTS`: per tool a synchronous
+  rule that can only mark it unavailable in `/api/mcp/describe` (check 35l).
 - `src/lib/health-extra.ts` — extra fields of the public health answer:
   state words only, synchronous, no database or network (check 35d).
 - `src/lib/customer-domains.ts` — customer domains for public pages, off

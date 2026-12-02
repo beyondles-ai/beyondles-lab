@@ -525,6 +525,43 @@ export function labErrorCodeFindings(files) {
   return out;
 }
 
+/**
+ * Check 35l (docs/FRAME.md 7c): src/lib/describe-extra.ts holds the Lab's extra
+ * rights for /api/mcp/describe as synchronous predicates. Only a type import
+ * from @/lib/api-auth, no async, fetch or process.env, and only the describe
+ * route reads TOOL_EXTRA_RIGHTS, so a rule can never grant anything elsewhere.
+ */
+const DESCRIBE_EXTRA = "src/lib/describe-extra.ts";
+const DESCRIBE_ROUTE = "src/app/api/mcp/describe/route.ts";
+
+export function describeExtraFindings(files) {
+  const why = "(docs/FRAME.md 7c, check 35l)";
+  const out = [];
+  const file = files.find((f) => f.rel === DESCRIBE_EXTRA);
+  if (file) {
+    for (const [i, line] of file.text.split(/\r?\n/).entries()) {
+      if (/^\s*(\/\/|\*|\/\*)/.test(line)) continue;
+      const m = /from\s*["']([^"']+)["']|import\s*\(\s*["']([^"']+)["']|require\(\s*["']([^"']+)["']/.exec(line);
+      if (!m) continue;
+      const spec = m[1] ?? m[2] ?? m[3];
+      if (spec === "@/lib/api-auth" && /^\s*import\s+type\b/.test(line)) continue;
+      out.push(`${DESCRIBE_EXTRA}:${i + 1}: imports ${spec}; only \`import type\` from @/lib/api-auth ${why}`);
+    }
+    const code = codeOnly(file.text);
+    if (/\basync\b|\bawait\b/.test(code)) out.push(`${DESCRIBE_EXTRA}: uses async; rules are synchronous ${why}`);
+    if (/\bfetch\s*\(/.test(code)) out.push(`${DESCRIBE_EXTRA}: calls fetch; rules read only the caller ${why}`);
+    if (/\bprocess\s*\.\s*env\b/.test(code)) out.push(`${DESCRIBE_EXTRA}: reads process.env; rules read only the caller ${why}`);
+    if (!/export\s+const\s+TOOL_EXTRA_RIGHTS\b/.test(code))
+      out.push(`${DESCRIBE_EXTRA}: does not export TOOL_EXTRA_RIGHTS ${why}`);
+  }
+  for (const f of files) {
+    if (f.rel === DESCRIBE_EXTRA || f.rel === DESCRIBE_ROUTE || !/^src\/.*\.(ts|tsx|js|mjs)$/.test(f.rel)) continue;
+    if (/TOOL_EXTRA_RIGHTS|["']@\/lib\/describe-extra["']/.test(f.text))
+      out.push(`${f.rel}: reads the describe extra rights; only ${DESCRIBE_ROUTE} may ${why}`);
+  }
+  return out;
+}
+
 /** Block 35: every Lab extension rule. */
 export function labExtensionFindings({ files, pkg, envExample = "" }) {
   return [
@@ -533,6 +570,7 @@ export function labExtensionFindings({ files, pkg, envExample = "" }) {
     ...credentialReaderFindings(files),
     ...sessionStateFindings(files),
     ...labErrorCodeFindings(files),
+    ...describeExtraFindings(files),
     ...exportFilesFindings(files),
     ...healthExtraFindings(files),
     ...publicPathFindings(files),
