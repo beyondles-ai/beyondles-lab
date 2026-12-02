@@ -18,6 +18,10 @@
  *       not "/" or "/api", has no wildcard, never sits at, below or above a
  *       frame path, and names its reason.
  *
+ *  35k  src/lib/lab-error-codes.ts (Lab-owned) exports LAB_ERROR_CODES with
+ *       literal `snake_case: status` entries, no imports; the status is 400,
+ *       403, 409 or 422; a frame code is never listed again.
+ *
  *  35e  src/lib/mcp/catalog.ts: legacy tool `aliases` are literal arrays of
  *       plain names (lowercase, digits, `_`), unique across the catalogue,
  *       never another tool's name and never carry their own scope or area.
@@ -479,6 +483,48 @@ export function sessionStateFindings(files) {
   return out;
 }
 
+const LAB_ERROR_FILE = "src/lib/lab-error-codes.ts";
+const LAB_ERROR_STATUSES = new Set([400, 403, 409, 422]);
+/** Codes of the frame (service-errors.ts and api-errors.ts): never listed again by a Lab. */
+const FRAME_ERROR_CODES = new Set([
+  "not_found", "forbidden", "invalid_request", "conflict", "container_required", "unauthorized",
+  "key_owner_no_access", "key_revoked", "person_gone", "key_check_unavailable", "ambiguous_credential",
+  "token_check_unavailable", "rate_limited", "payload_too_large", "no_product_access", "lab_not_released",
+  "release_check_unavailable", "insufficient_scope", "worker_only", "not_configured", "mcp_disabled",
+  "internal_error", "http_error",
+]);
+
+/** 35k: a Lab's own stable error codes stay a literal, narrow list. */
+export function labErrorCodeFindings(files) {
+  const file = files.find((f) => f.rel === LAB_ERROR_FILE);
+  if (!file) return [];
+  const why = "(docs/FRAME.md 7c, check 35k)";
+  const code = codeOnly(file.text);
+  const out = [];
+  if (/^\s*import\b|\brequire\s*\(|\bimport\s*\(/m.test(code)) out.push(`${LAB_ERROR_FILE}: imports code; the list has no imports ${why}`);
+  const block = /export\s+const\s+LAB_ERROR_CODES\s*=\s*\{([^}]*)\}/.exec(code);
+  if (!block) {
+    out.push(`${LAB_ERROR_FILE}: does not export LAB_ERROR_CODES as an object literal ${why}`);
+    return out;
+  }
+  for (const raw of block[1].split(",")) {
+    const entry = raw.trim();
+    if (!entry) continue;
+    const m = /^["']?([A-Za-z0-9_$]+)["']?\s*:\s*(.+)$/.exec(entry);
+    if (!m) {
+      out.push(`${LAB_ERROR_FILE}: entry "${entry}" is not "name: status" ${why}`);
+      continue;
+    }
+    const [, name, value] = m;
+    if (!/^[a-z][a-z0-9_]{2,48}$/.test(name)) out.push(`${LAB_ERROR_FILE}: code "${name}" is not snake_case (3 to 49 characters) ${why}`);
+    if (FRAME_ERROR_CODES.has(name.toLowerCase())) out.push(`${LAB_ERROR_FILE}: code "${name}" is a frame code; a Lab never lists it again ${why}`);
+    if (!/^\d+$/.test(value.trim())) out.push(`${LAB_ERROR_FILE}: status of "${name}" is not a literal number ${why}`);
+    else if (!LAB_ERROR_STATUSES.has(Number(value.trim())))
+      out.push(`${LAB_ERROR_FILE}: status ${value.trim()} of "${name}" is not allowed; use 400, 403, 409 or 422 ${why}`);
+  }
+  return out;
+}
+
 /** Block 35: every Lab extension rule. */
 export function labExtensionFindings({ files, pkg, envExample = "" }) {
   return [
@@ -486,6 +532,7 @@ export function labExtensionFindings({ files, pkg, envExample = "" }) {
     ...labPlatformRouteFindings(files, envExample),
     ...credentialReaderFindings(files),
     ...sessionStateFindings(files),
+    ...labErrorCodeFindings(files),
     ...exportFilesFindings(files),
     ...healthExtraFindings(files),
     ...publicPathFindings(files),

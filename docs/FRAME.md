@@ -1440,6 +1440,23 @@ answers 401 uses the state functions and answers 503 on `unavailable`; check
 A Lab never asks the Suite's `/api/auth/me` itself.
 `tests/unit/session-unavailable.test.ts`, `tests/unit/lab-extensions.test.ts`.
 
+**Lab-owned stable error codes (check 35k).** A Lab whose programs or
+screens already read its own error code (for example `owner_required`) lists
+it once in the Lab-owned `src/lib/lab-error-codes.ts` as
+`LAB_ERROR_CODES = { owner_required: 409 }`. A service then throws
+`new ServiceError("owner_required", "...")`, and every door carries the code
+unchanged: the HTTP body `{ error: { code, message } }` with that status, the
+server action's `?error=<code>` and the tool text
+`owner_required (HTTP 409): ...`. The frame files `service-errors.ts` and
+`api-errors.ts` stay byte for byte; a Lab never keeps a second error type of
+its own. Check 35k fails the file when it imports anything, when an entry is
+not a literal `snake_case: status`, when the status is not 400, 403, 409 or
+422 (401, 404, 429 and 5xx belong to the frame, so not found stays neutral),
+or when it lists a frame code again; a frame code also wins at run time.
+A Lab whose public answer has another shape (`{ error: code }`) keeps that
+contract until its owner decides otherwise; that is listed, not changed here.
+`tests/unit/lab-error-codes.test.ts`.
+
 **Dev port of the MCP self-call (check 35g).** Without `MCP_SELF_BASE_URL`
 and `PORT`, the MCP self-call goes to `http://127.0.0.1:<LAB_DEV_PORT>`.
 `LAB_DEV_PORT` is declared once in `src/lib/lab.ts`; after `npm run rename`
