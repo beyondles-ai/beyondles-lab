@@ -291,7 +291,7 @@ Never change (this is the frame, reviewed centrally):
   `getOrganisationMembers()` in `src/lib/platform-access.ts`, never an own
   call of the Suite member route (check 35o); the model catalogue only through `listModels()` in
   `src/lib/platform/models.ts`, old model names only in `LAB_MODEL_ALIASES`
-  (`src/lib/model-aliases.ts`, check 35p); text from the anonymise door is sent with `anonymised: true`.
+  (`src/lib/model-aliases.ts`, check 35p); text from the anonymise door is sent with `anonymised: true`. A streamed AI answer only through `streamComplete()` in `src/lib/platform/llm.ts`.
   The sign-in return address keeps the query string by itself, and
   `MCP_ENABLED=false` in the server settings closes the MCP door without
   touching REST. Person deletion reads an optional body `{ email }`; rows that hang

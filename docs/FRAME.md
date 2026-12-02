@@ -348,6 +348,12 @@ in `app-shell/HOST-CONTRACT.md` in the shared repo.
   status. Embeddings are the exception (free, no side effect) and retry a
   network error too. This retry rule lives in `src/lib/platform/llm.ts`,
   which block 18 holds byte for byte to the template.
+- **Streamed answers**: `streamComplete(request, onDelta)` in
+  `src/lib/platform/llm.ts` (door `stream: true`, events `delta`, `done`,
+  `error`). It never throws, returns the same result as `complete`, and
+  `STREAM_CUT` when the stream ends without `done`. A stream is never
+  retried. A Lab keeps no SSE parser of its own for the door; a 502 is
+  never retried either (the provider may already have billed it).
 - **Mail** (rule R17): every mail carries an `idempotencyKey`, and success is
   read from the status in the answer body, never from the HTTP status alone.
 - **Background calls book to the customer** (rule R18). A job that calls the
