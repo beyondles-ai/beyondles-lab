@@ -102,6 +102,18 @@ describe("notification rules (check-frame block 33)", () => {
     expect(code('await fetch(`${base}/api/v1/notify`, { method: "POST" });')[0]).toContain("notify()");
   });
 
+  it("lets a Lab import a person's notification preferences (that call sends nothing)", () => {
+    expect(code('await fetch(`${base}/api/v1/notify/preferences/import`, { method: "POST" });')).toEqual([]);
+    expect(code('const url = "/api/v1/notify/preferences";')).toEqual([]);
+  });
+
+  it("still fails every other spelling of the send door", () => {
+    expect(code('await fetch(`${base}/api/v1/notify?x=1`, { method: "POST" });')[0]).toContain("notify()");
+    expect(code('await fetch(base + "/api/v1/notify/", { method: "POST" });')[0]).toContain("notify()");
+    expect(code('await fetch(`${base}/api/v1/notify/batch`, { method: "POST" });')[0]).toContain("notify()");
+    expect(code('await fetch(`${base}/api/v1/notify/preferencesX`, { method: "POST" });')[0]).toContain("notify()");
+  });
+
   it("lets a comment name the rule", () => {
     expect(code("// never ntfy, never web-push: use notify()\n/* serviceWorker lives in the Suite */\nexport {};")).toEqual([]);
   });
