@@ -11,7 +11,7 @@ vi.mock("server-only", () => ({}));
 
 const h = vi.hoisted(() => ({ scopes: ["things:read"] as string[] }));
 
-vi.mock("@/lib/api-auth", () => ({ requireApiKey: async () => ({ scopes: h.scopes }) }));
+vi.mock("@/lib/api-auth", () => ({ requireApiKey: async () => ({ scopes: h.scopes }), mcpEnabled: () => true, MCP_DISABLED_MESSAGE: "off" }));
 vi.mock("@/lib/mcp/server", () => ({ MCP_SERVER_VERSION: "1.0.0" }));
 vi.mock("@/server/functions.manifest", () => ({
   FUNCTIONS: {

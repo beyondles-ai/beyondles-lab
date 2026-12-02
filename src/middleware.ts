@@ -72,7 +72,10 @@ export function middleware(request: NextRequest) {
   if (!appUrl) {
     return new NextResponse("NEXT_PUBLIC_APP_URL is not configured.", { status: 503 });
   }
-  const callbackUrl = encodeURIComponent(`${appUrl}${pathname}`);
+  // Dev #496: the return address keeps the query string, capped at 2048
+  // characters; a longer one returns to the home page.
+  const page = `${pathname}${request.nextUrl.search}`;
+  const callbackUrl = encodeURIComponent(`${appUrl}${page.length <= 2048 ? page : "/"}`);
   return NextResponse.redirect(`${platformUrl}/login?callbackUrl=${callbackUrl}`);
 }
 

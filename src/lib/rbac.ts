@@ -75,7 +75,10 @@ export function loginUrl(returnPath?: string | null, appBase?: string | null): s
   const login = `${suite}/login`;
   const base = appBase?.trim().replace(/\/+$/, "");
   if (!base || !returnPath || !/^\/(?![/\\])/.test(returnPath)) return login;
-  return `${login}?callbackUrl=${encodeURIComponent(`${base}${returnPath}`)}`;
+  // Dev #496: the page keeps its query string; longer than 2048 characters
+  // returns to the home page.
+  const local = returnPath.length <= 2048 ? returnPath : "/";
+  return `${login}?callbackUrl=${encodeURIComponent(`${base}${local}`)}`;
 }
 
 /**

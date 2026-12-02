@@ -1257,6 +1257,25 @@ refused (block 27).
 failure, including a failing log sink, a mail module that does not load
 (`code=MAIL_FAILED`) and an answer whose body cannot be read.
 
+**Sign-in return address keeps the query string.** Without a cookie the
+middleware sends `callbackUrl = NEXT_PUBLIC_APP_URL + path + query`; with an
+expired token `rbac.loginUrl` does the same from `x-lab-pathname`. Over 2048
+characters the return address is the home page `/`. The base is never the
+request's Host, and a path that is not local (`//host`, `/\host`) still gets
+the plain Suite login. `tests/unit/middleware.test.ts`,
+`tests/unit/rbac-access.test.ts`.
+
+**MCP kill switch.** `MCP_ENABLED=false` (any case) closes `/api/mcp` and
+`/api/mcp/describe` with `503 mcp_disabled` before any credential check;
+empty or any other value keeps them open. REST and screens are unchanged.
+The variable is in `.env.example` and the compose file (block 5b).
+`tests/unit/mcp-door.test.ts`.
+
+**Call log names only the token's sub.** The tool-door log line's `sub` is
+the on-behalf token's own `sub` (`callLogSub` in `src/lib/api-auth.ts`); a
+key's creator or a private agent's owner is never logged as the caller, and
+without a token `sub` the line says `-`.
+
 ## 8. What the frame does NOT do
 
 It does not write your product. Replace `Note` with your objects, keep the

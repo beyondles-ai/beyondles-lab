@@ -42,6 +42,8 @@ export type ApiErrorCode =
   | "not_configured"
   /** Beyondles key: the platform could not exchange it right now, or its token did not verify. */
   | "key_check_unavailable"
+  /** Dev #496: `MCP_ENABLED=false` closed the MCP door and its describe route. */
+  | "mcp_disabled"
   | "internal_error";
 
 export interface ApiErrorBody {

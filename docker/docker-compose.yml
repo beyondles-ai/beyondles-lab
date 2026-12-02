@@ -89,6 +89,9 @@ services:
       # MCP over HTTP: override of the base URL for the self-call to /api/v1.
       # Empty is the norm (then http://127.0.0.1:${PORT}).
       MCP_SELF_BASE_URL: ${MCP_SELF_BASE_URL:-}
+      # Dev #496: MCP kill switch. `false` closes /api/mcp and its describe
+      # route with 503 mcp_disabled; empty = open (REST and screens unchanged).
+      MCP_ENABLED: ${MCP_ENABLED:-}
       # Rate limit of the machine doors per minute (src/lib/rate-limit.ts).
       # Empty = default (120 / 60 / 600), 0 = off. Counted per process.
       API_RATE_LIMIT_PER_MINUTE: ${API_RATE_LIMIT_PER_MINUTE:-}

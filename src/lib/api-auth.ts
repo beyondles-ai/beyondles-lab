@@ -115,6 +115,27 @@ export interface ApiKeyContext {
  * stands in for the base scope `read` / `write` of a function in that area
  * (card #495, `missingScopesFor`). Pass the manifest entry itself.
  */
+/**
+ * Dev #496: the `sub` of the tool-door call log (contract 2.4) is the token's
+ * own `sub` for an on-behalf token: a private agent's owner is never logged
+ * as if they had signed the call, and without a token `sub` the log says `-`.
+ * A key (own or Beyondles key) logs the person it belongs to, as before.
+ */
+export function callLogSub(key: Pick<ApiKeyContext, "onBehalf" | "createdByUserId">): string | null {
+  return key.onBehalf ? key.onBehalf.userId : key.createdByUserId;
+}
+
+/**
+ * Dev #496: the MCP kill switch. `MCP_ENABLED=false` (any case) closes the
+ * MCP door and its describe route with `503 mcp_disabled`; unset or any
+ * other value keeps it open. It only narrows: REST and screens stay as they are.
+ */
+export function mcpEnabled(): boolean {
+  return process.env.MCP_ENABLED?.trim().toLowerCase() !== "false";
+}
+
+export const MCP_DISABLED_MESSAGE = "The MCP door of this Lab is switched off.";
+
 export function requireScope(key: Pick<ApiKeyContext, "scopes">, fn: AreaScopedFunction<Scope>): void {
   const missing = missingScopesFor(key.scopes, fn);
   if (missing.length > 0) {

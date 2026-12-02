@@ -1,5 +1,5 @@
-import { requireApiKey } from "@/lib/api-auth";
-import { apiJson, withErrorEnvelope } from "@/lib/api-errors";
+import { MCP_DISABLED_MESSAGE, mcpEnabled, requireApiKey } from "@/lib/api-auth";
+import { ApiError, apiJson, withErrorEnvelope } from "@/lib/api-errors";
 import { LAB_KEY, LAB_NAME, TOOL_PREFIX } from "@/lib/lab";
 import { TOOLS_BY_NAME, TOOL_DEFINITIONS } from "@/lib/mcp/catalog";
 import { hasScopesFor } from "@/lib/scopes";
@@ -40,6 +40,7 @@ const ENTRY_BY_TOOL = new Map<string, FunctionEntry>(
 
 export async function GET(request: Request): Promise<Response> {
   return withErrorEnvelope(async () => {
+    if (!mcpEnabled()) throw new ApiError(503, "mcp_disabled", MCP_DISABLED_MESSAGE);
     const key = await requireApiKey(request);
     return apiJson(
       describeToolDoor({

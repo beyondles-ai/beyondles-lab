@@ -236,6 +236,9 @@ Never change (this is the frame, reviewed centrally):
   a next step for the caller goes into the 4th argument of `ServiceError`
   (`hint`); a sender name without own address goes into `sendCustomerMail`'s
   `sender.name`; text from the anonymise door is sent with `anonymised: true`.
+  The sign-in return address keeps the query string by itself, and
+  `MCP_ENABLED=false` in the server settings closes the MCP door without
+  touching REST.
 - **Secrets never in git.** `.env` is ignored; `.env.example` has names only.
 
 ## 3. How to add a function (the recipe)

@@ -175,6 +175,13 @@ describe("redirect to the Suite login keeps the Lab page", () => {
     );
   });
 
+  it("an over-long page falls back to the home page (#496)", async () => {
+    h.requestHeaders = new Headers({ "x-lab-pathname": `/notes?q=${"a".repeat(2100)}` });
+    await expect(requireOrg()).rejects.toThrow(
+      "redirect:https://suite.test/login?callbackUrl=https%3A%2F%2Fexamplelab.test%2F",
+    );
+  });
+
   it("without the page header: plain Suite login", async () => {
     await expect(requireOrg()).rejects.toThrow(/^redirect:https:\/\/suite\.test\/login$/);
   });
