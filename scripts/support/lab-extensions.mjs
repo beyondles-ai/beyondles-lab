@@ -608,6 +608,24 @@ export function retentionFindings(files) {
   return out;
 }
 
+/**
+ * Check 35o (docs/FRAME.md 7c): the organisation member list has one place,
+ * getOrganisationMembers in src/lib/platform-access.ts (on the shared Suite
+ * client). No other file under src calls the Suite member route itself.
+ */
+const MEMBER_LIST_FILES = new Set(["src/lib/platform-access.ts", "src/lib/platform-client/core/suite.ts"]);
+
+export function memberListFindings(files) {
+  const why = "(docs/FRAME.md 7c, check 35o)";
+  const out = [];
+  for (const f of files) {
+    if (MEMBER_LIST_FILES.has(f.rel) || !/^src\/.*\.(ts|tsx|js|mjs)$/.test(f.rel)) continue;
+    if (/\/api\/organisations\/current\/members/.test(codeOnly(f.text)))
+      out.push(`${f.rel}: calls the Suite member list itself; use getOrganisationMembers from src/lib/platform-access.ts ${why}`);
+  }
+  return out;
+}
+
 /** Block 35: every Lab extension rule. */
 export function labExtensionFindings({ files, pkg, envExample = "" }) {
   return [
@@ -619,6 +637,7 @@ export function labExtensionFindings({ files, pkg, envExample = "" }) {
     ...describeExtraFindings(files),
     ...mailDoorFindings(files),
     ...retentionFindings(files),
+    ...memberListFindings(files),
     ...exportFilesFindings(files),
     ...healthExtraFindings(files),
     ...publicPathFindings(files),

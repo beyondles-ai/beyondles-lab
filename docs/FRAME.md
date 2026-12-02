@@ -1494,6 +1494,20 @@ or `organisation`. A retention rule per organisation (a period the customer
 sets in the Lab) stores the resulting date on the row and uses
 `RETENTION_BY_ROW_DATE`. Tests: `tests/unit/retention.test.ts`.
 
+**Organisation member list (check 35o).** A Lab that shows the members of
+the organisation (to grant one of them a Lab role before they ever opened
+the Lab) calls `getOrganisationMembers(token)` from
+`src/lib/platform-access.ts`, with the token from `getAuthToken()`. It asks
+the Suite with the person's cookie, caches 60 s per token hash and answers
+`{ mode: "suite", organisation, members }`, `{ mode: "local" }` in local
+mode, or `{ mode: "unreachable" }` on any disturbance or without a Suite
+address, never an empty list. The Suite decides who belongs to the
+organisation; the list grants no access by itself, and the Lab keeps no
+member table of its own beyond the rows it needs (a mirror is
+`LIFECYCLE_BOUND`, check 35n). Check 35o fails any other file under `src`
+that calls the Suite member route itself. Tests:
+`tests/unit/organisation-members.test.ts`.
+
 **Dev port of the MCP self-call (check 35g).** Without `MCP_SELF_BASE_URL`
 and `PORT`, the MCP self-call goes to `http://127.0.0.1:<LAB_DEV_PORT>`.
 `LAB_DEV_PORT` is declared once in `src/lib/lab.ts`; after `npm run rename`

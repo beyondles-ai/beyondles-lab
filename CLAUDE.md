@@ -268,7 +268,9 @@ Never change (this is the frame, reviewed centrally):
   an age period (`RETENTION_REGISTRY`), the row's own date
   (`RETENTION_BY_ROW_DATE`, `dateColumn`) or a lifecycle (`LIFECYCLE_BOUND`,
   `endsWith: "member"` with a `PERSON_PLAN` erase, or `"organisation"`;
-  check 35n); text from the anonymise door is sent with `anonymised: true`.
+  check 35n); the organisation's members come only from
+  `getOrganisationMembers()` in `src/lib/platform-access.ts`, never an own
+  call of the Suite member route (check 35o); text from the anonymise door is sent with `anonymised: true`.
   The sign-in return address keeps the query string by itself, and
   `MCP_ENABLED=false` in the server settings closes the MCP door without
   touching REST. Person deletion reads an optional body `{ email }`; rows that hang
