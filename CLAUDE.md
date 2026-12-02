@@ -263,7 +263,12 @@ Never change (this is the frame, reviewed centrally):
   (`hint`); a sender name without own address goes into `sendCustomerMail`'s
   `sender.name`; mail attachments, the acting `userId` and the delivery
   status go only through `sendMail` / `getMailStatus` in
-  `src/lib/platform/mail.ts`, never an own call of `/api/mail/` (check 35m); text from the anonymise door is sent with `anonymised: true`.
+  `src/lib/platform/mail.ts`, never an own call of `/api/mail/` (check 35m);
+  retention has three categories, only in `src/server/retention/registry.ts`:
+  an age period (`RETENTION_REGISTRY`), the row's own date
+  (`RETENTION_BY_ROW_DATE`, `dateColumn`) or a lifecycle (`LIFECYCLE_BOUND`,
+  `endsWith: "member"` with a `PERSON_PLAN` erase, or `"organisation"`;
+  check 35n); text from the anonymise door is sent with `anonymised: true`.
   The sign-in return address keeps the query string by itself, and
   `MCP_ENABLED=false` in the server settings closes the MCP door without
   touching REST. Person deletion reads an optional body `{ email }`; rows that hang

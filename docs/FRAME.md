@@ -1477,7 +1477,22 @@ Mail to staff goes through the reporting desk (block 30), a sender name
 through `sendCustomerMail`'s `sender.name`. Check 35m fails every file under
 `src` other than `mail.ts` that calls `/api/mail/` itself. Tests:
 `tests/unit/platform-mail.test.ts`.
-`tests/unit/lab-error-codes.test.ts`.
+
+**Three retention categories (check 35n).** Every tenant table with
+personal data has exactly one entry in `src/server/retention/registry.ts`:
+`RETENTION_REGISTRY` (kept N days after creation, period from a setting),
+`RETENTION_BY_ROW_DATE` (each row carries its own "kept until" in
+`dateColumn`; the nightly job redacts it once that date has passed, with the
+same dry-run default and 10 % guard; a row without a date is never redacted
+by age), or `LIFECYCLE_BOUND` (kept while the membership, `endsWith:
+"member"`, or the organisation's use of the Lab, `"organisation"`, lasts; a
+`member` table must have a `delete_rows` or `anonymise` entry in
+`PERSON_PLAN`, the retention job never touches it). All three feed the
+privacy note in `docs/RETENTION.md`. Check 35n fails a retention list
+declared in any other file under `src` and a lifecycle other than `member`
+or `organisation`. A retention rule per organisation (a period the customer
+sets in the Lab) stores the resulting date on the row and uses
+`RETENTION_BY_ROW_DATE`. Tests: `tests/unit/retention.test.ts`.
 
 **Dev port of the MCP self-call (check 35g).** Without `MCP_SELF_BASE_URL`
 and `PORT`, the MCP self-call goes to `http://127.0.0.1:<LAB_DEV_PORT>`.

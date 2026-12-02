@@ -580,6 +580,34 @@ export function mailDoorFindings(files) {
   return out;
 }
 
+/**
+ * Check 35n (docs/FRAME.md 7c): retention has one place,
+ * src/server/retention/registry.ts, with three categories: an age period
+ * (RETENTION_REGISTRY), the row's own date (RETENTION_BY_ROW_DATE) and a
+ * lifecycle (LIFECYCLE_BOUND, endsWith "member" or "organisation"). No other
+ * file under src declares a retention list of its own.
+ */
+const RETENTION_REGISTRY_FILE = "src/server/retention/registry.ts";
+const RETENTION_LISTS = /\bexport\s+const\s+(RETENTION_REGISTRY|RETENTION_BY_ROW_DATE|LIFECYCLE_BOUND)\b/;
+
+export function retentionFindings(files) {
+  const why = "(docs/FRAME.md 7c, check 35n)";
+  const out = [];
+  for (const f of files) {
+    if (!/^src\/.*\.(ts|tsx|js|mjs)$/.test(f.rel)) continue;
+    const code = codeOnly(f.text);
+    if (f.rel !== RETENTION_REGISTRY_FILE) {
+      const m = RETENTION_LISTS.exec(code);
+      if (m) out.push(`${f.rel}: declares ${m[1]}; retention lists live only in ${RETENTION_REGISTRY_FILE} ${why}`);
+      continue;
+    }
+    for (const m of code.matchAll(/\bendsWith\s*:\s*["'`]([^"'`]*)["'`]/g))
+      if (m[1] !== "member" && m[1] !== "organisation")
+        out.push(`${f.rel}: lifecycle "${m[1]}"; endsWith is "member" or "organisation" ${why}`);
+  }
+  return out;
+}
+
 /** Block 35: every Lab extension rule. */
 export function labExtensionFindings({ files, pkg, envExample = "" }) {
   return [
@@ -590,6 +618,7 @@ export function labExtensionFindings({ files, pkg, envExample = "" }) {
     ...labErrorCodeFindings(files),
     ...describeExtraFindings(files),
     ...mailDoorFindings(files),
+    ...retentionFindings(files),
     ...exportFilesFindings(files),
     ...healthExtraFindings(files),
     ...publicPathFindings(files),

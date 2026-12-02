@@ -136,7 +136,13 @@ async function sendFallback(report: OpsReport, deps: ReportOpsDeps, warn: (line:
   let result: { ok: true } | { ok: false; code: string };
   try {
     // Loaded inside the try: a mail module that fails to load is a failed mail, never a throw.
-    const send: FallbackSend = deps.sendFallback ?? (await import("@/lib/platform/mail")).sendMail;
+    // The default mail door gets the same fetchImpl as the desk, so a test can inject it.
+    let send: FallbackSend;
+    if (deps.sendFallback) send = deps.sendFallback;
+    else {
+      const { sendMail } = await import("@/lib/platform/mail");
+      send = (request) => sendMail(request, deps.fetchImpl ?? fetch);
+    }
     result = await send({
       organisationId: config.organisationId,
       action: report.level === 1 ? "retention-alert" : "ops-alert",

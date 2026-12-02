@@ -38,6 +38,64 @@ export const RETENTION_REGISTRY: readonly RetentionEntry[] = [
   },
 ];
 
+/**
+ * Rows that carry their OWN retention date (docs/FRAME.md 7c, check 35n):
+ * the row says until when it is kept (`dateColumn`, a timestamp such as
+ * `retainUntil` or `expiresAt`), for example because the customer chose a
+ * period per record. The nightly job redacts a row once that date has passed,
+ * with the same guards (dry run by default, at most 10 % of the live rows).
+ * A row whose date is empty is never redacted by age: give it a date.
+ */
+export interface RowDateRetentionEntry {
+  table: string;
+  label: string;
+  personalColumns: readonly string[];
+  /** Timestamp column with the row's own "kept until". */
+  dateColumn: string;
+}
+
+export const RETENTION_BY_ROW_DATE: readonly RowDateRetentionEntry[] = [];
+
+/**
+ * Rows bound to a lifecycle instead of an age (docs/FRAME.md 7c, check 35n):
+ * kept while the membership (`member`) or the organisation's use of the Lab
+ * (`organisation`) lasts, and erased with it. A `member` table must have a
+ * `delete_rows` or `anonymise` entry in PERSON_PLAN (platform-delete-member);
+ * an `organisation` table is removed by the tenant deletion (platform-delete).
+ * Example: a mirror of the Suite membership (name, e-mail, role).
+ */
+export type Lifecycle = "member" | "organisation";
+
+export interface LifecycleEntry {
+  label: string;
+  personalColumns: readonly string[];
+  endsWith: Lifecycle;
+}
+
+export const LIFECYCLE_BOUND: Readonly<Record<string, LifecycleEntry>> = {};
+
+/**
+ * Problems of the lifecycle list against the person deletion plan: a `member`
+ * table that the person deletion never touches would be kept forever.
+ */
+export function lifecycleProblems(
+  lifecycle: Readonly<Record<string, LifecycleEntry>>,
+  personPlan: readonly { table: string; treatment: string }[],
+): string[] {
+  const out: string[] = [];
+  for (const [table, entry] of Object.entries(lifecycle)) {
+    if (entry.endsWith !== "member" && entry.endsWith !== "organisation")
+      out.push(`${table}: endsWith must be "member" or "organisation"`);
+    if (entry.personalColumns.length === 0) out.push(`${table}: names no personal column`);
+    if (
+      entry.endsWith === "member" &&
+      !personPlan.some((p) => p.table === table && (p.treatment === "delete_rows" || p.treatment === "anonymise"))
+    )
+      out.push(`${table}: bound to the membership but not erased by PERSON_PLAN`);
+  }
+  return out;
+}
+
 /** Tenant tables WITHOUT personal data in their own columns, each with the reason. */
 export const NO_PERSONAL_DATA: Readonly<Record<string, string>> = {
   organisations: "Mirror of the Suite organisation: id, slug, name of a company.",
@@ -64,9 +122,25 @@ export function periodDays(entry: RetentionEntry, env: Record<string, string | u
 export function privacyNoteLines(
   registry: readonly RetentionEntry[] = RETENTION_REGISTRY,
   env: Record<string, string | undefined> = {},
+  byRowDate: readonly RowDateRetentionEntry[] = RETENTION_BY_ROW_DATE,
+  lifecycle: Readonly<Record<string, LifecycleEntry>> = LIFECYCLE_BOUND,
 ): string[] {
-  return registry.map(
-    (entry) =>
-      `- ${entry.label} (${entry.personalColumns.join(", ")}): kept ${periodDays(entry, env)} days after creation, then the personal content is erased for good.`,
-  );
+  const span: Record<Lifecycle, string> = {
+    member: "the person is a member of the organisation",
+    organisation: "the organisation uses this Lab",
+  };
+  return [
+    ...registry.map(
+      (entry) =>
+        `- ${entry.label} (${entry.personalColumns.join(", ")}): kept ${periodDays(entry, env)} days after creation, then the personal content is erased for good.`,
+    ),
+    ...byRowDate.map(
+      (entry) =>
+        `- ${entry.label} (${entry.personalColumns.join(", ")}): kept until the retention date stored with each record, then the personal content is erased for good.`,
+    ),
+    ...Object.values(lifecycle).map(
+      (entry) =>
+        `- ${entry.label} (${entry.personalColumns.join(", ")}): kept while ${span[entry.endsWith]}, then erased for good.`,
+    ),
+  ];
 }
