@@ -182,11 +182,13 @@ describe("block 35 hardening: bypasses found in review stay closed", () => {
       'const v = Object.fromEntries(r.headers)["authorization"];',
       "for (const [k, v] of r.headers.entries()) use(k, v);",
       "r.headers.forEach((v, k) => use(k, v));",
+      "const all = [...request.headers];",
     ]) {
       expect(credentialReaderFindings([{ rel, text }]), text).toHaveLength(1);
     }
     // An outbound header object naming the header still passes.
     expect(credentialReaderFindings([{ rel, text: 'return { header: "authorization", value: v };' }])).toEqual([]);
+    expect(credentialReaderFindings([{ rel, text: 'return json(b, { headers: { ...error.headers, "Cache-Control": "no-store" } });' }])).toEqual([]);
   });
 
   it("35d fails a destructured or aliased environment", () => {

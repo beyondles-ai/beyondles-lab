@@ -49,7 +49,9 @@ const READS_AUTHORIZATION = [
   // Every header at once: Object.fromEntries(headers), headers.entries() / forEach / keys / values, spread.
   /fromEntries\(\s*[\w.]*headers\b/i,
   /\bheaders\s*\.\s*(?:entries|forEach|keys|values)\s*\(/i,
-  /\.\.\.\s*[\w.]*headers\b/i,
+  // Spread of a request's headers (`...request.headers`, `[...req.headers]`);
+  // a record such as `...error.headers` is an answer's own and passes.
+  /\.\.\.\s*(?:\w*req\w*|r)\.headers\b/i,
 ];
 
 /** 35a: nobody but src/lib/credential.ts reads Authorization. */
