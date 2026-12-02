@@ -26,20 +26,48 @@ function sourceFiles(dir: string, out: string[] = []): string[] {
 const has = (tree: unknown, key: string) =>
   key.split(".").reduce<unknown>((cur, part) => (cur as Record<string, unknown> | undefined)?.[part], tree) !== undefined;
 
-/** `const t = useTranslations("ns")` / `getTranslations("ns")`, then `t("key")`. Literal keys only. */
+/**
+ * `const t = useTranslations("ns")` / `getTranslations("ns")`, then `t("key")`.
+ * Literal keys only. A binding owns the calls after it up to the next binding
+ * of the same name, so a file with several components, each with its own
+ * `const t = ...`, pairs every call with its own namespace only.
+ */
+function usedKeysIn(text: string): string[] {
+  const keys = new Set<string>();
+  const binds = [...text.matchAll(/const\s+(\w+)\s*=\s*(?:await\s+)?(?:useTranslations|getTranslations)\(\s*"([\w.]+)"\s*\)/g)];
+  binds.forEach((bind, i) => {
+    const [, fn, ns] = bind;
+    const start = bind.index! + bind[0].length;
+    const next = binds.slice(i + 1).find((b) => b[1] === fn);
+    const region = text.slice(start, next ? next.index : text.length);
+    for (const call of region.matchAll(new RegExp(String.raw`\b${fn}(?:\.rich|\.markup)?\(\s*"([\w.]+)"`, "g"))) {
+      keys.add(`${ns}.${call[1]}`);
+    }
+  });
+  return [...keys].sort();
+}
+
 function usedKeys(): string[] {
   const keys = new Set<string>();
   for (const file of sourceFiles(path.join(root, "src"))) {
-    const text = readFileSync(file, "utf8");
-    for (const bind of text.matchAll(/const\s+(\w+)\s*=\s*(?:await\s+)?(?:useTranslations|getTranslations)\(\s*"([\w.]+)"\s*\)/g)) {
-      const [, fn, ns] = bind;
-      for (const call of text.matchAll(new RegExp(String.raw`\b${fn}(?:\.rich|\.markup)?\(\s*"([\w.]+)"`, "g"))) {
-        keys.add(`${ns}.${call[1]}`);
-      }
-    }
+    for (const key of usedKeysIn(readFileSync(file, "utf8"))) keys.add(key);
   }
   return [...keys].sort();
 }
+
+describe("reading the used keys", () => {
+  it("pairs each call with the namespace of its own component", () => {
+    const text = [
+      'function A() { const t = useTranslations("a"); return t("one"); }',
+      'function B() { const t = useTranslations("b"); return t("two"); }',
+    ].join("\n");
+    expect(usedKeysIn(text)).toEqual(["a.one", "b.two"]);
+  });
+  it("still reads every call of one binding, also rich and markup", () => {
+    const text = 'const t = await getTranslations("ns");\nt("x"); t.rich("y"); t.markup("z");';
+    expect(usedKeysIn(text)).toEqual(["ns.x", "ns.y", "ns.z"]);
+  });
+});
 
 describe("UI message keys", () => {
   const keys = usedKeys();
