@@ -212,6 +212,8 @@ describe("block 22: a Lab's daily full backup", () => {
           "pg_dump -Fc x > /tmp/x.dump # pre-deploy-dump.sh",
           "tar -czf /opt/examplelab/backups/full.tgz storage .env",
           'pre-deploy-dump.sh dump "$D" -- true && pg_dump x > y',
+          "pre-deploy-dump.sh dump \"$D\" -- sh -c 'pg_dump x > /tmp/plain; cat /tmp/plain'",
+          'pre-deploy-dump.sh dump "$D" -- pg_dump x | tee /tmp/plain',
         ].join("\n"),
       }),
     );
@@ -220,6 +222,8 @@ describe("block 22: a Lab's daily full backup", () => {
       "scripts/backup.sh:2: a database dump",
       "scripts/backup.sh:3: an archive of .env or the storage",
       "scripts/backup.sh:4: a database dump",
+      "scripts/backup.sh:5: a database dump",
+      "scripts/backup.sh:6: a database dump",
     ]);
   });
 });

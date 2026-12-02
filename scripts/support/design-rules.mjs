@@ -335,6 +335,33 @@ export function inlineStyleColourHits(code) {
       else if (c === "}" || c === ")" || c === "]") depth -= 1;
     }
     const body = code.slice(start, i - 1);
+    // A spread that brings its own colour (`...{ color: x }`,
+    // `...(on ? { background: x } : {})`) is a colour from code too; only a
+    // spread of the helper passes.
+    for (const s of body.matchAll(/\.\.\.\s*/g)) {
+      const before = body.slice(0, s.index);
+      const level = [...before].reduce((d, c) => d + ("{([".includes(c) ? 1 : ")}]".includes(c) ? -1 : 0), 0);
+      if (level !== 0) continue;
+      const rest = body.slice(s.index + s[0].length);
+      let d = 0;
+      let end = rest.length;
+      for (let k = 0; k < rest.length; k += 1) {
+        const c = rest[k];
+        if ("{([".includes(c)) d += 1;
+        else if (")}]".includes(c)) d -= 1;
+        else if (c === "," && d === 0) {
+          end = k;
+          break;
+        }
+      }
+      const expr = rest.slice(0, end);
+      if (/^customerColourStyle\s*\(/.test(expr)) continue;
+      if (new RegExp(STYLE_COLOUR_PROPS.source).test(expr))
+        out.push({
+          n: lineOf(code, start + s.index),
+          what: "inline colour from code (a spread that sets a colour): a colour the customer stored goes through customerColourStyle() or <CustomerColour> (src/lib/customer-colour.ts)",
+        });
+    }
     for (const p of body.matchAll(STYLE_COLOUR_PROPS)) {
       // Only properties at the top level of the object.
       const before = body.slice(0, p.index);

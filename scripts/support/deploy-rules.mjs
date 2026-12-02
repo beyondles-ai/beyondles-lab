@@ -71,6 +71,9 @@ const SECRET_OR_FILES = /(^|[\s/"'])\.env\b|\bstorage\b/;
 export function throughHostDump(line, what) {
   const code = line.replace(/(^|\s)#.*$/, "$1");
   if (!new RegExp(what.source).test(code)) return false;
+  // The stream must reach the host script only: a copy into a file on the way
+  // (`> /tmp/x`, `tee x`) would lie there in plain text.
+  if (/\btee\b|\d?>>?\s*(?!&|\/dev\/null\b)["']?[\w$/~.{-]/.test(code)) return false;
   const segments = code.split(/;|&&|\|\||(?<![|>])\|(?!\|)|&(?![>&])/);
   return segments.every((seg) => {
     const at = seg.search(new RegExp(what.source));

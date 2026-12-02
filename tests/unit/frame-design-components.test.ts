@@ -47,7 +47,15 @@ describe("block 13: a colour in an inline style object", () => {
     expect(inlineStyleColourHits(code).map((h: { n: number }) => h.n)).toEqual([1, 2, 5, 7]);
   });
   it("does not mistake a nested object or a non-style prop", () => {
-    expect(inlineStyleColourHits("<Chart options={{ color: x }} />\n<span style={{ ...f({ color: x }) }} />")).toEqual([]);
+    expect(inlineStyleColourHits("<Chart options={{ color: x }} />\n<span style={{ width: f({ color: x }) }} />")).toEqual([]);
+  });
+  it("still fails a colour brought in by a spread that is not the helper", () => {
+    const code = [
+      "<span style={{ ...{ color: stage.color } }} />",
+      "<span style={{ width: 2, ...(on ? { background: x } : {}) }} />",
+      "<span style={{ ...f({ color: x }) }} />",
+    ].join("\n");
+    expect(inlineStyleColourHits(code).map((h: { n: number }) => h.n)).toEqual([1, 2, 3]);
   });
 });
 

@@ -1548,7 +1548,130 @@ which refuses in production unless the contract script sets
 `CONTRACT_CHECK=1`. Any other path in it, or the same code in any other
 file, still fails. The frame's own probe (`src/server/jobs/contract-edges.ts`)
 is unchanged. `tests/unit/check-frame-code.test.ts`,
-`tests/unit/contract-probe.test.ts`.
+`tests/unit/contract-probe.test.ts`. The tiny cap is allowed, not required:
+the probe may also send 1024 or more (a reasoning model answers empty below
+that), and every other file, a `contract-check.ts` in another folder
+included, keeps the floor of 1024.
+
+**Media jobs, speech and music (check 35q).** Every media route of the
+platform is named only by `src/lib/platform/media.ts`:
+`generateImage`, `transcribe`, `generateSpeech` (`POST /api/media/tts`,
+text up to 5000 characters, optional voice name), `generateMusic`
+(`POST /api/media/music`, prompt up to 2000), and the video jobs:
+`startVideo` (`POST /api/media/video`, prompt up to 2000,
+`durationSeconds` 3 to 15, `aspectRatio` 16:9 or 9:16, `resolution` 720p,
+360p, 1080p or 4k, and a REQUIRED `callerKey`, the job's idempotency key:
+a row id, 1 to 100 letters, digits and `. _ : -`), `getMediaJob(id)`,
+`findVideoJob({ organisationId, callerKey })` and `downloadMediaJob(id)`
+(a stream; `409 JOB_NOT_READY` before the job is done). Each sends
+`useCase` and `level` (or a model the customer chose by name), never a
+model id of the Lab. A failure is a typed result (`DOOR_NOT_CONFIGURED`,
+`NETWORK`, `VALIDATION`, or the door's own code such as `QUOTA_EXCEEDED`,
+`JOB_UNKNOWN`), never a throw. `startVideo` is never repeated by itself: a
+500 or 503 there may already have cost money; after a timeout ask
+`findVideoJob` or start again with the same key (the door answers the
+existing job, `reused: true`). A job id is checked before it goes into a
+path. Usage figures in the answer are for the Lab's own logic, never for a
+screen (section 9). Check 35q fails any other file under `src` (also one in
+`src/lib/platform/`) that names `/api/media`, also split
+(`"/api/" + "media/jobs"`); block 27 keeps pages and GET routes away from
+the paying functions. `tests/unit/platform-media-jobs.test.ts`.
+
+**The Lab's own addresses (block 29).** `src/lib/self-address.ts` (frame
+file) has the two: `publicBaseUrl()` is NEXT_PUBLIC_APP_URL, for every
+absolute link (mails, share links, embed snippets, callbacks); a public page
+under a verified customer domain links relatively or to this address.
+`selfBaseUrl()` is the address for a call of the Lab to itself inside its
+container (the MCP self-call, an embed lookup in the middleware):
+`MCP_SELF_BASE_URL` (the historic name of the one self-address setting),
+then the loopback on `PORT`, then on `LAB_DEV_PORT`. It takes no request
+and works in the edge middleware. This file is the only place under `src`
+with a loopback literal; block 29 still fails a loopback literal anywhere
+else (`src/lib/mcp/server.ts` included, it calls `selfBaseUrl()`) and every
+request-derived address in this file too. A same-origin check compares with
+`publicBaseUrl()` (and a verified customer domain), never with the request's
+own origin: without NEXT_PUBLIC_APP_URL the middleware answers 503 anyway.
+`tests/unit/self-address.test.ts`.
+
+**Customer colours from data (block 13).** A colour the customer stored for
+a stage, a label or a brand is data. A closed page renders it only through
+`customerColourStyle(value, property)` (`src/lib/customer-colour.ts`) or
+`<CustomerColour colour={row.colour}>` (`src/components/frame/CustomerColour.tsx`),
+both frame files. The value must be a hex colour (`#rgb`, `#rrggbb`);
+anything else gives no style, and the element keeps its Beyondles classes.
+Block 13 fails every other colour in an inline style object of a closed
+page (`style={{ background: stage.color }}`, a literal, a constant); a theme
+variable (`"var(--bad)"`), `transparent`, `currentColor`, `inherit` and a
+spread of the helper pass. A Lab that stored colours in another shape (for
+example Tailwind class names) converts the rows to hex in a migration; the
+mapping lives in that migration, never in code.
+`tests/unit/frame-design-components.test.ts`.
+
+**Confirm before a destructive action (block 13).** `<ConfirmForm>`
+(`src/components/frame/ConfirmForm.tsx`, frame file) wraps the server action:
+the button opens the frame dialog (shared `by-app-dialog` look), "confirm"
+submits with `confirmed=yes`. Without JavaScript the form shows a required
+check box with the same question and sends the same field. The server action
+starts with `if (!isConfirmed(formData)) ...` (`src/lib/confirm.ts`), so
+nothing runs without the yes, with or without JavaScript. All texts come from
+the Lab's messages. `window.confirm` and a Lab's own dialog still fail. An
+e2e test that accepted the native dialog moves to the in-page dialog.
+
+**Share blocks and the palette.** The share blocks (`src/components/share`,
+generated from beyondles-shared `share-ui`) still carry Tailwind palette
+classes for their error and warning lines; block 13 skips generated copies.
+The fix is in beyondles-shared 1.18.0 (three host names `content-error`,
+`content-warning`, `surface-warning`; the template's `globals.css` defines
+them already). A Lab takes it with the next shared sync, never by editing
+the copy.
+
+**Retired notification table (block 33).** A Lab that moved to `notify()`
+may keep its old notification table only so the tenant export and the
+deletion plans still cover the old rows until their retention ends. It lists
+the model in `src/lib/retired-tables.ts` (Lab-owned, plain data,
+`{ model, reason }`, reason one sentence). Block 33 then accepts that model,
+and fails when code writes to it (create, update, upsert, raw INSERT or
+UPDATE, an alias of the table), when `platform-export.ts` or
+`platform-delete.ts` does not name it, or when the list holds a table that
+is not a notification table. `tests/unit/notifications-check.test.ts`.
+
+**Daily full backup (block 22).** The one supported way is the host's
+encrypted call, one per part, each in its own command:
+`/opt/scripts/pre-deploy-dump.sh dump "$BACKUPS/daily" -- docker exec <lab>-production-postgres-1 pg_dump ... -Fc`
+for the database and
+`/opt/scripts/pre-deploy-dump.sh dump "$BACKUPS/daily/files" -- tar -C /opt/<lab> -cf - storage .env`
+for the files. The host encrypts (no plaintext fallback, there is no
+`ALLOW_PLAINTEXT_BACKUP`), keeps at most 5 per folder and deletes them after
+7 days. A dump or a tar of `.env` or the storage that only stands next to
+the call (`echo ...; pg_dump`, `-- true && pg_dump`, after a comment) fails.
+A longer keep time is not the Lab's to set (tenant deletion must reach every
+copy). `tests/unit/check-frame-ops.test.ts`.
+
+**Alert flags in a bash array (block 17).** `DESK=(--check ... --environment
+"$ENVIRONMENT" --level 2)` with `"$MAILER" "${DESK[@]}"` passes when every
+assignment of the array in the file is a whole list with the three flags. An
+array that is emptied (`DESK=()`), partly set, changed by element, unset or
+read from input does not count. `tests/unit/alert-calls.test.ts`.
+
+**Header dumps (check 35a).** Only real request headers count: `x.headers`,
+`headers()` of next/headers, `new Headers(...)` and a variable assigned from
+one of them, when iterated, spread into a list or passed to `fromEntries`.
+A plain array that is merely named `headers` (CSV column names) passes.
+`tests/unit/lab-extensions.test.ts`.
+
+**Retired setting with an end date (block 4).** `PLATFORM_SSO_URL` became
+NEXT_PUBLIC_PLATFORM_URL. Until 2027-01-31 (`RETIRED_ENV_GRACE` in
+`scripts/support/frame-rules.mjs`, the same date for every Lab) ONE file
+under `src` may still read it, as the fallback of NEXT_PUBLIC_PLATFORM_URL
+(the file names both). A second file, a setting in `.env.example`, Compose or
+CI, and every read after the end date fail. Tests that pin the fallback go
+with it.
+
+**Legal footer (block 30).** The shared footer of the frame carries the
+imprint, privacy and terms links (`src/components/app-shell/Footer.tsx`,
+public pages `PublicFooter.tsx`); the imprint page holds the company address
+and contact. A Lab adds nothing of its own: no address line, no contact mail
+of Beyondles in its pages. No relaxation of block 30.
 
 **Customer domains for public pages (check 35f, narrow block 29 relaxation).**
 A Lab whose public pages are opened under a customer's own domain switches
