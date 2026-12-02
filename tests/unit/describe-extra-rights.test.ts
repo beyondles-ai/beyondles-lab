@@ -91,4 +91,12 @@ describe("check 35l: describe-extra.ts", () => {
     expect(findings).toMatch(/src\/server\/services\/x\.ts/);
     expect(describeExtraFindings(file("export const X = {};\n")).join()).toMatch(/TOOL_EXTRA_RIGHTS/);
   });
+
+  it("fails imports hidden behind a comment, side-effect imports and the bracket form of process", () => {
+    const ok = "export const TOOL_EXTRA_RIGHTS = {};\n";
+    expect(describeExtraFindings(file('/**/ import { db } from "@/lib/db";\n' + ok)).join()).toMatch(/1: imports @\/lib\/db/);
+    expect(describeExtraFindings(file('import "@/lib/db";\n' + ok)).join()).toMatch(/1: imports @\/lib\/db/);
+    expect(describeExtraFindings(file('export const TOOL_EXTRA_RIGHTS = { t: () => process["env"].Y === "1" };\n')).join()).toMatch(/process/);
+    expect(describeExtraFindings(file("export const TOOL_EXTRA_RIGHTS = { t: () => Boolean((globalThis as any).x) };\n")).join()).toMatch(/globalThis/);
+  });
 });

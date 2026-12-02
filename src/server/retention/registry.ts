@@ -44,7 +44,10 @@ export const RETENTION_REGISTRY: readonly RetentionEntry[] = [
  * `retainUntil` or `expiresAt`), for example because the customer chose a
  * period per record. The nightly job redacts a row once that date has passed,
  * with the same guards (dry run by default, at most 10 % of the live rows).
- * A row whose date is empty is never redacted by age: give it a date.
+ * Every entry states its `reason` and a `maxDays` upper limit (1 to 3650):
+ * a row is also redacted `maxDays` after its creation, whatever its own date
+ * says, so an empty or far-future date never means "kept forever"
+ * (`rowDateProblems`, tests/unit/retention.test.ts).
  */
 export interface RowDateRetentionEntry {
   table: string;
@@ -52,6 +55,25 @@ export interface RowDateRetentionEntry {
   personalColumns: readonly string[];
   /** Timestamp column with the row's own "kept until". */
   dateColumn: string;
+  /** Why the row carries its own date (for the review and the privacy note owner). */
+  reason: string;
+  /** Upper limit in days after creation, whatever the row's own date says (1 to 3650). */
+  maxDays: number;
+}
+
+/** The longest upper limit a row-date entry may name, in days (ten years). */
+export const ROW_DATE_MAX_DAYS = 3650;
+
+/** Problems of the row-date list: every entry names a column, a reason and a bounded maximum. */
+export function rowDateProblems(entries: readonly RowDateRetentionEntry[]): string[] {
+  const out: string[] = [];
+  for (const entry of entries) {
+    if (typeof entry.reason !== "string" || entry.reason.trim() === "") out.push(`${entry.table}: names no reason`);
+    if (!Number.isInteger(entry.maxDays) || entry.maxDays < 1 || entry.maxDays > ROW_DATE_MAX_DAYS)
+      out.push(`${entry.table}: maxDays must be a whole number from 1 to ${ROW_DATE_MAX_DAYS}`);
+    if (typeof entry.dateColumn !== "string" || entry.dateColumn.trim() === "") out.push(`${entry.table}: names no dateColumn`);
+  }
+  return out;
 }
 
 export const RETENTION_BY_ROW_DATE: readonly RowDateRetentionEntry[] = [];
@@ -136,7 +158,7 @@ export function privacyNoteLines(
     ),
     ...byRowDate.map(
       (entry) =>
-        `- ${entry.label} (${entry.personalColumns.join(", ")}): kept until the retention date stored with each record, then the personal content is erased for good.`,
+        `- ${entry.label} (${entry.personalColumns.join(", ")}): kept until the retention date stored with each record, at most ${entry.maxDays} days after creation, then the personal content is erased for good.`,
     ),
     ...Object.values(lifecycle).map(
       (entry) =>

@@ -1463,8 +1463,10 @@ token never has), the Lab names a synchronous rule for that tool in
 `/api/mcp/describe` ANDs it with the scope check, so the rule can only turn
 `available` to false, never open a tool; a rule that throws counts as no. The
 real call keeps its own refusal. Check 35l fails the file when it imports
-anything but `import type` from `@/lib/api-auth`, uses async, `fetch` or
-`process.env`, or does not export `TOOL_EXTRA_RIGHTS`, and fails any other
+anything else (an import behind a comment, a bare `import "x"`, `import(`
+or `require(` count too) than `import type` from `@/lib/api-auth`, uses
+async, `fetch`, `process` in any form (`process["env"]` too) or
+`globalThis`, or does not export `TOOL_EXTRA_RIGHTS`, and fails any other
 file than the describe route that reads it.
 
 **One mail door (check 35m).** The platform mail door offers attachments (at
@@ -1475,7 +1477,9 @@ status lookup per message. All three go through the frame's
 operator address and no frame-owned default sender; a Lab does not build one.
 Mail to staff goes through the reporting desk (block 30), a sender name
 through `sendCustomerMail`'s `sender.name`. Check 35m fails every file under
-`src` other than `mail.ts` that calls `/api/mail/` itself. Tests:
+`src` other than `mail.ts` that calls `/api/mail/` itself. Checks 35m, 35o
+and 35p are text rules: they catch the literal path and the split
+`"/api/" + "mail/..."`; a path built from variables is left to the review. Tests:
 `tests/unit/platform-mail.test.ts`.
 
 **Three retention categories (check 35n).** Every tenant table with
@@ -1483,8 +1487,11 @@ personal data has exactly one entry in `src/server/retention/registry.ts`:
 `RETENTION_REGISTRY` (kept N days after creation, period from a setting),
 `RETENTION_BY_ROW_DATE` (each row carries its own "kept until" in
 `dateColumn`; the nightly job redacts it once that date has passed, with the
-same dry-run default and 10 % guard; a row without a date is never redacted
-by age), or `LIFECYCLE_BOUND` (kept while the membership, `endsWith:
+same dry-run default and 10 % guard; every entry states a `reason` and a
+`maxDays` upper limit from 1 to 3650, and the job also redacts every row
+`maxDays` after its creation, so an empty or far-future date never means
+"kept forever"; `rowDateProblems` checks the list in
+`tests/unit/retention.test.ts`), or `LIFECYCLE_BOUND` (kept while the membership, `endsWith:
 "member"`, or the organisation's use of the Lab, `"organisation"`, lasts; a
 `member` table must have a `delete_rows` or `anonymise` entry in
 `PERSON_PLAN`, the retention job never touches it). All three feed the
@@ -1580,10 +1587,15 @@ edit or manage right. The frame binds every rule: only a person (non-empty
 agent; the list query keeps `{ organisationId: ctx.organisationId }` around
 the whole OR; in memory a row without the context's `organisationId` is
 refused and a rule that throws grants nothing. Block 31 accepts exactly
-`return sharedCanSee(...) || seeOnlyMatch(...)` in `canSee` (canEdit and
-canManage stay one plain shared call, now without `||`, `&&` or `?`), fails
-`src/lib/access-extra.ts` when it imports anything but `import type` from
-`@/lib/platform/access`, and fails any other file that reads
+`return sharedCanSee(ctx, type, row) || seeOnlyMatch(ctx, type, row)` in
+`canSee`, with the same plain arguments in both calls (names or property
+reads, never a new or spread object, so no wrapper forges a context);
+canEdit and canManage stay one plain shared call with plain arguments. The
+frame helpers `seeOnlyFor`, `seeWhere` and `seeOnlyMatch` must keep the
+template's text (white space aside). Block 31 fails
+`src/lib/access-extra.ts` when it loads anything (an import behind a
+comment, a bare `import "x"`, `import(` or `require(` count too) but
+`import type` from `@/lib/platform/access`, and fails any other file that reads
 `SEE_ONLY_RULES` or imports `@/lib/access-extra`.
 `tests/unit/access-see-only.test.ts`, `tests/unit/check-frame-code.test.ts`.
 

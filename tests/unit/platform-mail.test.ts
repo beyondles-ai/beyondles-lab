@@ -105,4 +105,10 @@ describe("check 35m: one mail door", () => {
     expect(findings).toMatch(/src\/lib\/email\/mail-door\.ts/);
     expect(findings).toMatch(/35m/);
   });
+
+  it("fails a door path split into string pieces", () => {
+    const findings = mailDoorFindings([{ rel: "src/x.ts", text: 'fetch(base + "/api/" + "mail/status/" + id);\n' }]).join("\n");
+    expect(findings).toMatch(/src\/x\.ts/);
+    expect(mailDoorFindings([{ rel: "src/y.ts", text: 'const p = "/api/" + "notes";\n' }])).toEqual([]);
+  });
 });

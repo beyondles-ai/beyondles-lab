@@ -536,6 +536,35 @@ describe("block 31: no local access code", () => {
     ]);
   });
 
+  it("fails a forged context, a discarded shared visibility, or hidden imports in the see-only wiring", () => {
+    const template = readFileSync(path.join(repoRoot, "src", "lib", "access-rules.ts"), "utf8");
+    const extra = readFileSync(path.join(repoRoot, "src", "lib", "access-extra.ts"), "utf8");
+    const run = (rules: string, extraFile = extra) =>
+      accessCodeFindings(ctxOf({ "src/lib/access-rules.ts": rules, "src/lib/access-extra.ts": extraFile }));
+    const forged = run(
+      template.replace(
+        "|| seeOnlyMatch(ctx, type, row);",
+        "|| seeOnlyMatch({ ...ctx, organisationId: (row as any).organisationId }, type, row);",
+      ),
+    );
+    expect(forged).toEqual([expect.stringMatching(/canSee must be only/)]);
+    const otherArgs = run(template.replace("|| seeOnlyMatch(ctx, type, row);", "|| seeOnlyMatch(other, type, row);"));
+    expect(otherArgs).toEqual([expect.stringMatching(/canSee must be only/)]);
+    const spread = run(template.replace("return sharedCanEdit(ctx, type, row);", "return sharedCanEdit({ ...ctx, userId: row.ownerUserId }, type, row);"));
+    expect(spread).toEqual([expect.stringMatching(/canEdit must be only/)]);
+    const discarded = run(
+      template.replace("const shared = visibilityWhere(ctx, type);", "const shared = (visibilityWhere(ctx, type), { OR: [{}] });"),
+    );
+    expect(discarded).toEqual([expect.stringMatching(/seeWhere is frame code/)]);
+    const matchChanged = run(template.replace("if (record.organisationId !== ctx.organisationId) return false;", ""));
+    expect(matchChanged).toEqual([expect.stringMatching(/seeOnlyMatch is frame code/)]);
+    expect(run(template, '/* x */ import { db } from "@/lib/db";\n' + extra)).toEqual([
+      expect.stringMatching(/access-extra\.ts:1: imports @\/lib\/db/),
+    ]);
+    expect(run(template, 'import "@/lib/db";\n' + extra)).toEqual([expect.stringMatching(/access-extra\.ts:1: imports @\/lib\/db/)]);
+    expect(run(template, extra + '\nconst m = require("@/lib/db");\n').join()).toMatch(/imports @\/lib\/db/);
+  });
+
   it("fails an own definition, also as an arrow or a comparison", () => {
     const out = accessCodeFindings(
       ctxOf({

@@ -22,7 +22,7 @@
  * answer of a shared check (`const canEdit = post.status === "DRAFT"`,
  * `const canEdit = canAdmin("settings:write")`, `const canEdit = true`).
  */
-import { codeFilesIn, codeLines, codeOnly } from "./driver.mjs";
+import { codeFilesIn, codeLines, codeOnly, importsOf } from "./driver.mjs";
 
 /** The names the frame's wrappers and the shared client export (verified 2026-11-30). */
 export const ACCESS_NAMES = [
@@ -82,19 +82,60 @@ function functionBody(code, index) {
 }
 
 /** What each wrapper in access-rules.ts must be. */
+// Arguments are the wrapper's own parameters, passed on unchanged: plain
+// names or property reads (`object.type`), never a new or spread object, so
+// no wrapper forges a context (for example an organisationId copied from the row).
+const ARG = String.raw`[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*`;
+const ARGS = String.raw`\(\s*${ARG}(?:\s*,\s*${ARG})*\s*\)`;
 const WRAPPER_BODY = {
   // The one addition: the Lab's see-only rules (src/lib/access-extra.ts),
-  // through the frame's seeOnlyMatch. canEdit and canManage take no addition.
-  canSee: /^return\s+sharedCanSee\([^;|]*\)(?:\s*\|\|\s*seeOnlyMatch\([^;|]*\))?;?$/,
-  canEdit: /^return\s+sharedCanEdit\([^;|&?]*\);?$/,
-  canManage: /^return\s+sharedCanManage\([^;|&?]*\);?$/,
+  // through the frame's seeOnlyMatch with exactly the arguments of
+  // sharedCanSee. canEdit and canManage take no addition.
+  canSee: new RegExp(String.raw`^return\s+sharedCanSee(${ARGS})(?:\s*\|\|\s*seeOnlyMatch(${ARGS}))?;?$`),
+  canEdit: new RegExp(String.raw`^return\s+sharedCanEdit${ARGS};?$`),
+  canManage: new RegExp(String.raw`^return\s+sharedCanManage${ARGS};?$`),
 };
+
+const sameArgs = (a, b) => a.replace(/\s+/g, "") === b.replace(/\s+/g, "");
+
+function wrapperOk(name, body) {
+  const m = WRAPPER_BODY[name].exec(body);
+  if (!m) return false;
+  return name !== "canSee" || m[2] === undefined || sameArgs(m[1], m[2]);
+}
+
+/**
+ * The frame's see-only helpers in access-rules.ts, unchanged apart from white
+ * space: they bind a see-only rule to a person with product access and to the
+ * row's organisation, and keep the shared visibility in the OR. A Lab never
+ * edits them (a comma expression or a dropped guard would open every row of
+ * the organisation).
+ */
+const FRAME_HELPERS = {
+  seeOnlyFor: `{ const rule = SEE_ONLY_RULES[type]; if (!rule) return null; if (ctx.source === "agent") return null; if (typeof ctx.userId !== "string" || ctx.userId === "" || !hasProductAccess(ctx)) return null; return { rule, person: { userId: ctx.userId, organisationId: ctx.organisationId } }; }`,
+  seeWhere: `{ const shared = visibilityWhere(ctx, type); const extra = seeOnlyFor(ctx, type); if (!extra) return shared; const branch = extra.rule.where(extra.person); const clauses = Array.isArray(shared.OR) ? (shared.OR as Record<string, unknown>[]) : []; return { OR: [...clauses, branch] }; }`,
+  seeOnlyMatch: `{ const extra = seeOnlyFor(ctx, type); if (!extra) return false; const record = row as unknown as Record<string, unknown>; if (record.organisationId !== ctx.organisationId) return false; try { return extra.rule.matches(extra.person, record) === true; } catch { return false; } }`,
+};
+const norm = (t) => t.replace(/\s+/g, " ").replace(/\s*([{}();,[\]])\s*/g, "$1").trim();
+
+function frameHelperFindings(rel, code) {
+  const out = [];
+  for (const [name, expected] of Object.entries(FRAME_HELPERS)) {
+    const defs = [...code.matchAll(new RegExp(String.raw`\bfunction\s+${name}\s*\(`, "g"))];
+    if (defs.length === 0) continue;
+    const body = defs.length === 1 ? functionBody(code, defs[0].index) : null;
+    const n = code.slice(0, defs[0].index).split("\n").length;
+    if (defs.length > 1 || body == null || norm(`{${body}}`) !== norm(expected))
+      out.push(`${rel}:${n}: ${name} is frame code; take the template's text unchanged (block 31)`);
+  }
+  return out;
+}
 
 function accessRulesFindings(ctx) {
   const rel = "src/lib/access-rules.ts";
   if (!ctx.exists(rel)) return [];
   const code = codeOnly(ctx.read(rel));
-  const out = [];
+  const out = frameHelperFindings(rel, code);
   if (!/from\s*["']@\/lib\/platform-client\/core\/rules["']/.test(code))
     out.push(
       `${rel} does not import the shared rules from @/lib/platform-client/core/rules; take the template's file and keep only the typing on your model`,
@@ -117,7 +158,7 @@ function accessRulesFindings(ctx) {
         out.push(
           `${rel}:${n}: visibleWhere must scope { organisationId: ctx.organisationId } and call the shared visibilityWhere; own access code is not allowed here either`,
         );
-    } else if (!WRAPPER_BODY[m[1]].test(body))
+    } else if (!wrapperOk(m[1], body))
       out.push(
         `${rel}:${n}: ${m[1]} must be only \`return shared${m[1][0].toUpperCase()}${m[1].slice(1)}(...)\`; own access code is not allowed in the wrapper`,
       );
@@ -137,16 +178,10 @@ const ACCESS_EXTRA = "src/lib/access-extra.ts";
 function accessExtraFindings(ctx) {
   const out = [];
   if (ctx.exists(ACCESS_EXTRA)) {
-    // Raw lines: the import specifier is a string, which codeLines blanks.
-    for (const [i, line] of ctx.read(ACCESS_EXTRA).split(/\r?\n/).entries()) {
-      const n = i + 1;
-      if (/^\s*(\/\/|\*|\/\*)/.test(line)) continue;
-      const m = /from\s*["']([^"']+)["']|import\s*\(\s*["']([^"']+)["']|require\(\s*["']([^"']+)["']/.exec(line);
-      if (!m) continue;
-      const spec = m[1] ?? m[2] ?? m[3];
-      if (spec === "@/lib/platform/access" && /^\s*import\s+type/.test(line)) continue;
+    for (const { spec, typeOnly, line } of importsOf(ctx.read(ACCESS_EXTRA))) {
+      if (spec === "@/lib/platform/access" && typeOnly) continue;
       out.push(
-        `${ACCESS_EXTRA}:${n}: imports ${spec}; see-only rules are plain data (only \`import type\` from @/lib/platform/access)`,
+        `${ACCESS_EXTRA}:${line}: imports ${spec ?? "a computed module"}; see-only rules are plain data (only \`import type\` from @/lib/platform/access)`,
       );
     }
   }

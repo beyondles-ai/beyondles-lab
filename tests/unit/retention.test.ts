@@ -15,6 +15,7 @@ import {
   privacyNoteLines,
   RETENTION_BY_ROW_DATE,
   RETENTION_REGISTRY,
+  rowDateProblems,
   type LifecycleEntry,
   type RetentionEntry,
   type RowDateRetentionEntry,
@@ -141,20 +142,30 @@ describe("retention job", () => {
 
 describe("retention by the row's own date (check 35n)", () => {
   const ROW_DATE: readonly RowDateRetentionEntry[] = [
-    { table: "records", label: "Records", personalColumns: ["name"], dateColumn: "retainUntil" },
+    {
+      table: "records",
+      label: "Records",
+      personalColumns: ["name"],
+      dateColumn: "retainUntil",
+      reason: "The customer sets a period per record.",
+      maxDays: 365,
+    },
   ];
-  type Row = { retainUntil: Date | null; name: string; redactedAt: Date | null };
+  type Row = { createdAt: Date; retainUntil: Date | null; name: string; redactedAt: Date | null };
   function rowDateStore(rows: Row[]) {
-    const due = (r: Row, cutoff: Date) => r.retainUntil !== null && r.retainUntil < cutoff && !r.redactedAt;
+    const due = (r: Row, cutoff: Date, column?: string) =>
+      !r.redactedAt && (column ? r.retainUntil !== null && r.retainUntil < cutoff : r.createdAt < cutoff);
+    let lastColumn: string | undefined;
     const store: RetentionStore = {
       countLive: async () => rows.filter((r) => !r.redactedAt).length,
       countExpired: async (_t, cutoff, column) => {
-        expect(column).toBe("retainUntil");
-        return rows.filter((r) => due(r, cutoff)).length;
+        if (column !== undefined) expect(column).toBe("retainUntil");
+        lastColumn = column;
+        return rows.filter((r) => due(r, cutoff, column)).length;
       },
       redactExpired: async (entry, cutoff, at) => {
         let n = 0;
-        for (const r of rows.filter((x) => due(x, cutoff))) {
+        for (const r of rows.filter((x) => due(x, cutoff, lastColumn))) {
           Object.assign(r, redactedValues(entry.personalColumns), { redactedAt: at });
           n += 1;
         }
@@ -163,12 +174,13 @@ describe("retention by the row's own date (check 35n)", () => {
     };
     return { store, rows };
   }
-  const kept = (): Row => ({ retainUntil: new Date("2027-01-01"), name: "kept", redactedAt: null });
+  const recent = new Date("2026-09-01");
+  const kept = (): Row => ({ createdAt: recent, retainUntil: new Date("2027-01-01"), name: "kept", redactedAt: null });
 
-  it("redacts a row once its own date has passed, never a row without a date", async () => {
+  it("redacts a row once its own date has passed; a recent row without a date stays", async () => {
     const { store, rows } = rowDateStore([
-      { retainUntil: new Date("2026-10-06"), name: "Jane", redactedAt: null },
-      { retainUntil: null, name: "no date", redactedAt: null },
+      { createdAt: recent, retainUntil: new Date("2026-10-06"), name: "Jane", redactedAt: null },
+      { createdAt: recent, retainUntil: null, name: "no date", redactedAt: null },
       ...Array.from({ length: 18 }, kept),
     ]);
     const outcome = await runRetention(store, { RETENTION_DRY_RUN: "false" }, now, [], ROW_DATE);
@@ -177,8 +189,27 @@ describe("retention by the row's own date (check 35n)", () => {
     expect(rows[1].name).toBe("no date");
   });
 
+  it("caps every row at maxDays after creation: an empty or far-future date is not forever", async () => {
+    const old = new Date("2025-01-01");
+    const { store, rows } = rowDateStore([
+      { createdAt: old, retainUntil: null, name: "no date", redactedAt: null },
+      { createdAt: old, retainUntil: new Date("9999-12-31"), name: "far", redactedAt: null },
+      ...Array.from({ length: 18 }, kept),
+    ]);
+    const outcome = await runRetention(
+      store,
+      { RETENTION_DRY_RUN: "false", RETENTION_MAX_SHARE: "0.2" },
+      now,
+      [],
+      ROW_DATE,
+    );
+    expect(outcome.counts).toMatchObject({ records_max_expired: 2, records_max_redacted: 2 });
+    expect(rows[0].redactedAt).toEqual(now);
+    expect(rows[1].redactedAt).toEqual(now);
+  });
+
   it("keeps the dry run default and the 10 % guard", async () => {
-    const past = (): Row => ({ retainUntil: new Date("2025-01-01"), name: "x", redactedAt: null });
+    const past = (): Row => ({ createdAt: recent, retainUntil: new Date("2025-01-01"), name: "x", redactedAt: null });
     const dry = rowDateStore([past(), ...Array.from({ length: 19 }, kept)]);
     await runRetention(dry.store, {}, now, [], ROW_DATE);
     expect(dry.rows[0].redactedAt).toBeNull();
@@ -187,6 +218,23 @@ describe("retention by the row's own date (check 35n)", () => {
       complete: false,
       reason: "records_share_exceeded",
     });
+  });
+
+  it("requires a reason and a maximum period on every row-date entry", () => {
+    expect(rowDateProblems(ROW_DATE)).toEqual([]);
+    expect(rowDateProblems(RETENTION_BY_ROW_DATE)).toEqual([]);
+    const bad = [
+      { ...ROW_DATE[0], reason: " " },
+      { ...ROW_DATE[0], table: "b", maxDays: 0 },
+      { ...ROW_DATE[0], table: "c", maxDays: 99999 },
+      { ...ROW_DATE[0], table: "d", dateColumn: "" },
+    ];
+    expect(rowDateProblems(bad)).toEqual([
+      "records: names no reason",
+      "b: maxDays must be a whole number from 1 to 3650",
+      "c: maxDays must be a whole number from 1 to 3650",
+      "d: names no dateColumn",
+    ]);
   });
 });
 
@@ -210,9 +258,14 @@ describe("lifecycle-bound rows (check 35n)", () => {
   });
 
   it("names the lifecycle in the privacy note", () => {
-    const lines = privacyNoteLines([], {}, [{ table: "r", label: "Records", personalColumns: ["name"], dateColumn: "d" }], MEMBERS);
+    const lines = privacyNoteLines(
+      [],
+      {},
+      [{ table: "r", label: "Records", personalColumns: ["name"], dateColumn: "d", reason: "Per record.", maxDays: 730 }],
+      MEMBERS,
+    );
     expect(lines).toEqual([
-      "- Records (name): kept until the retention date stored with each record, then the personal content is erased for good.",
+      "- Records (name): kept until the retention date stored with each record, at most 730 days after creation, then the personal content is erased for good.",
       "- Members (name, email): kept while the person is a member of the organisation, then erased for good.",
     ]);
   });

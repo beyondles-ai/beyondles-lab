@@ -57,7 +57,7 @@
  * comment may NAME a rule. A finding names the file and the rule.
  */
 
-import { codeOnly } from "./driver.mjs";
+import { codeOnly, importsOf } from "./driver.mjs";
 
 /** Files allowed to read the Authorization header. Generated doors are read-only copies. */
 const AUTHORIZATION_READERS = new Set(["src/lib/credential.ts"]);
@@ -539,18 +539,15 @@ export function describeExtraFindings(files) {
   const out = [];
   const file = files.find((f) => f.rel === DESCRIBE_EXTRA);
   if (file) {
-    for (const [i, line] of file.text.split(/\r?\n/).entries()) {
-      if (/^\s*(\/\/|\*|\/\*)/.test(line)) continue;
-      const m = /from\s*["']([^"']+)["']|import\s*\(\s*["']([^"']+)["']|require\(\s*["']([^"']+)["']/.exec(line);
-      if (!m) continue;
-      const spec = m[1] ?? m[2] ?? m[3];
-      if (spec === "@/lib/api-auth" && /^\s*import\s+type\b/.test(line)) continue;
-      out.push(`${DESCRIBE_EXTRA}:${i + 1}: imports ${spec}; only \`import type\` from @/lib/api-auth ${why}`);
+    for (const { spec, typeOnly, line } of importsOf(file.text)) {
+      if (spec === "@/lib/api-auth" && typeOnly) continue;
+      out.push(`${DESCRIBE_EXTRA}:${line}: imports ${spec ?? "a computed module"}; only \`import type\` from @/lib/api-auth ${why}`);
     }
     const code = codeOnly(file.text);
     if (/\basync\b|\bawait\b/.test(code)) out.push(`${DESCRIBE_EXTRA}: uses async; rules are synchronous ${why}`);
     if (/\bfetch\s*\(/.test(code)) out.push(`${DESCRIBE_EXTRA}: calls fetch; rules read only the caller ${why}`);
-    if (/\bprocess\s*\.\s*env\b/.test(code)) out.push(`${DESCRIBE_EXTRA}: reads process.env; rules read only the caller ${why}`);
+    if (/\bprocess\b/.test(code)) out.push(`${DESCRIBE_EXTRA}: reads process (process.env in any form); rules read only the caller ${why}`);
+    if (/\bglobalThis\b/.test(code)) out.push(`${DESCRIBE_EXTRA}: reads globalThis; rules read only the caller ${why}`);
     if (!/export\s+const\s+TOOL_EXTRA_RIGHTS\b/.test(code))
       out.push(`${DESCRIBE_EXTRA}: does not export TOOL_EXTRA_RIGHTS ${why}`);
   }
@@ -569,12 +566,24 @@ export function describeExtraFindings(files) {
  */
 const MAIL_MODULE = "src/lib/platform/mail.ts";
 
+/**
+ * A door path split into string pieces (`"/api/" + "mail/status/"`). Checks
+ * 35m, 35o and 35p are text rules: they catch the literal path and this common
+ * split, where a piece that is only `/api` or `/api/` is joined with a piece
+ * that starts with the door's segment. A path built another way (from a
+ * variable or a template expression) is left to the review.
+ */
+function splitDoorPath(code, segment) {
+  return new RegExp(String.raw`["'\x60]\/?api\/?["'\x60]\s*\+\s*["'\x60]\/?${segment}\b`).test(code);
+}
+
 export function mailDoorFindings(files) {
   const why = "(docs/FRAME.md 7c, check 35m)";
   const out = [];
   for (const f of files) {
     if (f.rel === MAIL_MODULE || !/^src\/.*\.(ts|tsx|js|mjs)$/.test(f.rel)) continue;
-    if (/\/api\/mail\//.test(codeOnly(f.text)))
+    const code = codeOnly(f.text);
+    if (/\/api\/mail\//.test(code) || splitDoorPath(code, "mail"))
       out.push(`${f.rel}: calls the platform mail door itself; use sendMail / getMailStatus from ${MAIL_MODULE} ${why}`);
   }
   return out;
@@ -620,7 +629,8 @@ export function memberListFindings(files) {
   const out = [];
   for (const f of files) {
     if (MEMBER_LIST_FILES.has(f.rel) || !/^src\/.*\.(ts|tsx|js|mjs)$/.test(f.rel)) continue;
-    if (/\/api\/organisations\/current\/members/.test(codeOnly(f.text)))
+    const code = codeOnly(f.text);
+    if (/\/api\/organisations\/current\/members/.test(code) || splitDoorPath(code, String.raw`organisations\/current\/members`))
       out.push(`${f.rel}: calls the Suite member list itself; use getOrganisationMembers from src/lib/platform-access.ts ${why}`);
   }
   return out;
@@ -632,7 +642,8 @@ export function modelCatalogueFindings(files) {
   const out = [];
   for (const f of files) {
     if (f.rel === "src/lib/platform/models.ts" || !/^src\/.*\.(ts|tsx|js|mjs)$/.test(f.rel)) continue;
-    if (/\/api\/llm\/models\b/.test(codeOnly(f.text)))
+    const code = codeOnly(f.text);
+    if (/\/api\/llm\/models\b/.test(code) || splitDoorPath(code, String.raw`llm\/models`))
       out.push(`${f.rel}: reads the model catalogue itself; use listModels from src/lib/platform/models.ts ${why}`);
   }
   return out;

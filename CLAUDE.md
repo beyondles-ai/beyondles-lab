@@ -64,8 +64,10 @@ Change freely (this is the product):
   Lab's stored files for the tenant export as a streamed ZIP (filter by
   `organisationId`, read through your storage service; check 35b).
 - `src/lib/access-extra.ts` — `SEE_ONLY_RULES`: a narrow extra "may see"
-  rule per object type (`where` + `matches`), never edit, person with
-  product access only, organisation bound by the frame (block 31).
+  rule per object type (`where` + `matches`), plain data with only
+  `import type`, never edit, person with product access only, organisation
+  bound by the frame (block 31; the helpers in `access-rules.ts` stay
+  unchanged).
 - `src/lib/lab-error-codes.ts` — `LAB_ERROR_CODES`: the Lab's own stable
   error codes (`owner_required: 409`), status 400, 403, 409 or 422, never a
   frame code; thrown as `ServiceError(code, …)` (check 35k).
@@ -268,7 +270,8 @@ Never change (this is the frame, reviewed centrally):
   `src/lib/platform/mail.ts`, never an own call of `/api/mail/` (check 35m);
   retention has three categories, only in `src/server/retention/registry.ts`:
   an age period (`RETENTION_REGISTRY`), the row's own date
-  (`RETENTION_BY_ROW_DATE`, `dateColumn`) or a lifecycle (`LIFECYCLE_BOUND`,
+  (`RETENTION_BY_ROW_DATE`, `dateColumn`, a `reason` and `maxDays` 1 to
+  3650 after creation as upper limit) or a lifecycle (`LIFECYCLE_BOUND`,
   `endsWith: "member"` with a `PERSON_PLAN` erase, or `"organisation"`;
   check 35n); the organisation's members come only from
   `getOrganisationMembers()` in `src/lib/platform-access.ts`, never an own

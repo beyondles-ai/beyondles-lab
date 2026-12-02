@@ -20,7 +20,9 @@ import {
  *      could redact every live row and still pass,
  *   3. in a dry run (the default!) only count, otherwise redact.
  * Rows with their own retention date (`RETENTION_BY_ROW_DATE`) go through the
- * same steps with the cutoff "now" on their `dateColumn`. Lifecycle-bound rows
+ * same steps with the cutoff "now" on their `dateColumn`, and a second time
+ * by creation date with their `maxDays` (counts `<table>_max_*`), so an empty
+ * or far-future date is never kept longer than the stated maximum. Lifecycle-bound rows
  * (`LIFECYCLE_BOUND`) are not touched here: the person or tenant deletion
  * erases them.
  *
@@ -58,23 +60,32 @@ export async function runRetention(
   const maxShare = parseMaxShare(env.RETENTION_MAX_SHARE);
   const counts: Record<string, number> = { dry_run: dryRun ? 1 : 0 };
 
-  const targets: { entry: RetentionTarget; cutoff: Date; dateColumn?: string }[] = [
-    ...registry.map((entry) => ({ entry, cutoff: new Date(now.getTime() - periodDays(entry, env) * 86_400_000) })),
-    ...byRowDate.map((entry) => ({ entry, cutoff: now, dateColumn: entry.dateColumn })),
+  const daysAgo = (days: number) => new Date(now.getTime() - days * 86_400_000);
+  const targets: { entry: RetentionTarget; cutoff: Date; dateColumn?: string; key: string }[] = [
+    ...registry.map((entry) => ({ entry, cutoff: daysAgo(periodDays(entry, env)), key: entry.table })),
+    ...byRowDate.flatMap((entry) => [
+      { entry, cutoff: now, dateColumn: entry.dateColumn, key: entry.table },
+      // The upper limit by creation date: no row outlives maxDays, whatever its own date says.
+      {
+        entry: { table: entry.table, label: entry.label, personalColumns: entry.personalColumns, periodSetting: "", defaultDays: entry.maxDays },
+        cutoff: daysAgo(entry.maxDays),
+        key: `${entry.table}_max`,
+      },
+    ]),
   ];
-  for (const { entry, cutoff, dateColumn } of targets) {
+  for (const { entry, cutoff, dateColumn, key } of targets) {
     const live = await store.countLive(entry.table);
     const expired = dateColumn
       ? await store.countExpired(entry.table, cutoff, dateColumn)
       : await store.countExpired(entry.table, cutoff);
-    counts[`${entry.table}_live`] = live;
-    counts[`${entry.table}_expired`] = expired;
+    counts[`${key}_live`] = live;
+    counts[`${key}_expired`] = expired;
 
     const verdict = checkDeletion({ toDelete: expired, total: live, maxShare, allowEmpty: true });
     if (!verdict.ok) return { counts, complete: false, reason: `${entry.table}_${verdict.reason}` };
     if (dryRun || expired === 0) continue;
 
-    counts[`${entry.table}_redacted`] = await store.redactExpired(entry, cutoff, now);
+    counts[`${key}_redacted`] = await store.redactExpired(entry, cutoff, now);
   }
   return { counts };
 }
