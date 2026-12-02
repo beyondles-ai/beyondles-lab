@@ -17,8 +17,10 @@
  * 5. The notification types of this Lab (`src/lib/notification-types.ts`) are
  *    registered at the platform's notification door, idempotently, on every
  *    start of this web process (the ONE registering process, never the worker
- *    route). Never blocks the start, never throws; a door that is not ready is
- *    retried in the background (docs/FRAME.md 9.7).
+ *    route), only AFTER the self-registration (3.) has answered: the door
+ *    refuses a Lab that is not yet a registry product. Never blocks the start,
+ *    never throws (docs/FRAME.md 9.7). A Lab without member events removes this
+ *    item together with the notification block below.
  */
 export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
@@ -32,17 +34,33 @@ export async function register(): Promise<void> {
 
   assertProductionEnvSane();
   reportDoorOnce(door(), LAB_NAME);
-  // Fire and forget: never awaited, never rejects (it catches everything itself).
-  void registerInBackground();
   // Timers are unref'd and it never throws; without a platform door it does nothing.
   startCataloguePublisher();
 
-  // Inside a literal `=== "nodejs"` test on purpose: the Edge compile then drops
-  // the import (an early `return` does not), and the notifications module reads
-  // `node:crypto`, which the Edge bundle cannot.
+  // Steps that wait for the self-registration's answer, in order. Each step
+  // catches everything itself.
+  const afterRegistration: Array<() => Promise<void>> = [];
+
+  // Notification types (item 5). Inside a literal `=== "nodejs"` test on
+  // purpose: the Edge compile then drops the import (an early `return` does
+  // not), and the notifications module reads `node:crypto`.
   if (process.env.NEXT_RUNTIME === "nodejs") {
-    const { registerNotificationTypes } = await import("@/lib/notifications/core");
-    const { NOTIFICATION_TYPES } = await import("@/lib/notification-types");
-    void registerNotificationTypes(NOTIFICATION_TYPES);
+    afterRegistration.push(async function registerNotificationTypesOnStart() {
+      try {
+        const { registerNotificationTypes } =
+          await import("@/lib/notifications/core");
+        const { NOTIFICATION_TYPES } = await import("@/lib/notification-types");
+        await registerNotificationTypes(NOTIFICATION_TYPES);
+      } catch (error) {
+        console.warn(
+          `notify_types=failed reason=${error instanceof Error ? error.name : "unknown"}`,
+        );
+      }
+    });
   }
+
+  // Fire and forget: never awaited, never rejects (it catches everything itself).
+  void registerInBackground().then(async () => {
+    for (const step of afterRegistration) await step();
+  });
 }

@@ -9,7 +9,7 @@ import { type MailAddress, type MailRequest, type MailResult, sendMail } from "@
  * that sends mail to the customer's OWN customers (a confirmation, a notice).
  * The template itself sends no such mail; nothing calls this yet.
  *
- * The pattern (AdvisorLab `settings.sender.email`, PR #206):
+ * The pattern (an existing Lab's `settings.sender.email`):
  *
  *  1. Each sending unit (an advisor, a campaign, a booking page) offers an
  *     optional field "Sender address" (`mail.senderEmail`, with the hint

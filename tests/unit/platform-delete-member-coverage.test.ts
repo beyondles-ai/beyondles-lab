@@ -59,11 +59,10 @@ describe("person deletion coverage", () => {
   const { all, personal } = schemaColumns();
   const planned = new Set(PERSON_PLAN.map((e) => `${e.table}.${e.column}`));
 
-  it("finds the user columns the template is known to have", () => {
+  it("finds the user columns every Lab has", () => {
     // Guards the regex itself: if it stopped matching, the next test would
     // pass for the wrong reason.
     const found = personal.map((c) => `${c.table}.${c.column}`);
-    expect(found).toContain("notes.ownerUserId");
     expect(found).toContain("api_keys.createdByUserId");
   });
 

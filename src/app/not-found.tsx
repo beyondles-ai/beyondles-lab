@@ -67,6 +67,7 @@ async function inFrame(content: React.ReactNode): Promise<React.ReactNode | null
         links={frame.links}
         sessionHint={frame.sessionHint}
         sessionHintCookie={frame.sessionHintCookie}
+        notifications={{}}
       >
         {content}
       </AppShell>

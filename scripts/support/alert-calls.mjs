@@ -6,7 +6,7 @@
  * `/opt/scripts/alert-mail.sh` files an alert at the platform's reporting
  * desk. Without `--environment` it cannot tell staging from production and
  * without `--level` it files level 1, so a staging failure became a
- * production level 1 alert (LeadLab, 28.11.2026). The rule holds for every
+ * production level 1 alert (a Lab, 28.11.2026). The rule holds for every
  * call, also a `--resolve` or `--status` one: it must carry the same three
  * flags, or it resolves or reads a different check than the one it means.
  *

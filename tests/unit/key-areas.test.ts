@@ -45,6 +45,27 @@ const CATALOGUE = "src/server/function-catalogue.ts";
 
 const areas = real.read(AREAS_FILE);
 const manifest = real.read(MANIFEST);
+/**
+ * The cases mutate this Lab's own files, so they name no example area: A is
+ * the first area that is not the frame's "keys", B another one.
+ */
+const A = AREAS.find((a) => a.id !== "keys") ?? AREAS[0];
+const B = AREAS.find((a) => a.id !== A.id)!;
+
+/** The manifest text of the first function in area `area` (one entry, up to its area line). */
+function entryInArea(area: string): { name: string; text: string } {
+  const re = new RegExp(String.raw`\n[ \t]+(\w+): \{\n(?:(?![ \t]+\w+: \{\n)[^\n]*\n)*?[ \t]+area: "${area}",\n`);
+  const m = re.exec(manifest);
+  if (!m) throw new Error(`no function in area "${area}" in ${MANIFEST}`);
+  return { name: m[1], text: m[0] };
+}
+
+/**
+ * The catalogue's vocabulary line, whatever the Lab lists there (the frame's
+ * `SCOPE_MODEL.ALL_SCOPES`, or that plus its legacy names).
+ */
+const VOCABULARY = /vocabulary:\s*(\[[^\n]*\]|[\w.]+),/;
+
 const findingsWith = (overrides: Record<string, string | null>) =>
   keyAreaFindings(repoWith(overrides)).join("\n");
 
@@ -69,62 +90,62 @@ describe("key areas rule (check:frame block 32)", () => {
   });
 
   it("fails an area without a German or English title, a bad id and a repeated id", () => {
-    const noGerman = areas.replace(
-      'title: { en: "Notes", de: "Notizen" }',
-      'title: { en: "Notes", de: "" }',
-    );
-    expect(noGerman).not.toBe(areas);
+    const at = areas.indexOf(`id: "${A.id}"`);
+    const deText = `de: ${JSON.stringify(A.title.de)}`;
+    const deAt = areas.indexOf(deText, at);
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(deAt).toBeGreaterThan(at);
+    const noGerman = areas.slice(0, deAt) + 'de: ""' + areas.slice(deAt + deText.length);
     expect(findingsWith({ [AREAS_FILE]: noGerman })).toMatch(
-      /area "notes" needs a title with an English and a German text/,
+      new RegExp(`area "${A.id}" needs a title with an English and a German text`),
     );
 
-    const badId = areas.replace('id: "keys"', 'id: "Keys"');
+    const badId = areas.replace(`id: "${B.id}"`, `id: "${B.id.toUpperCase()}"`);
     expect(findingsWith({ [AREAS_FILE]: badId })).toMatch(
-      /area "Keys": the id must match/,
+      new RegExp(`area "${B.id.toUpperCase()}": the id must match`),
     );
 
-    const twice = areas.replace('id: "keys"', 'id: "notes"');
+    const twice = areas.replace(`id: "${B.id}"`, `id: "${A.id}"`);
     expect(findingsWith({ [AREAS_FILE]: twice })).toMatch(
-      /area "notes" is declared twice/,
+      new RegExp(`area "${A.id}" is declared twice`),
     );
   });
 
   it("fails a function without an area and a function in an unknown area", () => {
-    const without = manifest.replace(
-      /(getNote: \{\n\s+service: "notes",)\n\s+area: "notes",/,
-      "$1",
-    );
+    const { name, text } = entryInArea(A.id);
+    const without = manifest.replace(text, text.replace(new RegExp(String.raw`[ \t]+area: "${A.id}",\n$`), ""));
     expect(without).not.toBe(manifest);
     expect(keyAreaFindings(repoWith({ [MANIFEST]: without }))).toEqual([
-      `${MANIFEST}: getNote declares no area (area: "<id>" from ${AREAS_FILE})`,
+      `${MANIFEST}: ${name} declares no area (area: "<id>" from ${AREAS_FILE})`,
     ]);
 
-    const unknown = manifest.replace(
-      /(getNote: \{\n\s+service: "notes",\n\s+area: )"notes"/,
-      '$1"elsewhere"',
-    );
+    const unknown = manifest.replace(text, text.replace(`area: "${A.id}",`, `area: "elsewhere",`));
     expect(unknown).not.toBe(manifest);
     expect(findingsWith({ [MANIFEST]: unknown })).toMatch(
-      /getNote names the unknown area "elsewhere"/,
+      new RegExp(`${name} names the unknown area "elsewhere"`),
     );
   });
 
   it("fails an area that no function names", () => {
-    const keysAsNotes = manifest.replaceAll('area: "keys"', 'area: "notes"');
-    expect(findingsWith({ [MANIFEST]: keysAsNotes })).toMatch(
-      /area "keys" has no function/,
+    const moved = manifest.replaceAll(`area: "${B.id}"`, `area: "${A.id}"`);
+    expect(findingsWith({ [MANIFEST]: moved })).toMatch(
+      new RegExp(`area "${B.id}" has no function`),
     );
   });
 
   it("fails an area that collides with an extra scope", () => {
-    const scopes = real
-      .read(SCOPES_FILE)
-      .replace(
-        '"notes:delete": {',
-        '"notes:write": {\n    de: "x",\n    en: "x",\n  },\n  "notes:delete": {',
-      );
+    const original = real.read(SCOPES_FILE);
+    const scopes = original.replace(
+      /export const LAB_SCOPES\b[^=]*=\s*\{/,
+      (opening) => `${opening}
+  "${A.id}:write": {
+    de: "x",
+    en: "x",
+  },`,
+    );
+    expect(scopes).not.toBe(original);
     expect(findingsWith({ [SCOPES_FILE]: scopes })).toMatch(
-      /area "notes" collides with the extra scope "notes:write"/,
+      new RegExp(`area "${A.id}" collides with the extra scope "${A.id}:write"`),
     );
   });
 
@@ -173,21 +194,15 @@ describe("key areas rule (check:frame block 32)", () => {
   it("fails an area that collides with a legacy name in the catalogue's vocabulary", () => {
     const catalogue = real
       .read(CATALOGUE)
-      .replace(
-        "vocabulary: SCOPE_MODEL.ALL_SCOPES,",
-        'vocabulary: [...SCOPE_MODEL.ALL_SCOPES, "notes:read"],',
-      );
+      .replace(VOCABULARY, (_line, list: string) => `vocabulary: [...${list}, "${A.id}:read"],`);
     expect(catalogue).not.toBe(real.read(CATALOGUE));
     expect(findingsWith({ [CATALOGUE]: catalogue })).toMatch(
-      /area "notes" collides with the legacy scope "notes:read" in src\/server\/function-catalogue\.ts/,
+      new RegExp(`area "${A.id}" collides with the legacy scope "${A.id}:read" in src/server/function-catalogue\.ts`),
     );
     // A legacy name that is no area scope is fine.
     const harmless = real
       .read(CATALOGUE)
-      .replace(
-        "vocabulary: SCOPE_MODEL.ALL_SCOPES,",
-        'vocabulary: [...SCOPE_MODEL.ALL_SCOPES, "notes:export"],',
-      );
+      .replace(VOCABULARY, (_line, list: string) => `vocabulary: [...${list}, "${A.id}:export"],`);
     expect(keyAreaFindings(repoWith({ [CATALOGUE]: harmless }))).toEqual([]);
   });
 });

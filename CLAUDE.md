@@ -94,8 +94,11 @@ Never change (this is the frame, reviewed centrally):
   block), together with `src/lib/notification-types.ts` and
   `tests/unit/notification-types.test.ts`, all three in one commit
   (`docs/FRAME.md` 9.7). Deleting only the file breaks the build and block 33
-  of `check:frame`. Remove the comment lines right above the block too.
-  Block 18 accepts exactly this edit while `src/lib/notification-types.ts`
+  of `check:frame`. Remove the `//` comment lines right above the block and
+  item 5 of the header comment too (from ` * 5. The notification types` to
+  the end of that comment); keep `afterRegistration` and
+  `void registerInBackground().then(...)`. Block 18 accepts exactly this edit
+  while `src/lib/notification-types.ts`
   does not exist; nothing else in `src/instrumentation.ts` changes.
 - If a frame file truly blocks you, write the reason in `docs/OFFEN.md` and
   stop. Do not patch around it.
@@ -190,7 +193,10 @@ Never change (this is the frame, reviewed centrally):
   Mail to the customer's customers through `sendCustomerMail` (own sender
   address, never `strictFrom`). Visitor or contact data: erasure inside the
   Lab with `mayEraseSubjectData`, counts-only audit. No dashes or arrows in
-  texts; every page has loading, error, empty and no-access states; ask
+  texts; every page has loading, error, empty and no-access states (a page
+  that calls `notFound()` has no `loading.tsx` in or above it: decide
+  not-found first, then `<Suspense fallback={<PageState variant="loading" />}>`
+  around the slow part); ask
   before anything destructive. Block 15 of `check:frame` fails; the
   checklist in `docs/BUILDING.md` covers the rest.
 - **AI door.** Calls to `/api/llm`, `/api/media`, `/api/embeddings` and

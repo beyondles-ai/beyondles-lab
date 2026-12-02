@@ -123,6 +123,7 @@ import {
   inlineColourHits,
   isClosedPagesSurface,
   isMaskLine,
+  maskCustomerColourHex,
   maskLineIndexes,
   nativeDialogHits,
   publicPathsOf,
@@ -566,6 +567,9 @@ function platformLlmSettings(ctx) {
   );
 }
 
+const HEX_RULE =
+  /(?<![\w&/])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![\w-])/;
+
 function design(ctx) {
   const out = [];
   const manifest = ctx.sharedManifest ?? {};
@@ -635,6 +639,21 @@ function design(ctx) {
       out.push(
         `${rel}: a group-wide loading.tsx turns notFound() into HTTP 200; show loading states per page instead`,
       );
+  // The same holds for any loading.tsx in or above a page that calls
+  // notFound(): its Suspense boundary streams first, the 404 becomes a 200.
+  // Decide not-found first, then wrap only the slow part in <Suspense>.
+  const appFiles = ctx.under("src/app", /\.(tsx|ts|jsx|js)$/);
+  const notFoundPages = appFiles.filter(
+    (f) => /\/page\.[jt]sx?$/.test(f) && /\bnotFound\s*\(/.test(code(f)),
+  );
+  for (const loading of appFiles.filter((f) => /\/loading\.[jt]sx?$/.test(f))) {
+    const dir = loading.slice(0, loading.lastIndexOf("/") + 1);
+    const page = notFoundPages.find((f) => f.startsWith(dir));
+    if (page)
+      out.push(
+        `${loading}: sits in or above ${page}, which calls notFound(); the loading boundary turns its 404 into HTTP 200. Remove it and wrap only the slow part of the page in <Suspense fallback={<PageState variant="loading" />}> after the not-found decision`,
+      );
+  }
 
   const deps = { ...ctx.pkg.dependencies, ...ctx.pkg.devDependencies };
   if (deps["next-themes"])
@@ -686,7 +705,7 @@ function design(ctx) {
       colourFile,
     ],
     [
-      /(?<![\w&/])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![\w-])/,
+      HEX_RULE,
       `raw hex colour: ${TOKENS}`,
       onClosedPages,
       true,
@@ -725,6 +744,11 @@ function design(ctx) {
     const lines = text
       .split("\n")
       .map((line) => (/^\s*(\/\/|\*|\/\*)/.test(line) ? "" : line));
+    // A customer's own brand colour in a colour input is data, not a UI
+    // colour: only the hex rule reads these lines (docs/FRAME.md 10.1).
+    const hexLines = /\.[jt]sx$/.test(rel)
+      ? maskCustomerColourHex(lines.join("\n")).split("\n")
+      : lines;
     // A mask declaration in a stylesheet may span lines (a gradient).
     const masks = rel.endsWith(".css")
       ? maskLineIndexes(lines.join("\n"))
@@ -734,7 +758,7 @@ function design(ctx) {
       for (const [pattern, what, onlyFiles, maskPasses] of DESIGN) {
         if (onlyFiles && !onlyFiles(rel)) continue;
         if (maskPasses && isMask(line, i)) continue;
-        if (pattern.test(line))
+        if (pattern.test(pattern === HEX_RULE ? hexLines[i] : line))
           out.push(`${rel}:${i + 1}: ${what}${usedNote(rel)}`);
       }
     });

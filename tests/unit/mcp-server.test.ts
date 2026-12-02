@@ -85,7 +85,7 @@ describe("callTool", () => {
         credential: { header: "authorization", value: "Bearer the.on-behalf.token" },
         caller: {
           via: "on-behalf",
-          callingProduct: "bookinglab",
+          callingProduct: "foreignlab",
           organisationId: ORG,
           userId: null,
           agentLevel: "organisation",

@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { deletesRows } from "../../scripts/support/memory-door.mjs";
 
 import { describe, expect, it, vi } from "vitest";
 
@@ -128,7 +129,6 @@ describe("tenant deletion coverage", () => {
  * reason.
  */
 const DELETES_WITHOUT_MEMORY: Readonly<Record<string, string>> = {};
-const DELETE_STATEMENT = /\.(delete|deleteMany)\s*\(|\bDELETE\s+FROM\b/i;
 const FORGET_CALL = /\b(forgetMemory|forgetMemoryMany|forgetDeletedObjects)\s*\(/;
 
 function serviceCode(): { file: string; code: string }[] {
@@ -145,13 +145,13 @@ function serviceCode(): { file: string; code: string }[] {
 
 describe("every delete path forgets in The Brain", () => {
   const files = serviceCode();
-  const deleting = files.filter((f) => DELETE_STATEMENT.test(f.code));
+  const deleting = files.filter((f) => deletesRows(f.code));
 
-  it("finds the delete paths the template is known to have", () => {
+  it("finds the delete paths every Lab has", () => {
     // Guards the pattern itself: if it stopped matching, the next test would
     // pass for the wrong reason.
     expect(deleting.map((f) => f.file)).toEqual(
-      expect.arrayContaining(["notes.ts", "platform-delete.ts", "platform-delete-member.ts"]),
+      expect.arrayContaining(["platform-delete.ts", "platform-delete-member.ts"]),
     );
   });
 

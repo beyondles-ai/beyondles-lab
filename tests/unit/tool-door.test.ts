@@ -124,7 +124,7 @@ describe("checkOnBehalfToken", () => {
 
   it("refuses another audience with 401 and one log line per reason and minute", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const foreign = signToken({ aud: "bookinglab", org: ORG, sub: USER });
+    const foreign = signToken({ aud: "foreignlab", org: ORG, sub: USER });
     const first = await checkOnBehalfToken(foreign, "examplelab");
     const second = await checkOnBehalfToken(foreign, "examplelab");
     expect(first).toEqual({
@@ -402,7 +402,7 @@ describe("logToolCall", () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     logToolCall({
       via: "on-behalf",
-      callingProduct: "bookinglab",
+      callingProduct: "foreignlab",
       organisationId: ORG,
       userId: USER,
       agentLevel: "private",
@@ -421,14 +421,14 @@ describe("logToolCall", () => {
       tokenId: null,
     });
     expect(log.mock.calls.map((c) => c[0])).toEqual([
-      `[tool-door] via=on-behalf cp=bookinglab org=${ORG} sub=${USER} agent=private tool=examplelab_list_notes outcome=ok jti=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1 key=-`,
+      `[tool-door] via=on-behalf cp=foreignlab org=${ORG} sub=${USER} agent=private tool=examplelab_list_notes outcome=ok jti=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1 key=-`,
       `[tool-door] via=api-key cp=- org=${ORG} sub=- agent=- tool=examplelab_get_note outcome=error jti=- key=-`,
     ]);
   });
 });
 
 describe("createLabToolClient", () => {
-  const DOOR = "https://bookinglab-staging.beyondles.ai/api/mcp";
+  const DOOR = "https://foreignlab-staging.beyondles.ai/api/mcp";
 
   function fakePlatform(doorAnswers: Array<() => Response>) {
     const seen: { url: string; init?: RequestInit }[] = [];
@@ -440,7 +440,7 @@ describe("createLabToolClient", () => {
           success: true,
           data: {
             products: [
-              { key: "bookinglab", kind: "lab", toolDoorUrl: DOOR },
+              { key: "foreignlab", kind: "lab", toolDoorUrl: DOOR },
               { key: "suite", kind: "core", toolDoorUrl: null },
             ],
           },
@@ -470,7 +470,7 @@ describe("createLabToolClient", () => {
     const { seen, fetchImpl } = fakePlatform([ok]);
     const client = createLabToolClient({ platformApiUrl: `${PLATFORM}/`, apiKey: "leadlab-key", fetchImpl });
     const result = await client.callTool({
-      audience: "bookinglab",
+      audience: "foreignlab",
       organisationId: ORG,
       userId: USER,
       tool: "booking_list_pages",
@@ -480,7 +480,7 @@ describe("createLabToolClient", () => {
 
     const tokenCall = seen.find((s) => s.url.endsWith("/api/on-behalf/token"));
     expect((tokenCall?.init?.headers as Record<string, string>)["X-API-Key"]).toBe("leadlab-key");
-    expect(JSON.parse(String(tokenCall?.init?.body))).toEqual({ audience: "bookinglab", organisationId: ORG, userId: USER });
+    expect(JSON.parse(String(tokenCall?.init?.body))).toEqual({ audience: "foreignlab", organisationId: ORG, userId: USER });
 
     const doorCall = seen.find((s) => s.url === DOOR);
     expect((doorCall?.init?.headers as Record<string, string>).Authorization).toBe("Bearer token-1");
@@ -495,8 +495,8 @@ describe("createLabToolClient", () => {
   it("caches the registry for 5 minutes", async () => {
     const { seen, fetchImpl } = fakePlatform([ok, ok]);
     const client = createLabToolClient({ platformApiUrl: PLATFORM, apiKey: "k", fetchImpl });
-    await client.callTool({ audience: "bookinglab", organisationId: ORG, tool: "booking_stats" });
-    await client.callTool({ audience: "bookinglab", organisationId: ORG, tool: "booking_stats" });
+    await client.callTool({ audience: "foreignlab", organisationId: ORG, tool: "booking_stats" });
+    await client.callTool({ audience: "foreignlab", organisationId: ORG, tool: "booking_stats" });
     expect(seen.filter((s) => s.url.endsWith("/api/registry/products"))).toHaveLength(1);
   });
 
@@ -504,7 +504,7 @@ describe("createLabToolClient", () => {
     const refused = () => Response.json({ jsonrpc: "2.0", error: { code: -32001, message: "no" }, id: null }, { status: 401 });
     const { seen, fetchImpl } = fakePlatform([refused, ok]);
     const client = createLabToolClient({ platformApiUrl: PLATFORM, apiKey: "k", fetchImpl });
-    await client.callTool({ audience: "bookinglab", organisationId: ORG, tool: "booking_stats" });
+    await client.callTool({ audience: "foreignlab", organisationId: ORG, tool: "booking_stats" });
     const doorCalls = seen.filter((s) => s.url === DOOR);
     expect(doorCalls.map((c) => (c.init?.headers as Record<string, string>).Authorization)).toEqual([
       "Bearer token-1",
@@ -513,7 +513,7 @@ describe("createLabToolClient", () => {
 
     const again = fakePlatform([refused, refused]);
     const second = createLabToolClient({ platformApiUrl: PLATFORM, apiKey: "k", fetchImpl: again.fetchImpl });
-    await expect(second.callTool({ audience: "bookinglab", organisationId: ORG, tool: "booking_stats" })).rejects.toMatchObject({
+    await expect(second.callTool({ audience: "foreignlab", organisationId: ORG, tool: "booking_stats" })).rejects.toMatchObject({
       code: "RPC_-32001",
       status: 401,
     });

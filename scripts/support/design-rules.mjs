@@ -348,3 +348,78 @@ export function externalLinkHits(code) {
   }
   return out;
 }
+
+const HEX_LITERAL = /(["'`])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\1/g;
+const CUSTOMER_COLOUR_PROPS = ["value", "defaultValue", "placeholder"];
+/** A constant that holds a customer's default brand colour (DEFAULT_BRAND_COLOUR, defaultBrandColor). */
+const BRAND_DEFAULT_NAME = /^(default_?brand_?colou?r|DEFAULT_BRAND_COLOU?R)$/i;
+
+/**
+ * The value spans of `value=`, `defaultValue=` and `placeholder=` in one JSX
+ * opening tag: `[start, end]` offsets relative to the tag.
+ */
+function customerColourPropSpans(tag) {
+  const spans = [];
+  for (const m of tag.matchAll(/\s(value|defaultValue|placeholder)\s*=\s*/g)) {
+    if (!CUSTOMER_COLOUR_PROPS.includes(m[1])) continue;
+    const start = m.index + m[0].length;
+    const open = tag[start];
+    if (open === '"' || open === "'") {
+      const end = tag.indexOf(open, start + 1);
+      if (end !== -1) spans.push([start, end + 1]);
+    } else if (open === "{") {
+      let depth = 0;
+      for (let i = start; i < tag.length; i += 1) {
+        if (tag[i] === "{") depth += 1;
+        else if (tag[i] === "}" && --depth === 0) {
+          spans.push([start, i + 1]);
+          break;
+        }
+      }
+    }
+  }
+  return spans;
+}
+
+/**
+ * Blanks the hex literals that are customer data, not a UI colour (block 13):
+ * a hex literal passed to `value`, `defaultValue` or `placeholder` of an
+ * `<input type="color">`, and the hex value of a constant named like a default
+ * brand colour (`DEFAULT_BRAND_COLOUR`) that the file uses ONLY in those props
+ * of an `<input>`. A hex anywhere else (className, style, any other prop or
+ * element) stays visible to the hex rule. Line numbers are kept.
+ */
+export function maskCustomerColourHex(code) {
+  const blankAt = new Set();
+  const inputSpans = [];
+  for (const m of code.matchAll(/<input(?=[\s/>])/g)) {
+    const tag = openingTag(code, m.index);
+    const isColour = /\stype\s*=\s*\{?\s*["']color["']/.test(tag);
+    for (const [s, e] of customerColourPropSpans(tag)) {
+      const span = [m.index + s, m.index + e];
+      inputSpans.push(span);
+      if (!isColour) continue;
+      for (const h of code.slice(span[0], span[1]).matchAll(HEX_LITERAL))
+        blankAt.add(span[0] + h.index);
+    }
+  }
+  const inSpan = (i) => inputSpans.some(([s, e]) => i >= s && i < e);
+  for (const m of code.matchAll(
+    /\bconst\s+([A-Za-z_$][\w$]*)\s*(?::\s*string\s*)?=\s*(["'`]#[0-9a-fA-F]{3,8}["'`])/g,
+  )) {
+    const name = m[1];
+    if (!BRAND_DEFAULT_NAME.test(name)) continue;
+    const uses = [...code.matchAll(new RegExp(`(?<![\w$.])${name}(?![\w$])`, "g"))].filter(
+      (u) => u.index !== m.index + m[0].indexOf(name),
+    );
+    if (uses.length > 0 && uses.every((u) => inSpan(u.index)))
+      blankAt.add(m.index + m[0].length - m[2].length);
+  }
+  if (blankAt.size === 0) return code;
+  let out = code;
+  for (const i of blankAt) {
+    const len = /^["'`]#[0-9a-fA-F]+["'`]/.exec(out.slice(i))?.[0].length ?? 0;
+    out = out.slice(0, i) + " ".repeat(len) + out.slice(i + len);
+  }
+  return out;
+}

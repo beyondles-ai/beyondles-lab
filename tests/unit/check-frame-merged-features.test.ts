@@ -188,9 +188,15 @@ describe("block 18: the one allowed edit of src/instrumentation.ts", () => {
       ),
     },
   };
-  const removed = INSTRUMENTATION.replace(
-    /\n  \/\/ Inside a literal[\s\S]*?\n  \}\n/,
+  // The documented edit: the block with its comment lines, and item 5 of the
+  // header comment.
+  const keptHeaderItem = INSTRUMENTATION.replace(
+    /\n  \/\/ Notification types \(item 5\)[\s\S]*?\n  \}\n/,
     "\n",
+  );
+  const removed = keptHeaderItem.replace(
+    /\n \* 5\. The notification types[\s\S]*?(?=\n \*\/)/,
+    "",
   );
 
   it("the template's file still has the block (the fixture removes something real)", () => {
@@ -222,10 +228,26 @@ describe("block 18: the one allowed edit of src/instrumentation.ts", () => {
     ]);
   });
 
+  it("fails a removal that keeps the header item claiming the types are registered", () => {
+    expect(keptHeaderItem).not.toBe(removed);
+    expect(keptHeaderItem).toMatch(/5\. The notification types/);
+    expect(
+      frameIntegrityFindings(
+        ctxOf({ "src/instrumentation.ts": keptHeaderItem }),
+        manifest,
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("leaves no comment about notification types after the removal", () => {
+    expect(removed).not.toMatch(/notification/i);
+    expect(removed).toMatch(/void registerInBackground\(\)\.then\(/);
+  });
+
   it("fails any other edit next to the removal", () => {
     const other = removed.replace(
-      "void registerInBackground();",
-      "// registration switched off",
+      "void registerInBackground().then(",
+      "void Promise.resolve().then(",
     );
     expect(
       frameIntegrityFindings(

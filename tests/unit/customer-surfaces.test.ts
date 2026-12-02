@@ -75,6 +75,30 @@ describe("messageWarnings", () => {
   });
 });
 
+describe("messageWarnings: an en dash as a range", () => {
+  const dash = (value: string) =>
+    messageWarnings("English messages", { a: { b: value } }).some((w) => w.includes("a dash"));
+
+  it("flags an en dash between two placeholders that do not form a range", () => {
+    expect(dash("{competitor} – {type}")).toBe(true);
+  });
+
+  it("accepts ranges between digits, times, dates and known placeholder pairs", () => {
+    for (const value of [
+      "9–17",
+      "9 – 17 Uhr",
+      "09:00–17:00",
+      "1.12.–5.12.2026",
+      "{from} – {to}",
+      "{start}–{end}",
+      "{Min} – {Max}",
+      "{von} – {bis}",
+      "{startDate} – {endDate}",
+    ])
+      expect(dash(value), value).toBe(false);
+  });
+});
+
 describe("block 15 in the frame check", () => {
   it("fails the run (no longer a warning)", async () => {
     const { cleanLabs, lab, runCheck } = await import("../fixtures/check-frame/lab");

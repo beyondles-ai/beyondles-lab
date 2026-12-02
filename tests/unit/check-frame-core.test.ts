@@ -766,6 +766,7 @@ describe("the command line", () => {
     const run = spawnSync(process.execPath, [script], { encoding: "utf8", env });
     expect(run.status).toBe(0);
     // The template skips the real-Lab blocks (8, 10b) and names them.
-    expect(run.stdout).toContain("Frame check passed (skipped: 8, 10b).");
+    // In a Lab block 8 runs, so only 10b is skipped there.
+    expect(run.stdout).toMatch(/Frame check passed \(skipped: (8, )?10b\)\./);
   });
 });

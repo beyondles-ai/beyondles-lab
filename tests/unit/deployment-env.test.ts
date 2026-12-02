@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -81,6 +81,8 @@ const NOT_IN_ENV_EXAMPLE = new Map<string, string>([
 
 function sourceFiles(rel: string, pattern: RegExp, skip: string[] = []): string[] {
   const start = path.join(root, rel);
+  // A Lab whose jobs run in a queue worker may have no scripts/run-job.ts.
+  if (!existsSync(start)) return [];
   const files: string[] = [];
   const collect = (dir: string) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {

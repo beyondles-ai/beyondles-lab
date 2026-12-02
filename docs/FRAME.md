@@ -104,6 +104,13 @@ shared number (section 7, block 24).
 - `organisationId` comes from the confirmed token, never from the answer body,
   never from a request. Empty or non-uuid = reject. A platform answer for a
   different organisation than the token is refused (`src/lib/rbac.ts`).
+- **The first visit is safe under parallel requests.** A page load fires many
+  requests at once; for a new person or organisation each sees "no row" and
+  creates it, and the database refuses all but one (Prisma P2002). Every
+  create-if-missing of a mirror row (organisation, and in a Lab its user or
+  membership rows) runs through `createIfMissing()` from `src/lib/rbac.ts`:
+  a lost race counts as success, every other error is thrown. Test:
+  `tests/unit/ensure-organisation.test.ts`.
 - `JWT_SECRET` only with `ALLOW_LOCAL_JWT=true` and only in development/CI.
   A production process with `JWT_SECRET` and without the switch refuses to
   start (`src/lib/jwt-guard.ts`, `src/instrumentation.ts`); with the switch
@@ -223,9 +230,15 @@ in `app-shell/HOST-CONTRACT.md` in the shared repo.
   `by-app-table`, `by-app-rows`, `by-app-btn`, `by-app-text-link`.
 - **States.** No `src/app/(app)/loading.tsx` and no `src/app/loading.tsx`: a
   group-wide or root loading boundary turns `notFound()` into HTTP 200 instead
-  of 404 (`check:frame` block 13 fails on both). A page that
-  needs a loading state renders `PageState variant="loading"` in its own
-  `loading.tsx` next to a page that never calls `notFound()`.
+  of 404 (`check:frame` block 13 fails on both). The same holds for every
+  `loading.tsx` in or above a page that calls `notFound()` (block 13 fails
+  it too). The supported pattern for such a page: decide not-found and
+  redirects first, then wrap only the slow part in
+  `<Suspense fallback={<PageState variant="loading" />}>` (example:
+  `src/app/(app)/notes/[noteId]/page.tsx`). A `loading.tsx` with
+  `PageState variant="loading"` is fine next to a page (and its sub-pages)
+  that never calls `notFound()`. `tests/unit/loading-states.test.ts` guards
+  this in every Lab.
   `src/app/(app)/error.tsx` ("Try again", "Contact support"),
   `src/app/(app)/not-found.tsx` (`notFound()` inside the signed-in area),
   `src/app/not-found.tsx` (an address that matches no page: inside the frame
@@ -247,6 +260,12 @@ in `app-shell/HOST-CONTRACT.md` in the shared repo.
   2026-12-01). HTML mail templates, report renderers, embeddable scripts and
   widgets, and public pages rendered with inline styles are out of scope:
   they cannot read the Lab's stylesheet, so they carry literal colours.
+  A customer's own brand colour is data, not a UI colour: a hex literal
+  passed to `value`, `defaultValue` or `placeholder` of an
+  `<input type="color">`, or held in a constant named like
+  `DEFAULT_BRAND_COLOUR` that the file uses only in those props of an
+  `<input>`, passes block 13. A hex in `className`, `style` or any other
+  prop still fails.
 - **No native browser dialogs.** No `confirm(`, `alert(` or `prompt(` (also
   as `window.`): they cannot be styled or translated and block the page. Ask
   inside the page instead (a confirmation step or a dialog in the Beyondles
@@ -1334,8 +1353,11 @@ Wording (every customer text, German and English, in `messages/`):
 - German uses the formal "Sie" (3a). Short everyday sentences. No IT
   jargon: say what is meant ("the address of the page", not "URL").
 - No dash as punctuation (" – ", " — ", " - " between words): two sentences
-  or a comma. An en dash between two placeholders or digits ("{from} – {to}",
-  "9–17") is a range and allowed. No arrows ("→", "->") in prose: say it in words.
+  or a comma. An en dash is a range, and allowed, only between digits, times
+  or dates ("9–17", "09:00–17:00") or between two placeholders whose names
+  form a known pair, case-insensitively: from/to, start/end, min/max, von/bis,
+  also inside a longer name ("{from} – {to}", "{startDate} – {endDate}").
+  "{name} – {type}" is punctuation and fails block 15. No arrows ("→", "->") in prose: say it in words.
 - English alongside German, same keys, same meaning.
 - **No raw server sentence** (rule R45). A screen never shows
   `error.message` or a text that came from the server or the door; it maps
@@ -1407,7 +1429,11 @@ them):
   (`tests/unit/notification-types.test.ts` fails otherwise). The hash also changes
   with `npm run rename`, because the type keys carry the Lab key: run the
   script once after it. The list is registered at the door on every start of
-  the web process (`src/instrumentation.ts`, never the worker route); a send
+  the web process (`src/instrumentation.ts`, never the worker route), only
+  AFTER the self-registration (`registerInBackground()`) has answered: the
+  door refuses a Lab that is not yet a product in the platform registry, and
+  the shared helper does not retry that refusal. The step never blocks the
+  start and never throws (one warning line instead); a send
   with a type that is not registered is refused. The template ships one
   placeholder type (group `example`); a real Lab replaces it, `check:frame`
   fails a Lab that still has it. It lives next to `src/lib/` and not in
@@ -1416,8 +1442,13 @@ them):
   A Lab with no internal member event deletes the list, its test and the
   registration in one commit (the type list must have at least one type); the
   bell stays. The registration is the block `if (process.env.NEXT_RUNTIME ===
-  "nodejs") { ... registerNotificationTypes ... }` at the end of
-  `src/instrumentation.ts`. This is the ONE edit of a frame file that
+  "nodejs") { ... registerNotificationTypes ... }` in `src/instrumentation.ts`,
+  which adds the step to `afterRegistration`. The edit removes exactly: that
+  block, the `//` comment lines right above it (`// Notification types (item
+  5) ...`), and item 5 of the header comment (from ` * 5. The notification
+  types` to the end of the comment), so no comment still claims that types are
+  registered. Everything else stays, including `afterRegistration` (then
+  empty) and `void registerInBackground().then(...)`. This is the ONE edit of a frame file that
   `CLAUDE.md` section 1 allows; deleting only the file breaks the build (the
   dynamic import) and block 33 of `check:frame`.
 
@@ -1465,7 +1496,8 @@ Checked by `npm run check:frame` block 33 (rule in
 module in the manifest, `notifications` on `AppShell`, the public path, the
 registration at start, the route without settings routes; and findings for
 ntfy, `web-push`, a service worker or push subscription, an own call of
-`/api/v1/notify`, a prisma model that looks like an own notification, inbox or
+`/api/v1/notify` (the preference store under `/api/v1/notify/preferences`
+sends nothing and stays allowed), a prisma model that looks like an own notification, inbox or
 push-subscription table, and the template's example group in a real Lab.
 `tests/unit/notification-types.test.ts` holds the type list (hash, names, texts,
 bell-only defaults) and checks that every type a Lab sends is registered and
@@ -1625,8 +1657,10 @@ test; only the rest is review.
 - **7b Formal German.** No "du" or informal plural in `messages/de.json`.
   Why: the whole platform addresses customers with "Sie". Enforced by: check
   block 7b and `tests/unit/i18n.test.ts`.
-- **8 Renamed and example replaced.** A real Lab carries no `examplelab` or
-  `ExampleLab` outside the generated shared copies, and no template example
+- **8 Renamed and example replaced.** A real Lab carries no template key or
+  display name (the words `example` and `lab` written together, in any case;
+  spelled apart here so that `npm run rename` leaves this sentence naming the
+  template) outside the generated shared copies, and no template example
   file with its unchanged template content, none of the four icons is still the
   template's and `design/app-icon.svg` no longer holds the template
   placeholder. Why: leftovers ship the template's demo object and icon to
@@ -1768,8 +1802,8 @@ test; only the rest is review.
   publisher, `GET /api/v1/functions.json` and the bell's route. **The one
   allowed edit** (section 9.7): a Lab without member events removes the
   notification-types block from `src/instrumentation.ts`; the manifest
-  holds that file's digest with the block (and the comment above it, blank
-  lines ignored) removed as well, and block 18 accepts it only while
+  holds that file's digest with the block, the comment lines above it and
+  item 5 of the header comment removed as well (blank lines ignored), and block 18 accepts it only while
   `src/lib/notification-types.ts` does not exist and nothing in the file
   calls `registerNotificationTypes`. Any other change fails, with a message
   that names the allowed edit.
