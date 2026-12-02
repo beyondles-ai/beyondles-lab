@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import type { LabErrorCode } from "@/lib/lab-error-codes";
 import { ServiceError, toApiError } from "@/lib/service-errors";
 
 /**
@@ -44,7 +45,9 @@ export type ApiErrorCode =
   | "key_check_unavailable"
   /** Dev #496: `MCP_ENABLED=false` closed the MCP door and its describe route. */
   | "mcp_disabled"
-  | "internal_error";
+  | "internal_error"
+  /** A Lab's own stable code (src/lib/lab-error-codes.ts, check 35k). */
+  | LabErrorCode;
 
 export interface ApiErrorBody {
   error: {

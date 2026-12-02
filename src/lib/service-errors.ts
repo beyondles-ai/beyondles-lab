@@ -1,4 +1,5 @@
-import { ApiError } from "@/lib/api-errors";
+import { ApiError, type ApiErrorCode } from "@/lib/api-errors";
+import { LAB_ERROR_CODES, type LabErrorCode } from "@/lib/lab-error-codes";
 
 /**
  * The ONE error mapping of the Lab. A service throws a `ServiceError` with a
@@ -18,6 +19,10 @@ import { ApiError } from "@/lib/api-errors";
  * caller can do next). It is set by the Lab's own code only, never echoed from
  * the caller, capped at 300 characters and stripped of control characters; the
  * HTTP body carries it as `error.hint`, the tool text as ` Hint: <hint>`.
+ *
+ * Extension point (docs/FRAME.md 7c, check 35k): a Lab's own stable codes live
+ * in `src/lib/lab-error-codes.ts`; they keep their code and status on every
+ * door. A frame code always wins over a Lab entry of the same name.
  */
 
 /** The neutral not-found text every door uses. */
@@ -30,20 +35,28 @@ export function cleanHint(value: unknown): string | undefined {
   return cleaned || undefined;
 }
 
-export type ServiceErrorCode =
+export type FrameServiceErrorCode =
   | "not_found"
   | "forbidden"
   | "invalid_request"
   | "conflict"
   | "container_required";
 
-export const SERVICE_ERROR_STATUS: Record<ServiceErrorCode, number> = {
+export type ServiceErrorCode = FrameServiceErrorCode | LabErrorCode;
+
+const FRAME_ERROR_STATUS: Record<FrameServiceErrorCode, number> = {
   not_found: 404,
   forbidden: 403,
   invalid_request: 400,
   conflict: 409,
   container_required: 400,
 };
+
+/** Lab codes first, frame codes last: a Lab entry never changes a frame code. */
+export const SERVICE_ERROR_STATUS: Record<ServiceErrorCode, number> = {
+  ...(LAB_ERROR_CODES as Record<string, number>),
+  ...FRAME_ERROR_STATUS,
+} as Record<ServiceErrorCode, number>;
 
 export class ServiceError extends Error {
   constructor(
@@ -61,8 +74,8 @@ export class ServiceError extends Error {
 }
 
 export function toApiError(error: ServiceError): ApiError {
-  const code =
-    error.code === "container_required" ? "invalid_request" : error.code;
+  const code: ApiErrorCode =
+    error.code === "container_required" ? "invalid_request" : (error.code as ApiErrorCode);
   return new ApiError(
     SERVICE_ERROR_STATUS[error.code],
     code,

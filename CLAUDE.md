@@ -63,6 +63,18 @@ Change freely (this is the product):
 - `src/server/services/platform-export-files.ts` — `EXPORT_FILES`, the
   Lab's stored files for the tenant export as a streamed ZIP (filter by
   `organisationId`, read through your storage service; check 35b).
+- `src/lib/access-extra.ts` — `SEE_ONLY_RULES`: a narrow extra "may see"
+  rule per object type (`where` + `matches`), plain data with only
+  `import type`, never edit, person with product access only, organisation
+  bound by the frame (block 31; the helpers in `access-rules.ts` stay
+  unchanged).
+- `src/lib/lab-error-codes.ts` — `LAB_ERROR_CODES`: the Lab's own stable
+  error codes (`owner_required: 409`), status 400, 403, 409 or 422, never a
+  frame code; thrown as `ServiceError(code, …)` (check 35k).
+- `src/lib/describe-extra.ts` — `TOOL_EXTRA_RIGHTS`: per tool a synchronous
+  rule that can only mark it unavailable in `/api/mcp/describe` (check 35l).
+- `src/lib/model-aliases.ts` — `LAB_MODEL_ALIASES`: old model names the Lab
+  stored, mapped to catalogue ids (check 35p).
 - `src/lib/health-extra.ts` — extra fields of the public health answer:
   state words only, synchronous, no database or network (check 35d).
 - `src/lib/customer-domains.ts` — customer domains for public pages, off
@@ -253,14 +265,28 @@ Never change (this is the frame, reviewed centrally):
   integer `details` from your reassign service if you want counts reported);
   a next step for the caller goes into the 4th argument of `ServiceError`
   (`hint`); a sender name without own address goes into `sendCustomerMail`'s
-  `sender.name`; text from the anonymise door is sent with `anonymised: true`.
+  `sender.name`; mail attachments, the acting `userId` and the delivery
+  status go only through `sendMail` / `getMailStatus` in
+  `src/lib/platform/mail.ts`, never an own call of `/api/mail/` (check 35m);
+  retention has three categories, only in `src/server/retention/registry.ts`:
+  an age period (`RETENTION_REGISTRY`), the row's own date
+  (`RETENTION_BY_ROW_DATE`, `dateColumn`, a `reason` and `maxDays` 1 to
+  3650 after creation as upper limit) or a lifecycle (`LIFECYCLE_BOUND`,
+  `endsWith: "member"` with a `PERSON_PLAN` erase, or `"organisation"`;
+  check 35n); the organisation's members come only from
+  `getOrganisationMembers()` in `src/lib/platform-access.ts`, never an own
+  call of the Suite member route (check 35o); the model catalogue only through `listModels()` in
+  `src/lib/platform/models.ts`, old model names only in `LAB_MODEL_ALIASES`
+  (`src/lib/model-aliases.ts`, check 35p); text from the anonymise door is sent with `anonymised: true`.
   The sign-in return address keeps the query string by itself, and
   `MCP_ENABLED=false` in the server settings closes the MCP door without
   touching REST. Person deletion reads an optional body `{ email }`; rows that hang
   only on the address go into `ADDRESS_PLAN` with an executor in
   `ADDRESS_EXECUTORS` (organisation and address in every `where`). A Lab key also works as `Authorization: Bearer <key>`;
   credentials are read only by `readCredential()` (`src/lib/credential.ts`,
-  check 35a), never by a route itself. A token that is not a key (the Lab's
+  check 35a), never by a route itself. A route that answers 401 reads the session with
+  `getSessionState()` / `verifySuiteTokenState()` and answers 503 when the
+  Suite is `unavailable`, never 401 (check 35j). A token that is not a key (the Lab's
   OAuth door, a forwarded Suite token) is accepted only when registered in
   `src/lib/bearer-verifiers.ts` (check 35h); it then acts as a USER key of
   its person and every scope check still runs. A caller for many

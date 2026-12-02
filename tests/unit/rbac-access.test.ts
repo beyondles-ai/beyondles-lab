@@ -23,6 +23,8 @@ const h = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth", () => ({
   getSession: async () => h.session,
+  getSessionState: async () => (h.session ? { state: "ok" as const, session: h.session } : { state: "signed-out" as const }),
+  SessionUnavailableError: class SessionUnavailableError extends Error {},
   getAuthToken: async () => "token-anna",
   organisationDisplayName: (s: { organisationName?: string; organisationSlug: string }) =>
     s.organisationName?.trim() || s.organisationSlug,

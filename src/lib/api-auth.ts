@@ -113,6 +113,9 @@ export interface ApiKeyContext {
   beyondlesKeyId: string | null;
 }
 
+/** What a Lab's describe rule may read about the caller (src/lib/describe-extra.ts). */
+export type DescribeCaller = Readonly<Pick<ApiKeyContext, "via" | "kind" | "createdByUserId" | "access" | "scopes">>;
+
 /**
  * 403 `insufficient_scope` unless the credential covers the function's scopes:
  * every scope in `fn.scopes`, where the area scope `<area>:read` / `:write`
@@ -441,6 +444,9 @@ async function requireRegisteredBearer(
   if (!outcome.ok) {
     if (outcome.reason === "not_configured") {
       throw new ApiError(503, "not_configured", "This kind of token is not configured on this server.");
+    }
+    if (outcome.reason === "unavailable") {
+      throw new ApiError(503, "token_check_unavailable", "The person of this token could not be checked right now; try again later.");
     }
     throw new ApiError(
       401,

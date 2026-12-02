@@ -55,7 +55,7 @@ export interface VerifiedBearer {
 
 export type BearerOutcome =
   | { ok: true; verified: VerifiedBearer }
-  | { ok: false; reason: "invalid" | "not_configured"; challenge: string };
+  | { ok: false; reason: "invalid" | "not_configured" | "unavailable"; challenge: string };
 
 export interface BearerVerifier {
   readonly kind: "oauth-door" | "suite-session";
@@ -159,8 +159,10 @@ export function suiteSessionVerifier(options: Common): BearerVerifier {
     scopes: Object.freeze([...options.scopes]),
     matches: looksLikeSuiteToken,
     async verify(token: string): Promise<BearerOutcome> {
-      const { verifySuiteToken } = await import("@/lib/auth");
-      const session = await verifySuiteToken(token);
+      const { verifySuiteTokenState } = await import("@/lib/auth");
+      const result = await verifySuiteTokenState(token);
+      if (result.state === "unavailable") return { ok: false, reason: "unavailable", challenge: INVALID_CHALLENGE };
+      const session = result.state === "ok" ? result.session : null;
       if (!session || !session.userId) return { ok: false, reason: "invalid", challenge: INVALID_CHALLENGE };
       const iat = payloadOf(token)?.["iat"];
       return {

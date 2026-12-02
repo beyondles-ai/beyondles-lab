@@ -1,7 +1,7 @@
 import "server-only";
 
 import { createSuiteClient } from "@/lib/platform-client/core/suite";
-import type { LabGate } from "@/lib/platform-client/core/types";
+import type { LabGate, OrganisationMembers } from "@/lib/platform-client/core/types";
 import { LAB_KEY } from "@/lib/lab";
 import { localJwtActive, platformUrl } from "@/lib/platform/door";
 import { platformCookieName } from "@/lib/session-cookies";
@@ -27,7 +27,7 @@ import { platformCookieName } from "@/lib/session-cookies";
  * (`core/suite.ts`); this file configures it for this Lab.
  */
 
-export type { GateReason, LabGate } from "@/lib/platform-client/core/types";
+export type { GateReason, LabGate, OrganisationMembers, SuiteMember } from "@/lib/platform-client/core/types";
 
 const suite = createSuiteClient({
   labKey: LAB_KEY,
@@ -45,6 +45,19 @@ export async function getLabGate(token: string): Promise<LabGate> {
   // Without a Suite address there is nobody to ask: closed, nothing is sent.
   if (!localJwtActive() && !platformUrl()) return { ...UNREACHABLE };
   return suite.gate(token);
+}
+
+/**
+ * The Suite organisation's member list for the signed-in person
+ * (docs/FRAME.md 7c, check 35o): the one place a Lab lists members. Read with
+ * the person's cookie, cached 60 s per token hash. A disturbance or a missing
+ * Suite address is `{ mode: "unreachable" }`, never an empty list; local mode
+ * is `{ mode: "local" }`. The list shows who belongs to the organisation; it
+ * never grants access by itself.
+ */
+export async function getOrganisationMembers(token: string): Promise<OrganisationMembers> {
+  if (!localJwtActive() && !platformUrl()) return { mode: "unreachable" };
+  return suite.members(token);
 }
 
 /** Tests only. */

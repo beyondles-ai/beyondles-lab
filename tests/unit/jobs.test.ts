@@ -235,6 +235,22 @@ describe("reporting desk", () => {
     const broken = vi.fn<FallbackSend>().mockRejectedValue(new Error("mail door down"));
     await expect(reportOps(report, { env: fallbackEnv, warn: quiet, fetchImpl: missing, sendFallback: broken })).resolves.toBe(false);
     expect(quiet.mock.calls.map((c) => c[0])).toContain("ops_fallback=failed check=examplelab.job.x code=MAIL_FAILED");
+    // The default emergency mail uses the injected fetchImpl too (a test never reaches the network).
+    vi.stubEnv("PLATFORM_API_URL", "https://door.test");
+    vi.stubEnv("PLATFORM_API_KEY", "k");
+    try {
+      const calls: string[] = [];
+      const recording = vi.fn(async (url: string | URL | Request) => {
+        calls.push(String(url));
+        return String(url).includes("/api/mail/")
+          ? new Response(JSON.stringify({ success: true, data: { messageId: null, mode: "sent" } }), { status: 200 })
+          : new Response("{}", { status: 404 });
+      }) as unknown as typeof fetch;
+      await expect(reportOps(report, { env: fallbackEnv, warn: quiet, fetchImpl: recording })).resolves.toBe(true);
+      expect(calls.some((u) => u.includes("/api/mail/send"))).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
     // An answer whose body reader throws synchronously still resolves.
     const odd = { status: 500, ok: false, json: () => { throw new Error("boom"); } } as unknown as Response;
     await expect(reportOps(report, { env, warn: quiet, fetchImpl: vi.fn().mockResolvedValue(odd) })).resolves.toBe(false);

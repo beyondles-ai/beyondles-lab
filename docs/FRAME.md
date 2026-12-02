@@ -1426,6 +1426,108 @@ route, a bad or repeated key variable, a key variable missing in
 `.env.example`, and the key check anywhere else.
 `tests/unit/lab-platform-door.test.ts`, `tests/unit/lab-extensions.test.ts`.
 
+**Suite unavailable is not signed out (check 35j).** `getSessionState()` and
+`verifySuiteTokenState()` in `src/lib/auth.ts` answer `ok`, `signed-out` or
+`unavailable`. `unavailable` means the Suite could not be asked (5xx, rate
+limit, network error, no Suite configured); it is never cached. The frame
+acts on it the same way everywhere: `requireSession` throws
+`SessionUnavailableError` (the error page offers "try again", never a login
+loop), the notification bell answers 503 `UNAVAILABLE`, and a forwarded Suite
+token at an API door answers 503 `token_check_unavailable`. `getSession()` and
+`verifySuiteToken()` stay and still say `null` for both. A Lab file that
+answers 401 uses the state functions and answers 503 on `unavailable`; check
+35j fails a file that answers 401 from `getSession()` or `verifySuiteToken()`.
+A Lab never asks the Suite's `/api/auth/me` itself.
+`tests/unit/session-unavailable.test.ts`, `tests/unit/lab-extensions.test.ts`.
+
+**Lab-owned stable error codes (check 35k).** A Lab whose programs or
+screens already read its own error code (for example `owner_required`) lists
+it once in the Lab-owned `src/lib/lab-error-codes.ts` as
+`LAB_ERROR_CODES = { owner_required: 409 }`. A service then throws
+`new ServiceError("owner_required", "...")`, and every door carries the code
+unchanged: the HTTP body `{ error: { code, message } }` with that status, the
+server action's `?error=<code>` and the tool text
+`owner_required (HTTP 409): ...`. The frame files `service-errors.ts` and
+`api-errors.ts` stay byte for byte; a Lab never keeps a second error type of
+its own. Check 35k fails the file when it imports anything, when an entry is
+not a literal `snake_case: status`, when the status is not 400, 403, 409 or
+422 (401, 404, 429 and 5xx belong to the frame, so not found stays neutral),
+or when it lists a frame code again; a frame code also wins at run time.
+A Lab whose public answer has another shape (`{ error: code }`) keeps that
+contract until its owner decides otherwise; that is listed, not changed here.
+
+**Extra rights in the tool description (check 35l).** When a tool's real call
+needs a right the scopes do not carry (for example a publish right that a
+token never has), the Lab names a synchronous rule for that tool in
+`TOOL_EXTRA_RIGHTS` of the Lab-owned `src/lib/describe-extra.ts`. The frame's
+`/api/mcp/describe` ANDs it with the scope check, so the rule can only turn
+`available` to false, never open a tool; a rule that throws counts as no. The
+real call keeps its own refusal. Check 35l fails the file when it imports
+anything else (an import behind a comment, a bare `import "x"`, `import(`
+or `require(` count too) than `import type` from `@/lib/api-auth`, uses
+async, `fetch`, `process` in any form (`process["env"]` too) or
+`globalThis`, or does not export `TOOL_EXTRA_RIGHTS`, and fails any other
+file than the describe route that reads it.
+
+**One mail door (check 35m).** The platform mail door offers attachments (at
+most 10, 7 MB in total, plain file names), the acting person's `userId` and a
+status lookup per message. All three go through the frame's
+`src/lib/platform/mail.ts`: `sendMail({ ..., userId, attachments })` and
+`getMailStatus(messageId)`. The door has no per-call budget for mail, no
+operator address and no frame-owned default sender; a Lab does not build one.
+Mail to staff goes through the reporting desk (block 30), a sender name
+through `sendCustomerMail`'s `sender.name`. Check 35m fails every file under
+`src` other than `mail.ts` that calls `/api/mail/` itself. Checks 35m, 35o
+and 35p are text rules: they catch the literal path and the split
+`"/api/" + "mail/..."`; a path built from variables is left to the review. Tests:
+`tests/unit/platform-mail.test.ts`.
+
+**Three retention categories (check 35n).** Every tenant table with
+personal data has exactly one entry in `src/server/retention/registry.ts`:
+`RETENTION_REGISTRY` (kept N days after creation, period from a setting),
+`RETENTION_BY_ROW_DATE` (each row carries its own "kept until" in
+`dateColumn`; the nightly job redacts it once that date has passed, with the
+same dry-run default and 10 % guard; every entry states a `reason` and a
+`maxDays` upper limit from 1 to 3650, and the job also redacts every row
+`maxDays` after its creation, so an empty or far-future date never means
+"kept forever"; `rowDateProblems` checks the list in
+`tests/unit/retention.test.ts`), or `LIFECYCLE_BOUND` (kept while the membership, `endsWith:
+"member"`, or the organisation's use of the Lab, `"organisation"`, lasts; a
+`member` table must have a `delete_rows` or `anonymise` entry in
+`PERSON_PLAN`, the retention job never touches it). All three feed the
+privacy note in `docs/RETENTION.md`. Check 35n fails a retention list
+declared in any other file under `src` and a lifecycle other than `member`
+or `organisation`. A retention rule per organisation (a period the customer
+sets in the Lab) stores the resulting date on the row and uses
+`RETENTION_BY_ROW_DATE`. Tests: `tests/unit/retention.test.ts`.
+
+**Organisation member list (check 35o).** A Lab that shows the members of
+the organisation (to grant one of them a Lab role before they ever opened
+the Lab) calls `getOrganisationMembers(token)` from
+`src/lib/platform-access.ts`, with the token from `getAuthToken()`. It asks
+the Suite with the person's cookie, caches 60 s per token hash and answers
+`{ mode: "suite", organisation, members }`, `{ mode: "local" }` in local
+mode, or `{ mode: "unreachable" }` on any disturbance or without a Suite
+address, never an empty list. The Suite decides who belongs to the
+organisation; the list grants no access by itself, and the Lab keeps no
+member table of its own beyond the rows it needs (a mirror is
+`LIFECYCLE_BOUND`, check 35n). Check 35o fails any other file under `src`
+that calls the Suite member route itself. Tests:
+`tests/unit/organisation-members.test.ts`.
+
+**Model catalogue and old model names (check 35p).** A Lab that offers a
+model picker or holds model names from before the platform catalogue reads
+the catalogue only with `listModels({ organisationId })` from
+`src/lib/platform/models.ts` (`GET /api/llm/models`). It answers
+`{ ok: true, models, mediaModels }` or a door failure, never an empty list.
+Old names map in one place: `LAB_MODEL_ALIASES` in `src/lib/model-aliases.ts`
+(Lab-owned), applied by `resolveCatalogueModel(name, models, LAB_MODEL_ALIASES)`
+after the id itself and the platform's own `aliases`. A target that is not in
+the catalogue gives null, and the platform then chooses by use case and level;
+an id is never guessed. Prices in the catalogue never reach a customer
+(section 9). Check 35p fails any other file under `src` that names the
+catalogue route. Tests: `tests/unit/platform-models.test.ts`.
+
 **Dev port of the MCP self-call (check 35g).** Without `MCP_SELF_BASE_URL`
 and `PORT`, the MCP self-call goes to `http://127.0.0.1:<LAB_DEV_PORT>`.
 `LAB_DEV_PORT` is declared once in `src/lib/lab.ts`; after `npm run rename`
@@ -1471,6 +1573,31 @@ owner's list. `tests/unit/customer-domains.test.ts` (kept by every Lab, block
 `tests/unit/request-host.test.ts`,
 `tests/unit/middleware-customer-domains.test.ts`,
 `tests/unit/lab-extensions.test.ts`, `tests/unit/check-frame-code.test.ts`.
+
+**See-only rules (block 31).** A Lab whose customers already saw rows
+through a relation of their own (for example: an internal participant of a
+meeting may see that meeting) adds ONE rule per object type to
+`SEE_ONLY_RULES` in the Lab-owned `src/lib/access-extra.ts`: `where(person)`
+is one Prisma branch for the list query, `matches(person, row)` the same rule
+on a loaded row (a relation that was not loaded counts as no). The frame's
+`canSee` and `visibleWhere` in `src/lib/access-rules.ts` add the branch;
+`canEdit` and `canManage` never read it, so a see-only rule never yields an
+edit or manage right. The frame binds every rule: only a person (non-empty
+`userId`) with product access gets it, never a worker key or a collection
+agent; the list query keeps `{ organisationId: ctx.organisationId }` around
+the whole OR; in memory a row without the context's `organisationId` is
+refused and a rule that throws grants nothing. Block 31 accepts exactly
+`return sharedCanSee(ctx, type, row) || seeOnlyMatch(ctx, type, row)` in
+`canSee`, with the same plain arguments in both calls (names or property
+reads, never a new or spread object, so no wrapper forges a context);
+canEdit and canManage stay one plain shared call with plain arguments. The
+frame helpers `seeOnlyFor`, `seeWhere` and `seeOnlyMatch` must keep the
+template's text (white space aside). Block 31 fails
+`src/lib/access-extra.ts` when it loads anything (an import behind a
+comment, a bare `import "x"`, `import(` or `require(` count too) but
+`import type` from `@/lib/platform/access`, and fails any other file that reads
+`SEE_ONLY_RULES` or imports `@/lib/access-extra`.
+`tests/unit/access-see-only.test.ts`, `tests/unit/check-frame-code.test.ts`.
 
 ## 8. What the frame does NOT do
 

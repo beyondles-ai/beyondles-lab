@@ -23,6 +23,9 @@
  *   generated shared copies                    blocks 5d, 5e and the shared check action
  *   src/lib/areas.ts, src/lib/notification-types.ts   the Lab's own areas and notification types (blocks 32, 33)
  *   src/lib/health-extra.ts                    the Lab's own health fields (block 35, check 35d)
+ *   src/lib/lab-error-codes.ts                 the Lab's own stable error codes (block 35, check 35k)
+ *   src/lib/describe-extra.ts                  the Lab's own extra rights for describe (block 35, check 35l)
+ *   src/lib/access-extra.ts                    the Lab's own see-only rules (block 31)
  *   src/lib/public-paths.ts                    the Lab's own public paths (block 35, check 35c)
  *   src/server/services/platform-export-files.ts   the Lab's own export files (block 35, check 35b)
  *   src/server/function-catalogue.ts           `vocabulary`: the legacy scope names the Lab still checks

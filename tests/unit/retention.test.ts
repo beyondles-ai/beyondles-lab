@@ -7,8 +7,21 @@ vi.mock("server-only", () => ({}));
 
 import { TENANT_TABLES } from "@/server/services/platform-export";
 import { assertNotRedacted, REDACTED_TEXT, redactedValues } from "@/server/retention/redaction";
-import { NO_PERSONAL_DATA, privacyNoteLines, RETENTION_REGISTRY, type RetentionEntry } from "@/server/retention/registry";
+import { PERSON_PLAN } from "@/server/services/platform-delete-member";
+import {
+  LIFECYCLE_BOUND,
+  lifecycleProblems,
+  NO_PERSONAL_DATA,
+  privacyNoteLines,
+  RETENTION_BY_ROW_DATE,
+  RETENTION_REGISTRY,
+  rowDateProblems,
+  type LifecycleEntry,
+  type RetentionEntry,
+  type RowDateRetentionEntry,
+} from "@/server/retention/registry";
 import { runRetention, type RetentionStore } from "@/server/retention/retention-job";
+import { retentionFindings } from "../../scripts/support/lab-extensions.mjs";
 
 const root = path.resolve(__dirname, "..", "..");
 const now = new Date("2026-10-07T02:00:00Z");
@@ -127,9 +140,145 @@ describe("retention job", () => {
 
 });
 
+describe("retention by the row's own date (check 35n)", () => {
+  const ROW_DATE: readonly RowDateRetentionEntry[] = [
+    {
+      table: "records",
+      label: "Records",
+      personalColumns: ["name"],
+      dateColumn: "retainUntil",
+      reason: "The customer sets a period per record.",
+      maxDays: 365,
+    },
+  ];
+  type Row = { createdAt: Date; retainUntil: Date | null; name: string; redactedAt: Date | null };
+  function rowDateStore(rows: Row[]) {
+    const due = (r: Row, cutoff: Date, column?: string) =>
+      !r.redactedAt && (column ? r.retainUntil !== null && r.retainUntil < cutoff : r.createdAt < cutoff);
+    let lastColumn: string | undefined;
+    const store: RetentionStore = {
+      countLive: async () => rows.filter((r) => !r.redactedAt).length,
+      countExpired: async (_t, cutoff, column) => {
+        if (column !== undefined) expect(column).toBe("retainUntil");
+        lastColumn = column;
+        return rows.filter((r) => due(r, cutoff, column)).length;
+      },
+      redactExpired: async (entry, cutoff, at) => {
+        let n = 0;
+        for (const r of rows.filter((x) => due(x, cutoff, lastColumn))) {
+          Object.assign(r, redactedValues(entry.personalColumns), { redactedAt: at });
+          n += 1;
+        }
+        return n;
+      },
+    };
+    return { store, rows };
+  }
+  const recent = new Date("2026-09-01");
+  const kept = (): Row => ({ createdAt: recent, retainUntil: new Date("2027-01-01"), name: "kept", redactedAt: null });
+
+  it("redacts a row once its own date has passed; a recent row without a date stays", async () => {
+    const { store, rows } = rowDateStore([
+      { createdAt: recent, retainUntil: new Date("2026-10-06"), name: "Jane", redactedAt: null },
+      { createdAt: recent, retainUntil: null, name: "no date", redactedAt: null },
+      ...Array.from({ length: 18 }, kept),
+    ]);
+    const outcome = await runRetention(store, { RETENTION_DRY_RUN: "false" }, now, [], ROW_DATE);
+    expect(outcome.counts).toMatchObject({ records_live: 20, records_expired: 1, records_redacted: 1 });
+    expect(rows[0].redactedAt).toEqual(now);
+    expect(rows[1].name).toBe("no date");
+  });
+
+  it("caps every row at maxDays after creation: an empty or far-future date is not forever", async () => {
+    const old = new Date("2025-01-01");
+    const { store, rows } = rowDateStore([
+      { createdAt: old, retainUntil: null, name: "no date", redactedAt: null },
+      { createdAt: old, retainUntil: new Date("9999-12-31"), name: "far", redactedAt: null },
+      ...Array.from({ length: 18 }, kept),
+    ]);
+    const outcome = await runRetention(
+      store,
+      { RETENTION_DRY_RUN: "false", RETENTION_MAX_SHARE: "0.2" },
+      now,
+      [],
+      ROW_DATE,
+    );
+    expect(outcome.counts).toMatchObject({ records_max_expired: 2, records_max_redacted: 2 });
+    expect(rows[0].redactedAt).toEqual(now);
+    expect(rows[1].redactedAt).toEqual(now);
+  });
+
+  it("keeps the dry run default and the 10 % guard", async () => {
+    const past = (): Row => ({ createdAt: recent, retainUntil: new Date("2025-01-01"), name: "x", redactedAt: null });
+    const dry = rowDateStore([past(), ...Array.from({ length: 19 }, kept)]);
+    await runRetention(dry.store, {}, now, [], ROW_DATE);
+    expect(dry.rows[0].redactedAt).toBeNull();
+    const many = rowDateStore([past(), past(), ...Array.from({ length: 8 }, kept)]);
+    expect(await runRetention(many.store, { RETENTION_DRY_RUN: "false" }, now, [], ROW_DATE)).toMatchObject({
+      complete: false,
+      reason: "records_share_exceeded",
+    });
+  });
+
+  it("requires a reason and a maximum period on every row-date entry", () => {
+    expect(rowDateProblems(ROW_DATE)).toEqual([]);
+    expect(rowDateProblems(RETENTION_BY_ROW_DATE)).toEqual([]);
+    const bad = [
+      { ...ROW_DATE[0], reason: " " },
+      { ...ROW_DATE[0], table: "b", maxDays: 0 },
+      { ...ROW_DATE[0], table: "c", maxDays: 99999 },
+      { ...ROW_DATE[0], table: "d", dateColumn: "" },
+    ];
+    expect(rowDateProblems(bad)).toEqual([
+      "records: names no reason",
+      "b: maxDays must be a whole number from 1 to 3650",
+      "c: maxDays must be a whole number from 1 to 3650",
+      "d: names no dateColumn",
+    ]);
+  });
+});
+
+describe("lifecycle-bound rows (check 35n)", () => {
+  const MEMBERS: Record<string, LifecycleEntry> = {
+    members: { label: "Members", personalColumns: ["name", "email"], endsWith: "member" },
+  };
+
+  it("passes when the person deletion erases the member table", () => {
+    expect(lifecycleProblems(MEMBERS, [{ table: "members", treatment: "delete_rows" }])).toEqual([]);
+  });
+
+  it("fails when nothing erases it, or the lifecycle is unknown", () => {
+    expect(lifecycleProblems(MEMBERS, [])).toEqual(["members: bound to the membership but not erased by PERSON_PLAN"]);
+    const odd = { x: { label: "X", personalColumns: ["a"], endsWith: "forever" } } as unknown as Record<string, LifecycleEntry>;
+    expect(lifecycleProblems(odd, [])[0]).toMatch(/endsWith/);
+  });
+
+  it("the Lab's own lifecycle list has no problems", () => {
+    expect(lifecycleProblems(LIFECYCLE_BOUND, PERSON_PLAN)).toEqual([]);
+  });
+
+  it("names the lifecycle in the privacy note", () => {
+    const lines = privacyNoteLines(
+      [],
+      {},
+      [{ table: "r", label: "Records", personalColumns: ["name"], dateColumn: "d", reason: "Per record.", maxDays: 730 }],
+      MEMBERS,
+    );
+    expect(lines).toEqual([
+      "- Records (name): kept until the retention date stored with each record, at most 730 days after creation, then the personal content is erased for good.",
+      "- Members (name, email): kept while the person is a member of the organisation, then erased for good.",
+    ]);
+  });
+});
+
 describe("retention registry", () => {
-  it("covers every tenant table: a period, or a reason why there is no personal data", () => {
-    const listed = [...RETENTION_REGISTRY.map((e) => e.table), ...Object.keys(NO_PERSONAL_DATA)].sort();
+  it("covers every tenant table: a period, a row date, a lifecycle, or a reason why there is no personal data", () => {
+    const listed = [
+      ...RETENTION_REGISTRY.map((e) => e.table),
+      ...RETENTION_BY_ROW_DATE.map((e) => e.table),
+      ...Object.keys(LIFECYCLE_BOUND),
+      ...Object.keys(NO_PERSONAL_DATA),
+    ].sort();
     expect(listed).toEqual([...TENANT_TABLES].sort());
   });
 
@@ -142,5 +291,21 @@ describe("retention registry", () => {
     const entry: RetentionEntry = { table: "t", label: "T", personalColumns: ["a"], periodSetting: "P", defaultDays: 30 };
     expect(privacyNoteLines([entry], { P: "90" })[0]).toContain("kept 90 days");
     expect(privacyNoteLines([entry], { P: "0" })[0]).toContain("kept 30 days");
+  });
+});
+
+describe("check 35n: one retention registry", () => {
+  const registry = (body: string) => ({ rel: "src/server/retention/registry.ts", text: body });
+
+  it("passes the template and a member lifecycle in the registry", () => {
+    expect(retentionFindings([registry('export const LIFECYCLE_BOUND = { members: { endsWith: "member" } };')])).toEqual([]);
+    expect(retentionFindings([{ rel: "src/server/jobs/jobs.ts", text: "// RETENTION_REGISTRY is read here\nconst x = 1;" }])).toEqual([]);
+  });
+
+  it("fails an own retention list elsewhere and an unknown lifecycle", () => {
+    const own = retentionFindings([{ rel: "src/lib/retention.ts", text: "export const RETENTION_REGISTRY = [];" }]);
+    expect(own[0]).toMatch(/src\/lib\/retention.ts: declares RETENTION_REGISTRY.*35n/);
+    const odd = retentionFindings([registry('export const LIFECYCLE_BOUND = { x: { endsWith: "forever" } };')]);
+    expect(odd[0]).toMatch(/lifecycle "forever"/);
   });
 });

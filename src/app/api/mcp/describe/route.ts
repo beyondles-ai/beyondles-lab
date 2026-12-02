@@ -1,4 +1,5 @@
-import { MCP_DISABLED_MESSAGE, mcpEnabled, requireApiKey } from "@/lib/api-auth";
+import { MCP_DISABLED_MESSAGE, mcpEnabled, requireApiKey, type DescribeCaller } from "@/lib/api-auth";
+import { TOOL_EXTRA_RIGHTS } from "@/lib/describe-extra";
 import { ApiError, apiJson, withErrorEnvelope } from "@/lib/api-errors";
 import { LAB_KEY, LAB_NAME, TOOL_PREFIX } from "@/lib/lab";
 import { TOOLS_BY_NAME, TOOL_DEFINITIONS } from "@/lib/mcp/catalog";
@@ -38,6 +39,17 @@ const ENTRY_BY_TOOL = new Map<string, FunctionEntry>(
   }),
 );
 
+/** No rule = allowed; a rule that throws or answers anything but `true` = no. */
+function extraRightAllows(name: string, caller: DescribeCaller): boolean {
+  if (!Object.prototype.hasOwnProperty.call(TOOL_EXTRA_RIGHTS, name)) return true;
+  try {
+    return TOOL_EXTRA_RIGHTS[name](caller) === true;
+  } catch {
+    // A broken rule must not promise a tool: fail closed.
+    return false;
+  }
+}
+
 export async function GET(request: Request): Promise<Response> {
   return withErrorEnvelope(async () => {
     if (!mcpEnabled()) throw new ApiError(503, "mcp_disabled", MCP_DISABLED_MESSAGE);
@@ -52,11 +64,13 @@ export async function GET(request: Request): Promise<Response> {
         tools: TOOL_DEFINITIONS,
         // Available = the caller's credential covers the tool's scopes, with the
         // area substitution of its manifest entry (#495), as at the REST door.
+        // AND the Lab's extra right (src/lib/describe-extra.ts, check 35l):
+        // it can only take availability away.
         isAvailable: (name) =>
           hasScopesFor(key.scopes, {
             scopes: TOOLS_BY_NAME.get(name)?.scopes ?? [],
             area: ENTRY_BY_TOOL.get(name)?.area,
-          }),
+          }) && extraRightAllows(name, key),
       }),
     );
   });

@@ -7,7 +7,8 @@ import {
   mayChooseVisibility,
   visibilityWhere,
 } from "@/lib/platform-client/core/rules";
-import type { AccessContext, ObjectType } from "@/lib/platform/access";
+import { SEE_ONLY_RULES } from "@/lib/access-extra";
+import { hasProductAccess, type AccessContext, type ObjectType } from "@/lib/platform/access";
 import { ServiceError } from "@/lib/service-errors";
 
 /**
@@ -43,16 +44,59 @@ interface ContainerColumns {
   ownerUserId: string;
   visibility: Visibility;
   collectionId: string | null;
+  /** Needed only by a see-only rule (src/lib/access-extra.ts); missing = the rule says no. */
+  organisationId?: string;
+}
+
+/**
+ * The Lab's see-only rule for this type (src/lib/access-extra.ts), bound by
+ * the frame: only a person (non-empty userId) with product access, never a
+ * worker key or an agent. `null` = no extra branch. Read by `canSee` and
+ * `visibleWhere` only, never by `canEdit` or `canManage` (block 31).
+ */
+function seeOnlyFor(ctx: AccessContext, type: ObjectType) {
+  const rule = SEE_ONLY_RULES[type];
+  if (!rule) return null;
+  if (ctx.source === "agent") return null;
+  if (typeof ctx.userId !== "string" || ctx.userId === "" || !hasProductAccess(ctx)) return null;
+  return { rule, person: { userId: ctx.userId, organisationId: ctx.organisationId } };
+}
+
+/** The shared visibility clauses plus the Lab's see-only branch, as one OR. */
+function seeWhere(ctx: AccessContext, type: ObjectType): Record<string, unknown> {
+  const shared = visibilityWhere(ctx, type);
+  const extra = seeOnlyFor(ctx, type);
+  if (!extra) return shared;
+  const branch = extra.rule.where(extra.person);
+  const clauses = Array.isArray(shared.OR) ? (shared.OR as Record<string, unknown>[]) : [];
+  return { OR: [...clauses, branch] };
+}
+
+/** The see-only branch on a loaded row: same organisation required, fail closed. */
+function seeOnlyMatch(ctx: AccessContext, type: ObjectType, row: ContainerColumns): boolean {
+  const extra = seeOnlyFor(ctx, type);
+  if (!extra) return false;
+  const record = row as unknown as Record<string, unknown>;
+  if (record.organisationId !== ctx.organisationId) return false;
+  try {
+    return extra.rule.matches(extra.person, record) === true;
+  } catch {
+    // A rule that throws on an unexpected row shape grants nothing: fail closed.
+    return false;
+  }
 }
 
 /** Prisma `where` fragment selecting the rows this context may SEE. */
 export function visibleWhere(ctx: AccessContext, type: ObjectType): Prisma.NoteWhereInput {
-  return { organisationId: ctx.organisationId, ...(visibilityWhere(ctx, type) as Prisma.NoteWhereInput) };
+  return { organisationId: ctx.organisationId, ...(seeWhere(ctx, type) as Prisma.NoteWhereInput) };
 }
 
-/** May this context SEE the row? Same rule as `visibleWhere`, in memory. */
+/**
+ * May this context SEE the row? Same rule as `visibleWhere`, in memory. A
+ * see-only rule needs the row's `organisationId`; without it the rule says no.
+ */
 export function canSee(ctx: AccessContext, type: ObjectType, row: ContainerColumns): boolean {
-  return sharedCanSee(ctx, type, row);
+  return sharedCanSee(ctx, type, row) || seeOnlyMatch(ctx, type, row);
 }
 
 /** May this context CHANGE the row? */

@@ -6,7 +6,14 @@
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { NO_PERSONAL_DATA, PRE_DEPLOY_DUMP_MAX_DAYS, privacyNoteLines, RETENTION_REGISTRY } from "@/server/retention/registry";
+import {
+  LIFECYCLE_BOUND,
+  NO_PERSONAL_DATA,
+  PRE_DEPLOY_DUMP_MAX_DAYS,
+  privacyNoteLines,
+  RETENTION_BY_ROW_DATE,
+  RETENTION_REGISTRY,
+} from "@/server/retention/registry";
 
 const lines = [
   "# Retention",
@@ -24,6 +31,8 @@ const lines = [
   "## Settings",
   "",
   ...RETENTION_REGISTRY.map((e) => `- \`${e.periodSetting}\` (days, default ${e.defaultDays}) for \`${e.table}\``),
+  ...RETENTION_BY_ROW_DATE.map((e) => `- \`${e.table}\`: each row's own date in \`${e.dateColumn}\``),
+  ...Object.entries(LIFECYCLE_BOUND).map(([table, e]) => `- \`${table}\`: erased with the ${e.endsWith}`),
   "",
   "## Tenant tables without personal data",
   "",
