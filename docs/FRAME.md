@@ -1741,6 +1741,11 @@ Wording (every customer text, German and English, in `messages/`):
   form a known pair, case-insensitively: from/to, start/end, min/max, von/bis,
   also inside a longer name ("{from} – {to}", "{startDate} – {endDate}").
   "{name} – {type}" is punctuation and fails block 15. No arrows ("→", "->") in prose: say it in words.
+  A change between two values (a stage change in a digest line) is written
+  with words around the two placeholders, never with an arrow between them:
+  English "{name} moved from {from} to {to}", "{name} is now {to}"; German
+  "{name}: von {from} zu {to} verschoben", "{name} ist jetzt {to}". The rule
+  stays as it is; a test that pins the old arrow text changes with the text.
 - English alongside German, same keys, same meaning.
 - **No raw server sentence** (rule R45). A screen never shows
   `error.message` or a text that came from the server or the door; it maps

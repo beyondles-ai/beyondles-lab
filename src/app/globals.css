@@ -53,6 +53,10 @@
   --color-content-tertiary: #6e7382;
   --color-surface-secondary: #f1eafd;
   --color-primary: #9652e8;
+  /* beyondles-shared 1.18.0: the share blocks error and warning names. */
+  --color-content-error: #b42318;
+  --color-content-warning: #7a3fc8;
+  --color-surface-warning: #f1eafd;
 
   /*
    * Radii: 10 px for fields and small parts, 14 px for cards. The brand
