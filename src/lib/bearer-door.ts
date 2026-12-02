@@ -65,6 +65,12 @@ export interface BearerVerifier {
   /** Routing only: does this token carry this verifier's property? */
   matches(token: string): boolean;
   verify(token: string): Promise<BearerOutcome>;
+  /**
+   * The `WWW-Authenticate` value for a request that carries no credential at
+   * all, so a program (an MCP client) finds the Lab's sign-in through
+   * `resource_metadata`. Only the OAuth door has one.
+   */
+  noTokenChallenge?(): string | null;
 }
 
 interface Common {
@@ -104,6 +110,13 @@ export function oauthDoorVerifier(options: Common & { door: OAuthDoorLike }): Be
       const p = prefixes();
       if (!p) return false;
       return new RegExp(`^(?:${p.access}|${p.refresh})_${HEX64}$`).test(token);
+    },
+    noTokenChallenge(): string | null {
+      try {
+        return door.unauthorized({ tokenPresented: false }).headers.get("WWW-Authenticate");
+      } catch {
+        return null;
+      }
     },
     async verify(token: string): Promise<BearerOutcome> {
       let verdict: OAuthDoorVerdict;

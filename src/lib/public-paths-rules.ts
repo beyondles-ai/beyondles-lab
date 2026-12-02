@@ -7,7 +7,19 @@
  * Edge runtime: no Node imports here.
  */
 
-export type PublicPath = { path: string; reason: string };
+/**
+ * `methods: ["POST"]` opens the path for a cookie-less POST only (a GET still
+ * goes to the Suite login): an RFC 8058 one-click unsubscribe or a share
+ * target. `rewriteTo` (only with POST) hands that POST to the Lab's own route
+ * below `/api/`, keeping the rest of the path: "/unsubscribe/<token>" becomes
+ * "/api/unsubscribe/<token>". Check 35c keeps both narrow.
+ */
+export type PublicPath = {
+  path: string;
+  reason: string;
+  methods?: readonly "POST"[];
+  rewriteTo?: string;
+};
 
 /** The frame's own public paths. A Lab adds its own in src/lib/public-paths.ts. */
 export const FRAME_PUBLIC_PATHS: readonly string[] = [
@@ -27,6 +39,19 @@ export const FRAME_PUBLIC_PATHS: readonly string[] = [
   "/api/lab-platform/",
   /** Notification bell proxy: the route reads the cookie itself and answers 401. */
   "/api/platform-notifications/",
+  /**
+   * The shared OAuth door's machine endpoints (oauth-door, registered in
+   * src/lib/bearer-verifiers.ts): discovery (RFC 8414 / RFC 9728),
+   * registration, token and revoke are called by programs without a cookie
+   * and check their client and PKCE themselves. `/oauth/authorize` stays
+   * closed: the consent page needs the person's Suite sign-in. A Lab without
+   * the door has no route there (404).
+   */
+  "/.well-known/oauth-authorization-server",
+  "/.well-known/oauth-protected-resource",
+  "/oauth/register",
+  "/oauth/token",
+  "/oauth/revoke",
 ];
 
 /**
@@ -38,9 +63,23 @@ export function matchesPublicPath(pathname: string, path: string): boolean {
   return pathname === path || pathname.startsWith(path.endsWith("/") ? path : `${path}/`);
 }
 
-export function isPublicPath(pathname: string, labPaths: readonly PublicPath[]): boolean {
+/** A Lab entry applies to this request: its path matches and, when it names methods, the method too. */
+export function labEntryApplies(entry: PublicPath, pathname: string, method = "GET"): boolean {
+  if (!matchesPublicPath(pathname, entry.path)) return false;
+  return !entry.methods || (entry.methods as readonly string[]).includes(method.toUpperCase());
+}
+
+export function isPublicPath(pathname: string, labPaths: readonly PublicPath[], method = "GET"): boolean {
   return (
     FRAME_PUBLIC_PATHS.some((path) => matchesPublicPath(pathname, path)) ||
-    labPaths.some(({ path }) => matchesPublicPath(pathname, path))
+    labPaths.some((entry) => labEntryApplies(entry, pathname, method))
   );
+}
+
+/** The Lab route a cookie-less POST is handed to, or null (no entry with `rewriteTo` applies). */
+export function publicRewrite(pathname: string, method: string, labPaths: readonly PublicPath[]): string | null {
+  const entry = labPaths.find((e) => e.rewriteTo && e.methods && labEntryApplies(e, pathname, method));
+  if (!entry?.rewriteTo) return null;
+  const base = entry.path.replace(/\/+$/, "");
+  return `${entry.rewriteTo.replace(/\/+$/, "")}${pathname.slice(base.length)}`;
 }

@@ -1,5 +1,5 @@
 import { ApiError, type ApiErrorCode } from "@/lib/api-errors";
-import { LAB_ERROR_CODES, type LabErrorCode } from "@/lib/lab-error-codes";
+import { LAB_CONTAINER_REQUIRED_CODE, LAB_ERROR_CODES, type LabErrorCode } from "@/lib/lab-error-codes";
 
 /**
  * The ONE error mapping of the Lab. A service throws a `ServiceError` with a
@@ -75,7 +75,9 @@ export class ServiceError extends Error {
 
 export function toApiError(error: ServiceError): ApiError {
   const code: ApiErrorCode =
-    error.code === "container_required" ? "invalid_request" : (error.code as ApiErrorCode);
+    error.code === "container_required"
+      ? (LAB_CONTAINER_REQUIRED_CODE ?? "invalid_request")
+      : (error.code as ApiErrorCode);
   return new ApiError(
     SERVICE_ERROR_STATUS[error.code],
     code,

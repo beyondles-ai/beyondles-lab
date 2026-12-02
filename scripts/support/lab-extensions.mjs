@@ -155,8 +155,13 @@ const RESERVED_PATHS = [
   "/api/platform-notifications",
   "/api/lab-platform",
   "/kein-zugriff",
+  "/.well-known/oauth-authorization-server",
+  "/.well-known/oauth-protected-resource",
+  "/oauth/register",
+  "/oauth/token",
+  "/oauth/revoke",
 ];
-const ENTRY = /\{\s*path\s*:\s*(["'`])([^"'`]*)\1\s*,\s*reason\s*:\s*(["'`])([^"'`]*)\3\s*,?\s*\}/g;
+const ENTRY = /\{\s*path\s*:\s*(["'`])([^"'`]*)\1\s*,\s*reason\s*:\s*(["'`])([^"'`]*)\3\s*(?:,\s*methods\s*:\s*\[([^\]]*)\]\s*)?(?:,\s*rewriteTo\s*:\s*(["'`])([^"'`]*)\6\s*)?,?\s*\}/g;
 
 function segmentOverlap(a, b) {
   return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
@@ -182,12 +187,23 @@ export function publicPathFindings(files) {
     if (!path.startsWith("/")) out.push(`${PUBLIC_PATHS_FILE}: ${name} must start with "/" ${why}`);
     else if (path === "/") out.push(`${PUBLIC_PATHS_FILE}: ${name} opens the root, so every page ${why}`);
     else if (/[*?()[\]{}+\\$^]|:\w/.test(path)) out.push(`${PUBLIC_PATHS_FILE}: ${name} holds a wildcard or pattern; list literal paths ${why}`);
+    else if (/\.[^/]*\//.test(path) || /\.[^.]*\./.test(path) || /\.$/.test(path))
+      out.push(`${PUBLIC_PATHS_FILE}: ${name} has a dot outside one extension of its last segment ${why}`);
     else {
       const bare = path.replace(/\/+$/, "");
       if (bare === "/api" || RESERVED_PATHS.some((r) => segmentOverlap(bare, r)))
         out.push(`${PUBLIC_PATHS_FILE}: ${name} is at, below or above a frame path ${why}`);
     }
     if (!reason) out.push(`${PUBLIC_PATHS_FILE}: ${name} has no reason ${why}`);
+    const methods = m[5] === undefined ? null : m[5].split(",").map((x) => x.trim()).filter(Boolean);
+    if (methods && (methods.length !== 1 || !/^["'`]POST["'`]$/.test(methods[0])))
+      out.push(`${PUBLIC_PATHS_FILE}: ${name} names methods other than ["POST"]; a public GET is a plain entry ${why}`);
+    if (m[7] !== undefined) {
+      const target = m[7].replace(/\/+$/, "");
+      if (!methods) out.push(`${PUBLIC_PATHS_FILE}: ${name} has rewriteTo without methods: ["POST"] ${why}`);
+      if (!/^\/api\/[a-z0-9][a-z0-9/_-]*$/.test(target) || RESERVED_PATHS.some((r) => segmentOverlap(target, r)))
+        out.push(`${PUBLIC_PATHS_FILE}: ${name} rewrites to "${m[7]}", which is not a literal Lab route below /api/ off frame ground ${why}`);
+    }
   }
   if (parsed !== listed)
     out.push(`${PUBLIC_PATHS_FILE}: write each entry as { path: "/...", reason: "..." } with literal strings ${why}`);
@@ -321,8 +337,13 @@ export function customerDomainFindings(files) {
   // isCustomerDomain() with an unlisted host and expects false.
   if (flag === "true" && !/\.\s*verified\b/.test(code))
     out.push(`${CUSTOMER_DOMAINS}: CUSTOMER_DOMAINS_ENABLED is true but isCustomerDomain() does not filter by a verified flag ${why}`);
+  const fromDb = code.match(/export\s+const\s+CUSTOMER_DOMAINS_FROM_DATABASE\b[^=]*=\s*([^;\n]+)/)?.[1]?.trim();
+  if (fromDb !== undefined && fromDb !== "true" && fromDb !== "false")
+    out.push(`${CUSTOMER_DOMAINS}: CUSTOMER_DOMAINS_FROM_DATABASE is not the literal true or false ${why}`);
   for (const f of files) {
     if (f.rel === HOST_HELPER || f.rel === "src/middleware.ts" || GENERATED.test(f.rel)) continue;
+    if (f.rel !== "src/lib/customer-host.ts" && /^src\//.test(f.rel) && /["'`]x-lab-host["'`]/i.test(f.text))
+      out.push(`${f.rel}: reads x-lab-host itself; resolve a customer domain only with resolveCustomerHost() from src/lib/customer-host.ts ${why}`);
     if (/from\s+["']@\/lib\/request-host["']/.test(codeOnly(f.text)))
       out.push(`${f.rel}: imports request-host; only the middleware recognises a customer domain, never a callback, mail or address ${why}`);
   }
@@ -506,7 +527,7 @@ export function sessionStateFindings(files) {
 }
 
 const LAB_ERROR_FILE = "src/lib/lab-error-codes.ts";
-const LAB_ERROR_STATUSES = new Set([400, 403, 409, 422]);
+const LAB_ERROR_STATUSES = new Set([400, 403, 409, 422, 503]);
 /** Codes of the frame (service-errors.ts and api-errors.ts): never listed again by a Lab. */
 const FRAME_ERROR_CODES = new Set([
   "not_found", "forbidden", "invalid_request", "conflict", "container_required", "unauthorized",
@@ -542,8 +563,11 @@ export function labErrorCodeFindings(files) {
     if (FRAME_ERROR_CODES.has(name.toLowerCase())) out.push(`${LAB_ERROR_FILE}: code "${name}" is a frame code; a Lab never lists it again ${why}`);
     if (!/^\d+$/.test(value.trim())) out.push(`${LAB_ERROR_FILE}: status of "${name}" is not a literal number ${why}`);
     else if (!LAB_ERROR_STATUSES.has(Number(value.trim())))
-      out.push(`${LAB_ERROR_FILE}: status ${value.trim()} of "${name}" is not allowed; use 400, 403, 409 or 422 ${why}`);
+      out.push(`${LAB_ERROR_FILE}: status ${value.trim()} of "${name}" is not allowed; use 400, 403, 409, 422 or 503 ${why}`);
   }
+  const choice = /export\s+const\s+LAB_CONTAINER_REQUIRED_CODE\b[^=]*=\s*([^;\n]+)/.exec(file.text);
+  if (choice && !/^["'](invalid_request|container_required)["']$/.test(choice[1].trim()))
+    out.push(`${LAB_ERROR_FILE}: LAB_CONTAINER_REQUIRED_CODE is not the literal "invalid_request" or "container_required" ${why}`);
   return out;
 }
 
@@ -694,6 +718,30 @@ export function mediaDoorFindings(files) {
   return out;
 }
 
+/**
+ * Check 35r (docs/FRAME.md 7c): the hand-over answer for the same person on
+ * both sides carries the service's own zero shape, UNCHANGED_REASSIGNED in
+ * src/server/services/platform-reassign.ts: an object literal whose every
+ * value is the literal 0, so nothing but names can leave through it.
+ */
+const REASSIGN_SERVICE = "src/server/services/platform-reassign.ts";
+
+export function unchangedReassignFindings(files) {
+  const file = files.find((f) => f.rel === REASSIGN_SERVICE);
+  if (!file) return [];
+  const why = "(docs/FRAME.md 7c, check 35r)";
+  const m = /export\s+const\s+UNCHANGED_REASSIGNED\b[^=]*=\s*\{([^}]*)\}\s*(?:as\s+const\s*)?;/.exec(codeOnly(file.text));
+  if (!m) return [`${REASSIGN_SERVICE}: does not export UNCHANGED_REASSIGNED as an object literal of zeros ${why}`];
+  const out = [];
+  for (const raw of m[1].split(",")) {
+    const entry = raw.trim();
+    if (!entry) continue;
+    if (!/^["']?[A-Za-z_$][\w$]*["']?\s*:\s*0$/.test(entry))
+      out.push(`${REASSIGN_SERVICE}: UNCHANGED_REASSIGNED entry "${entry}" is not "name: 0" ${why}`);
+  }
+  return out;
+}
+
 /** Block 35: every Lab extension rule. */
 export function labExtensionFindings({ files, pkg, envExample = "" }) {
   return [
@@ -702,6 +750,7 @@ export function labExtensionFindings({ files, pkg, envExample = "" }) {
     ...credentialReaderFindings(files),
     ...sessionStateFindings(files),
     ...labErrorCodeFindings(files),
+    ...unchangedReassignFindings(files),
     ...describeExtraFindings(files),
     ...mailDoorFindings(files),
     ...retentionFindings(files),

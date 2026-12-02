@@ -363,14 +363,14 @@ describe("a Beyondles key as x-api-key", () => {
     });
   });
 
-  it("a value with another shape goes to the Lab's own key table, not to the platform", async () => {
+  it("a value with another shape is refused like an unknown key, without the platform or the key table", async () => {
     h.apiKey.findUnique.mockResolvedValue(null);
     const error = await refusal(
       requireApiKey(req("/api/v1/notes", { "x-api-key": "bk_short" })),
     );
     expect(error).toMatchObject({ status: 401, code: "unauthorized" });
     expect(exchangeCalls()).toHaveLength(0);
-    expect(h.apiKey.findUnique).toHaveBeenCalledTimes(1);
+    expect(h.apiKey.findUnique).not.toHaveBeenCalled();
   });
 });
 

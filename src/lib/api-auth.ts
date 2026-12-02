@@ -27,6 +27,7 @@ import {
 import { checkLabReleased } from "@/lib/tool-door/release-gate";
 import { checkRateLimit, type RateCredential, type RateDoor } from "@/lib/rate-limit";
 import type { BearerVerifier } from "@/lib/bearer-door";
+import { BEARER_VERIFIERS } from "@/lib/bearer-verifiers";
 import { ALL_SCOPES, BASE_SCOPES, missingScopesFor, scopesFromClaims, type GrantedScopes, type Scope } from "@/lib/scopes";
 import type { AreaScopedFunction } from "@/lib/doors/scopes";
 import { areaScope, isAreaId } from "@/lib/doors/areas";
@@ -200,6 +201,21 @@ const INVALID_TOKEN_CHALLENGE = { "WWW-Authenticate": 'Bearer error="invalid_tok
 const REFUSED_TOKEN_MESSAGE = "The on-behalf token is not valid for this service.";
 
 /**
+ * The discovery challenge of the registered OAuth door that serves this door
+ * (src/lib/bearer-verifiers.ts), for a request without any credential; else
+ * no header. Never decides anything: the answer stays 401.
+ */
+function noTokenChallenge(request: Request): Record<string, string> {
+  const door = doorOf(request);
+  for (const verifier of BEARER_VERIFIERS) {
+    if (!verifier.doors.includes(door) || !verifier.noTokenChallenge) continue;
+    const value = verifier.noTokenChallenge();
+    if (value) return { "WWW-Authenticate": value };
+  }
+  return {};
+}
+
+/**
  * Reads the credential, checks it and returns organisation plus view.
  * Key path: 401 for missing, unknown or revoked (all three answer the same, so
  * a guessed key learns nothing). 403/503 only after that.
@@ -211,7 +227,9 @@ export async function requireApiKey(request: Request): Promise<ApiKeyContext> {
   if (credential.kind === "registered-bearer") {
     return requireRegisteredBearer(request, credential.token, credential.verifier);
   }
-  if (credential.kind === "none") throw new ApiError(401, "unauthorized", "Header x-api-key is missing.");
+  if (credential.kind === "none") {
+    throw new ApiError(401, "unauthorized", "Header x-api-key is missing.", undefined, noTokenChallenge(request));
+  }
   const plaintext = credential.value;
 
   // A Beyondles key: exchanged at the platform, then the token path. The
@@ -221,6 +239,10 @@ export async function requireApiKey(request: Request): Promise<ApiKeyContext> {
   if (looksLikeBeyondlesKey(plaintext) && !plaintext.startsWith(API_KEY_PREFIX)) {
     return requireBeyondlesKey(request, plaintext);
   }
+
+  // A value without this Lab's prefix was never issued here: refused like an
+  // unknown key, before any database lookup.
+  if (!plaintext.startsWith(API_KEY_PREFIX)) throw new ApiError(401, "unauthorized", "API key invalid.");
 
   const hash = hashApiKey(plaintext);
   const row = await db.apiKey.findUnique({

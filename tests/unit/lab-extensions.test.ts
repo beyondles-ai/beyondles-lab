@@ -1,6 +1,50 @@
 import { describe, expect, it } from "vitest";
 import { credentialReaderFindings, exportFilesFindings, healthExtraFindings, publicPathFindings, toolAliasFindings, devPortFindings, customerDomainFindings, bearerVerifierFindings, labPlatformRouteFindings, sessionStateFindings } from "../../scripts/support/lab-extensions.mjs";
 
+describe("check 35c: a method, a rewrite and a static file name", () => {
+  const rel = "src/lib/public-paths.ts";
+  const of = (body: string) => publicPathFindings([{ rel, text: `export const LAB_PUBLIC_PATHS = [${body}];` }]);
+  it("passes a POST-only entry, a POST rewrite into the Lab's api and a file name", () => {
+    expect(
+      of(
+        '{ path: "/unsubscribe", reason: "one-click unsubscribe", methods: ["POST"], rewriteTo: "/api/unsubscribe" }, { path: "/share-target", reason: "shared post", methods: ["POST"] }, { path: "/embed.js", reason: "embed script" }',
+      ),
+    ).toEqual([]);
+  });
+  it("fails other methods, a rewrite without POST, a rewrite outside /api or onto frame ground, and a dot in the middle", () => {
+    for (const body of [
+      '{ path: "/a", reason: "r", methods: ["GET"] }',
+      '{ path: "/a", reason: "r", rewriteTo: "/api/a" }',
+      '{ path: "/a", reason: "r", methods: ["POST"], rewriteTo: "/other/a" }',
+      '{ path: "/a", reason: "r", methods: ["POST"], rewriteTo: "/api/v1/a" }',
+      '{ path: "/a.b/c", reason: "r" }',
+    ]) {
+      expect(of(body).join(), body).toContain("check 35c");
+    }
+  });
+});
+
+describe("check 35d: nested health fields keep the same rules", () => {
+  const rel = "src/lib/health-extra.ts";
+  it("passes a nested object of state words and an array of names", () => {
+    expect(
+      healthExtraFindings([
+        {
+          rel,
+          text: 'export function labHealthFields() { return { workers: { mail: process.env.MAIL_ON ? "ok" : "off" }, queues: ["mail", "video"] }; }',
+        },
+      ]),
+    ).toEqual([]);
+  });
+  it("still fails a setting's value one level deep", () => {
+    expect(
+      healthExtraFindings([
+        { rel, text: "export function labHealthFields() { return { workers: { mail: process.env.MAIL_HOST } }; }" },
+      ]).join(),
+    ).toContain("check 35d");
+  });
+});
+
 describe("check 35a: one reader of the Authorization header", () => {
   it("passes the frame helper and a route that uses readCredential", () => {
     expect(
@@ -377,5 +421,16 @@ describe("check 35j: an unavailable Suite is not 'signed out'", () => {
     ]);
     expect(findings).toHaveLength(2);
     expect(findings[0]).toContain("check 35j");
+  });
+});
+
+describe("check 35c: the OAuth door's endpoints are frame ground", () => {
+  it("fails a Lab entry for them", () => {
+    for (const path of ["/.well-known/oauth-protected-resource", "/oauth/token"]) {
+      expect(
+        publicPathFindings([{ rel: "src/lib/public-paths.ts", text: `export const LAB_PUBLIC_PATHS = [{ path: "${path}", reason: "r" }];` }]).join(),
+        path,
+      ).toContain("check 35c");
+    }
   });
 });

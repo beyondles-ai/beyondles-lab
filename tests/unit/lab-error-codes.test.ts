@@ -2,8 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 
 // A Lab that already answered its own stable codes lists them here.
 vi.mock("@/lib/lab-error-codes", () => ({
-  LAB_ERROR_CODES: { owner_required: 409, personal_not_allowed: 409, not_found: 400 },
+  LAB_ERROR_CODES: { owner_required: 409, personal_not_allowed: 409, not_found: 400, digest_not_configured: 503 },
+  get LAB_CONTAINER_REQUIRED_CODE() {
+    return labContainerCode.value;
+  },
 }));
+const labContainerCode = vi.hoisted(() => ({ value: "invalid_request" as string }));
 
 import { ServiceError, toApiError, toToolResult, actionErrorCode } from "@/lib/service-errors";
 import { withErrorEnvelope } from "@/lib/api-errors";
@@ -33,6 +37,12 @@ describe("Lab-owned stable error codes", () => {
     const api = toApiError(new ServiceError("not_found", "secret detail"));
     expect(api.status).toBe(404);
     expect(api.message).toBe("Not found.");
+  });
+
+  it("keeps a Lab's 503 code (a feature the server is not configured for)", () => {
+    const api = toApiError(new ServiceError("digest_not_configured" as never, "Not configured."));
+    expect(api.status).toBe(503);
+    expect(api.code).toBe("digest_not_configured");
   });
 
   it("keeps the frame's own codes unchanged", () => {
@@ -74,5 +84,35 @@ describe("check 35k: Lab error codes stay narrow", () => {
     expect(
       labErrorCodeFindings(file("const s = 409;\nexport const LAB_ERROR_CODES = { owner_required: s };")).join(),
     ).toContain("literal");
+  });
+});
+
+describe("container_required: one named choice per Lab", () => {
+  it("answers invalid_request by default and container_required when the Lab chose it", async () => {
+    vi.resetModules();
+    labContainerCode.value = "container_required";
+    const mod = await import("@/lib/service-errors");
+    const api = mod.toApiError(new mod.ServiceError("container_required", "Name a container."));
+    expect(api.status).toBe(400);
+    expect(api.code).toBe("container_required");
+    labContainerCode.value = "invalid_request";
+    vi.resetModules();
+    const again = await import("@/lib/service-errors");
+    expect(again.toApiError(new again.ServiceError("container_required", "x")).code).toBe("invalid_request");
+  });
+
+  const file = (choice: string) => [
+    {
+      rel: "src/lib/lab-error-codes.ts",
+      text: `export const LAB_ERROR_CODES = {};
+export const LAB_CONTAINER_REQUIRED_CODE = ${choice};`,
+    },
+  ];
+
+  it("check 35k passes the two literal choices and fails anything else", () => {
+    expect(labErrorCodeFindings(file('"invalid_request"'))).toEqual([]);
+    expect(labErrorCodeFindings(file('"container_required"'))).toEqual([]);
+    expect(labErrorCodeFindings(file('"forbidden"')).join()).toContain("LAB_CONTAINER_REQUIRED_CODE");
+    expect(labErrorCodeFindings(file("process.env.X")).join()).toContain("LAB_CONTAINER_REQUIRED_CODE");
   });
 });

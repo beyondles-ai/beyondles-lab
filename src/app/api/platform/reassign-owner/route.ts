@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { LAB_KEY } from "@/lib/lab";
 import { checkReassignKey } from "@/lib/platform-reassign-auth";
-import { reassignOwner } from "@/server/services/platform-reassign";
+import { reassignOwner, UNCHANGED_REASSIGNED } from "@/server/services/platform-reassign";
 
 /**
  * `POST /api/platform/reassign-owner` — the platform's offboarding call
@@ -21,7 +21,8 @@ import { reassignOwner } from "@/server/services/platform-reassign";
  *  - body `{ organisationId, fromUserId, toUserId }`, all uuids, else
  *    `400 VALIDATION`;
  *  - the same person twice (any case) is a no-op: `200` with
- *    `{ reassigned: {}, revokedApiKeys: 0, unchanged: true }`, after the key
+ *    `{ reassigned: UNCHANGED_REASSIGNED, revokedApiKeys: 0, unchanged: true }`
+ *    (the service's own names, every count 0; check 35r), after the key
  *    and uuid checks and WITHOUT calling the service, so a retry never fails
  *    and never moves data;
  *  - a Lab service may return `details` (a flat object of integers, e.g. how
@@ -78,7 +79,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json(
       {
         success: true,
-        data: { source: LAB_KEY, organisationId, reassigned: {}, revokedApiKeys: 0, unchanged: true },
+        data: {
+          source: LAB_KEY,
+          organisationId,
+          reassigned: { ...UNCHANGED_REASSIGNED },
+          revokedApiKeys: 0,
+          unchanged: true,
+        },
       },
       { status: 200, headers: { "Cache-Control": "no-store" } },
     );

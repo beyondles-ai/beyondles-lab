@@ -121,10 +121,14 @@ describe("the committed manifest", () => {
       "src/server/jobs/heartbeat.ts",
       "src/lib/platform/access.ts",
       "src/lib/platform/memory.ts",
-      "src/middleware.ts",
       "src/lib/lab.ts",
     ])
       expect(FRAME_FILES).not.toContain(rel);
+  });
+
+  it("pins the middleware and the error envelope: their Lab needs have named extension points", () => {
+    for (const rel of ["src/middleware.ts", "src/lib/api-errors.ts", "src/lib/customer-host.ts"])
+      expect(FRAME_FILES).toContain(rel);
   });
 });
 

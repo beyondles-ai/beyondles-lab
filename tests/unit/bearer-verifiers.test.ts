@@ -278,3 +278,62 @@ describe("refusals", () => {
     expect(await status(requireApiKey(req("/api/v1/notes", { authorization: `Bearer ${token}` })))).toBe("401:unauthorized");
   });
 });
+
+describe("no credential: the registered OAuth door's discovery challenge (round 5, item 5)", () => {
+  afterEach(() => {
+    h.verifiers = [];
+  });
+
+  function discoveryDoor(): OAuthDoorLike {
+    const door = fakeDoor();
+    return {
+      ...door,
+      unauthorized: (options?: { tokenPresented?: boolean }) =>
+        new Response(null, {
+          status: 401,
+          headers: {
+            "WWW-Authenticate": options?.tokenPresented
+              ? 'Bearer resource_metadata="https://lab.test/.well-known/oauth-protected-resource", error="invalid_token"'
+              : 'Bearer resource_metadata="https://lab.test/.well-known/oauth-protected-resource"',
+          },
+        }),
+    };
+  }
+
+  it("an MCP request without any token carries resource_metadata when an OAuth door serves mcp", async () => {
+    h.verifiers = [oauthDoorVerifier({ name: "oauth", door: discoveryDoor(), doors: ["v1", "mcp"], scopes: ["read"] })];
+    const error = await requireApiKey(new Request("https://lab.test/api/mcp", { method: "POST" })).catch((e) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error.status).toBe(401);
+    expect(error.headers["WWW-Authenticate"]).toBe(
+      'Bearer resource_metadata="https://lab.test/.well-known/oauth-protected-resource"',
+    );
+  });
+
+  it("no challenge without a door for that door, and none on /api/v1 when the door serves mcp only", async () => {
+    h.verifiers = [];
+    const none = await requireApiKey(new Request("https://lab.test/api/mcp", { method: "POST" })).catch((e) => e);
+    expect(none.headers["WWW-Authenticate"]).toBeUndefined();
+    h.verifiers = [oauthDoorVerifier({ name: "oauth", door: discoveryDoor(), doors: ["v1"], scopes: ["read"] })];
+    const v1Only = await requireApiKey(new Request("https://lab.test/api/mcp", { method: "POST" })).catch((e) => e);
+    expect(v1Only.headers["WWW-Authenticate"]).toBeUndefined();
+  });
+});
+
+describe("a key with an unknown prefix (round 5, item 6)", () => {
+  it("answers 401 before any database lookup", async () => {
+    const { db } = await import("@/lib/db");
+    const lookup = vi.mocked(db.apiKey.findUnique);
+    lookup.mockClear();
+    const error = await requireApiKey(
+      new Request("https://lab.test/api/v1/notes", { headers: { "x-api-key": `zz_${"a".repeat(40)}` } }),
+    ).catch((e) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error.status).toBe(401);
+    expect(lookup).not.toHaveBeenCalled();
+    await requireApiKey(
+      new Request("https://lab.test/api/v1/notes", { headers: { "x-api-key": `${API_KEY_PREFIX}${"a".repeat(40)}` } }),
+    ).catch(() => undefined);
+    expect(lookup).toHaveBeenCalledTimes(1);
+  });
+});

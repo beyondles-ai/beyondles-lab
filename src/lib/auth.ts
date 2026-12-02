@@ -158,10 +158,19 @@ function cachePut(key: string, session: PlatformSession | null): void {
  */
 export type SessionState =
   | { state: "ok"; session: PlatformSession }
-  | { state: "signed-out" }
+  | { state: "signed-out"; reason: SignedOutReason }
   | { state: "unavailable" };
 
-const SIGNED_OUT: SessionState = { state: "signed-out" };
+/**
+ * Why nobody is signed in, for a Lab's own log line only (never shown, never
+ * a different answer): no token at all, the Suite refused it (401/403), or
+ * the token itself did not hold (broken, expired, foreign user).
+ */
+export type SignedOutReason = "no_token" | "rejected" | "invalid";
+
+const SIGNED_OUT: SessionState = { state: "signed-out", reason: "invalid" };
+const REJECTED: SessionState = { state: "signed-out", reason: "rejected" };
+const NO_TOKEN: SessionState = { state: "signed-out", reason: "no_token" };
 const UNAVAILABLE: SessionState = { state: "unavailable" };
 
 function fromSession(session: PlatformSession | null): SessionState {
@@ -244,7 +253,7 @@ export async function introspectState(
   // cached; 5xx and rate limits are not.
   if (res.status === 401 || res.status === 403) {
     cachePut(key, null);
-    return SIGNED_OUT;
+    return REJECTED;
   }
   return UNAVAILABLE;
 }
@@ -262,7 +271,7 @@ export async function getSession(): Promise<PlatformSession | null> {
 /** Like `getSession`, but says whether the Suite was unavailable. */
 export async function getSessionState(): Promise<SessionState> {
   const token = await getAuthToken();
-  if (!token) return SIGNED_OUT;
+  if (!token) return NO_TOKEN;
 
   const secret = localJwtSecret();
   if (secret) return fromSession(verifyLocally(token, secret));
@@ -282,7 +291,7 @@ export async function verifySuiteToken(token: string): Promise<PlatformSession |
 /** Like `verifySuiteToken`, but says whether the Suite was unavailable. */
 export async function verifySuiteTokenState(token: string): Promise<SessionState> {
   const clean = token.trim();
-  if (clean === "") return SIGNED_OUT;
+  if (clean === "") return NO_TOKEN;
   const secret = localJwtSecret();
   if (secret) return fromSession(verifyLocally(clean, secret));
   return introspectState(clean);
