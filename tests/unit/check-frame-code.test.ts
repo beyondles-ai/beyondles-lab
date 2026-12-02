@@ -290,6 +290,17 @@ describe("blocks 25 and 27: the Lab's contract probe (src/lib/contract-check.ts)
     ]);
   });
 
+  it("passes the free routing question and still fails a near name", () => {
+    const ok = ctxOf({
+      "src/lib/contract-check.ts": guarded + "await fetch(`${base}/api/llm/route?organisationId=${org}`);\n",
+    });
+    expect(doorCallFindings(ok)).toEqual([]);
+    const bad = ctxOf({
+      "src/lib/contract-check.ts": guarded + "await fetch(`${base}/api/llm/routes?organisationId=${org}`);\n",
+    });
+    expect(doorCallFindings(bad)).toHaveLength(1);
+  });
+
   it("keeps the allowance to that one file", () => {
     const ctx = ctxOf({
       "src/server/contract-check.ts":

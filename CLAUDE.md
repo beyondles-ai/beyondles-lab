@@ -250,18 +250,21 @@ Never change (this is the frame, reviewed centrally):
   `sender.name`; text from the anonymise door is sent with `anonymised: true`.
   The sign-in return address keeps the query string by itself, and
   `MCP_ENABLED=false` in the server settings closes the MCP door without
-  touching REST. A Lab key also works as `Authorization: Bearer <key>`;
+  touching REST. Person deletion reads an optional body `{ email }`; rows that hang
+  only on the address go into `ADDRESS_PLAN` with an executor in
+  `ADDRESS_EXECUTORS` (organisation and address in every `where`). A Lab key also works as `Authorization: Bearer <key>`;
   credentials are read only by `readCredential()` (`src/lib/credential.ts`,
   check 35a), never by a route itself. A page open without sign-in goes into
   `LAB_PUBLIC_PATHS` (`src/lib/public-paths.ts`, check 35c), never into the
   middleware. Stored files join the tenant export through `EXPORT_FILES`
   (`src/server/services/platform-export-files.ts`, check 35b), never through
-  a route of your own. A renamed tool keeps its old name in `aliases` on
+  a route of your own; every query there names `organisationId` in its own
+  `where` and every yielded file carries its `organisationId`. A renamed tool keeps its old name in `aliases` on
   its catalogue entry (plain names, no own scope or area; check 35e). The
   dev port lives once in `LAB_DEV_PORT` (`src/lib/lab.ts`) and must equal
   package.json `"dev"` (check 35g). A raw probe of a platform edge lives
   only in `src/lib/contract-check.ts`: paths from `CONTRACT_PROBE_EDGES`,
-  `maxTokens` at most 8, guarded by `contractProbeAllowed()` (blocks 25/27). Public pages under a
+  `maxTokens` at most 8 (`/api/llm/route` is the free routing question), guarded by `contractProbeAllowed()` (blocks 25/27). Public pages under a
   customer's own domain: switch on `CUSTOMER_DOMAINS_ENABLED` in
   `src/lib/customer-domains.ts` and match only verified domains; such a host
   reaches only `LAB_PUBLIC_PATHS` (check 35f). The host is read only by

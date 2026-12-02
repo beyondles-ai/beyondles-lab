@@ -940,6 +940,20 @@ schema and fails when a user-looking column (`userId`, `ownerId`, `email`,
 organisation AND the user. Files that belong only to the person are erased
 BEFORE the transaction; a failure there leaves the database untouched.
 
+**By address (section 7c, item 2).** The platform may send an optional JSON
+body `{ "email": "<address>" }`. The address is trimmed, lower-cased and
+checked (`z.string().email().max(320)`); a body that is not a JSON object or
+an invalid address answers `400 VALIDATION`, no body or an empty body means
+deletion by user id only. With an address, `ADDRESS_PLAN` in the same file
+lists the address columns of rows that carry no user id (`delete_rows` or
+`anonymise`); each entry has an executor in `ADDRESS_EXECUTORS` that filters
+by `organisationId` AND the address (case insensitive), inside the same
+transaction. The address is never echoed or logged. The coverage test fails
+an entry without executor, an executor without entry and an entry on a
+column that is not an address column; an address column counts as decided
+for the schema scan. The template stores no address, so the list is empty.
+`tests/unit/platform-delete-member.test.ts`.
+
 People who are not Suite users (guests, signers, visitors, leads) are the
 customer's data subjects. Their erasure is the customer's request to us,
 handled per Lab, and is not part of the profile deletion.
@@ -1289,7 +1303,11 @@ answer `400 ambiguous_credential`. Any other Bearer value stays on the
 on-behalf path, so no token ever goes to two verifiers and no new credential
 class opens (Suite session tokens and Lab OAuth tokens stay refused; stricter
 wins). The MCP self-call forwards such a key in `x-api-key`. Block 35, check
-35a, fails any other file in `src/` that reads the `Authorization` header.
+35a, fails any other file in `src/` that reads the `Authorization` header:
+`.get("authorization")`, the name kept in a variable or used as an index,
+and every way to read all headers at once (`Object.fromEntries(headers)`,
+`headers.entries()`, `forEach`, `keys`, `values`, spread). An outbound header
+object that names the header (`{ header: "authorization", ... }`) passes.
 `tests/unit/credential.test.ts`, `tests/unit/lab-extensions.test.ts`.
 
 **Lab-owned public paths (check 35c).** The middleware lets through the
@@ -1306,7 +1324,7 @@ without a reason. `tests/unit/public-paths.test.ts`,
 
 **Tenant export with files (check 35b).** A Lab that stores files sets
 `EXPORT_FILES` in the Lab-owned `src/server/services/platform-export-files.ts`
-to an async generator of `{ path, read }` for ONE organisation (default
+to an async generator of `{ organisationId, path, read }` for ONE organisation (default
 `null`). Only then, and only when the caller sends `Accept: application/zip`,
 `/api/platform/export` answers with a streamed ZIP (stored, ZIP64, one chunk
 in memory, `src/lib/zip-stream.ts`): `export.json` first (the same envelope as
@@ -1314,9 +1332,14 @@ the JSON answer), the files under `files/`, `incomplete.json` last with
 `{ incomplete: [paths] }` for unsafe paths (traversal, absolute, control
 characters) and failed reads. Without the header the JSON answer is
 unchanged. Key and organisation checks come first, as before. Check 35b
-fails a missing `EXPORT_FILES` export, a non-null value without a
-`where: { organisationId ... }` filter, and direct `fs` or `fetch` in that
-file (read through the Lab's storage service). `tests/unit/zip-stream.test.ts`,
+fails a missing `EXPORT_FILES` export, a non-null value without a query,
+any Prisma read (`findMany`, `findFirst`, `findUnique`, `groupBy`,
+`aggregate`) whose own `where` does not name `organisationId` plainly
+(shorthand or `organisationId: organisationId`), `not`, `NOT`, `OR` or raw
+SQL in the file, and direct `fs` or `fetch` (read through the Lab's storage
+service). A text rule cannot prove a filter, so the route also drops every
+yielded file whose `organisationId` differs from the requested one, without
+naming it in `incomplete.json`. `tests/unit/zip-stream.test.ts`,
 `tests/unit/platform-export-zip.test.ts`, `tests/unit/lab-extensions.test.ts`.
 
 **Lab-owned health fields (check 35d).** `labHealthFields()` in the
@@ -1328,7 +1351,9 @@ is dropped, and a throwing function answers `labFields: "error"`, never a
 35d fails async code, `fetch`, an import of the database, Prisma, a door or
 a generated client, and any use of a setting other than as a test
 (`Boolean(process.env.X)`, `process.env.X ? "ok" : "unconfigured"`,
-`===`/`!==`). `tests/unit/health-extra.test.ts`,
+`===`/`!==`). It also fails `process.env` used any other way than
+`process.env.NAME` or `process.env[...]` (destructured or given a short name),
+since that would hide every later use. `tests/unit/health-extra.test.ts`,
 `tests/unit/lab-extensions.test.ts`.
 
 **Legacy tool names (check 35e).** A tool in `src/lib/mcp/catalog.ts` may
@@ -1338,7 +1363,9 @@ rename. `tools/list` shows each alias as its own entry titled
 runs the canonical tool with its scopes and area, and the call log names
 the canonical tool. Check 35e fails an alias that is not a plain string
 literal of lowercase letters, digits and `_`, a duplicate, another tool's
-name, and any own scope or area. `tests/unit/mcp-server.test.ts`,
+name with or without the Lab prefix (`<labkey>_<name>`), and any own scope or
+area. `tools/list` never lists an alias that equals a real tool name, so a
+read tool's annotations can never be shown for a destructive tool. `tests/unit/mcp-server.test.ts`,
 `tests/unit/lab-extensions.test.ts`.
 
 **Dev port of the MCP self-call (check 35g).** Without `MCP_SELF_BASE_URL`
@@ -1353,7 +1380,8 @@ a key to the wrong Lab. `tests/unit/lab-extensions.test.ts`.
 platform edge itself (one cheap real call to see the door answers) puts
 that code in `src/lib/contract-check.ts`, and only there. In that one file
 block 27 accepts a literal door path that is in `CONTRACT_PROBE_EDGES`
-(`src/lib/platform/door.ts`: `/api/llm/complete`, `/api/embeddings`),
+(`src/lib/platform/door.ts`: `/api/llm/complete`, `/api/embeddings`, and
+`/api/llm/route`, the free routing question without generation),
 block 25 accepts `maxTokens` from 1 to 8 (bounded cost; 9 to 1023 still
 fail), and block 27 fails the file unless it calls `contractProbeAllowed()`,
 which refuses in production unless the contract script sets
@@ -1375,11 +1403,14 @@ sets `x-lab-host`; everything else answers 404, with or without a cookie.
 On any other host a client-sent `x-lab-host` is dropped. The host is never
 used for callbacks, mail or absolute addresses: only the middleware imports
 `request-host.ts`. Check 35f fails a missing file, async, fetch, database
-or door code in it, an enabled list without the verified filter, and any
+or door code in it, an enabled list without a property read of the verified
+flag (`d.verified`; a bare variable named `verified` is no filter), and any
 other importer of the helper. Block 29 accepts the plain `host` read in
 `src/lib/request-host.ts` only; `x-forwarded-*` there and `host` anywhere
 else still fail. This is a narrow relaxation of rule 29 and is on the
-owner's list. `tests/unit/request-host.test.ts`,
+owner's list. `tests/unit/customer-domains.test.ts` (kept by every Lab, block
+1) calls `isCustomerDomain()` with unlisted hosts and expects false.
+`tests/unit/request-host.test.ts`,
 `tests/unit/middleware-customer-domains.test.ts`,
 `tests/unit/lab-extensions.test.ts`, `tests/unit/check-frame-code.test.ts`.
 

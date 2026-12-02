@@ -36,7 +36,8 @@ export const TOKEN_FLOOR = 1024;
  */
 export const CONTRACT_CHECK_FILE = "src/lib/contract-check.ts";
 export const PROBE_MAX_TOKENS = 8;
-export const CONTRACT_PROBE_EDGES = ["/api/llm/complete", "/api/embeddings"];
+// /api/llm/route is the free routing question (GET, no generation, no cost).
+export const CONTRACT_PROBE_EDGES = ["/api/llm/complete", "/api/embeddings", "/api/llm/route"];
 
 export function tokenFloorFindings(ctx) {
   const out = [];

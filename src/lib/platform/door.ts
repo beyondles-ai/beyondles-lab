@@ -122,9 +122,10 @@ export function door(env: Env = currentEnv()): Door {
 /**
  * The platform paths a Lab's own contract probe (`src/lib/contract-check.ts`)
  * may call raw, with at most 8 tokens (docs/FRAME.md 7c, blocks 25 and 27).
+ * `/api/llm/route` is the free routing question (GET, no generation).
  * Kept equal to CONTRACT_PROBE_EDGES in scripts/support/door-use.mjs.
  */
-export const CONTRACT_PROBE_EDGES = ["/api/llm/complete", "/api/embeddings"] as const;
+export const CONTRACT_PROBE_EDGES = ["/api/llm/complete", "/api/embeddings", "/api/llm/route"] as const;
 
 /**
  * May the contract probe run here? Always outside production; in production

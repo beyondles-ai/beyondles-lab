@@ -20,11 +20,35 @@ import { deletePerson } from "@/server/services/platform-delete-member";
  *  - a person or organisation this Lab never saw is NOT an error: `200`,
  *    `ok: true`, every item `skipped`. That is also what a repeated run
  *    answers;
+ *  - an optional JSON body `{ "email": "<address>" }` (docs/FRAME.md 7c,
+ *    item 2): with an address the Lab also erases rows that hang only on it
+ *    (ADDRESS_PLAN). No body or an empty body: deletion by user id only.
+ *    A body that is not a JSON object, or an invalid address: `400
+ *    VALIDATION`. The address is never echoed or logged;
  *  - `Cache-Control: no-store` on EVERY answer, errors included.
  */
 export const dynamic = "force-dynamic";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const emailSchema = z.string().trim().toLowerCase().max(320).email();
+
+/** The optional address from the body; `null` = none, `false` = invalid body. */
+async function readEmail(request: NextRequest): Promise<string | null | false> {
+  const raw = (await request.text().catch(() => "")).trim();
+  if (raw.length === 0) return null;
+  let body: unknown;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return false;
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return false;
+  const supplied = (body as { email?: unknown }).email;
+  if (supplied === undefined || supplied === null) return null;
+  const parsed = emailSchema.safeParse(supplied);
+  return parsed.success ? parsed.data : false;
+}
+
 const querySchema = z
   .object({
     organisationId: z.string().regex(UUID),
@@ -60,9 +84,14 @@ export async function DELETE(request: NextRequest): Promise<Response> {
     );
   }
 
+  const email = await readEmail(request);
+  if (email === false) {
+    return fail(400, "VALIDATION", "The body must be a JSON object with an optional valid email.");
+  }
+
   try {
     const { organisationId, userId, toUserId, runId } = parsed.data;
-    const data = await deletePerson(organisationId, userId, toUserId, runId);
+    const data = await deletePerson(organisationId, userId, toUserId, runId, { email });
     return NextResponse.json(
       { success: true, data },
       { headers: { "Cache-Control": "no-store" } },

@@ -33,17 +33,21 @@ vi.mock("@/lib/db", () => ({ db: h.dbMock }));
 import { DELETE } from "@/app/api/platform/member/route";
 import { resetBrainClientForTests } from "@/lib/platform/memory";
 import {
+  ADDRESS_EXECUTORS,
+  ADDRESS_PLAN,
   PERSON_PLAN,
+  type AddressPlanEntry,
   deletePerson,
 } from "@/server/services/platform-delete-member";
 
 const STORED_ORG = ORG.toLowerCase();
 const CI_USER = { equals: USER, mode: "insensitive" };
 
-function req(query: string, key?: string): NextRequest {
+function req(query: string, key?: string, body?: string): NextRequest {
   return new NextRequest(`http://lab.test/api/platform/member${query}`, {
     method: "DELETE",
     headers: key ? { "x-api-key": key } : {},
+    ...(body !== undefined ? { body } : {}),
   });
 }
 
@@ -381,5 +385,60 @@ describe("DELETE /api/platform/member", () => {
       userId: USER,
       runId: RUN,
     });
+  });
+});
+
+describe("person deletion by address (docs/FRAME.md 7c, item 2)", () => {
+  const query = `?organisationId=${ORG}&userId=${USER}&toUserId=${TO}&runId=${RUN}`;
+  const entry: AddressPlanEntry = {
+    id: "guests_email",
+    table: "guests",
+    column: "email",
+    treatment: "delete_rows",
+    scope: "guest rows of the address",
+  };
+  const executor = vi.fn(async () => 4);
+
+  beforeEach(() => {
+    (ADDRESS_PLAN as AddressPlanEntry[]).push(entry);
+    ADDRESS_EXECUTORS[entry.id] = executor;
+  });
+  afterEach(() => {
+    (ADDRESS_PLAN as AddressPlanEntry[]).length = 0;
+    delete ADDRESS_EXECUTORS[entry.id];
+    vi.unstubAllEnvs();
+  });
+
+  it("erases address-only rows inside the organisation, with the address trimmed and lower-cased", async () => {
+    vi.stubEnv("PLATFORM_DELETE_KEY", "right");
+    const res = await DELETE(req(query, "right", JSON.stringify({ email: "  Person@Example.COM " })));
+    expect(res.status).toBe(200);
+    expect(executor).toHaveBeenCalledWith(expect.anything(), { organisationId: STORED_ORG, email: "person@example.com" });
+    const text = JSON.stringify(await res.json());
+    expect(text).toContain("guests.email");
+    expect(text.toLowerCase()).not.toContain("person@example.com");
+  });
+
+  it("deletes by user id only without a body, with an empty body or without an address", async () => {
+    vi.stubEnv("PLATFORM_DELETE_KEY", "right");
+    for (const body of [undefined, "", "{}", '{"email":null}']) {
+      expect((await DELETE(req(query, "right", body))).status, String(body)).toBe(200);
+    }
+    expect(executor).not.toHaveBeenCalled();
+  });
+
+  it("answers 400 VALIDATION for a body that is not a JSON object or an invalid address", async () => {
+    vi.stubEnv("PLATFORM_DELETE_KEY", "right");
+    for (const body of ["not json", "[]", '"x"', '{"email":"nope"}', '{"email":42}', JSON.stringify({ email: `${"a".repeat(320)}@x.de` })]) {
+      const res = await DELETE(req(query, "right", body));
+      expect(res.status, body).toBe(400);
+      expect(((await res.json()) as { error: { code: string } }).error.code).toBe("VALIDATION");
+    }
+    expect(organisationFindFirst).not.toHaveBeenCalled();
+  });
+
+  it("never runs an address entry without an address from the platform", async () => {
+    await deletePerson(ORG, USER, TO, RUN);
+    expect(executor).not.toHaveBeenCalled();
   });
 });
