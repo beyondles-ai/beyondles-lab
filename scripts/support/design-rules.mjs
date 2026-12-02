@@ -302,6 +302,56 @@ export function inlineColourHits(code) {
   return out;
 }
 
+/**
+ * A colour set in an inline style object of a closed page
+ * (`style={{ background: stage.color }}`). A colour the customer stored is
+ * data and goes through `customerColourStyle()` / `<CustomerColour>`
+ * (src/lib/customer-colour.ts), which checks it is a hex colour; a UI colour
+ * is a Beyondles class. Passes: a theme variable (`"var(--bad)"`), the
+ * keywords `transparent`, `currentColor`, `inherit`, and a spread of the
+ * helper (`{ ...customerColourStyle(label.colour), width: 8 }`). A style
+ * object built in a variable first is left to the review.
+ */
+const STYLE_COLOUR_PROPS =
+  /(?<![\w-])(color|background|backgroundColor|borderColor|border(?:Top|Right|Bottom|Left)Color|outlineColor|fill|stroke|accentColor|caretColor|textDecorationColor)\s*:\s*/g;
+const STYLE_COLOUR_OK = /^(["'`])(?:var\(--[\w-]+\)|transparent|currentColor|inherit)\1$/;
+
+export function inlineStyleColourHits(code) {
+  const out = [];
+  for (const m of code.matchAll(/\bstyle\s*=\s*\{\s*\{/g)) {
+    const start = m.index + m[0].length;
+    let depth = 1;
+    let i = start;
+    let quote = null;
+    for (; i < code.length && depth > 0; i += 1) {
+      const c = code[i];
+      if (quote) {
+        if (c === "\\") i += 1;
+        else if (c === quote) quote = null;
+        continue;
+      }
+      if (c === '"' || c === "'" || c === "`") quote = c;
+      else if (c === "{" || c === "(" || c === "[") depth += 1;
+      else if (c === "}" || c === ")" || c === "]") depth -= 1;
+    }
+    const body = code.slice(start, i - 1);
+    for (const p of body.matchAll(STYLE_COLOUR_PROPS)) {
+      // Only properties at the top level of the object.
+      const before = body.slice(0, p.index);
+      const level = [...before].reduce((d, c) => d + ("{([".includes(c) ? 1 : ")}]".includes(c) ? -1 : 0), 0);
+      if (level !== 0) continue;
+      const rest = body.slice(p.index + p[0].length);
+      const value = rest.split(/,(?![^(]*\))|\n/)[0].trim();
+      if (STYLE_COLOUR_OK.test(value)) continue;
+      out.push({
+        n: lineOf(code, start + p.index),
+        what: `inline colour from code (${p[1]}: ${value}): a UI colour is a Beyondles class; a colour the customer stored goes through customerColourStyle() or <CustomerColour> (src/lib/customer-colour.ts)`,
+      });
+    }
+  }
+  return out;
+}
+
 const DIALOG =
   /(?<![\w.$])(confirm|alert|prompt)\s*\(|\bwindow\.(confirm|alert|prompt)\s*\(/;
 
