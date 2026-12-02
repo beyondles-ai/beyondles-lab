@@ -88,8 +88,17 @@ describe("block 18: frame integrity", () => {
   });
 });
 
+/**
+ * Only the template's own tree computes to the committed manifest: a Lab has
+ * its own example objects and icons, and block 18 checks its frame files
+ * instead. So this case runs in the template repository only.
+ */
+const IN_TEMPLATE = new RegExp(String.raw`LAB_KEY\s*=\s*"${TEMPLATE_KEY}"`).test(
+  readFileSync(path.join(repoRoot, "src", "lib", "lab.ts"), "utf8"),
+);
+
 describe("the committed manifest", () => {
-  it("equals a fresh compute over the template tree (regenerate after every frame change)", () => {
+  it.runIf(IN_TEMPLATE)("equals a fresh compute over the template tree (regenerate after every frame change)", () => {
     const supportFiles = readdirSync(
       path.join(repoRoot, "scripts", "support"),
     ).map((n) => `scripts/support/${n}`);
