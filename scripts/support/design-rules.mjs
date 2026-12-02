@@ -370,6 +370,8 @@ export function inlineStyleColourHits(code) {
       const rest = body.slice(p.index + p[0].length);
       const value = rest.split(/,(?![^(]*\))|\n/)[0].trim();
       if (STYLE_COLOUR_OK.test(value)) continue;
+      // A quoted hex literal is already the raw hex rule's finding (one finding per cause).
+      if (/^(["'`])#[0-9a-fA-F]{3,8}\1$/.test(value)) continue;
       out.push({
         n: lineOf(code, start + p.index),
         what: `inline colour from code (${p[1]}: ${value}): a UI colour is a Beyondles class; a colour the customer stored goes through customerColourStyle() or <CustomerColour> (src/lib/customer-colour.ts)`,

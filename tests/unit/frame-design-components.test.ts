@@ -44,7 +44,8 @@ describe("block 13: a colour in an inline style object", () => {
       "}} />",
       "<span style={{ fill: \"red\" }} />",
     ].join("\n");
-    expect(inlineStyleColourHits(code).map((h: { n: number }) => h.n)).toEqual([1, 2, 5, 7]);
+    // Line 2, a quoted hex, is the raw hex rule's finding (block 13), not a second one here.
+    expect(inlineStyleColourHits(code).map((h: { n: number }) => h.n)).toEqual([1, 5, 7]);
   });
   it("does not mistake a nested object or a non-style prop", () => {
     expect(inlineStyleColourHits("<Chart options={{ color: x }} />\n<span style={{ width: f({ color: x }) }} />")).toEqual([]);
