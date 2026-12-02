@@ -24,12 +24,18 @@ export const dynamic = "force-dynamic";
 /**
  * Tool name -> its manifest entry, so availability uses the same check as the
  * REST door (`requireScope`): the tool's scopes with the function's area
- * (card #495). The parity test keeps tool and manifest scopes equal.
+ * (card #495). The parity test keeps tool and manifest scopes equal. A Lab
+ * that keeps legacy tool names lists them as `mcp.aliases` of the entry; an
+ * alias belongs to the same function and area as its tool. A tool name with no
+ * entry has no area, so an area scope never covers it (fails closed).
  */
 const ENTRY_BY_TOOL = new Map<string, FunctionEntry>(
-  Object.values(FUNCTIONS as Record<string, FunctionEntry>).flatMap((entry) =>
-    "tool" in entry.mcp ? [[entry.mcp.tool, entry] as const] : [],
-  ),
+  Object.values(FUNCTIONS as Record<string, FunctionEntry>).flatMap((entry) => {
+    if (!("tool" in entry.mcp)) return [];
+    const aliases = (entry.mcp as { aliases?: unknown }).aliases;
+    const names = [entry.mcp.tool, ...(Array.isArray(aliases) ? aliases.filter((a): a is string => typeof a === "string") : [])];
+    return names.map((name) => [name, entry] as const);
+  }),
 );
 
 export async function GET(request: Request): Promise<Response> {
