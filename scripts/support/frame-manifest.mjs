@@ -22,6 +22,7 @@
  *   src/app/globals.css, src/lib/lab.ts, src/lib/lab-nav.tsx   the Lab's own theme additions, name and pages
  *   generated shared copies                    blocks 5d, 5e and the shared check action
  *   src/lib/areas.ts, src/lib/notification-types.ts   the Lab's own areas and notification types (blocks 32, 33)
+ *   src/lib/health-extra.ts                    the Lab's own health fields (block 35, check 35d)
  *   src/server/function-catalogue.ts           `vocabulary`: the legacy scope names the Lab still checks
  *
  * The one allowed edit of a frame file (CLAUDE.md section 1, docs/FRAME.md

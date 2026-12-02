@@ -1287,6 +1287,18 @@ wins). The MCP self-call forwards such a key in `x-api-key`. Block 35, check
 35a, fails any other file in `src/` that reads the `Authorization` header.
 `tests/unit/credential.test.ts`, `tests/unit/lab-extensions.test.ts`.
 
+**Lab-owned health fields (check 35d).** `labHealthFields()` in the
+Lab-owned `src/lib/health-extra.ts` returns flat scalars that `/api/health`
+spreads first, so frame fields (`status`, `service`, `access`, `onBehalf`,
+`brain`) always win; anything that is not a string, number, boolean or null
+is dropped, and a throwing function answers `labFields: "error"`, never a
+500. The answer is public, so the function returns state words only: check
+35d fails async code, `fetch`, an import of the database, Prisma, a door or
+a generated client, and any use of a setting other than as a test
+(`Boolean(process.env.X)`, `process.env.X ? "ok" : "unconfigured"`,
+`===`/`!==`). `tests/unit/health-extra.test.ts`,
+`tests/unit/lab-extensions.test.ts`.
+
 ## 8. What the frame does NOT do
 
 It does not write your product. Replace `Note` with your objects, keep the

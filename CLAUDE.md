@@ -60,6 +60,8 @@ Change freely (this is the product):
 - `src/lib/notification-types.ts` — the notification types your Lab sends to
   members (section 2, "Notifications"); `notify()` calls at the event sites in
   `src/server/**`.
+- `src/lib/health-extra.ts` — extra fields of the public health answer:
+  state words only, synchronous, no database or network (check 35d).
 - `README.md` (the one sentence and the product description), `docs/OFFEN.md`.
 
 Never change (this is the frame, reviewed centrally):
