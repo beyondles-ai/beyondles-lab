@@ -4,11 +4,14 @@
  * from the template:
  *
  *   npm run rename -- <name> "<Display Name>"
- *   e.g. npm run rename -- bookinglab "BookingLab"
+ *   e.g. npm run rename -- <word>lab "<Word>Lab"
  *
- * `<name>`: one word, lower-case letters only, ending in "lab". It is at the
- * same time repo name, folder name, Compose project name, database role,
- * subdomain, Lab key in the Suite and the name of the platform service key.
+ * `<name>`: one word, lower-case letters only, ending in "lab". No frame file
+ * names a real-looking Lab as an example: block 18 maps a Lab's own name back
+ * to the template's before comparing, so such an example would break the Lab
+ * that carries that name. It is at the same time repo name, folder name,
+ * Compose project name, database role, subdomain, Lab key in the Suite and
+ * the name of the platform service key.
  *
  * What it does: replaces `examplelab` -> <name>, `ExampleLab` -> <Display
  * Name> and `EXAMPLELAB` -> <NAME> in every text file of the repo (except
@@ -25,7 +28,7 @@ const [name, display] = process.argv.slice(2);
 if (!name || !/^[a-z]+lab$/.test(name) || name === "examplelab") {
   console.error(
     'Usage: npm run rename -- <name> "<Display Name>"\n' +
-      '  <name> is lower-case letters ending in "lab", e.g. bookinglab.',
+      '  <name> is lower-case letters ending in "lab", such as <word>lab.',
   );
   process.exit(1);
 }

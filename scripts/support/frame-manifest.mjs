@@ -32,7 +32,7 @@
  *
  * Digests are sha256 over the text with LF line endings, after the Lab's
  * names are turned back into the template's (`LAB_NAME` -> ExampleLab,
- * `LAB_KEY` upper case -> EXAMPLELAB, `LAB_KEY` -> examplelab, longest
+ * `LAB_KEY` upper case -> EXAMPLELAB, `LAB_KEY` -> examplelab, whole names, longest
  * first): the inverse of `npm run rename`.
  *
  * The manifest is read next to the RUNNING check, never from `--root`: in a
@@ -229,7 +229,18 @@ export function normaliseText(text, { labKey, labName } = {}) {
     ]
       .filter(([from]) => from)
       .sort((a, b) => b[0].length - a[0].length);
-    for (const [from, to] of pairs) out = out.split(from).join(to);
+    // Whole names only: a key that is the tail of a longer word must not turn
+    // that word back into the template's name. Upper case is bounded by
+    // upper-case letters, the key and the name by lower-case ones, so
+    // compounds such as `EXAMPLELAB_URL` or `examplelabUrl` still map.
+    const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    for (const [from, to] of pairs) {
+      const letters = from === from.toUpperCase() ? "A-Z" : "a-z";
+      out = out.replace(
+        new RegExp(`(?<![${letters}])${escape(from)}(?![${letters}])`, "g"),
+        () => to,
+      );
+    }
   }
   return out;
 }
