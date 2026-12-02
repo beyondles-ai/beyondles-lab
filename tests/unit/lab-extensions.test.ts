@@ -191,6 +191,30 @@ describe("block 35 hardening: bypasses found in review stay closed", () => {
     expect(credentialReaderFindings([{ rel, text: 'return json(b, { headers: { ...error.headers, "Cache-Control": "no-store" } });' }])).toEqual([]);
   });
 
+  it("35a passes a plain array named headers (CSV column names)", () => {
+    const rel = "src/lib/import-file.ts";
+    for (const text of [
+      "const headers: string[] = rows[0]; headers.forEach((h, i) => index.set(h, i));",
+      "for (const [i, h] of headers.entries()) use(i, h);",
+      "const map = Object.fromEntries(headers.map((h, i) => [h, i]));",
+    ]) {
+      expect(credentialReaderFindings([{ rel, text }]), text).toEqual([]);
+    }
+  });
+
+  it("35a still fails request headers iterated through an alias or next/headers", () => {
+    const rel = "src/app/api/v1/x/route.ts";
+    for (const text of [
+      "const headers = request.headers; headers.forEach((v, k) => use(k, v));",
+      "const h = await headers(); for (const [k, v] of h.entries()) use(k, v);",
+      "const hs = new Headers(req.headers); const all = Object.fromEntries(hs);",
+      "const all = Object.fromEntries(await headers());",
+      "const { headers } = request; headers.forEach((v, k) => use(k, v));",
+    ]) {
+      expect(credentialReaderFindings([{ rel, text }]), text).toHaveLength(1);
+    }
+  });
+
   it("35d fails a destructured or aliased environment", () => {
     const rel = "src/lib/health-extra.ts";
     for (const body of [

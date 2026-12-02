@@ -66,13 +66,35 @@ const READS_AUTHORIZATION = [
   /\.get\(\s*["'`]authorization["'`]\s*\)/i,
   // The name kept in a variable or used as an index: `const H = "authorization"`, `x["authorization"]`.
   /(?:=|\[)\s*["'`]authorization["'`]/i,
-  // Every header at once: Object.fromEntries(headers), headers.entries() / forEach / keys / values, spread.
-  /fromEntries\(\s*[\w.]*headers\b/i,
-  /\bheaders\s*\.\s*(?:entries|forEach|keys|values)\s*\(/i,
+  // Every header at once: a request's headers (`x.headers`, `headers()` of
+  // next/headers, `new Headers(...)`) dumped or iterated. A plain variable
+  // that is merely named `headers` (CSV column names) is not one; an alias
+  // of real headers is resolved in credentialReaderFindings.
+  /fromEntries\(\s*(?:await\s+)?(?:[\w.]*\.headers\b|headers\s*\(\s*\)|new\s+Headers\b)/i,
+  /(?:\.headers|\bheaders\s*\(\s*\))\s*\.\s*(?:entries|forEach|keys|values)\s*\(/i,
   // Spread of a request's headers (`...request.headers`, `[...req.headers]`);
   // a record such as `...error.headers` is an answer's own and passes.
   /\.\.\.\s*(?:\w*req\w*|r)\.headers\b/i,
 ];
+
+/**
+ * A variable that holds real request headers (`const h = request.headers`,
+ * `const h = await headers()`, `const h = new Headers(...)`,
+ * `const { headers } = request`) and is then dumped or iterated.
+ */
+function iteratesHeaderAlias(code) {
+  const names = new Set();
+  for (const m of code.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:await\s+)?(?:[\w$.]+\.headers\b|headers\s*\(\s*\)|new\s+Headers\b)/g))
+    names.add(m[1]);
+  for (const m of code.matchAll(/\b(?:const|let|var)\s*\{[^}]*\bheaders\b(?:\s*:\s*([A-Za-z_$][\w$]*))?[^}]*\}\s*=/g))
+    names.add(m[1] ?? "headers");
+  for (const name of names) {
+    const n = name.replace(/\$/g, "\\$");
+    if (new RegExp(String.raw`(?<![\w$.])${n}\s*\.\s*(?:entries|forEach|keys|values)\s*\(|fromEntries\(\s*${n}\b|\.\.\.\s*${n}\b|\bof\s+${n}\b`).test(code))
+      return true;
+  }
+  return false;
+}
 
 /** 35a: nobody but src/lib/credential.ts reads Authorization. */
 export function credentialReaderFindings(files) {
@@ -80,7 +102,7 @@ export function credentialReaderFindings(files) {
   for (const { rel, text } of files) {
     if (!rel.startsWith("src/") || AUTHORIZATION_READERS.has(rel) || GENERATED.test(rel)) continue;
     const code = codeOnly(text);
-    if (READS_AUTHORIZATION.some((re) => re.test(code)))
+    if (READS_AUTHORIZATION.some((re) => re.test(code)) || iteratesHeaderAlias(code))
       out.push(
         `${rel}: reads the Authorization header itself; read credentials only through readCredential() from src/lib/credential.ts (docs/FRAME.md 7c, check 35a)`,
       );
