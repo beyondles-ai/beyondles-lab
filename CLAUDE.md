@@ -66,7 +66,7 @@ Never change (this is the frame, reviewed centrally):
 - `src/lib/auth.ts`, `src/middleware.ts`, `src/lib/jwt-guard.ts`,
   `src/instrumentation.ts`, `src/lib/rbac.ts`, `src/lib/access-rules.ts`,
   `src/lib/platform-access.ts`, `src/lib/platform/**`, `src/lib/api-auth.ts`,
-  `src/lib/api-keys.ts`, `src/lib/api-errors.ts`, `src/lib/service-errors.ts`,
+  `src/lib/api-keys.ts`, `src/lib/credential.ts`, `src/lib/api-errors.ts`, `src/lib/service-errors.ts`,
   `src/lib/scopes.ts` (except `LAB_SCOPES` and `LAB_SCOPE_FLAGS`), `src/lib/rate-limit.ts`, `src/lib/actor.ts`,
   `src/lib/audit.ts`, `src/lib/subject-erasure.ts`, `src/lib/tool-door/**`, `src/lib/platform-client/**`,
   `src/lib/brain-client/**`, `src/lib/doors/**` and `src/lib/notifications/**`
@@ -238,7 +238,9 @@ Never change (this is the frame, reviewed centrally):
   `sender.name`; text from the anonymise door is sent with `anonymised: true`.
   The sign-in return address keeps the query string by itself, and
   `MCP_ENABLED=false` in the server settings closes the MCP door without
-  touching REST.
+  touching REST. A Lab key also works as `Authorization: Bearer <key>`;
+  credentials are read only by `readCredential()` (`src/lib/credential.ts`,
+  check 35a), never by a route itself.
 - **Secrets never in git.** `.env` is ignored; `.env.example` has names only.
 
 ## 3. How to add a function (the recipe)

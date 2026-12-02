@@ -1276,6 +1276,17 @@ the on-behalf token's own `sub` (`callLogSub` in `src/lib/api-auth.ts`); a
 key's creator or a private agent's owner is never logged as the caller, and
 without a token `sub` the line says `-`.
 
+**Lab key as Bearer (check 35a).** `readCredential()` in
+`src/lib/credential.ts` is the one reader of the caller's credential. A
+`Authorization: Bearer` value that starts with this Lab's `API_KEY_PREFIX` is
+a Lab key, exactly like `x-api-key`; both headers with different values
+answer `400 ambiguous_credential`. Any other Bearer value stays on the
+on-behalf path, so no token ever goes to two verifiers and no new credential
+class opens (Suite session tokens and Lab OAuth tokens stay refused; stricter
+wins). The MCP self-call forwards such a key in `x-api-key`. Block 35, check
+35a, fails any other file in `src/` that reads the `Authorization` header.
+`tests/unit/credential.test.ts`, `tests/unit/lab-extensions.test.ts`.
+
 ## 8. What the frame does NOT do
 
 It does not write your product. Replace `Note` with your objects, keep the

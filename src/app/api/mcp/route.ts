@@ -4,7 +4,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { callLogSub, MCP_DISABLED_MESSAGE, mcpEnabled, requireApiKey, type ApiKeyContext } from "@/lib/api-auth";
 import { ApiError } from "@/lib/api-errors";
 import { createMcpServer, resolveSelfBaseUrl, type McpCredential } from "@/lib/mcp/server";
-import { onBehalfBearer } from "@/lib/tool-door/obo-door";
+import { readCredential } from "@/lib/credential";
 
 /**
  * `POST /api/mcp` — the Lab as a tool for agents, over HTTP.
@@ -62,12 +62,14 @@ async function withAcceptHeader(request: NextRequest): Promise<Request> {
 
 /** Exactly the credential that was accepted, for the self-call. Never both. */
 function receivedCredential(request: Request, key: ApiKeyContext): McpCredential {
+  // readCredential already ran (and passed) in requireApiKey. A Lab key sent as
+  // Bearer is forwarded in x-api-key, so the self-call sees one plain key.
+  const credential = readCredential(request);
   if (key.via === "on-behalf") {
-    const bearer = onBehalfBearer(request);
-    const token = bearer && "token" in bearer ? bearer.token : "";
+    const token = credential.kind === "on-behalf" ? credential.token : "";
     return { header: "authorization", value: `Bearer ${token}` };
   }
-  return { header: "x-api-key", value: request.headers.get("x-api-key")?.trim() ?? "" };
+  return { header: "x-api-key", value: credential.kind === "key" ? credential.value : "" };
 }
 
 export async function POST(request: NextRequest): Promise<Response> {

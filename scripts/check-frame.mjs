@@ -60,6 +60,7 @@ import { keyAreaFindings } from "./support/key-areas.mjs";
 import { memoryDoorFindings } from "./support/memory-door.mjs";
 import { notificationFindings } from "./support/notifications.mjs";
 import { personalKeyFindings } from "./support/personal-keys.mjs";
+import { labExtensionFindings } from "./support/lab-extensions.mjs";
 import { loadMessages } from "./support/messages.mjs";
 import {
   codeFilesIn,
@@ -881,6 +882,18 @@ function personalKeys(ctx) {
   });
 }
 
+/**
+ * Block 35: the Lab extension points stay narrow (docs/FRAME.md 7c). Rules in
+ * scripts/support/lab-extensions.mjs.
+ */
+function labExtensions(ctx) {
+  const files = codeFilesIn(ctx, ["src"], /\.(ts|tsx|mjs|js)$/).map((rel) => ({
+    rel,
+    text: ctx.read(rel),
+  }));
+  return labExtensionFindings({ files });
+}
+
 /** The md5 of the template's generic icon (fallback when the manifest has no assets). */
 const TEMPLATE_ICON_MD5 = "fef079bc613c67b840a2b602d7d704f3";
 
@@ -1010,6 +1023,7 @@ export function labBlocks(manifest) {
       run: notifications,
     },
     { id: "34", title: "no personal key in the Lab", run: personalKeys },
+    { id: "35", title: "Lab extension points", run: labExtensions },
     {
       id: "icon",
       title: "app icons public and shipped",
