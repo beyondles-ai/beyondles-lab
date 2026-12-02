@@ -253,6 +253,12 @@ in `app-shell/HOST-CONTRACT.md` in the shared repo.
   2026-12-01). HTML mail templates, report renderers, embeddable scripts and
   widgets, and public pages rendered with inline styles are out of scope:
   they cannot read the Lab's stylesheet, so they carry literal colours.
+  A customer's own brand colour is data, not a UI colour: a hex literal
+  passed to `value`, `defaultValue` or `placeholder` of an
+  `<input type="color">`, or held in a constant named like
+  `DEFAULT_BRAND_COLOUR` that the file uses only in those props of an
+  `<input>`, passes block 13. A hex in `className`, `style` or any other
+  prop still fails.
 - **No native browser dialogs.** No `confirm(`, `alert(` or `prompt(` (also
   as `window.`): they cannot be styled or translated and block the page. Ask
   inside the page instead (a confirmation step or a dialog in the Beyondles

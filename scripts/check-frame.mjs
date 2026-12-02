@@ -123,6 +123,7 @@ import {
   inlineColourHits,
   isClosedPagesSurface,
   isMaskLine,
+  maskCustomerColourHex,
   maskLineIndexes,
   nativeDialogHits,
   publicPathsOf,
@@ -566,6 +567,9 @@ function platformLlmSettings(ctx) {
   );
 }
 
+const HEX_RULE =
+  /(?<![\w&/])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![\w-])/;
+
 function design(ctx) {
   const out = [];
   const manifest = ctx.sharedManifest ?? {};
@@ -701,7 +705,7 @@ function design(ctx) {
       colourFile,
     ],
     [
-      /(?<![\w&/])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![\w-])/,
+      HEX_RULE,
       `raw hex colour: ${TOKENS}`,
       onClosedPages,
       true,
@@ -740,6 +744,11 @@ function design(ctx) {
     const lines = text
       .split("\n")
       .map((line) => (/^\s*(\/\/|\*|\/\*)/.test(line) ? "" : line));
+    // A customer's own brand colour in a colour input is data, not a UI
+    // colour: only the hex rule reads these lines (docs/FRAME.md 10.1).
+    const hexLines = /\.[jt]sx$/.test(rel)
+      ? maskCustomerColourHex(lines.join("\n")).split("\n")
+      : lines;
     // A mask declaration in a stylesheet may span lines (a gradient).
     const masks = rel.endsWith(".css")
       ? maskLineIndexes(lines.join("\n"))
@@ -749,7 +758,7 @@ function design(ctx) {
       for (const [pattern, what, onlyFiles, maskPasses] of DESIGN) {
         if (onlyFiles && !onlyFiles(rel)) continue;
         if (maskPasses && isMask(line, i)) continue;
-        if (pattern.test(line))
+        if (pattern.test(pattern === HEX_RULE ? hexLines[i] : line))
           out.push(`${rel}:${i + 1}: ${what}${usedNote(rel)}`);
       }
     });
