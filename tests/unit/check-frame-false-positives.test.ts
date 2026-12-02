@@ -459,8 +459,9 @@ describe("review: an en dash range in messages", () => {
     "messages/en.json": JSON.stringify({ a: { range: value } }),
     "messages/de.json": JSON.stringify({ a: { range: value } }),
   });
-  it("passes a range between placeholders or digits, still fails a dash as punctuation", () => {
-    expect(block("15", messages("Event {day} – {end}, 9–17")).findings).toEqual([]);
+  it("passes a range between a known placeholder pair or digits, still fails a dash as punctuation", () => {
+    expect(block("15", messages("Event {start} – {end}, 9–17")).findings).toEqual([]);
+    expect(block("15", messages("Event {day} – {end}")).findings).toHaveLength(2);
     expect(block("15", messages("Saved – all good")).findings).toHaveLength(2);
   });
 });

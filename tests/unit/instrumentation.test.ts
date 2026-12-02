@@ -20,7 +20,8 @@ const registerInBackground = vi.fn(
       };
     }),
 );
-const registerNotificationTypes = vi.fn(async (_definition: unknown) => {
+const registerNotificationTypes = vi.fn(async (definition: unknown) => {
+  void definition;
   calls.push("types registered");
   return { ok: true };
 });
