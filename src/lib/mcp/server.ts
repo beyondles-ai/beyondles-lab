@@ -6,7 +6,8 @@ import {
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 
-import { LAB_DEV_PORT, LAB_KEY, LAB_NAME } from "@/lib/lab";
+import { LAB_KEY, LAB_NAME } from "@/lib/lab";
+import { selfBaseUrl } from "@/lib/self-address";
 import {
   TOOLS_BY_NAME,
   TOOL_DEFINITIONS,
@@ -67,17 +68,12 @@ export interface McpServerContext {
  * the self-call would let a stranger decide where this server sends the
  * credential. Several Labs share loopback ports on the Labs host.
  *
- * 1. `MCP_SELF_BASE_URL` if set (proxy, other network namespace).
- * 2. `http://127.0.0.1:${PORT}` — the runtime container sets PORT=3000.
- * 3. `http://127.0.0.1:${LAB_DEV_PORT}` — `next dev` without PORT
- *    (`src/lib/lab.ts`, check 35g keeps it equal to package.json "dev").
+ * The address comes from `selfBaseUrl()` in src/lib/self-address.ts
+ * (MCP_SELF_BASE_URL, then the loopback on PORT, then on LAB_DEV_PORT), the
+ * one place with a loopback literal (block 29).
  */
 export function resolveSelfBaseUrl(): string {
-  const override = process.env.MCP_SELF_BASE_URL?.trim();
-  if (override) return override.replace(/\/+$/, "");
-  const port = process.env.PORT?.trim();
-  if (port) return `http://127.0.0.1:${port}`;
-  return `http://127.0.0.1:${LAB_DEV_PORT}`;
+  return selfBaseUrl();
 }
 
 function asText(data: unknown): CallToolResult {

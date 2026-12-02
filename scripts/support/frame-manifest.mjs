@@ -69,6 +69,7 @@ export const FRAME_FILES = [
   "src/lib/bearer-door.ts",
   "src/lib/lab-platform-door.ts",
   "src/lib/request-host.ts",
+  "src/lib/self-address.ts",
   "src/lib/public-paths-rules.ts",
   "src/lib/zip-stream.ts",
   "src/lib/service-errors.ts",

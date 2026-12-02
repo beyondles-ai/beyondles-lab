@@ -176,12 +176,35 @@ describe("block 6: no hard-coded Suite address", () => {
   });
 });
 
+describe("block 29: the one self-address helper (src/lib/self-address.ts)", () => {
+  it("a loopback literal anywhere else still fails, the MCP server and the middleware included", () => {
+    const out = requestAddressFindings(
+      ctxOf({
+        "src/lib/mcp/server.ts": "return `http://127.0.0.1:${port}`;\n",
+        "src/middleware.ts": 'const base = process.env.EMBED_LOOKUP_BASE ?? "http://127.0.0.1:3000";\n',
+        "src/lib/self-address-extra.ts": 'return "http://localhost:3390";\n',
+      }),
+    );
+    expect(out.map((f: string) => f.split(":")[0]).sort()).toEqual([
+      "src/lib/mcp/server.ts",
+      "src/lib/self-address-extra.ts",
+      "src/middleware.ts",
+    ]);
+  });
+  it("the helper itself may not read the request", () => {
+    const out = requestAddressFindings(
+      ctxOf({ "src/lib/self-address.ts": "export const x = (r: NextRequest) => r.nextUrl.origin;\n" }),
+    );
+    expect(out).toHaveLength(1);
+  });
+});
+
 describe("block 29: no request-derived or local addresses", () => {
-  it("passes the MCP self-call default, a configured origin and an outside address", () => {
+  it("passes the frame's self-address helper, a configured origin and an outside address", () => {
     expect(
       requestAddressFindings(
         ctxOf({
-          "src/lib/mcp/server.ts": 'return "http://127.0.0.1:3390";\n',
+          "src/lib/self-address.ts": 'return "http://127.0.0.1:3390";\n',
           "src/lib/a.ts":
             "const o = new URL(process.env.NEXT_PUBLIC_APP_URL!).origin;\nconst s = new URL(record.sourceUrl).origin;\n",
           "src/app/api/v1/search/route.ts":
