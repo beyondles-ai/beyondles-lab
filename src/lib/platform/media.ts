@@ -25,6 +25,14 @@ import { type DoorAnswer, type DoorFailure, type LlmLevel, postDoor, purposeFor,
 /** Either the platform chooses (by level) or the customer named a model. */
 export type MediaModelChoice = { level: LlmLevel } | { model: string; fallback?: "auto" | "none" };
 
+/**
+ * Image quality the door accepts (`quality`, platform-api
+ * `src/media/choose.js`); used by OpenAI models, the door's default is
+ * `medium`. Booked like every image call; the platform prices the result.
+ */
+export const MEDIA_IMAGE_QUALITIES = ["low", "medium", "high"] as const;
+export type MediaImageQuality = (typeof MEDIA_IMAGE_QUALITIES)[number];
+
 /** The door's limit for image prompts. */
 export const MEDIA_IMAGE_PROMPT_MAX = 4000;
 
@@ -46,6 +54,8 @@ export interface MediaImageRequest extends MediaRequestBase {
   aspectRatio?: string;
   /** OpenAI models, for example "1024x1536". */
   size?: string;
+  /** OpenAI models: `low`, `medium` or `high`. Without it the door's default (`medium`) applies. */
+  quality?: MediaImageQuality;
   /** Reference or input images (a style template, the image being edited). */
   images?: { mimeType: string; data: Buffer }[];
 }
@@ -143,6 +153,9 @@ export async function generateImage(
   if (request.size !== undefined && !/^\d{3,4}x\d{3,4}$/.test(request.size)) {
     return invalid("size must look like 1024x1024.");
   }
+  if (request.quality !== undefined && !(MEDIA_IMAGE_QUALITIES as readonly string[]).includes(request.quality)) {
+    return invalid("quality must be low, medium or high.");
+  }
   const answer = await postDoor(
     "/api/media/image",
     {
@@ -151,6 +164,7 @@ export async function generateImage(
       prompt: request.prompt,
       ...(request.aspectRatio ? { aspectRatio: request.aspectRatio } : {}),
       ...(request.size ? { size: request.size } : {}),
+      ...(request.quality ? { quality: request.quality } : {}),
       ...(request.images?.length
         ? { images: request.images.map((i) => ({ mimeType: i.mimeType, base64: i.data.toString("base64") })) }
         : {}),
