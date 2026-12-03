@@ -126,8 +126,18 @@ COMPOSE=(docker compose --env-file "$REPO/.env" -f "$REPO/docker/docker-compose.
 MAIL_DECLARED="$(deploy_conf mail)"
 if [ "$MAIL_DECLARED" != "no" ]; then
   MAIL_SWITCH="$(host_setting PLATFORM_MAIL_ENABLED | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
-  if [ "$MAIL_SWITCH" != "true" ] || [ -z "$(host_setting PLATFORM_API_URL)" ] || [ -z "$(host_setting PLATFORM_API_KEY)" ]; then
-    say "MAIL DOOR OFF: set PLATFORM_MAIL_ENABLED=true, PLATFORM_API_URL and PLATFORM_API_KEY in the .env, or declare mail=no in ops/deploy/deploy.conf. Stopped before the migration."
+  # Unset or empty counts as on (the behaviour before the switch existed).
+  case "$MAIL_SWITCH" in
+    ""|true|1|yes|on) MAIL_STATE="on" ;;
+    false|0|no|off|log) MAIL_STATE="off" ;;
+    *) MAIL_STATE="invalid" ;;
+  esac
+  if [ "$MAIL_STATE" = "invalid" ]; then
+    say "MAIL DOOR OFF: PLATFORM_MAIL_ENABLED in the .env has a value that is not understood (allowed: true or false, or leave it unset). Stopped before the migration."
+    exit 1
+  fi
+  if [ "$MAIL_STATE" != "on" ] || [ -z "$(host_setting PLATFORM_API_URL)" ] || [ -z "$(host_setting PLATFORM_API_KEY)" ]; then
+    say "MAIL DOOR OFF: set PLATFORM_API_URL and PLATFORM_API_KEY in the .env and leave PLATFORM_MAIL_ENABLED unset or true, or declare mail=no in ops/deploy/deploy.conf. Stopped before the migration."
     exit 1
   fi
 fi
