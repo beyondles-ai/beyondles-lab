@@ -51,6 +51,12 @@ export interface VerifiedBearer {
   tokenId: string;
   clientId: string | null;
   issuedAt: Date;
+  /**
+   * The organisation's name when the verified check carried it (the Suite's
+   * answer for a Suite token); never read from an unverified token. Used
+   * only to name a new or still unnamed organisation mirror row.
+   */
+  organisationName?: string | null;
 }
 
 export type BearerOutcome =
@@ -186,6 +192,7 @@ export function suiteSessionVerifier(options: Common): BearerVerifier {
           tokenId: createHash("sha256").update(token).digest("hex").slice(0, 32),
           clientId: null,
           issuedAt: new Date(typeof iat === "number" ? iat * 1000 : 0),
+          organisationName: session.organisationName ?? null,
         },
       };
     },

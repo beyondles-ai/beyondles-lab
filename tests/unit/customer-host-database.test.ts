@@ -35,12 +35,13 @@ describe("middleware: database customer domains", () => {
     expect(res.headers.get("x-middleware-request-x-lab-host")).toBe("book.customer.test");
   });
 
-  it("never forwards the Lab's own host, and a closed path still goes to the Suite login", async () => {
+  it("never forwards the Lab's own host, and a closed path on a foreign host answers 404", async () => {
     const own = await middleware(on("examplelab.test", "/book/slot"));
     expect(own.headers.get("x-middleware-request-x-lab-host")).toBeNull();
     const closed = await middleware(on("book.customer.test", "/notes"));
-    expect(closed.headers.get("location")).toContain("https://suite.test/login");
-    expect(closed.headers.get("x-middleware-request-x-lab-host")).toBeNull();
+    expect(closed.status).toBe(404);
+    expect(closed.headers.get("location")).toBeNull();
+    expect((await middleware(on("examplelab.test", "/notes"))).headers.get("location")).toContain("https://suite.test/login");
   });
 
   it("drops a client-sent x-lab-host on the Lab's own host", async () => {

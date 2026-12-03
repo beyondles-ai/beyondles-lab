@@ -22,7 +22,24 @@ export interface TenantExport {
   entities: Record<string, unknown[]>;
 }
 
-export async function exportOrganisation(organisationId: string): Promise<TenantExport> {
+export interface ExportOptions {
+  /**
+   * True when the route delivers the Lab's files in the ZIP (EXPORT_FILES set,
+   * caller accepts a ZIP). A row that points at a stored file names its
+   * `files/<path>` only then; in a JSON-only answer it says the file is not
+   * included (for example `file: { included: false }`), never a path to
+   * nothing.
+   */
+  filesInArchive: boolean;
+}
+
+export async function exportOrganisation(
+  organisationId: string,
+  options: ExportOptions = { filesInArchive: false },
+): Promise<TenantExport> {
+  // The template stores no files, so its rows never point at one; a Lab with
+  // files names `files/<path>` in a row only when options.filesInArchive.
+  void options;
   // The platform compares ids case-insensitively; the stored id is the
   // token's spelling. Look up without case, echo the REQUESTED value.
   const organisation = await db.organisation.findFirst({

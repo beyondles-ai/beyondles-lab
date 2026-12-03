@@ -59,6 +59,8 @@ function harness(ticks: string): string {
     'case " $* " in',
     '  *" build "*) exit "$(cat "$STUB_DIR/build_rc")" ;;',
     '  *" ps postgres "*) echo healthy ;;',
+    '  *" config --services "*) printf "postgres\\napp\\ntoolchain\\nworker\\n" ;;',
+    '  *" ps worker "*) cat "$STUB_DIR/worker_health" 2>/dev/null || echo healthy ;;',
     "esac",
     "exit 0",
     "__STUB__",
@@ -67,6 +69,7 @@ function harness(ticks: string): string {
     'case " $* " in *" -sf "*) exit 0 ;; *) echo \'{"status":"ok","access":"ok"}\' ;; esac',
     "__STUB__",
     'printf \'#!/bin/bash\nexit "$(cat "%s/flock_rc")"\n\' "$T" > "$T/bin/flock"',
+    'printf "#!/bin/bash\\nexit 0\\n" > "$T/bin/sleep"',
     'chmod +x "$T/bin/"* "$T/scripts/alert-mail.sh"',
     'export STUB_DIR="$T" PATH="$T/bin:$PATH"',
     'echo aaaa > "$T/local"; echo bbbb > "$T/remote"; echo 0 > "$T/flock_rc"; echo 0 > "$T/fetch_rc"',
@@ -79,6 +82,35 @@ function harness(ticks: string): string {
     'rm -rf "$T"',
   ].join("\n");
 }
+
+describe("staging auto-deploy starts every listed service (ops/deploy/deploy.conf)", () => {
+  it("builds, starts and health-checks a listed worker, and fails loudly when it is not healthy or not in compose", { timeout: 120_000 }, () => {
+    if (!bashWorks()) return; // no bash on this machine
+    const run = runBash(
+      harness(
+        [
+          'mkdir -p "$T/repo/ops/deploy"; printf "services=worker # the jobs loop\\nmail=yes\\n" > "$T/repo/ops/deploy/deploy.conf"',
+          "tick 0",
+          'grep -c "build app toolchain worker" "$T/docker.log"; grep -c "up -d app worker" "$T/docker.log"',
+          'rm -f "$T/state/"*; echo starting > "$T/worker_health"; tick 0',
+          'grep -c "SERVICE NOT HEALTHY: worker" "$T/deploy.log"',
+          'rm -f "$T/worker_health" "$T/state/"*; printf "services=wroker\\n" > "$T/repo/ops/deploy/deploy.conf"; tick 0',
+          "grep -c \"deploy.conf names 'wroker'\" \"$T/deploy.log\"",
+        ].join("\n"),
+      ),
+    );
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stdout.trim().split("\n")).toEqual([
+      "rc=0 builds=1 mails=1 resolves=1 mark=bbbb",
+      "1",
+      "1",
+      "rc=1 builds=1 mails=1 resolves=0 mark=",
+      "1",
+      "rc=1 builds=0 mails=1 resolves=0 mark=",
+      "1",
+    ]);
+  });
+});
 
 describe("staging auto-deploy retries a failed deploy", () => {
   it("rebuilds the same commit until it succeeds and resolves the alert only after a real deploy", { timeout: 60_000 }, () => {

@@ -43,8 +43,26 @@ describe("middleware with customer domains", () => {
     expect(kept!.split(",")).not.toContain("x-lab-host");
   });
 
-  it("an unverified host is treated as the Lab's own address", async () => {
-    const res = await middleware(on("other.test", "/notes"));
-    expect(res.headers.get("location")).toContain("https://suite.test/login");
+  it("any other foreign host also answers 404 off the public list, before machine routes and the sign-in redirect", async () => {
+    for (const path of ["/notes", "/", "/api/v1/notes", "/api/mcp", "/api/platform/export", "/api/lab-platform/x", "/oauth/token", "/.well-known/oauth-protected-resource", "/api/health"]) {
+      const res = await middleware(on("other.test", path, { cookie: "platform-auth-token=t", "x-api-key": "k" }));
+      expect(res.status, path).toBe(404);
+      expect(res.headers.get("location"), path).toBeNull();
+    }
+    expect((await middleware(on("other.test", "/notes"))).status).toBe(404);
+  });
+
+  it("a foreign host still gets the frame icons a public page needs, and its own public paths (unverified: the page decides)", async () => {
+    for (const path of ["/icon.png", "/apple-icon.png", "/icon-maskable.png"]) {
+      expect((await middleware(on("shop.customer.test", path))).status, path).toBe(200);
+      expect((await middleware(on("other.test", path))).status, path).toBe(200);
+    }
+  });
+
+  it("the own host and loopback keep the normal rules (health for the container check, sign-in redirect)", async () => {
+    expect((await middleware(on("examplelab.test", "/api/health"))).status).toBe(200);
+    expect((await middleware(on("127.0.0.1:3000", "/api/health"))).status).toBe(200);
+    expect((await middleware(on("localhost", "/api/health"))).status).toBe(200);
+    expect((await middleware(on("examplelab.test", "/notes"))).headers.get("location")).toContain("https://suite.test/login");
   });
 });

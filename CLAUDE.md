@@ -105,6 +105,11 @@ Change freely (this is the product):
 - `src/lib/embed-policy.ts` — `embedPolicyFor(pathname)`: the stored origins
   (and own language) of the object behind an `embed: true` page, or null; the
   frame validates them and sends `frame-ancestors` (never a wildcard).
+- `ops/deploy/deploy.conf` — `services=`: the Compose services besides `app`
+  that run the Lab's image (a worker, a jobs service); the deploy scripts
+  build, start and health-check each and fail when one is not healthy.
+  `mail=yes` (default) or `mail=no` (the Lab sends no mail at all). Block 22
+  checks both against `docker/docker-compose.yml` and the code.
 - `README.md` (the one sentence and the product description), `docs/OFFEN.md`.
 
 Never change (this is the frame, reviewed centrally):
@@ -127,7 +132,8 @@ Never change (this is the frame, reviewed centrally):
   `src/app/(app)/not-found.tsx`, `src/app/not-found.tsx`, `src/app/error.tsx`,
   `src/lib/frame.ts`, `src/lib/suite-url.ts`, `src/lib/session-cookies.ts`, the theme mapping in
   `src/app/globals.css`, `scripts/check-frame.mjs`, `scripts/rename-lab.mjs`,
-  `.github/workflows/ci.yml`, `docker/**`, `ops/**`, `.env.example` (add your
+  `.github/workflows/ci.yml`, `docker/**`, `ops/**` (except
+  `ops/deploy/deploy.conf`; the two deploy scripts are byte for byte), `.env.example` (add your
   own variables below the frame block, never remove a frame variable).
 - A subset of these files is checked byte for byte against the template
   (block 18 of `check:frame`, list in `scripts/support/frame-manifest.json`);
@@ -270,7 +276,17 @@ Never change (this is the frame, reviewed centrally):
   the image (block 21). Compose services have restart, health check and a
   memory limit, ports only on `127.0.0.1` (block 23). Deploy scripts never
   use `flock -n`, a seed, `docker restart` or `git clean`, and dump only
-  through the host's encrypted script (block 22).
+  through the host's encrypted script (block 22). Every extra service that
+  runs the Lab's image is in `ops/deploy/deploy.conf` (block 22).
+- **Loud mail door.** Mail sends only with `PLATFORM_MAIL_ENABLED=true`;
+  `log` skips (staging); off in production fails every mail with
+  `MAIL_DOOR_OFF`, never silently. `/api/health` reports `mail`; the
+  production deploy stops before the migration with the door off unless
+  `deploy.conf` says `mail=no`. Never an own switch or no-op mailer.
+- **Never an id as an organisation name.** Show a stored organisation name
+  only through `organisationNameOrNull` / `organisationLabel`
+  (`src/lib/organisation-name.ts`) with `common.yourOrganisation` as
+  fallback; a mirror row made from a token takes the verified name.
 - **One strictness.** Every block of `check:frame` fails, the cosmetic ones
   too; there is no waiver list. The full rule book with reasons is
   `docs/FRAME.md`, section 10.
@@ -313,7 +329,10 @@ Never change (this is the frame, reviewed centrally):
   its person and every scope check still runs. A caller for many
   organisations never gets a machine-door key: it gets a listed Lab platform
   route with its own key (check 35i). With `EXPORT_FILES` set the tenant
-  export answers the ZIP unless the caller asks for JSON only. A page open without sign-in goes into
+  export answers the ZIP unless the caller asks for JSON only; a file that
+  fails half way is never a valid-looking entry (small files are left out
+  and listed, a failure in a large one aborts the download), and with
+  `filesInArchive: false` the Lab's export rows never point at a file. A page open without sign-in goes into
   `LAB_PUBLIC_PATHS` (`src/lib/public-paths.ts`, check 35c), never into the
   middleware. Stored files join the tenant export through `EXPORT_FILES`
   (`src/server/services/platform-export-files.ts`, check 35b), never through
@@ -325,8 +344,10 @@ Never change (this is the frame, reviewed centrally):
   only in `src/lib/contract-check.ts`: paths from `CONTRACT_PROBE_EDGES`,
   `maxTokens` at most 8 or at least 1024 (`/api/llm/route` is the free routing question), guarded by `contractProbeAllowed()` (blocks 25/27). Media (image, speech, music, video jobs and their download) only through `src/lib/platform/media.ts`, a video always with its `callerKey` (check 35q). Absolute links from `publicBaseUrl()`, a self-call from `selfBaseUrl()` (`src/lib/self-address.ts`, the one loopback literal; block 29). A colour the customer stored only through `customerColourStyle()` / `<CustomerColour>`, never another colour in an inline style (block 13). Destructive actions ask with `<ConfirmForm>` (`disabled`, `triggerTestId` allowed) and check `isConfirmed(formData)` on the server. A daily backup only as `pre-deploy-dump.sh dump <dir> -- <command>` per part (block 22). Alert flags may sit in a bash array that always holds all three, also through a spread of an unchanged array set on an earlier line (block 17). `PLATFORM_SSO_URL` only as the fallback in one file until 2027-01-31 (block 4). The legal footer is the frame's; a Lab adds none. A change between two values is written in words ("moved from {from} to {to}"), never with an arrow. Public pages under a
   customer's own domain: switch on `CUSTOMER_DOMAINS_ENABLED` in
-  `src/lib/customer-domains.ts` and match only verified domains; such a host
-  reaches only `LAB_PUBLIC_PATHS` (check 35f). Domains kept in the database:
+  `src/lib/customer-domains.ts` and match only verified domains; every host
+  that is not the Lab's own address or loopback (verified or not) reaches
+  only `LAB_PUBLIC_PATHS` and the frame icons; everything else is 404, also
+  the machine routes and the sign-in (check 35f). Domains kept in the database:
   `CUSTOMER_DOMAINS_FROM_DATABASE = true` and `resolveCustomerHost()` from
   `src/lib/customer-host.ts` (verified rows only) in the public page. The host is read only by
   `src/lib/request-host.ts`, never for callbacks, mail or addresses.

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import { getMailStatus, sendMail } from "@/lib/platform/mail";
+import { mailDoorState } from "@/lib/platform/mail-door";
 import { mailDoorFindings } from "../../scripts/support/lab-extensions.mjs";
 
 /**
@@ -19,6 +20,7 @@ const MSG = "22222222-2222-4222-8222-222222222222";
 beforeEach(() => {
   vi.stubEnv("PLATFORM_API_URL", "https://platform.test");
   vi.stubEnv("PLATFORM_API_KEY", "lab-service-key");
+  vi.stubEnv("PLATFORM_MAIL_ENABLED", "true");
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -142,5 +144,53 @@ describe("check 35m: one mail door", () => {
     const findings = mailDoorFindings([{ rel: "src/x.ts", text: 'fetch(base + "/api/" + "mail/status/" + id);\n' }]).join("\n");
     expect(findings).toMatch(/src\/x\.ts/);
     expect(mailDoorFindings([{ rel: "src/y.ts", text: 'const p = "/api/" + "notes";\n' }])).toEqual([]);
+  });
+});
+
+describe("loud mail door (PLATFORM_MAIL_ENABLED)", () => {
+  const mail = {
+    organisationId: ORG,
+    action: "notice",
+    to: [{ email: "someone@example.test" }],
+    subject: "s",
+    text: "t",
+    idempotencyKey: "k1",
+  };
+
+  it("reports the state word on, off or not_configured", () => {
+    const door = { PLATFORM_API_URL: "https://platform.test", PLATFORM_API_KEY: "lab-service-key" };
+    expect(mailDoorState({ ...door, PLATFORM_MAIL_ENABLED: "true" })).toBe("on");
+    expect(mailDoorState({ ...door, PLATFORM_MAIL_ENABLED: "TRUE " })).toBe("on");
+    expect(mailDoorState({ ...door })).toBe("off");
+    expect(mailDoorState({ ...door, PLATFORM_MAIL_ENABLED: "log" })).toBe("off");
+    expect(mailDoorState({ ...door, PLATFORM_MAIL_ENABLED: "yes" })).toBe("off");
+    expect(mailDoorState({ PLATFORM_MAIL_ENABLED: "true" })).toBe("not_configured");
+  });
+
+  it("fails with MAIL_DOOR_OFF in production when the switch is not true, and never names an address", async () => {
+    const fetchImpl = vi.fn();
+    for (const value of [undefined, "false", "yes"]) {
+      const env = { NODE_ENV: "production", PLATFORM_API_URL: "https://door.internal.test", PLATFORM_API_KEY: "k", PLATFORM_MAIL_ENABLED: value };
+      const result = await sendMail(mail, fetchImpl as unknown as typeof fetch, env);
+      expect(result).toMatchObject({ ok: false, status: 503, code: "MAIL_DOOR_OFF" });
+      expect(JSON.stringify(result)).not.toMatch(/door\.internal|someone@|"k"/);
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("skips in log mode (also in production) and when off outside production", async () => {
+    const fetchImpl = vi.fn();
+    const base = { PLATFORM_API_URL: "https://platform.test", PLATFORM_API_KEY: "k" };
+    const log = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    expect(await sendMail(mail, fetchImpl as unknown as typeof fetch, { ...base, NODE_ENV: "production", PLATFORM_MAIL_ENABLED: "log" })).toEqual({ ok: true, messageId: null, mode: "skipped" });
+    expect(await sendMail(mail, fetchImpl as unknown as typeof fetch, { ...base, NODE_ENV: "development" })).toEqual({ ok: true, messageId: null, mode: "skipped" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(log.mock.calls.flat().join(" ")).not.toContain("someone@");
+    log.mockRestore();
+  });
+
+  it("keeps the door's own refusal when address or key are missing", async () => {
+    const result = await sendMail(mail, vi.fn() as unknown as typeof fetch, { NODE_ENV: "production", PLATFORM_MAIL_ENABLED: "true" });
+    expect(result).toMatchObject({ ok: false, code: "DOOR_NOT_CONFIGURED" });
   });
 });

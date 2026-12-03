@@ -105,6 +105,62 @@ describe("export route: streamed ZIP", () => {
     expect(text).toContain('"incomplete":["../escape","b.txt"]');
   });
 
+  it("leaves out a small file that fails half way and names it in incomplete.json", async () => {
+    vi.stubEnv("PLATFORM_EXPORT_KEY", "k");
+    const half = new Uint8Array(1000).fill(65);
+    state.files = async function* () {
+      yield {
+        organisationId: ORG,
+        path: "signed.pdf",
+        read: async function* () {
+          yield half;
+          throw new Error("disk read failed");
+        },
+      };
+      yield { organisationId: ORG, path: "ok.txt", read: async () => new TextEncoder().encode("fine") };
+    };
+    const buf = Buffer.from(await (await GET(request("application/zip"))).arrayBuffer());
+    const list = names(buf);
+    expect(list).not.toContain("files/signed.pdf");
+    expect(list).toContain("files/ok.txt");
+    expect(buf.includes(Buffer.from(half))).toBe(false);
+    expect(buf.toString("utf8")).toContain('"incomplete":["signed.pdf"]');
+  });
+
+  it("aborts the download when a file above the spool limit fails half way, so no archive looks valid", async () => {
+    vi.stubEnv("PLATFORM_EXPORT_KEY", "k");
+    const chunk = new Uint8Array(1024 * 1024);
+    state.files = async function* () {
+      yield {
+        organisationId: ORG,
+        path: "big.bin",
+        read: async function* () {
+          for (let i = 0; i < 20; i += 1) yield chunk; // 20 MiB, above the 16 MiB spool
+          throw new Error("disk read failed");
+        },
+      };
+    };
+    const res = await GET(request("application/zip"));
+    expect(res.status).toBe(200);
+    await expect(res.arrayBuffer()).rejects.toThrow();
+  });
+
+  it("asks the export for file references only when the files are in the archive, and marks a JSON answer", async () => {
+    vi.stubEnv("PLATFORM_EXPORT_KEY", "k");
+    const { exportOrganisation } = await import("@/server/services/platform-export");
+    const spy = vi.mocked(exportOrganisation);
+    spy.mockClear();
+    state.files = async function* () {};
+    const json = await (await GET(request("application/json"))).json();
+    expect(spy).toHaveBeenLastCalledWith(ORG, { filesInArchive: false });
+    expect(json.files).toEqual({ included: false, reason: expect.stringContaining("application/zip") });
+    await GET(request("application/zip"));
+    expect(spy).toHaveBeenLastCalledWith(ORG, { filesInArchive: true });
+    state.files = null;
+    const plain = await (await GET(request("application/json"))).json();
+    expect(plain.files).toBeUndefined();
+  });
+
   it("drops a file of another organisation and does not name it", async () => {
     vi.stubEnv("PLATFORM_EXPORT_KEY", "k");
     state.files = async function* () {

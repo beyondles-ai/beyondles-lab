@@ -2,6 +2,7 @@ import "server-only";
 
 import { readDoorConfig } from "@/lib/platform/door";
 import { purposeFor } from "@/lib/platform/llm";
+import { mailDoorMode, mailMustSend } from "@/lib/platform/mail-door";
 
 /**
  * The mail door of the platform: `POST /api/mail/send`.
@@ -19,6 +20,12 @@ import { purposeFor } from "@/lib/platform/llm";
  *
  * NEVER THROWS. An error comes back as a result so the caller can leave its
  * record untouched and try again in the next run.
+ *
+ * THE SWITCH (src/lib/platform/mail-door.ts): only `PLATFORM_MAIL_ENABLED=true`
+ * sends. `log` (a staging server may set it) answers `ok` with
+ * `mode: "skipped"`. Off in a production process answers the failure
+ * `MAIL_DOOR_OFF` (never "skipped", so no customer mail is lost silently);
+ * off locally or in tests answers "skipped".
  */
 
 export interface MailAddress {
@@ -84,6 +91,20 @@ export async function sendMail(
   }
   if (request.attachments?.some((a) => !a.filename.trim() || /[/\\]/.test(a.filename))) {
     return { ok: false, status: 400, code: "VALIDATION", message: "An attachment needs a plain file name." };
+  }
+  const switchMode = mailDoorMode(env);
+  if (switchMode !== "on") {
+    if (switchMode === "off" && mailMustSend(env)) {
+      // The message names the setting only, never an address or a key.
+      return {
+        ok: false,
+        status: 503,
+        code: "MAIL_DOOR_OFF",
+        message: "Mail is switched off on this server (PLATFORM_MAIL_ENABLED is not true); nothing was sent.",
+      };
+    }
+    console.info(`[mail] not sent, mail door ${switchMode}: ${purposeFor(request.action)}`);
+    return { ok: true, messageId: null, mode: "skipped" };
   }
 
   const attempts = 2; // one retry on a network error — the key makes it safe

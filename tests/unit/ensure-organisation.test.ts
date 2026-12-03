@@ -138,3 +138,55 @@ describe("first visit under parallel requests", () => {
     await expect(ensureOrganisationById(ORG)).rejects.toThrow("connection lost");
   });
 });
+
+describe("organisation name from a verified token (never an id as a name)", () => {
+  it("creates a new organisation with the verified name", async () => {
+    await ensureOrganisationById(ORG, "  Acme   GmbH ");
+    expect(h.upsert.mock.calls[0][0].create).toEqual({ id: ORG, slug: ORG, name: "Acme GmbH" });
+  });
+
+  it("fills in the name of a row that holds the id, and never overwrites a real name", async () => {
+    h.row = { id: ORG, slug: ORG, name: ORG };
+    await ensureOrganisationById(ORG, "Acme GmbH");
+    expect(h.update).toHaveBeenCalledWith({ where: { id: ORG }, data: { name: "Acme GmbH" } });
+    h.update.mockReset();
+    h.row = { id: ORG, slug: "acme", name: "Acme GmbH" };
+    await ensureOrganisationById(ORG, "Other Name");
+    await ensureOrganisationById(ORG, ORG);
+    await ensureOrganisationById(ORG);
+    expect(h.update).not.toHaveBeenCalled();
+  });
+
+  it("treats an id, an id shape or blank text as no name", async () => {
+    for (const name of [ORG, ORG.toUpperCase(), "00000000-0000-4000-8000-000000000001", "  ", "\u0000"]) {
+      h.upsert.mockReset();
+      await ensureOrganisationById(ORG, name);
+      expect(h.upsert.mock.calls[0][0].create.name).toBe(ORG);
+    }
+  });
+
+  it("on a read only names an existing placeholder row and never creates one", async () => {
+    await ensureOrganisationById(ORG, "Acme GmbH", { create: false });
+    await ensureOrganisationById(ORG, null, { create: false });
+    expect(h.upsert).not.toHaveBeenCalled();
+    h.row = { id: ORG, slug: ORG, name: ORG };
+    await ensureOrganisationById(ORG, "Acme GmbH", { create: false });
+    expect(h.update).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("display helpers", () => {
+  it("never show an id: the caller's neutral text instead", async () => {
+    const { organisationLabel, organisationNameOrNull } = await import("@/lib/organisation-name");
+    expect(organisationNameOrNull({ id: ORG, slug: ORG, name: ORG })).toBeNull();
+    expect(organisationLabel({ id: ORG, name: ORG }, "your organisation")).toBe("your organisation");
+    expect(organisationLabel({ id: ORG, name: "Acme GmbH" }, "your organisation")).toBe("Acme GmbH");
+  });
+
+  it("drop an id as mail sender name", async () => {
+    const { customerMailFrom } = await import("@/lib/platform/customer-mail");
+    expect(customerMailFrom({ name: ORG })).toBeUndefined();
+    expect(customerMailFrom({ email: "a@acme.test", name: ORG })).toEqual({ email: "a@acme.test" });
+    expect(customerMailFrom({ name: "Acme GmbH" })).toEqual({ name: "Acme GmbH" });
+  });
+});

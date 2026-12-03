@@ -156,6 +156,26 @@ function ownHost(): string | null {
   }
 }
 
+/** The frame's icons a public page on a customer's domain links to. */
+const FOREIGN_HOST_ASSETS: readonly string[] = [
+  "/icon.png",
+  "/apple-icon.png",
+  "/icon-maskable.png",
+];
+
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "0.0.0.0"]);
+
+/**
+ * A host that is neither this Lab's own address (NEXT_PUBLIC_APP_URL) nor
+ * loopback. Without a configured own address nothing counts as foreign (the
+ * stack refuses to start without it).
+ */
+function isForeignHost(host: string): boolean {
+  const own = ownHost();
+  if (!own) return false;
+  return host !== own && !LOOPBACK.has(host);
+}
+
 /** Drops a client-sent x-lab-host; set only for a verified customer domain. */
 function withoutLabHost(request: NextRequest): NextResponse {
   if (
@@ -174,36 +194,30 @@ export function middleware(
 ): NextResponse | Promise<NextResponse> {
   const { pathname } = request.nextUrl;
 
-  // Dev #496 item 11: a verified customer domain (src/lib/customer-domains.ts,
-  // check 35f) reaches only the Lab's own public paths, everything else 404.
-  if (CUSTOMER_DOMAINS_ENABLED) {
+  // Customer domains (check 35f, docs/FRAME.md 7c). With either switch on,
+  // a host that is not this Lab's own address (nor loopback, where the
+  // container's own health check arrives) reaches ONLY the Lab's public
+  // paths and the frame's icons; everything else answers 404 here, before
+  // the machine routes (/api/v1, /api/mcp, /api/platform, /api/lab-platform,
+  // /oauth, /.well-known) and before the sign-in redirect, whether the
+  // domain is verified or not. /_next/static, /_next/image and /favicon.ico
+  // never reach the middleware (matcher below), so a public page on a
+  // customer's domain gets its scripts, styles and images.
+  if (CUSTOMER_DOMAINS_ENABLED || CUSTOMER_DOMAINS_FROM_DATABASE) {
     const host = requestHost(request);
-    if (host && isCustomerDomain(host)) {
+    const verified = !!host && CUSTOMER_DOMAINS_ENABLED && isCustomerDomain(host);
+    if (host && (verified || isForeignHost(host))) {
+      if (FOREIGN_HOST_ASSETS.includes(pathname)) return withoutLabHost(request);
       if (
+        !(verified || CUSTOMER_DOMAINS_FROM_DATABASE) ||
         !LAB_PUBLIC_PATHS.some((entry) =>
           labEntryApplies(entry, pathname, request.method),
         )
       ) {
         return new NextResponse("Not found.", { status: 404 });
       }
-      const headers = new Headers(request.headers);
-      headers.set("x-lab-host", host);
-      return passPublic(request, headers);
-    }
-  }
-
-  // Customer domains kept in the database (check 35f): the edge cannot read
-  // them, so a host that is not this Lab's own is forwarded as a claim on the
-  // Lab's public paths only; resolveCustomerHost() verifies it on the server.
-  if (CUSTOMER_DOMAINS_FROM_DATABASE) {
-    const host = requestHost(request);
-    if (
-      host &&
-      host !== ownHost() &&
-      LAB_PUBLIC_PATHS.some((entry) =>
-        labEntryApplies(entry, pathname, request.method),
-      )
-    ) {
+      // A verified static domain, or a claim the page checks with
+      // resolveCustomerHost() (domains kept in the database).
       const headers = new Headers(request.headers);
       headers.set("x-lab-host", host);
       return passPublic(request, headers);

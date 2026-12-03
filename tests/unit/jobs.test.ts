@@ -228,7 +228,7 @@ describe("reporting desk", () => {
     });
     const report: OpsReport = { check: "examplelab.job.x", level: 2, graceMinutes: 30, state: "failing", summary: "x" };
     await expect(reportOps(report, { env: {}, warn })).resolves.toBe(false);
-    const fallbackEnv = { ...env, OPS_ALERT_ORGANISATION_ID: "org-ops" };
+    const fallbackEnv = { ...env, OPS_ALERT_ORGANISATION_ID: "org-ops", PLATFORM_MAIL_ENABLED: "true" };
     const missing = vi.fn().mockResolvedValue(new Response("{}", { status: 404 }));
     await expect(reportOps(report, { env: fallbackEnv, warn, fetchImpl: missing, sendFallback: vi.fn().mockResolvedValue({ ok: true }) })).resolves.toBe(true);
     const quiet = vi.fn();
@@ -412,7 +412,7 @@ describe("heartbeat: first runs and jobs that never ran", () => {
 });
 
 describe("desk missing: emergency mail through the mail door", () => {
-  const env = { PLATFORM_API_URL: "https://platform.beyondles.ai", PLATFORM_API_KEY: "pk_test_key_1234567890", ON_BEHALF_ISSUER: "beyondles-platform:production", OPS_ALERT_ORGANISATION_ID: "org-ops" };
+  const env = { PLATFORM_API_URL: "https://platform.beyondles.ai", PLATFORM_API_KEY: "pk_test_key_1234567890", ON_BEHALF_ISSUER: "beyondles-platform:production", OPS_ALERT_ORGANISATION_ID: "org-ops", PLATFORM_MAIL_ENABLED: "true" };
   const failing: OpsReport = { check: "examplelab.job.retention", level: 1, state: "failing", summary: "job=retention status=incomplete counts=none error=TypeError" };
   const answer = (status: number, code?: string) => vi.fn().mockResolvedValue(new Response(JSON.stringify(code ? { success: false, error: { code } } : {}), { status }));
 

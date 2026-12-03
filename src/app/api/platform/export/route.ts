@@ -26,12 +26,24 @@ import { EXPORT_FILES, type ExportFile } from "@/server/services/platform-export
  *    compares. Layout: `export.json` first, files under `files/`,
  *    `incomplete.json` last (`{ incomplete: [paths] }` for unsafe paths and
  *    failed reads).
+ *  - a cut-off file never looks valid: a file up to SPOOL_LIMIT is read
+ *    completely before its entry starts, so a read that fails half way
+ *    leaves no entry and is named in incomplete.json; a larger file is
+ *    streamed, and a failure in it aborts the whole answer, so the collector
+ *    sees a failed download. At most one spool is in memory at a time.
+ *  - a JSON-only answer of a Lab with files says `files.included: false`, and
+ *    `exportOrganisation` learns `filesInArchive: false` so the Lab's rows do
+ *    not point at files that are not delivered.
  */
 export const dynamic = "force-dynamic";
 
 // Well-formed uuid and NO MORE: zod's `.uuid()` also pins version and variant
 // digits, which the contract says not to do (sign-in accepts any 8-4-4-4-12).
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Files up to this size are read completely before their entry starts. */
+const SPOOL_LIMIT = 16 * 1024 * 1024;
+const NOT_INCLUDED = "Files are delivered only in the ZIP answer (Accept: application/zip); none are included here.";
+
 const querySchema = z.object({ organisationId: z.string().regex(UUID) });
 
 function fail(status: number, code: string, message: string) {
@@ -51,8 +63,9 @@ export async function GET(request: NextRequest): Promise<Response> {
   if (!parsed.success) return fail(400, "VALIDATION", "organisationId (uuid) missing or invalid.");
 
   try {
-    const data = await exportOrganisation(parsed.data.organisationId);
-    if (EXPORT_FILES && !wantsJsonOnly(request.headers.get("accept"))) {
+    const zip = EXPORT_FILES !== null && !wantsJsonOnly(request.headers.get("accept"));
+    const data = await exportOrganisation(parsed.data.organisationId, { filesInArchive: zip });
+    if (EXPORT_FILES && zip) {
       const files = EXPORT_FILES(parsed.data.organisationId);
       return new Response(zipStream(zipEntries(data, files, parsed.data.organisationId)), {
         headers: {
@@ -63,7 +76,8 @@ export async function GET(request: NextRequest): Promise<Response> {
         },
       });
     }
-    return NextResponse.json({ success: true, data }, { headers: { "Cache-Control": "no-store" } });
+    const files = EXPORT_FILES ? { files: { included: false, reason: NOT_INCLUDED } } : {};
+    return NextResponse.json({ success: true, data, ...files }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("[platform/export] export failed:", error);
     return fail(500, "INTERNAL", "Export failed.");
@@ -95,6 +109,17 @@ async function* readFile(file: ExportFile): AsyncIterable<Uint8Array> {
   else yield* out;
 }
 
+function concat(parts: Uint8Array[], size: number): Uint8Array {
+  if (parts.length === 1 && parts[0]) return parts[0];
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+
 async function* zipEntries(
   data: TenantExport,
   files: AsyncIterable<ExportFile>,
@@ -115,34 +140,43 @@ async function* zipEntries(
       incomplete.push(file.path);
       continue;
     }
-    // Pull the first chunk before the entry starts, so a file that fails at
-    // once is listed without an empty entry.
+    // Spool the file before its entry starts: a read that fails within the
+    // limit leaves no entry at all, only a line in incomplete.json.
     const iterator = readFile(file)[Symbol.asyncIterator]();
-    let first: IteratorResult<Uint8Array>;
+    const spooled: Uint8Array[] = [];
+    let size = 0;
+    let more = false;
     try {
-      first = await iterator.next();
+      for (;;) {
+        const next = await iterator.next();
+        if (next.done) break;
+        spooled.push(next.value);
+        size += next.value.length;
+        if (size > SPOOL_LIMIT) {
+          more = true;
+          break;
+        }
+      }
     } catch (error) {
       console.error("[platform/export] file failed:", error);
       incomplete.push(file.path);
       continue;
     }
-    let failed = false;
+    if (!more) {
+      yield { name: `files/${path}`, data: concat(spooled, size) };
+      continue;
+    }
+    // Too large to hold: stream it. A failure from here on errors the whole
+    // archive (zipStream), so the download fails instead of looking valid.
     async function* rest(): AsyncIterable<Uint8Array> {
-      if (first.done) return;
-      yield first.value;
-      try {
-        for (;;) {
-          const next = await iterator.next();
-          if (next.done) return;
-          yield next.value;
-        }
-      } catch (error) {
-        console.error("[platform/export] file failed mid-stream:", error);
-        failed = true;
+      yield* spooled.splice(0);
+      for (;;) {
+        const next = await iterator.next();
+        if (next.done) return;
+        yield next.value;
       }
     }
     yield { name: `files/${path}`, data: rest() };
-    if (failed) incomplete.push(file.path);
   }
   yield { name: "incomplete.json", data: encoder.encode(JSON.stringify({ incomplete })) };
 }
