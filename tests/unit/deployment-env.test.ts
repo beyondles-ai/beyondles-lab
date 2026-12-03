@@ -62,6 +62,7 @@ const NOT_IN_TOOLCHAIN = new Map<string, string>([
   ["PLATFORM_EXPORT_KEY", "read by the contract check only (src/server/jobs/contract-edges.ts), which runs in GitHub Actions with repo secrets."],
   ["CONTRACT_ORGANISATION_ID", "contract check only (GitHub Actions secret)."],
   ["CONTRACT_LAB_URL", "contract check only (GitHub Actions secret)."],
+  ["TSX_ENTRY_LOAD_CHECK", "set only by the load test (tests/support/tsx-entry-load.ts), never on a server."],
 ]);
 
 /**
@@ -73,6 +74,7 @@ const NOT_IN_ENV_EXAMPLE = new Map<string, string>([
   ["NEXT_RUNTIME", "set by Next.js itself."],
   ["PORT", "set by the runtime image, locally by scripts/start.mjs."],
   ["HOSTNAME", "set by the runtime image."],
+  ["TSX_ENTRY_LOAD_CHECK", "set only by the load test of tsx entries (tests/support/tsx-entry-load.ts)."],
   ["GITHUB_BASE_REF", "set by GitHub Actions on a pull request; only the frame check reads it (block 24 baseline, release rules)."],
   ["EXAMPLELAB_URL", "setting of the local MCP client (mcp/README.md), lives in the MCP config of the agent."],
   ["EXAMPLELAB_API_KEY", "setting of the local MCP client (mcp/README.md), lives in the MCP config of the agent."],

@@ -61,6 +61,11 @@ import { memoryDoorFindings } from "./support/memory-door.mjs";
 import { notificationFindings } from "./support/notifications.mjs";
 import { personalKeyFindings } from "./support/personal-keys.mjs";
 import { labExtensionFindings } from "./support/lab-extensions.mjs";
+import {
+  tsxLoadTestFindings,
+  tsxSourceKind,
+  tsxTsconfigFindings,
+} from "./support/tsx-entries.mjs";
 import { loadMessages } from "./support/messages.mjs";
 import {
   codeFilesIn,
@@ -900,6 +905,29 @@ function notifications(ctx) {
  * for a person's programs are created in the Beyondles Suite; a Lab creates
  * WORKER keys only. Rule in scripts/support/personal-keys.mjs.
  */
+/**
+ * Block 36: every tsx entry names scripts/tsconfig.json (36a) and every
+ * long-running tsx entry is load-tested (36b), docs/FRAME.md 7. Rule in
+ * scripts/support/tsx-entries.mjs.
+ */
+function tsxEntries(ctx) {
+  const files = ctx.files
+    .filter((rel) => tsxSourceKind(rel))
+    .map((rel) => ({ rel, text: ctx.read(rel) }));
+  const tests = ctx
+    .under("tests", /\.test\.ts$/)
+    .map((rel) => ({ rel, text: ctx.read(rel) }));
+  return [
+    ...tsxTsconfigFindings(files),
+    ...tsxLoadTestFindings({
+      files,
+      tests,
+      pkgText: ctx.exists("package.json") ? ctx.read("package.json") : "{}",
+      exists: ctx.exists,
+    }),
+  ];
+}
+
 function personalKeys(ctx) {
   const files = codeFilesIn(ctx, ["src", "scripts"], /\.(ts|tsx|mjs|js)$/).map(
     (rel) => ({ rel, text: ctx.read(rel) }),
@@ -1067,6 +1095,11 @@ export function labBlocks(manifest) {
     },
     { id: "34", title: "no personal key in the Lab", run: personalKeys },
     { id: "35", title: "Lab extension points", run: labExtensions },
+    {
+      id: "36",
+      title: "tsx entries name the scripts tsconfig and are load-tested",
+      run: tsxEntries,
+    },
     {
       id: "icon",
       title: "app icons public and shipped",

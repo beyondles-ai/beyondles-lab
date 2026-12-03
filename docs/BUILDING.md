@@ -1,6 +1,6 @@
 # Building a Lab from this template — the guide for people
 
-Checked on: 2026-12-02
+Checked on: 2026-12-03
 
 This is the path from "I want a Lab" to "my Lab is live in the Beyondles
 Suite", for anyone outside Beyondles who builds one. Beyondles developers use
@@ -190,6 +190,39 @@ from tests that were green while the Lab was broken.
 - **No agent needed.** One test runs the Lab's core action for an
   organisation that has no agent in Beyondles HorAIzon and gets the result
   (a Lab works on its own). Name it in `docs/HANDOVER.md`.
+
+### Load test for every tsx entry
+
+Unit tests never start your worker or scheduler, and vitest resolves
+`server-only` by its own alias. So a tsx entry without
+`--tsconfig scripts/tsconfig.json` passes every test and then crash-loops in
+its container with "Cannot find module 'server-only'". For every long-running
+or scheduled tsx entry:
+
+1. Start it only as `tsx --tsconfig scripts/tsconfig.json <file>` (block 36a).
+2. After the imports, before any work:
+
+   ```ts
+   if (process.env.TSX_ENTRY_LOAD_CHECK === "1") {
+     console.log("tsx-entry-loaded scripts/worker.ts");
+   } else {
+     void main();
+   }
+   ```
+
+3. Name it in a test with the exact command the image runs:
+
+   ```ts
+   import { expectEntryLoads } from "../support/tsx-entry-load";
+
+   it("the worker loads", () => {
+     expectEntryLoads({ file: "scripts/worker.ts", command: "npm run worker" });
+   }, 120_000);
+   ```
+
+Block 36b fails while a Compose service starts a tsx entry that no such test
+names. The template's own example is `tests/unit/tsx-entries.test.ts` (the
+jobs runner).
 
 ## 3. Before you submit
 
