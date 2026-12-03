@@ -8,7 +8,8 @@
     "error": "Something went wrong.",
     "aiUnavailable": "AI features are not available at the moment. Please talk to your administrator.",
     "yes": "Yes",
-    "no": "No"
+    "no": "No",
+    "yourOrganisation": "your organisation"
   },
   "nav": {
     "dashboard": "Overview",

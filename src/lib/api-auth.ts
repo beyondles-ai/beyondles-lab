@@ -473,7 +473,7 @@ async function requireRegisteredBearer(
       { "WWW-Authenticate": outcome.challenge },
     );
   }
-  const { organisationId, userId, tokenId, clientId, issuedAt } = outcome.verified;
+  const { organisationId, userId, tokenId, clientId, issuedAt, organisationName } = outcome.verified;
   if (!UUID_SHAPE.test(organisationId) || !userId) {
     throw new ApiError(401, "unauthorized", "The access token names no organisation or person.", undefined, {
       ...INVALID_TOKEN_CHALLENGE,
@@ -513,7 +513,11 @@ async function requireRegisteredBearer(
     }
   }
 
-  if (isWrite(request)) await ensureOrganisationById(organisationId);
+  // Created on a write, named from the verified check; a read only fills in
+  // the name of a row that holds the id as a placeholder.
+  if (isWrite(request) || organisationName) {
+    await ensureOrganisationById(organisationId, organisationName, { create: isWrite(request) });
+  }
 
   return {
     organisationId,

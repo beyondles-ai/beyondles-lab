@@ -14,6 +14,7 @@ import {
   type PlatformSession,
 } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { cleanOrganisationName, isPlaceholderOrganisationName } from "@/lib/organisation-name";
 import { getLabGate, type LabGate } from "@/lib/platform-access";
 import { door, localJwtActive, platformUrl } from "@/lib/platform/door";
 import { appStartUrl } from "@/lib/suite-url";
@@ -242,7 +243,7 @@ export async function ensureOrganisation(session: PlatformSession): Promise<void
   const data: { slug?: string; name?: string } = {};
   if (existing.slug !== slug) data.slug = slug;
   const suiteName = session.organisationName?.trim();
-  const placeholder = existing.name === existing.id || existing.name === existing.slug;
+  const placeholder = isPlaceholderOrganisationName(existing) || existing.name === existing.slug;
   const name = suiteName || (placeholder ? slug : existing.name);
   if (name !== existing.name) data.name = name;
   if (Object.keys(data).length === 0) return;
@@ -250,15 +251,37 @@ export async function ensureOrganisation(session: PlatformSession): Promise<void
 }
 
 /**
- * Mirror row for a caller WITHOUT a Suite session: an on-behalf token names
- * only the organisation id. Created with id = slug = name; an existing row is
- * left alone, and a later Suite sign-in overwrites slug and name as above.
+ * Mirror row for a caller WITHOUT a Suite session: an on-behalf token or a
+ * registered bearer token names the organisation id, and a verified check
+ * may carry its name. With a usable name (`cleanOrganisationName`: never an
+ * id shape, never the id itself) the row is created with it, and a stored
+ * placeholder (the id) is replaced by it; a real stored name is never
+ * overwritten here. Without a name the row is created with id = slug = name
+ * as before; that placeholder is never shown (`organisationNameOrNull`), and
+ * a later Suite sign-in or verified contact fills in the name.
  */
-export async function ensureOrganisationById(organisationId: string): Promise<void> {
+export async function ensureOrganisationById(
+  organisationId: string,
+  verifiedName?: string | null,
+  /** `create: false` (a read) only names an existing placeholder row. */
+  options: { create?: boolean } = {},
+): Promise<void> {
+  const name = cleanOrganisationName(verifiedName, [organisationId]);
+  if (options.create === false && !name) return;
+  if (name) {
+    const existing = await db.organisation.findUnique({ where: { id: organisationId } });
+    if (existing) {
+      if (isPlaceholderOrganisationName(existing)) {
+        await db.organisation.update({ where: { id: organisationId }, data: { name } });
+      }
+      return;
+    }
+    if (options.create === false) return;
+  }
   await createIfMissing(() =>
     db.organisation.upsert({
       where: { id: organisationId },
-      create: { id: organisationId, slug: organisationId, name: organisationId },
+      create: { id: organisationId, slug: organisationId, name: name ?? organisationId },
       update: {},
     }),
   );

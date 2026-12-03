@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   access: { ok: true } as { ok: boolean; reason?: string },
   accessCalls: [] as unknown[],
   ensured: [] as string[],
+  named: [] as unknown[],
 }));
 
 vi.mock("@/lib/db", () => ({ db: { apiKey: { findUnique: vi.fn(async () => null), update: vi.fn() } } }));
@@ -22,7 +23,12 @@ vi.mock("@/lib/tool-door/release-gate", () => ({
     h.released ? { ok: true } : { ok: false, status: 403, code: "lab_not_released", message: "not released" },
   ),
 }));
-vi.mock("@/lib/rbac", () => ({ ensureOrganisationById: vi.fn(async (id: string) => void h.ensured.push(id)) }));
+vi.mock("@/lib/rbac", () => ({
+  ensureOrganisationById: vi.fn(async (id: string, name?: string | null, options?: { create?: boolean }) => {
+    h.ensured.push(id);
+    h.named.push({ id, name: name ?? null, create: options?.create ?? true });
+  }),
+}));
 vi.mock("@/lib/platform/access", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/lib/platform/access")>();
   return {
@@ -117,6 +123,7 @@ beforeEach(() => {
   h.access = { ok: true };
   h.accessCalls = [];
   h.ensured = [];
+  h.named = [];
   process.env.JWT_SECRET = SECRET;
   process.env.ALLOW_LOCAL_JWT = "true";
   __resetRateLimitForTests();
@@ -231,6 +238,40 @@ describe("a verified token is a person in an organisation with scopes, and every
   it("a write mirrors the organisation of the token, never one from elsewhere", async () => {
     await requireApiKey(req(`/api/v1/notes?organisationId=${OTHER_ORG}`, { authorization: `Bearer ${live}` }, "POST"));
     expect(h.ensured).toEqual([ORG]);
+  });
+});
+
+describe("organisation name from the verified Suite token", () => {
+  it("a write names the organisation from the verified token, a read only fills in a placeholder", async () => {
+    const token = suiteToken({ organisationName: "Acme GmbH" });
+    await requireApiKey(req("/api/v1/notes", { authorization: `Bearer ${token}` }, "POST"));
+    await requireApiKey(req("/api/v1/notes", { authorization: `Bearer ${token}` }));
+    expect(h.named).toEqual([
+      { id: ORG, name: "Acme GmbH", create: true },
+      { id: ORG, name: "Acme GmbH", create: false },
+    ]);
+  });
+
+  it("a token without a name creates nothing on a read and passes no name on a write", async () => {
+    const token = suiteToken();
+    await requireApiKey(req("/api/v1/notes", { authorization: `Bearer ${token}` }));
+    await requireApiKey(req("/api/v1/notes", { authorization: `Bearer ${token}` }, "POST"));
+    expect(h.named).toEqual([{ id: ORG, name: null, create: true }]);
+  });
+
+  it("a forged token that sets an organisation name is refused before any name is written", async () => {
+    const forged = jwt.sign({ type: "access", userId: USER, organisationId: ORG, organisationName: "Evil Corp" }, "not-the-secret", {
+      issuer: "company-brain",
+      audience: "brain-app",
+      expiresIn: 300,
+    });
+    expect(await status(requireApiKey(req("/api/v1/notes", { authorization: `Bearer ${forged}` }, "POST")))).toBe("401:unauthorized");
+    expect(h.named).toEqual([]);
+  });
+
+  it("an OAuth door token carries no name: the mirror row is created without one", async () => {
+    await requireApiKey(req("/api/v1/notes", { authorization: `Bearer ${live}` }, "POST"));
+    expect(h.named).toEqual([{ id: ORG, name: null, create: true }]);
   });
 });
 

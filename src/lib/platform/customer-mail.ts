@@ -2,6 +2,7 @@ import "server-only";
 
 import { z } from "zod";
 
+import { cleanOrganisationName } from "@/lib/organisation-name";
 import { type MailSender, type MailRequest, type MailResult, sendMail } from "@/lib/platform/mail";
 
 /**
@@ -82,12 +83,17 @@ export function customerMailFrom(sender: { email?: unknown; name?: string | null
   const email = readStoredSenderEmail(sender.email);
   // Extension point (docs/FRAME.md 7c): a sender name without an own mailbox.
   // The door sends from the platform address with this display name.
-  const name = (sender.name ?? "")
-    .replace(/[\r\n"<>]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, SENDER_NAME_MAX)
-    .trim();
+  // An id is never a name (an organisation mirror row created from a token
+  // holds its id until the name is known): such a name is dropped.
+  const name =
+    cleanOrganisationName(
+      (sender.name ?? "")
+        .replace(/[\r\n"<>]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, SENDER_NAME_MAX)
+        .trim(),
+    ) ?? "";
   if (!email) return name ? { name } : undefined;
   return name ? { email, name } : { email };
 }
