@@ -107,6 +107,8 @@
     "bodyUnreachable": "Die Beyondles Suite ist gerade nicht erreichbar, deshalb bleibt ExampleLab vorsichtshalber geschlossen. Bitte versuchen Sie es später noch einmal.",
     "titleNotConfigured": "ExampleLab ist hier noch nicht fertig eingerichtet",
     "bodyNotConfigured": "Diese Umgebung kann die Beyondles-Plattform nicht fragen, wer ExampleLab benutzen darf, deshalb bleibt es für alle geschlossen. Das liegt nicht an Ihrem Konto. Der Betreiber setzt PLATFORM_API_URL und PLATFORM_API_KEY und startet neu.",
+    "titleBlocked": "ExampleLab ist für Ihre Organisation nicht freigegeben",
+    "bodyBlocked": "ExampleLab steht derzeit nur ausgewählten Organisationen offen. Wenn Sie es nutzen möchten, wenden Sie sich bitte an das Beyondles-Team.",
     "titleAllowed": "Sie haben Zugriff",
     "bodyAllowed": "Diese Seite ist nur ein Hinweis. Ihr Konto ist freigeschaltet.",
     "toApp": "Zur Übersicht",
