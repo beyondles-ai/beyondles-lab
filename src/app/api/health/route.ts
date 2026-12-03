@@ -4,6 +4,7 @@ import { healthAccessField } from "@/lib/platform-client/next/health";
 import { labHealthFields, type HealthScalar, type HealthValue } from "@/lib/health-extra";
 import { LAB_KEY } from "@/lib/lab";
 import { door } from "@/lib/platform/door";
+import { mailDoorState } from "@/lib/platform/mail-door";
 import { brainHealthField } from "@/lib/platform/memory";
 import { oboDoorState } from "@/lib/tool-door/obo-door";
 
@@ -19,6 +20,8 @@ import { oboDoorState } from "@/lib/tool-door/obo-door";
  * `brain` is the memory door from the settings alone (`ok` / `unconfigured` /
  * `wrong-host`: the dashboard, the platform or, on staging, the production
  * Brain); the daily contract check proves the real edge.
+ * `mail` is the mail door switch (`on` / `off` / `not_configured`,
+ * src/lib/platform/mail-door.ts); the production deploy reads it.
  * The Lab's own fields (src/lib/health-extra.ts) come first, so frame fields
  * win; a throwing Lab function answers `labFields: "error"`.
  */
@@ -56,7 +59,7 @@ function labFields(): Record<string, HealthValue> {
 
 export function GET() {
   return NextResponse.json(
-    { ...labFields(), status: "ok", service: LAB_KEY, ...healthAccessField(door()), onBehalf: oboDoorState(), brain: brainHealthField() },
+    { ...labFields(), status: "ok", service: LAB_KEY, ...healthAccessField(door()), onBehalf: oboDoorState(), brain: brainHealthField(), mail: mailDoorState() },
     { headers: { "Cache-Control": "no-store" } },
   );
 }

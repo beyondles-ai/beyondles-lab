@@ -24,6 +24,7 @@ const ORG = "11111111-1111-4111-8111-111111111111";
 beforeEach(() => {
   vi.stubEnv("PLATFORM_API_URL", "https://platform.test");
   vi.stubEnv("PLATFORM_API_KEY", "lab-service-key");
+  vi.stubEnv("PLATFORM_MAIL_ENABLED", "true");
 });
 
 afterEach(() => {

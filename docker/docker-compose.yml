@@ -102,6 +102,10 @@ services:
       # reporting desk with PLATFORM_API_KEY. OPS_ALERT_*: the emergency mail
       # when the desk is not there (src/lib/platform/ops.ts). Retention
       # settings: dry run unless RETENTION_DRY_RUN says false/0/no.
+      # Mail door switch (src/lib/platform/mail-door.ts): only `true` sends;
+      # `log` sends nothing (staging); anything else is off, and in production
+      # every mail then fails with MAIL_DOOR_OFF. /api/health reports `mail`.
+      PLATFORM_MAIL_ENABLED: ${PLATFORM_MAIL_ENABLED:-}
       OPS_ALERT_EMAIL: ${OPS_ALERT_EMAIL:-}
       OPS_ALERT_ORGANISATION_ID: ${OPS_ALERT_ORGANISATION_ID:-}
       RETENTION_DRY_RUN: ${RETENTION_DRY_RUN:-true}
@@ -150,6 +154,10 @@ services:
       # reporting desk with PLATFORM_API_KEY. OPS_ALERT_*: the emergency mail
       # when the desk is not there (src/lib/platform/ops.ts). Retention
       # settings: dry run unless RETENTION_DRY_RUN says false/0/no.
+      # Mail door switch (src/lib/platform/mail-door.ts): only `true` sends;
+      # `log` sends nothing (staging); anything else is off, and in production
+      # every mail then fails with MAIL_DOOR_OFF. /api/health reports `mail`.
+      PLATFORM_MAIL_ENABLED: ${PLATFORM_MAIL_ENABLED:-}
       OPS_ALERT_EMAIL: ${OPS_ALERT_EMAIL:-}
       OPS_ALERT_ORGANISATION_ID: ${OPS_ALERT_ORGANISATION_ID:-}
       RETENTION_DRY_RUN: ${RETENTION_DRY_RUN:-true}
