@@ -70,7 +70,7 @@ function harness(ticks: string): string {
     "__STUB__",
     'printf \'#!/bin/bash\nexit "$(cat "%s/flock_rc")"\n\' "$T" > "$T/bin/flock"',
     'printf "#!/bin/bash\\nexit 0\\n" > "$T/bin/sleep"',
-    'chmod +x "$T/bin/"*"$T/scripts/alert-mail.sh"',
+    'chmod +x "$T/bin/"* "$T/scripts/alert-mail.sh"',
     'export STUB_DIR="$T" PATH="$T/bin:$PATH"',
     'echo aaaa > "$T/local"; echo bbbb > "$T/remote"; echo 0 > "$T/flock_rc"; echo 0 > "$T/fetch_rc"',
     'tick() { echo "$1" > "$T/build_rc"; : > "$T/mail.log"; : > "$T/docker.log"; bash "$T/deploy.sh"; local rc=$?;',
