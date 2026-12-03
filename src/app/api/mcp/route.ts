@@ -3,6 +3,8 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 
 import { callLogSub, MCP_DISABLED_MESSAGE, mcpEnabled, requireApiKey, type ApiKeyContext } from "@/lib/api-auth";
 import { ApiError } from "@/lib/api-errors";
+import { discoveryChallenge } from "@/lib/bearer-door";
+import { BEARER_VERIFIERS } from "@/lib/bearer-verifiers";
 import { createMcpServer, resolveSelfBaseUrl, type McpCredential } from "@/lib/mcp/server";
 import { readCredential } from "@/lib/credential";
 
@@ -74,6 +76,24 @@ function receivedCredential(request: Request, key: ApiKeyContext): McpCredential
   return { header: "x-api-key", value: credential.kind === "key" ? credential.value : "" };
 }
 
+/**
+ * The headers of a refusal. A 401 of this door always points an MCP client to
+ * the Lab's sign-in when the Lab registered an OAuth door for `mcp`
+ * (src/lib/bearer-verifiers.ts): the challenge the credential check set, else
+ * the door's discovery challenge (also for an unknown key or token). A browser
+ * client may read it. Without such a door nothing is added.
+ */
+function refusalHeaders(status: number, headers: Readonly<Record<string, string>> = {}): Record<string, string> {
+  const out: Record<string, string> = { ...headers };
+  if (status === 401 && !Object.keys(out).some((k) => k.toLowerCase() === "www-authenticate")) {
+    const challenge = discoveryChallenge(BEARER_VERIFIERS, "mcp");
+    if (challenge) out["WWW-Authenticate"] = challenge;
+  }
+  const challenge = Object.entries(out).find(([k]) => k.toLowerCase() === "www-authenticate")?.[1] ?? "";
+  if (/(^|[\s,])resource_metadata=/.test(challenge)) out["Access-Control-Expose-Headers"] = "WWW-Authenticate";
+  return out;
+}
+
 export async function POST(request: NextRequest): Promise<Response> {
   if (!mcpEnabled()) return jsonRpcError(503, -32000, `mcp_disabled: ${MCP_DISABLED_MESSAGE}`);
   let key: ApiKeyContext;
@@ -81,7 +101,7 @@ export async function POST(request: NextRequest): Promise<Response> {
     key = await requireApiKey(request);
   } catch (error) {
     if (error instanceof ApiError) {
-      return jsonRpcError(error.status, rpcCodeFor(error.status), error.message, error.headers);
+      return jsonRpcError(error.status, rpcCodeFor(error.status), error.message, refusalHeaders(error.status, error.headers));
     }
     console.error("[mcp] credential check failed:", error);
     return jsonRpcError(500, -32603, "Internal error in the MCP endpoint.");

@@ -15,7 +15,7 @@ import {
 } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { getLabGate, type LabGate } from "@/lib/platform-access";
-import { door, platformUrl } from "@/lib/platform/door";
+import { door, localJwtActive, platformUrl } from "@/lib/platform/door";
 import { appStartUrl } from "@/lib/suite-url";
 import {
   PRODUCT,
@@ -135,6 +135,22 @@ async function loadOrg(fresh: boolean): Promise<OrgContext> {
   const session = await requireSession();
   const token = (await getAuthToken())?.trim() || null;
   const state = door();
+
+  // No Suite address outside local mode is a configuration error of this
+  // server, not a closed gate: "unavailable" (try again, tell the operator),
+  // never "blocked", and nobody is asked. Nobody gets in either way.
+  if (!localJwtActive() && !platformUrl()) {
+    console.error("[rbac] access=unavailable: NEXT_PUBLIC_PLATFORM_URL is not configured.");
+    return {
+      session,
+      organisationId: session.organisationId,
+      gate: { allowed: false, reason: "unreachable", lab: null },
+      token,
+      doorState: state.state,
+      access: null,
+      denied: "unavailable",
+    };
+  }
 
   const outcome = await resolvePersonAccess({
     token,

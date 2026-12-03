@@ -47,6 +47,38 @@ describe("sendMail", () => {
     expect(body.attachments).toEqual([{ filename: "invite.ics", contentBase64: "QkVHSU4=", contentType: "text/calendar" }]);
   });
 
+  it("forwards cc and bcc to the door, also from sendCustomerMail (round 6, item g)", async () => {
+    const { sendCustomerMail } = await import("@/lib/platform/customer-mail");
+    const fetchImpl = vi.fn(async () => json(202, { success: true, data: { messageId: MSG, mode: "platform" } }));
+    const mail = {
+      organisationId: ORG,
+      action: "handover",
+      to: [{ email: "a@example.com" }],
+      cc: [{ email: "copy@example.com", name: "Copy" }],
+      bcc: [{ email: "hidden@example.com" }],
+      subject: "s",
+      text: "t",
+      idempotencyKey: "h1:handover",
+    };
+    await sendMail(mail, fetchImpl as unknown as typeof fetch);
+    await sendCustomerMail({ ...mail, sender: { name: "Shop" } }, fetchImpl as unknown as typeof fetch);
+    for (const call of fetchImpl.mock.calls as unknown as [string, RequestInit][]) {
+      const body = JSON.parse(call[1].body as string);
+      expect(body.cc).toEqual([{ email: "copy@example.com", name: "Copy" }]);
+      expect(body.bcc).toEqual([{ email: "hidden@example.com" }]);
+    }
+  });
+
+  it("sends no cc or bcc field when none is given", async () => {
+    const fetchImpl = vi.fn(async () => json(202, { success: true, data: { messageId: MSG, mode: "platform" } }));
+    await sendMail(
+      { organisationId: ORG, action: "x", to: [{ email: "a@example.com" }], subject: "s", text: "t", idempotencyKey: "k" },
+      fetchImpl as unknown as typeof fetch,
+    );
+    const body = JSON.parse((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+    expect("cc" in body || "bcc" in body).toBe(false);
+  });
+
   it("refuses an attachment with a path in its name before calling the door", async () => {
     const fetchImpl = vi.fn();
     const result = await sendMail(

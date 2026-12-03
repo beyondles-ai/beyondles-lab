@@ -1,6 +1,6 @@
 # The frame — what every Beyondles Lab guarantees
 
-Checked on: 2026-12-02
+Checked on: 2026-12-03
 
 This template is the executable form of the Lab frame. A Lab built from it
 passes `/lab-pipeline check` for everything that lives in the repo. The
@@ -949,8 +949,8 @@ BEFORE the transaction; a failure there leaves the database untouched.
 **By address (section 7c, item 2).** The platform may send an optional JSON
 body `{ "email": "<address>" }`. The address is trimmed, lower-cased and
 checked (`z.string().email().max(320)`); a body that is not a JSON object or
-an invalid address answers `400 VALIDATION`, no body or an empty body means
-deletion by user id only. With an address, `ADDRESS_PLAN` in the same file
+an invalid address answers `400 VALIDATION`, no body, an empty body or the
+JSON value `null` (some callers send it) means deletion by user id only. With an address, `ADDRESS_PLAN` in the same file
 lists the address columns of rows that carry no user id (`delete_rows` or
 `anonymise`); each entry has an executor in `ADDRESS_EXECUTORS` that filters
 by `organisationId` AND the address (case insensitive), inside the same
@@ -1347,6 +1347,22 @@ rest holds `//` or a dot segment. Check 35c also fails a frame page
 (`/settings`), a segment that starts with a dot (`/.env`) and an empty
 segment (`//`). A Lab's own API path below `/api/` that is not frame ground
 (a webhook, `/api/public/...`) stays allowed as a plain entry. A
+Embed pages: an entry with `embed: true` (a plain GET page, never with
+`methods` or `rewriteTo`, never under `/api`; check 35c) is a page the Lab's
+customers frame in their own websites. The middleware asks the frame route
+`GET /api/embed-policy?path=<page>` inside the container (`selfBaseUrl()`),
+which answers only for such an entry and calls the Lab-owned
+`embedPolicyFor(pathname)` in `src/lib/embed-policy.ts` (the object's stored
+origins and its own language, or null for an unknown object). The frame
+validates every origin (`src/lib/embed-framing.ts`: `https://host[:port]` or
+`http://`, lower case, no path, no wildcard, no keyword, at most 50) and sends
+`Content-Security-Policy: frame-ancestors <origins>`, or `'self'` when none is
+left, the object is unknown or the lookup failed. Answers are kept 5 minutes
+per path (30 s without origins, failures not at all). A language from the
+policy (`de`, `en`) reaches the page as the request header `x-lab-locale`,
+read first by `src/i18n/locale.ts`; the middleware removes a client-sent one
+everywhere. No other page gets a framing header from the frame.
+`tests/unit/embed-framing.test.ts`. A
 dynamic segment needs no pattern: `/unsubscribe` already opens every
 `/unsubscribe/<token>`. The bare `/api/platform-notifications` is not public
 (only the paths below it are; there is no route at the bare path).
@@ -1402,7 +1418,18 @@ runs the canonical tool with its scopes and area, and the call log names
 the canonical tool. Check 35e fails an alias that is not a plain string
 literal of lowercase letters, digits and `_`, a duplicate, another tool's
 name with or without the Lab prefix (`<labkey>_<name>`), and any own scope or
-area. `tools/list` never lists an alias that equals a real tool name, so a
+area. An OLD tool that an agent still calls with its OWN argument shape
+(not a plain alias) stays its own catalogue entry with `legacyOf: "<tool>"`,
+the name of the tool it stands for: it belongs to that tool's manifest entry
+(same function, area, scopes and route), so `GET /api/mcp/describe` shows it
+available exactly when that tool is, and the tool's extra right applies to it.
+It is never a manifest entry of its own and the parity test leaves it to
+`legacyToolProblems` (`src/lib/mcp/legacy-tools.ts`, run on every Lab by
+`tests/unit/parity.test.ts`): the target exists in the catalogue and the
+manifest and is no legacy entry itself, the scopes equal the function's, the
+access is not weaker, the call goes to the function's route, no aliases.
+Check 35e fails a `legacyOf` that is not one literal tool name of the
+catalogue. `tests/unit/legacy-tools.test.ts`. `tools/list` never lists an alias that equals a real tool name, so a
 read tool's annotations can never be shown for a destructive tool. The
 catalogue entry is the one place for an alias: `GET /api/mcp/describe` lists
 each alias the same way ("(old name)", German "(alter Name)") with the
@@ -1440,7 +1467,12 @@ that uses the factories. A request without any credential to a door that a
 registered OAuth door serves (`doors`) answers `401` with the door's own
 `WWW-Authenticate: Bearer resource_metadata="..."` challenge, which an MCP
 client needs to find the Lab's sign-in; without such a door the 401 carries
-no challenge. The door's machine endpoints (`/.well-known/oauth-authorization-server`,
+no challenge. At `/api/mcp` every 401 carries it (no credential, an unknown
+Lab key, an unknown or invalid token: the token's own
+`error="invalid_token"` challenge when the door gave one, else the discovery
+challenge), with `Access-Control-Expose-Headers: WWW-Authenticate` so a
+browser client can read it; the value is the door's public metadata address
+only. `tests/unit/mcp-route-challenge.test.ts` proves it at route level. The door's machine endpoints (`/.well-known/oauth-authorization-server`,
 `/.well-known/oauth-protected-resource`, `/oauth/register`, `/oauth/token`,
 `/oauth/revoke`) are public by the frame (`FRAME_PUBLIC_PATHS`); a Lab never
 lists them, and `/oauth/authorize` stays behind the Suite sign-in.
@@ -1489,7 +1521,11 @@ A Lab never asks the Suite's `/api/auth/me` itself. `signed-out` carries a
 write into its own log line; it never changes the answer. "Signed in for
 another organisation" is the Lab's own comparison of `session.organisationId`
 with the organisation it expects, never a frame state. The platform gate
-answers `unreachable` without a Suite address (`getLabGate`), and `loginUrl`
+answers `unreachable` without a Suite address (`getLabGate`); for a person
+`requireOrg()` then reports `denied: "unavailable"` (a configuration error of
+this server, "try again"), never `"blocked"`, and asks neither the gate nor
+the platform; a Suite that answers "closed" stays `"blocked"`
+(`tests/unit/rbac-access.test.ts`). Nobody gets in either way. `loginUrl`
 falls back to the plain Suite login when the return address is not a usable
 local path. `tests/unit/session-unavailable.test.ts`, `tests/unit/auth.test.ts`,
 `tests/unit/lab-extensions.test.ts`.
@@ -1539,8 +1575,14 @@ status lookup per message. All three go through the frame's
 settings next to `fetchImpl`; the reporting desk's emergency mail passes its
 own. The door's status route answers only for a uuid (the `messageId` that
 `sendMail` returned; other ids get 400 from the platform), so
-`getMailStatus` refuses any other id before the call. A Lab test with ids
-like `pm-1` uses uuids. The door has no per-call budget for mail, no
+`getMailStatus` refuses any other id before the call, exactly as the door
+would (checked against platform-api `GET /api/mail/status/:messageId`: uuid
+of the platform's own message only, never a provider message id). A Lab
+that stored `sendMail`'s `messageId` passes it as it is; a 404 means the
+platform no longer knows the message. A Lab test with ids
+like `pm-1` uses uuids. Copies: `cc` and `bcc` (lists of `{ email, name? }`,
+at most 50 each, checked and booked by the door) go through `sendMail` and
+`sendCustomerMail` unchanged; without them no field is sent. The door has no per-call budget for mail, no
 operator address and no frame-owned default sender; a Lab does not build one.
 Mail to staff goes through the reporting desk (block 30), a sender name
 through `sendCustomerMail`'s `sender.name`. Check 35m fails every file under

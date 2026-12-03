@@ -34,6 +34,10 @@ export interface MailRequest {
   /** The action part; the Lab key is prefixed automatically. */
   action: string;
   to: MailAddress[];
+  /** Copies; the door accepts up to 50 each and books them with the message. */
+  cc?: MailAddress[];
+  /** Blind copies, same rules as `cc`. */
+  bcc?: MailAddress[];
   subject: string;
   text?: string;
   html?: string;
@@ -95,6 +99,8 @@ export async function sendMail(
           organisationId: request.organisationId,
           purpose: purposeFor(request.action),
           to: request.to,
+          cc: request.cc,
+          bcc: request.bcc,
           subject: request.subject,
           text: request.text,
           html: request.html,

@@ -139,6 +139,27 @@ describe("rbac on the shared person decision", () => {
     expect(meCalls()).toBe(0);
   });
 
+  it("no Suite address in production: 'unavailable' (a configuration error), never 'blocked', and nothing is asked (round 6)", async () => {
+    vi.stubEnv("NEXT_PUBLIC_PLATFORM_URL", "");
+    for (const doorSet of [true, false]) {
+      vi.stubEnv("PLATFORM_API_URL", doorSet ? "https://platform.test" : "");
+      vi.stubEnv("PLATFORM_API_KEY", doorSet ? "examplelab-service-key" : "");
+      const org = await requireOrg();
+      expect(org.access).toBeNull();
+      expect(org.denied).toBe("unavailable");
+      expect(org.gate.allowed).toBe(false);
+      expect(await requireAccessOrNull()).toBeNull();
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("a Suite address that answers 'closed' stays 'blocked' (the gate order is unchanged)", async () => {
+    gateBody = { allowed: false, reason: "blocked" };
+    vi.stubEnv("PLATFORM_API_URL", "");
+    vi.stubEnv("PLATFORM_API_KEY", "");
+    expect((await requireOrg()).denied).toBe("blocked");
+  });
+
   it("creating a credential asks the platform past its 60 s cache", async () => {
     await requireAccessOrNull();
     await requireAccessOrNull();

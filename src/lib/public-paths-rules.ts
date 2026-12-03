@@ -19,6 +19,14 @@ export type PublicPath = {
   reason: string;
   methods?: readonly "POST"[];
   rewriteTo?: string;
+  /**
+   * A public GET page that the Lab's customers may frame in THEIR websites
+   * (round 6). The middleware asks `/api/embed-policy` for the page's allowed
+   * origins (src/lib/embed-policy.ts, Lab-owned) and sends
+   * `Content-Security-Policy: frame-ancestors ...` with exactly those, or
+   * `'self'`. Never with methods or rewriteTo, never under /api (check 35c).
+   */
+  embed?: true;
 };
 
 /** The frame's own public paths. A Lab adds its own in src/lib/public-paths.ts. */
@@ -35,6 +43,8 @@ export const FRAME_PUBLIC_PATHS: readonly string[] = [
   "/api/mcp",
   /** Platform calls: `X-API-Key` checked in each route, one key per purpose. */
   "/api/platform/",
+  /** The embed lookup of the middleware (src/lib/embed-framing.ts): public data only. */
+  "/api/embed-policy",
   /** Lab platform routes (check 35i): each route checks its own named key first. */
   "/api/lab-platform/",
   /** Notification bell proxy: the route reads the cookie itself and answers 401. */
@@ -74,6 +84,13 @@ export function isPublicPath(pathname: string, labPaths: readonly PublicPath[], 
     FRAME_PUBLIC_PATHS.some((path) => matchesPublicPath(pathname, path)) ||
     labPaths.some((entry) => labEntryApplies(entry, pathname, method))
   );
+}
+
+/** The Lab's embed entry for a GET or HEAD request of this path, or null. */
+export function embedEntryFor(pathname: string, method: string, labPaths: readonly PublicPath[]): PublicPath | null {
+  const m = method.toUpperCase();
+  if (m !== "GET" && m !== "HEAD") return null;
+  return labPaths.find((e) => e.embed === true && !e.methods && !e.rewriteTo && !e.path.startsWith("/api/") && labEntryApplies(e, pathname, m)) ?? null;
 }
 
 /** The Lab route a cookie-less POST is handed to, or null (no entry with `rewriteTo` applies). */

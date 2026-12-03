@@ -213,6 +213,20 @@ export function verifierProblems(list: readonly BearerVerifier[]): string[] {
   return out;
 }
 
+/**
+ * The discovery challenge (`WWW-Authenticate: Bearer resource_metadata=...`)
+ * of the first registered OAuth door that serves `door`, or null. Only the
+ * public metadata address; a Lab without such a door gets null.
+ */
+export function discoveryChallenge(list: readonly BearerVerifier[], door: BearerDoor): string | null {
+  for (const verifier of list) {
+    if (!verifier.doors.includes(door) || !verifier.noTokenChallenge) continue;
+    const value = verifier.noTokenChallenge();
+    if (value) return value;
+  }
+  return null;
+}
+
 /** The one verifier whose property the token carries, or null. Two = a registration error. */
 export function selectVerifier(token: string, list: readonly BearerVerifier[]): BearerVerifier | null {
   const hits = list.filter((v) => v.matches(token));
