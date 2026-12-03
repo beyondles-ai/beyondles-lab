@@ -109,7 +109,7 @@
     "src/lib/tool-door/obo-door.ts": "774c3550ac0a422701505ad6f0b3a7f32243a69358c6f6ed80850192fef34a29",
     "src/lib/tool-door/release-gate.ts": "84c857732098f3cee67b84990eb95d5bd97ffc29924b46ea6d6df353c63d166a",
     "src/lib/zip-stream.ts": "1a1a673ec866a2262a9c5ecd501697f06ea0385d20296111c5b957c515126c75",
-    "src/middleware.ts": "3b7523004108239754e32664f98128830369762aa264ec95c767f2234d5c1381",
+    "src/middleware.ts": "137ec4f3be875fb157bc79a2ec3cc7c489e1ebeb3ec56f5a3c121c01374cb88e",
     "src/server/jobs/alert.ts": "86c75d81109fbcf0d72aadb6e3edfd5f8c2c3817d620160659524b14f29a2b90",
     "src/server/jobs/contract-edges.ts": "dd49a8482535fa1771a4cbd43b7db1154c7e7450a9437ff4d06a5ced73c12423",
     "src/server/jobs/deletion-guard.ts": "c9a27177c33e6ddb19b8534e717f4499f195fc33dde6f9690653e88b64fed885",

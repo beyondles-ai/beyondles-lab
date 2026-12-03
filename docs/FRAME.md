@@ -1874,14 +1874,29 @@ other importer of the helper. Domains the customer verifies at run time and
 the Lab keeps in its database cannot be read on the edge: the Lab sets
 `CUSTOMER_DOMAINS_FROM_DATABASE = true` (a literal) in the same file; the
 middleware then forwards a host that is not the Lab's own (from
-`NEXT_PUBLIC_APP_URL`) as `x-lab-host` on `LAB_PUBLIC_PATHS` only (a closed
-path on such a host still goes to the Suite login, without the header), and
+`NEXT_PUBLIC_APP_URL`) as `x-lab-host` on `LAB_PUBLIC_PATHS` only, and
 the public page or route calls `resolveCustomerHost(headers, lookup)` from
 the frame file `src/lib/customer-host.ts` with its own database lookup; only
 a row with `verified === true` counts, anything else is no customer. Never
 for sign-in, callbacks, mails or absolute links. Check 35f also fails a flag
 that is not a literal and any other `src/` file that names `x-lab-host`.
-`tests/unit/customer-host-database.test.ts`. Block 29 accepts the plain `host` read in
+`tests/unit/customer-host-database.test.ts`.
+**Foreign hosts answer 404.** With either switch on, every host that is
+not the Lab's own address (`NEXT_PUBLIC_APP_URL`) and not loopback
+(`localhost`, `127.0.0.1`, `0.0.0.0`, where the container's own health check
+arrives), verified or not, reaches only `LAB_PUBLIC_PATHS` and the frame
+icons `/icon.png`, `/apple-icon.png`, `/icon-maskable.png`. Every other path
+answers 404 in the middleware, before the machine routes (`/api/v1`,
+`/api/mcp`, `/api/platform`, `/api/lab-platform`, `/oauth`,
+`/.well-known`), before `/api/health` and before the sign-in redirect, with
+or without a cookie or key. `/_next/static`, `/_next/image` and
+`/favicon.ico` never run through the middleware (its matcher), so a public
+page on a customer's domain loads its scripts, styles and images. Whether a
+domain is a customer's is still decided by the page for public paths
+(`resolveCustomerHost`). Reason: on a customer's domain the operator area
+sent people to the Suite sign-in and the machine routes answered.
+`tests/unit/middleware-customer-domains.test.ts`,
+`tests/unit/middleware-customer-domains-database.test.ts`. Block 29 accepts the plain `host` read in
 `src/lib/request-host.ts` only; `x-forwarded-*` there and `host` anywhere
 else still fail. This is a narrow relaxation of rule 29 and is on the
 owner's list. `tests/unit/customer-domains.test.ts` (kept by every Lab, block

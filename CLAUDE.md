@@ -344,8 +344,10 @@ Never change (this is the frame, reviewed centrally):
   only in `src/lib/contract-check.ts`: paths from `CONTRACT_PROBE_EDGES`,
   `maxTokens` at most 8 or at least 1024 (`/api/llm/route` is the free routing question), guarded by `contractProbeAllowed()` (blocks 25/27). Media (image, speech, music, video jobs and their download) only through `src/lib/platform/media.ts`, a video always with its `callerKey` (check 35q). Absolute links from `publicBaseUrl()`, a self-call from `selfBaseUrl()` (`src/lib/self-address.ts`, the one loopback literal; block 29). A colour the customer stored only through `customerColourStyle()` / `<CustomerColour>`, never another colour in an inline style (block 13). Destructive actions ask with `<ConfirmForm>` (`disabled`, `triggerTestId` allowed) and check `isConfirmed(formData)` on the server. A daily backup only as `pre-deploy-dump.sh dump <dir> -- <command>` per part (block 22). Alert flags may sit in a bash array that always holds all three, also through a spread of an unchanged array set on an earlier line (block 17). `PLATFORM_SSO_URL` only as the fallback in one file until 2027-01-31 (block 4). The legal footer is the frame's; a Lab adds none. A change between two values is written in words ("moved from {from} to {to}"), never with an arrow. Public pages under a
   customer's own domain: switch on `CUSTOMER_DOMAINS_ENABLED` in
-  `src/lib/customer-domains.ts` and match only verified domains; such a host
-  reaches only `LAB_PUBLIC_PATHS` (check 35f). Domains kept in the database:
+  `src/lib/customer-domains.ts` and match only verified domains; every host
+  that is not the Lab's own address or loopback (verified or not) reaches
+  only `LAB_PUBLIC_PATHS` and the frame icons; everything else is 404, also
+  the machine routes and the sign-in (check 35f). Domains kept in the database:
   `CUSTOMER_DOMAINS_FROM_DATABASE = true` and `resolveCustomerHost()` from
   `src/lib/customer-host.ts` (verified rows only) in the public page. The host is read only by
   `src/lib/request-host.ts`, never for callbacks, mail or addresses.
