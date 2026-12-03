@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { deployConfFindings } from "../../scripts/support/deploy-conf.mjs";
 import {
   deployFindings,
   joinedLines,
@@ -188,6 +189,83 @@ describe("block 22: deploy and shell scripts", () => {
       "ops/deploy/staging-auto-deploy.sh:3: seeds a database",
       "ops/deploy/staging-auto-deploy.sh:4: restarts a container",
       "ops/deploy/staging-auto-deploy.sh:5: git clean deletes the untracked .env of the server",
+    ]);
+  });
+});
+
+describe("block 22: ops/deploy/deploy.conf (extra services, mail declaration)", () => {
+  const compose = [
+    "services:",
+    "  postgres:",
+    "    image: postgres:16",
+    "  app:",
+    "    image: ${APP_IMAGE:-examplelab-app:latest}",
+    "    build:",
+    "      context: ..",
+    "      dockerfile: docker/Dockerfile",
+    "  worker:",
+    "    image: ${APP_IMAGE:-examplelab-app:latest}",
+    "    command: npm run worker",
+    "  jobs:",
+    "    build:",
+    "      context: ..",
+    "      dockerfile: docker/Dockerfile",
+    "  toolchain:",
+    "    build:",
+    "      dockerfile: docker/Dockerfile",
+    "    profiles:",
+    "      - tools",
+    "  redis:",
+    "    image: redis:7",
+    "",
+  ].join("\n");
+  const base = { "ops/deploy/staging-auto-deploy.sh": "#!/bin/bash\n", "docker/docker-compose.yml": compose };
+
+  it("passes the template's own files", () => {
+    expect(
+      deployConfFindings(
+        ctxOf(
+          fromRepo(
+            "ops/deploy/production-deploy.sh",
+            "ops/deploy/staging-auto-deploy.sh",
+            "ops/deploy/deploy.conf",
+            "docker/docker-compose.yml",
+          ),
+        ),
+      ),
+    ).toEqual([]);
+  });
+
+  it("passes a Lab with a worker and a jobs service when both are listed", () => {
+    expect(deployConfFindings(ctxOf({ ...base, "ops/deploy/deploy.conf": "services=worker jobs\nmail=yes\n" }))).toEqual([]);
+  });
+
+  it("fails a missing file, an unlisted service of the same image, an unknown name and a bad key", () => {
+    expect(deployConfFindings(ctxOf(base))).toEqual([expect.stringContaining("ops/deploy/deploy.conf: missing")]);
+    const out = deployConfFindings(
+      ctxOf({ ...base, "ops/deploy/deploy.conf": "services=worker wroker app toolchain\nmail=maybe\nport=1\n" }),
+    );
+    expect(out.map((f: string) => f.split(";")[0])).toEqual([
+      'ops/deploy/deploy.conf:3: unknown line "port=1"',
+      'ops/deploy/deploy.conf:1: services names "wroker", which is no service of docker/docker-compose.yml',
+      'ops/deploy/deploy.conf:1: services names "app"',
+      'ops/deploy/deploy.conf:1: services names "toolchain", a one-shot service with profiles:',
+      "ops/deploy/deploy.conf:1: docker/docker-compose.yml service \"jobs\" runs the Lab's image but is not in services=",
+      'ops/deploy/deploy.conf:2: mail= must be yes or no, not "maybe"',
+    ]);
+  });
+
+  it("fails mail=no while the Lab's code sends mail, and passes it when nothing does", () => {
+    const conf = { ...base, "ops/deploy/deploy.conf": "services=worker jobs\nmail=no\n" };
+    expect(
+      deployConfFindings(ctxOf({ ...conf, "src/lib/platform/mail.ts": "export async function sendMail() {}\nsendMail();\n" })),
+    ).toEqual([]);
+    expect(
+      deployConfFindings(
+        ctxOf({ ...conf, "src/server/services/notice.ts": 'import { sendCustomerMail } from "x";\nawait sendCustomerMail({});\n' }),
+      ),
+    ).toEqual([
+      expect.stringContaining("src/server/services/notice.ts:2: sends mail although ops/deploy/deploy.conf declares mail=no"),
     ]);
   });
 });

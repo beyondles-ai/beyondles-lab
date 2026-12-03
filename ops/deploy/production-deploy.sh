@@ -57,6 +57,40 @@ DUMP_MAX_DAYS="${PRE_DEPLOY_DUMP_MAX_DAYS:-7}"
 # Whole days, never 0 (and no leading zero: bash would read 08 as octal).
 [[ "$DUMP_MAX_DAYS" =~ ^[1-9][0-9]*$ ]] || DUMP_MAX_DAYS=7
 
+# Lab-owned settings (ops/deploy/deploy.conf, checked by block 22): one value
+# of `key=value`, comments and blanks dropped. Read after the reset, so the
+# list always belongs to the commit being deployed.
+deploy_conf() {
+  [ -r "$REPO/ops/deploy/deploy.conf" ] || return 0
+  sed -n "s/^[[:space:]]*$1[[:space:]]*=//p" "$REPO/ops/deploy/deploy.conf" | tail -n 1 | tr -d '
+' | sed 's/#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//'
+}
+# The services of deploy.conf in EXTRA_SERVICES; fails when a name is not a
+# service of the compose files (a typo must never leave old code running).
+read_extra_services() {
+  EXTRA_SERVICES=()
+  local known svc
+  known=" $("${COMPOSE[@]}" config --services | tr '
+' ' ') "
+  for svc in $(deploy_conf services); do
+    if [[ ! "$svc" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || [ "$svc" = app ] || [[ "$known" != *" $svc "* ]]; then
+      say "deploy.conf names '$svc', which is not an extra service of docker/docker-compose.yml"
+      return 1
+    fi
+    EXTRA_SERVICES+=("$svc")
+  done
+}
+# Waits up to 90 s until a service's container reports healthy.
+service_healthy() {
+  local i health
+  for i in $(seq 1 45); do
+    health="$("${COMPOSE[@]}" ps "$1" --format '{{.Health}}' 2>/dev/null | head -n 1)"
+    [ "$health" = "healthy" ] && return 0
+    sleep 2
+  done
+  return 1
+}
+
 say() { echo "[$(date '+%F %T')] $*" | tee -a "$LOG"; }
 
 # Age rule first, then keep at most the 5 newest. Minutes, not -mtime: find
@@ -86,8 +120,21 @@ git reset --hard "origin/$BRANCH"
 
 COMPOSE=(docker compose --env-file "$REPO/.env" -f "$REPO/docker/docker-compose.yml")
 
-say "[build]"
-"${COMPOSE[@]}" build app toolchain 2>&1 | tee -a "$LOG" | tail -3
+# Loud mail door: a Lab that sends mail never goes live with the door off
+# (every customer mail would fail). Checked before build and migration; the
+# line names the settings only, never their values.
+MAIL_DECLARED="$(deploy_conf mail)"
+if [ "$MAIL_DECLARED" != "no" ]; then
+  MAIL_SWITCH="$(host_setting PLATFORM_MAIL_ENABLED | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+  if [ "$MAIL_SWITCH" != "true" ] || [ -z "$(host_setting PLATFORM_API_URL)" ] || [ -z "$(host_setting PLATFORM_API_KEY)" ]; then
+    say "MAIL DOOR OFF: set PLATFORM_MAIL_ENABLED=true, PLATFORM_API_URL and PLATFORM_API_KEY in the .env, or declare mail=no in ops/deploy/deploy.conf. Stopped before the migration."
+    exit 1
+  fi
+fi
+read_extra_services
+
+say "[build] app toolchain ${EXTRA_SERVICES[*]}"
+"${COMPOSE[@]}" build app toolchain "${EXTRA_SERVICES[@]}" 2>&1 | tee -a "$LOG" | tail -3
 
 say "[db up]"
 "${COMPOSE[@]}" up -d postgres >>"$LOG" 2>&1
@@ -110,8 +157,8 @@ prune_dumps || say "WARNING: could not prune every pre-deploy dump in $BACKUPS"
 say "[migrate]"
 "${COMPOSE[@]}" run --rm --no-deps toolchain npx prisma migrate deploy 2>&1 | tee -a "$LOG" | tail -3
 
-say "[swap containers]"
-"${COMPOSE[@]}" up -d app 2>&1 | tee -a "$LOG" | tail -2
+say "[swap containers] app ${EXTRA_SERVICES[*]}"
+"${COMPOSE[@]}" up -d app "${EXTRA_SERVICES[@]}" 2>&1 | tee -a "$LOG" | tail -2
 
 say "[health]"
 ok=0
@@ -128,4 +175,14 @@ if [ "${ACCESS_DOOR:-}" != "ok" ]; then
   exit 1
 fi
 say "[access door] ok"
+if [ "$MAIL_DECLARED" != "no" ]; then
+  MAIL_DOOR="$(curl -s --max-time 10 "http://127.0.0.1:${PORT}/api/health" | grep -oE '"mail":"[a-z_]+"' | cut -d'"' -f4)" || MAIL_DOOR=""
+  [ "${MAIL_DOOR:-}" = "on" ] || { say "MAIL DOOR NOT ON on :${PORT} (mail='${MAIL_DOOR:-empty}')"; exit 1; }
+  say "[mail door] on"
+fi
+# Every listed service runs the new image and is healthy, or the deploy fails.
+for svc in "${EXTRA_SERVICES[@]}"; do
+  service_healthy "$svc" || { say "SERVICE NOT HEALTHY: $svc (listed in ops/deploy/deploy.conf)"; exit 1; }
+  say "[service] $svc healthy"
+done
 say "deploy OK: $(git rev-parse --short @)"

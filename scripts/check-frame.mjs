@@ -96,6 +96,7 @@ import {
   migrationBaseBranch,
   migrationFindings,
 } from "./support/migrations.mjs";
+import { deployConfFindings } from "./support/deploy-conf.mjs";
 import { deployFindings } from "./support/deploy-rules.mjs";
 import { staffMailFindings } from "./support/staff-mail.mjs";
 import {
@@ -1008,7 +1009,11 @@ export function labBlocks(manifest) {
     { id: "19", title: "runtime pins", run: runtimePinFindings },
     { id: "20", title: "no build-time downloads", run: buildDownloadFindings },
     { id: "21", title: "repo hygiene", run: repoHygieneFindings },
-    { id: "22", title: "deploy and shell scripts", run: deployFindings },
+    {
+      id: "22",
+      title: "deploy and shell scripts",
+      run: (ctx) => [...deployFindings(ctx), ...deployConfFindings(ctx)],
+    },
     { id: "23", title: "Compose services", run: composeFindings },
     { id: "24", title: "migration folders", run: migrationFindings },
     { id: "25", title: "AI token floor", run: tokenFloorFindings },
