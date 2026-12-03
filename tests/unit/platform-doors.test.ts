@@ -305,6 +305,26 @@ describe("media.ts", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it("passes an image quality to the door; without one the door's default applies", async () => {
+    const { seen, fetchImpl } = platform(() => ok({ model: "img-1", provider: "openai", artefacts: [] }));
+    const base = { organisationId: ORG, action: "cover", choice: { level: "economy" as const }, prompt: "p" };
+    for (const quality of ["low", "medium", "high"] as const) {
+      expect((await generateImage({ ...base, quality }, fetchImpl)).ok).toBe(true);
+    }
+    expect(seen.map((s) => s.body.quality)).toEqual(["low", "medium", "high"]);
+    await generateImage(base, fetchImpl);
+    expect("quality" in seen[3].body).toBe(false);
+  });
+
+  it("refuses an unknown image quality before any call", async () => {
+    const { fetchImpl } = platform(() => ok({}));
+    const base = { organisationId: ORG, action: "x", choice: { level: "economy" as const }, prompt: "p" };
+    // @ts-expect-error the type allows only low, medium and high
+    const result = await generateImage({ ...base, quality: "ultra" }, fetchImpl);
+    expect(result).toMatchObject({ ok: false, code: "VALIDATION" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it("never retries a lost answer: the image may already be billed", async () => {
     const network = vi.fn(async () => Promise.reject(new TypeError("socket hang up"))) as unknown as typeof fetch;
     const result = await generateImage({ organisationId: ORG, action: "x", choice: { level: "economy" }, prompt: "p" }, network, { sleep: noSleep });

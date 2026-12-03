@@ -211,6 +211,23 @@ function noTokenChallenge(request: Request): Record<string, string> {
 }
 
 /**
+ * The challenge of a 401 for a token of a registered verifier: the refusal
+ * challenge of the registered OAuth door that serves this door (with
+ * `resource_metadata`, so an agent finds where to sign in again), else the
+ * plain invalid_token challenge. A Lab without an OAuth door answers as before.
+ */
+function refusedTokenChallenge(request: Request, verifier: BearerVerifier): Record<string, string> {
+  const door = doorOf(request);
+  if (verifier.doors.includes(door) && verifier.refusedTokenChallenge) {
+    const own = verifier.refusedTokenChallenge();
+    if (/(^|[\s,])resource_metadata=/.test(own)) return { "WWW-Authenticate": own };
+  }
+  const discovery = discoveryChallenge(BEARER_VERIFIERS, door);
+  if (discovery) return { "WWW-Authenticate": `${discovery}, error="invalid_token"` };
+  return { ...INVALID_TOKEN_CHALLENGE };
+}
+
+/**
  * Reads the credential, checks it and returns organisation plus view.
  * Key path: 401 for missing, unknown or revoked (all three answer the same, so
  * a guessed key learns nothing). 403/503 only after that.
@@ -453,9 +470,7 @@ async function requireRegisteredBearer(
 ): Promise<ApiKeyContext> {
   // A door the verifier is not registered for answers as if no credential was sent.
   if (!verifier.doors.includes(doorOf(request))) {
-    throw new ApiError(401, "unauthorized", "This kind of token is not accepted at this door.", undefined, {
-      ...INVALID_TOKEN_CHALLENGE,
-    });
+    throw new ApiError(401, "unauthorized", "This kind of token is not accepted at this door.", undefined, refusedTokenChallenge(request, verifier));
   }
   const outcome = await verifier.verify(token);
   if (!outcome.ok) {
@@ -475,9 +490,7 @@ async function requireRegisteredBearer(
   }
   const { organisationId, userId, tokenId, clientId, issuedAt, organisationName } = outcome.verified;
   if (!UUID_SHAPE.test(organisationId) || !userId) {
-    throw new ApiError(401, "unauthorized", "The access token names no organisation or person.", undefined, {
-      ...INVALID_TOKEN_CHALLENGE,
-    });
+    throw new ApiError(401, "unauthorized", "The access token names no organisation or person.", undefined, refusedTokenChallenge(request, verifier));
   }
 
   const release = await checkLabReleased(organisationId, { localMode: localFallbackAllowed() });
@@ -504,7 +517,7 @@ async function requireRegisteredBearer(
             ? "The person of this token is no longer a member of the organisation."
             : "This token was issued before the person's access was withdrawn. Sign in again.",
           undefined,
-          { ...INVALID_TOKEN_CHALLENGE },
+          refusedTokenChallenge(request, verifier),
         );
       case "KEY_OWNER_NO_ACCESS":
         throw new ApiError(403, "no_product_access", "The person of this token has no access to this Lab.");

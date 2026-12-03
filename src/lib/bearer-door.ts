@@ -77,6 +77,12 @@ export interface BearerVerifier {
    * `resource_metadata`. Only the OAuth door has one.
    */
   noTokenChallenge?(): string | null;
+  /**
+   * The `WWW-Authenticate` value for a token of this verifier that is refused
+   * after it verified (person gone, access withdrawn, no organisation). Only
+   * the OAuth door has one; it carries `resource_metadata`.
+   */
+  refusedTokenChallenge?(): string;
 }
 
 interface Common {
@@ -123,6 +129,9 @@ export function oauthDoorVerifier(options: Common & { door: OAuthDoorLike }): Be
       } catch {
         return null;
       }
+    },
+    refusedTokenChallenge(): string {
+      return challenge();
     },
     async verify(token: string): Promise<BearerOutcome> {
       let verdict: OAuthDoorVerdict;
