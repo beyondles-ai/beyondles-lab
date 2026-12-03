@@ -10,5 +10,8 @@
  * No imports in this file.
  *
  * Example: { path: "/share", reason: "read-only share page opened by a link token" }
+ * A page customers frame in their own websites adds `embed: true` and
+ * answers its origins in src/lib/embed-policy.ts:
+ *   { path: "/embed", reason: "chat window framed on customer sites", embed: true }
  */
 export const LAB_PUBLIC_PATHS: readonly { path: string; reason: string }[] = [];

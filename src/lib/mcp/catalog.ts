@@ -43,6 +43,13 @@ export interface ToolDefinition extends ToolMarker {
    * Lowercase letters, digits and `_`, unique, never another tool's name.
    */
   aliases?: readonly string[];
+  /**
+   * Only on an OLD tool kept as its own entry with its own argument shape
+   * (not a plain alias): the name of the tool it stands for. It then shares
+   * that tool's function, area, scopes and route, and is never a manifest
+   * entry of its own (`src/lib/mcp/legacy-tools.ts`, check 35e).
+   */
+  legacyOf?: string;
   scopes: readonly Scope[];
   description: string;
   inputSchema: {

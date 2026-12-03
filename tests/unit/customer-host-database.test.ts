@@ -30,21 +30,21 @@ const on = (host: string, path: string, extra: Record<string, string> = {}) =>
   new NextRequest(`https://examplelab.test${path}`, { headers: { host, ...extra } });
 
 describe("middleware: database customer domains", () => {
-  it("forwards a foreign host as x-lab-host on a Lab public path only", () => {
-    const res = middleware(on("book.customer.test", "/book/slot"));
+  it("forwards a foreign host as x-lab-host on a Lab public path only", async () => {
+    const res = await middleware(on("book.customer.test", "/book/slot"));
     expect(res.headers.get("x-middleware-request-x-lab-host")).toBe("book.customer.test");
   });
 
-  it("never forwards the Lab's own host, and a closed path still goes to the Suite login", () => {
-    const own = middleware(on("examplelab.test", "/book/slot"));
+  it("never forwards the Lab's own host, and a closed path still goes to the Suite login", async () => {
+    const own = await middleware(on("examplelab.test", "/book/slot"));
     expect(own.headers.get("x-middleware-request-x-lab-host")).toBeNull();
-    const closed = middleware(on("book.customer.test", "/notes"));
+    const closed = await middleware(on("book.customer.test", "/notes"));
     expect(closed.headers.get("location")).toContain("https://suite.test/login");
     expect(closed.headers.get("x-middleware-request-x-lab-host")).toBeNull();
   });
 
-  it("drops a client-sent x-lab-host on the Lab's own host", () => {
-    const res = middleware(on("examplelab.test", "/book/slot", { "x-lab-host": "evil.test" }));
+  it("drops a client-sent x-lab-host on the Lab's own host", async () => {
+    const res = await middleware(on("examplelab.test", "/book/slot", { "x-lab-host": "evil.test" }));
     expect(res.headers.get("x-middleware-request-x-lab-host")).toBeNull();
   });
 });
@@ -69,7 +69,7 @@ describe("check 35f: database mode", () => {
   const base =
     "export const CUSTOMER_DOMAINS_ENABLED = false;\nexport function isCustomerDomain(host: string): boolean { void host; return false; }\n";
 
-  it("passes the literal flag and a page that resolves through the frame helper", () => {
+  it("passes the literal flag and a page that resolves through the frame helper", async () => {
     expect(
       customerDomainFindings([
         domains(`${base}export const CUSTOMER_DOMAINS_FROM_DATABASE = true;`),
@@ -78,7 +78,7 @@ describe("check 35f: database mode", () => {
     ).toEqual([]);
   });
 
-  it("fails a flag that is not a literal and a Lab file that reads x-lab-host itself", () => {
+  it("fails a flag that is not a literal and a Lab file that reads x-lab-host itself", async () => {
     const findings = customerDomainFindings([
       domains(`${base}export const CUSTOMER_DOMAINS_FROM_DATABASE = process.env.X === "1";`),
       { rel: "src/app/book/page.tsx", text: 'const h = (await headers()).get("x-lab-host");' },

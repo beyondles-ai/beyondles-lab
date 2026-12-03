@@ -196,6 +196,28 @@ describe("check 35e: legacy tool aliases", () => {
     expect(findings.length).toBeGreaterThanOrEqual(4);
     expect(findings.every((f) => f.includes("check 35e"))).toBe(true);
   });
+
+  it("passes a legacy entry whose legacyOf is one literal tool name of the catalogue (round 6)", () => {
+    const text = [
+      "name: `${TOOL_PREFIX}source_list`,",
+      'name: "examplelab_thing_sources",',
+      "legacyOf: `${TOOL_PREFIX}source_list`,",
+      'name: "examplelab_thing_run",',
+      'legacyOf: "examplelab_thing_sources",',
+    ].join("\n");
+    expect(toolAliasFindings([{ rel, text }])).toEqual([]);
+  });
+
+  it("fails a computed legacyOf and one that names no tool", () => {
+    const findings = toolAliasFindings([
+      {
+        rel,
+        text: ["name: `${TOOL_PREFIX}source_list`,", "legacyOf: target,", 'legacyOf: "examplelab_nothing",', "legacyOf: `${TOOL_PREFIX}gone`,"].join("\n"),
+      },
+    ]);
+    expect(findings).toHaveLength(3);
+    expect(findings.every((f) => f.includes("check 35e"))).toBe(true);
+  });
 });
 
 describe("check 35g: the MCP self-call dev port equals the dev script", () => {

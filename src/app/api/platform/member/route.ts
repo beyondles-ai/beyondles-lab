@@ -22,7 +22,8 @@ import { deletePerson } from "@/server/services/platform-delete-member";
  *    answers;
  *  - an optional JSON body `{ "email": "<address>" }` (docs/FRAME.md 7c,
  *    item 2): with an address the Lab also erases rows that hang only on it
- *    (ADDRESS_PLAN). No body or an empty body: deletion by user id only.
+ *    (ADDRESS_PLAN). No body, an empty body or the JSON value `null`:
+ *    deletion by user id only.
  *    A body that is not a JSON object, or an invalid address: `400
  *    VALIDATION`. The address is never echoed or logged;
  *  - `Cache-Control: no-store` on EVERY answer, errors included.
@@ -42,7 +43,9 @@ async function readEmail(request: NextRequest): Promise<string | null | false> {
   } catch {
     return false;
   }
-  if (typeof body !== "object" || body === null || Array.isArray(body)) return false;
+  // Some callers send the JSON value `null` for "no body": the same as none.
+  if (body === null) return null;
+  if (typeof body !== "object" || Array.isArray(body)) return false;
   const supplied = (body as { email?: unknown }).email;
   if (supplied === undefined || supplied === null) return null;
   const parsed = emailSchema.safeParse(supplied);

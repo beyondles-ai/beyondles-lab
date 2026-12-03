@@ -427,9 +427,19 @@ describe("person deletion by address (docs/FRAME.md 7c, item 2)", () => {
     expect(executor).not.toHaveBeenCalled();
   });
 
+  it("a JSON body that is literally null is no body: deletion by user id only, nothing more (round 6)", async () => {
+    vi.stubEnv("PLATFORM_DELETE_KEY", "right");
+    for (const body of ["null", " null ", "\nnull\n"]) {
+      const res = await DELETE(req(query, "right", body));
+      expect(res.status, JSON.stringify(body)).toBe(200);
+      expect(((await res.json()) as { data: { userId: string } }).data.userId).toBe(USER);
+    }
+    expect(executor).not.toHaveBeenCalled();
+  });
+
   it("answers 400 VALIDATION for a body that is not a JSON object or an invalid address", async () => {
     vi.stubEnv("PLATFORM_DELETE_KEY", "right");
-    for (const body of ["not json", "[]", '"x"', '{"email":"nope"}', '{"email":42}', JSON.stringify({ email: `${"a".repeat(320)}@x.de` })]) {
+    for (const body of ["not json", "nul", "[null]", "0", "false", "[]", '"x"', '{"email":"nope"}', '{"email":42}', JSON.stringify({ email: `${"a".repeat(320)}@x.de` })]) {
       const res = await DELETE(req(query, "right", body));
       expect(res.status, body).toBe(400);
       expect(((await res.json()) as { error: { code: string } }).error.code).toBe("VALIDATION");

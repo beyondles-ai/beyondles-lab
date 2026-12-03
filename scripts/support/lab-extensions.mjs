@@ -156,6 +156,7 @@ const RESERVED_PATHS = [
   "/api/platform",
   "/api/platform-notifications",
   "/api/lab-platform",
+  "/api/embed-policy",
   "/kein-zugriff",
   // Frame pages under src/app/(app): the signed-in settings page.
   "/settings",
@@ -165,7 +166,7 @@ const RESERVED_PATHS = [
   "/oauth/token",
   "/oauth/revoke",
 ];
-const ENTRY = /\{\s*path\s*:\s*(["'`])([^"'`]*)\1\s*,\s*reason\s*:\s*(["'`])([^"'`]*)\3\s*(?:,\s*methods\s*:\s*\[([^\]]*)\]\s*)?(?:,\s*rewriteTo\s*:\s*(["'`])([^"'`]*)\6\s*)?,?\s*\}/g;
+const ENTRY = /\{\s*path\s*:\s*(["'`])([^"'`]*)\1\s*,\s*reason\s*:\s*(["'`])([^"'`]*)\3\s*(?:,\s*methods\s*:\s*\[([^\]]*)\]\s*)?(?:,\s*rewriteTo\s*:\s*(["'`])([^"'`]*)\6\s*)?(?:,\s*embed\s*:\s*([A-Za-z0-9_"'`]+)\s*)?,?\s*\}/g;
 
 function segmentOverlap(a, b) {
   return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
@@ -211,6 +212,15 @@ export function publicPathFindings(files) {
       // never any other Lab route, never the entry's own path, never "//".
       if (!/^\/api\/public(\/[a-z0-9][a-z0-9_-]*)+$/.test(target) || target === path.replace(/\/+$/, ""))
         out.push(`${PUBLIC_PATHS_FILE}: ${name} rewrites to "${m[7]}", which is not a dedicated literal route below /api/public/ ${why}`);
+    }
+    if (m[8] !== undefined) {
+      // An embed page (round 6): a public GET page that a customer's site may
+      // frame, with frame-ancestors from src/lib/embed-policy.ts. Never a
+      // route, never with methods or a rewrite.
+      if (m[8] !== "true") out.push(`${PUBLIC_PATHS_FILE}: ${name} has embed: ${m[8]}; write embed: true or leave it out ${why}`);
+      if (methods || m[7] !== undefined)
+        out.push(`${PUBLIC_PATHS_FILE}: ${name} is an embed page with methods or rewriteTo; an embed page is a plain GET page ${why}`);
+      if (/^\/api(\/|$)/.test(path)) out.push(`${PUBLIC_PATHS_FILE}: ${name} is an embed entry under /api; embed is for pages ${why}`);
     }
   }
   if (parsed !== listed)
@@ -300,6 +310,21 @@ export function toolAliasFindings(files) {
       if (toolNames.has(name) || fullNames.has(name)) out.push(`${CATALOG_FILE}: alias "${name}" is another tool's name ${why}`);
       seen.add(name);
     }
+  }
+  // A legacy tool kept as its own entry names the tool it stands for in
+  // `legacyOf`: one literal name of a tool of this file, nothing computed
+  // (run-time rules: src/lib/mcp/legacy-tools.ts, legacyToolProblems).
+  const literalNames = new Set([...code.matchAll(/\bname\s*:\s*["']([a-z0-9_]+)["']/g)].map((m) => m[1]));
+  for (const m of code.matchAll(/\blegacyOf\s*:\s*(`[^`\n]*`|"[^"\n]*"|'[^'\n]*'|[^,\n}]+)/g)) {
+    const raw = m[1].trim();
+    const prefixed = raw.match(/^`\$\{TOOL_PREFIX\}([a-z0-9_]+)`$/);
+    const literal = raw.match(/^(["'])([a-z0-9_]+)\1$/);
+    if (!prefixed && !literal) {
+      out.push(`${CATALOG_FILE}: legacyOf ${raw} is not one literal tool name ${why}`);
+      continue;
+    }
+    const known = prefixed ? toolNames.has(prefixed[1]) : literalNames.has(literal[2]) || fullNames.has(literal[2]);
+    if (!known) out.push(`${CATALOG_FILE}: legacyOf ${raw} names no tool of this catalogue ${why}`);
   }
   return out;
 }

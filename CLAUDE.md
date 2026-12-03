@@ -97,24 +97,28 @@ Change freely (this is the product):
   kept only so export and deletion cover its old rows (`{ model, reason }`,
   in both platform-export and platform-delete, nothing writes to it; block 33).
 - `src/lib/public-paths.ts` — the Lab's own public paths (`{ path, reason }`,
-  optional `methods: ["POST"]` and then `rewriteTo: "/api/public/..."`, one file
+  optional `methods: ["POST"]` and then `rewriteTo: "/api/public/..."`, or
+  `embed: true` for a page customers frame in their sites, one file
   extension allowed in the last segment; no imports, never at or above a
   frame path or frame page, no dot segment or `//`); each route there answers 401 or 404 itself, never a redirect
   (check 35c).
+- `src/lib/embed-policy.ts` — `embedPolicyFor(pathname)`: the stored origins
+  (and own language) of the object behind an `embed: true` page, or null; the
+  frame validates them and sends `frame-ancestors` (never a wildcard).
 - `README.md` (the one sentence and the product description), `docs/OFFEN.md`.
 
 Never change (this is the frame, reviewed centrally):
 - `src/lib/auth.ts`, `src/middleware.ts`, `src/lib/jwt-guard.ts`,
   `src/instrumentation.ts`, `src/lib/rbac.ts`, `src/lib/access-rules.ts`,
   `src/lib/platform-access.ts`, `src/lib/platform/**`, `src/lib/api-auth.ts`,
-  `src/lib/api-keys.ts`, `src/lib/credential.ts`, `src/lib/bearer-door.ts`, `src/lib/lab-platform-door.ts`, `src/lib/request-host.ts`, `src/lib/customer-host.ts`, `src/lib/self-address.ts`, `src/lib/customer-colour.ts`, `src/lib/confirm.ts`, `src/components/frame/**`, `src/lib/public-paths-rules.ts`, `src/lib/zip-stream.ts`, `src/lib/api-errors.ts`, `src/lib/service-errors.ts`,
+  `src/lib/api-keys.ts`, `src/lib/credential.ts`, `src/lib/bearer-door.ts`, `src/lib/lab-platform-door.ts`, `src/lib/request-host.ts`, `src/lib/customer-host.ts`, `src/lib/self-address.ts`, `src/lib/customer-colour.ts`, `src/lib/confirm.ts`, `src/components/frame/**`, `src/lib/public-paths-rules.ts`, `src/lib/embed-framing.ts`, `src/lib/mcp/legacy-tools.ts`, `src/lib/zip-stream.ts`, `src/lib/api-errors.ts`, `src/lib/service-errors.ts`,
   `src/lib/scopes.ts` (except `LAB_SCOPES` and `LAB_SCOPE_FLAGS`), `src/lib/rate-limit.ts`, `src/lib/actor.ts`,
   `src/lib/audit.ts`, `src/lib/subject-erasure.ts`, `src/lib/tool-door/**`, `src/lib/platform-client/**`,
   `src/lib/brain-client/**`, `src/lib/doors/**` and `src/lib/notifications/**`
   (generated from `beyondles-ai/beyondles-shared`), `src/app/api/platform-notifications/**`,
   `src/server/machine-door.ts`,
   `src/server/jobs/**` (add jobs, do not change the frame files),
-  `src/app/api/platform/**`, `src/app/api/mcp/**`, `src/app/api/health/**`,
+  `src/app/api/platform/**`, `src/app/api/mcp/**`, `src/app/api/health/**`, `src/app/api/embed-policy/**`,
   `src/app/api/v1/openapi.json/**`, `src/app/api/v1/functions.json/**`,
   `src/lib/platform/function-catalogue.ts`,
   `src/app/kein-zugriff/**`, `src/components/app-shell/**` (the shared frame,
@@ -280,7 +284,7 @@ Never change (this is the frame, reviewed centrally):
   a next step for the caller goes into the 4th argument of `ServiceError`
   (`hint`); a sender name without own address goes into `sendCustomerMail`'s
   `sender.name`; mail attachments, the acting `userId` and the delivery
-  status (uuid ids only; optional `env` argument) go only through `sendMail` / `getMailStatus` in
+  status (uuid ids only, as the door; optional `env` argument), `cc` and `bcc` go only through `sendMail` / `getMailStatus` in
   `src/lib/platform/mail.ts`, never an own call of `/api/mail/` (check 35m);
   retention has three categories, only in `src/server/retention/registry.ts`:
   an age period (`RETENTION_REGISTRY`), the row's own date
@@ -294,7 +298,9 @@ Never change (this is the frame, reviewed centrally):
   (`src/lib/model-aliases.ts`, check 35p); text from the anonymise door is sent with `anonymised: true`. A streamed AI answer only through `streamComplete()` in `src/lib/platform/llm.ts`.
   The sign-in return address keeps the query string by itself, and
   `MCP_ENABLED=false` in the server settings closes the MCP door without
-  touching REST. Person deletion reads an optional body `{ email }`; rows that hang
+  touching REST; with an OAuth door registered, every 401 of `/api/mcp` carries
+  its discovery challenge. No Suite address in production is `unavailable`,
+  never `blocked`. Person deletion reads an optional body `{ email }` (`null` = none); rows that hang
   only on the address go into `ADDRESS_PLAN` with an executor in
   `ADDRESS_EXECUTORS` (organisation and address in every `where`). A Lab key also works as `Authorization: Bearer <key>`;
   credentials are read only by `readCredential()` (`src/lib/credential.ts`,
@@ -313,7 +319,7 @@ Never change (this is the frame, reviewed centrally):
   (`src/server/services/platform-export-files.ts`, check 35b), never through
   a route of your own; every query there names `organisationId` in its own
   `where` and every yielded file carries its `organisationId`. A renamed tool keeps its old name in `aliases` on
-  its catalogue entry only, never in the manifest (plain names, no own scope or area; check 35e; describe lists it too). The
+  its catalogue entry only, never in the manifest (plain names, no own scope or area; check 35e; describe lists it too); an old tool with its own argument shape stays its own entry with `legacyOf: "<tool>"` (same function, area, scopes, route; `legacyToolProblems`). The
   dev port lives once in `LAB_DEV_PORT` (`src/lib/lab.ts`) and must equal
   package.json `"dev"` (check 35g). A raw probe of a platform edge lives
   only in `src/lib/contract-check.ts`: paths from `CONTRACT_PROBE_EDGES`,

@@ -26,7 +26,7 @@ import {
 } from "@/lib/tool-door/obo-door";
 import { checkLabReleased } from "@/lib/tool-door/release-gate";
 import { checkRateLimit, type RateCredential, type RateDoor } from "@/lib/rate-limit";
-import type { BearerVerifier } from "@/lib/bearer-door";
+import { discoveryChallenge, type BearerVerifier } from "@/lib/bearer-door";
 import { BEARER_VERIFIERS } from "@/lib/bearer-verifiers";
 import { ALL_SCOPES, BASE_SCOPES, missingScopesFor, scopesFromClaims, type GrantedScopes, type Scope } from "@/lib/scopes";
 import type { AreaScopedFunction } from "@/lib/doors/scopes";
@@ -206,13 +206,8 @@ const REFUSED_TOKEN_MESSAGE = "The on-behalf token is not valid for this service
  * no header. Never decides anything: the answer stays 401.
  */
 function noTokenChallenge(request: Request): Record<string, string> {
-  const door = doorOf(request);
-  for (const verifier of BEARER_VERIFIERS) {
-    if (!verifier.doors.includes(door) || !verifier.noTokenChallenge) continue;
-    const value = verifier.noTokenChallenge();
-    if (value) return { "WWW-Authenticate": value };
-  }
-  return {};
+  const value = discoveryChallenge(BEARER_VERIFIERS, doorOf(request));
+  return value ? { "WWW-Authenticate": value } : {};
 }
 
 /**
