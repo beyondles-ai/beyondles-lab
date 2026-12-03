@@ -12,7 +12,11 @@ export interface ZipEntry {
 }
 
 export interface ZipStreamOptions {
-  /** Called when an entry's data fails mid-stream; the entry keeps what was written. */
+  /**
+   * Called when an entry's data fails mid-stream, just before the whole
+   * archive is aborted: a cut-off entry must never close normally, or a
+   * reader would take the truncated file for a valid one.
+   */
   onEntryError?: (name: string, error: unknown) => void;
 }
 
@@ -101,6 +105,7 @@ async function* zipChunks(entries: AsyncIterable<ZipEntry>, options: ZipStreamOp
       }
     } catch (error) {
       options.onEntryError?.(entry.name, error);
+      throw error;
     }
     const descriptor = Buffer.concat([u32(0x08074b50), u32(crc), u64(size), u64(size)]);
     yield descriptor;
@@ -125,7 +130,11 @@ async function* zipChunks(entries: AsyncIterable<ZipEntry>, options: ZipStreamOp
   ]);
 }
 
-/** A ReadableStream of the archive; entries are written in the order given. */
+/**
+ * A ReadableStream of the archive; entries are written in the order given.
+ * An entry that fails mid-stream errors the stream (the download fails);
+ * read a small file fully before handing it over to drop it cleanly instead.
+ */
 export function zipStream(entries: AsyncIterable<ZipEntry>, options: ZipStreamOptions = {}): ReadableStream<Uint8Array> {
   const iterator = zipChunks(entries, options)[Symbol.asyncIterator]();
   return new ReadableStream<Uint8Array>({

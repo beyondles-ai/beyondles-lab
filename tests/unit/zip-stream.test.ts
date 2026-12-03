@@ -66,7 +66,7 @@ describe("zip-stream", () => {
     expect(zip.get("files/empty.bin")?.length).toBe(0);
   });
 
-  it("reports a file that fails while streaming and still closes the archive", async () => {
+  it("aborts the whole archive when a file fails while streaming, never a valid-looking cut-off entry", async () => {
     const failed: string[] = [];
     async function* broken(): AsyncIterable<Uint8Array> {
       yield new TextEncoder().encode("part");
@@ -76,9 +76,8 @@ describe("zip-stream", () => {
       yield { name: "files/bad.txt", data: broken() };
       yield { name: "files/ok.txt", data: chunks("ok") };
     }
-    const zip = readZip(await collect(zipStream(entries(), { onEntryError: (n) => failed.push(n) })));
+    await expect(collect(zipStream(entries(), { onEntryError: (n) => failed.push(n) }))).rejects.toThrow("storage gone");
     expect(failed).toEqual(["files/bad.txt"]);
-    expect(zip.get("files/ok.txt")?.toString()).toBe("ok");
   });
 
   it("normalises paths and refuses traversal, absolute paths and control characters", () => {
