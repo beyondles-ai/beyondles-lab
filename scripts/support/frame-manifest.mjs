@@ -17,7 +17,8 @@
  *   src/lib/platform/access.ts                 OBJECT_TYPES: the Lab's own object types
  *   src/lib/platform/memory.ts                 the Lab's memory reference prefixes
  *   src/server/jobs/heartbeat.ts               SCHEDULED_JOBS: the Lab's own jobs
- *   docker/**, ops/**, .env.example            the Lab adds its own variables and jobs; blocks 5, 22, 23 check the rules
+ *   docker/**, ops/** (except the two deploy scripts), .env.example   the Lab adds its own variables and jobs; blocks 5, 22, 23 check the rules
+ *   ops/deploy/deploy.conf                     the Lab's extra services and mail declaration (block 22)
  *   src/app/globals.css, src/lib/lab.ts, src/lib/lab-nav.tsx   the Lab's own theme additions, name and pages
  *   generated shared copies                    blocks 5d, 5e and the shared check action
  *   src/lib/areas.ts, src/lib/notification-types.ts   the Lab's own areas and notification types (blocks 32, 33)
@@ -81,6 +82,10 @@ export const FRAME_FILES = [
   "src/lib/embed-framing.ts",
   "src/lib/mcp/legacy-tools.ts",
   "src/lib/zip-stream.ts",
+  "src/lib/platform/mail-door.ts",
+  "src/lib/organisation-name.ts",
+  "ops/deploy/staging-auto-deploy.sh",
+  "ops/deploy/production-deploy.sh",
   "src/lib/service-errors.ts",
   "src/lib/rate-limit.ts",
   "src/lib/actor.ts",

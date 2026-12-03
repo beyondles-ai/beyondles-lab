@@ -207,6 +207,18 @@ in `app-shell/HOST-CONTRACT.md` in the shared repo.
   Show it through `organisationDisplayName(session)`, which falls back to the
   slug when the name is missing. The organisation mirror row stores the same
   value.
+- **Never an id as a name.** A mirror row created from a token
+  (`ensureOrganisationById`) takes the organisation's name when the verified
+  check carried it (the Suite's answer for a registered Suite token,
+  `organisationName` in `VerifiedBearer`; never an unverified claim), and
+  otherwise holds the id as a placeholder. A later verified contact with a
+  name fills it in (also on a read, which never creates a row); a real name
+  is never overwritten with an id or a slug. Show a stored organisation name
+  only through `organisationNameOrNull` / `organisationLabel`
+  (`src/lib/organisation-name.ts`, frame file) with the neutral text
+  `common.yourOrganisation` as fallback; `customerMailFrom` drops an id
+  shaped sender name. Reason: customers' customers saw an id as the company
+  name in a mail sender and on a public page.
 - **No-access page** passes `signedInAs` (the session's e-mail), so a person
   with several Beyondles accounts sees which one is signed in.
 - **Language** from the Suite (`NEXT_LOCALE`), English by default, every text
@@ -1000,6 +1012,29 @@ handled per Lab, and is not part of the profile deletion.
   host a watcher picks up each new commit (staging every two minutes). A
   merge to `main` is a production deploy. Deploy scripts live in
   `ops/deploy/` and are copied to the host, never edited there.
+  `ops/deploy/staging-auto-deploy.sh` and `ops/deploy/production-deploy.sh`
+  are frame files, byte for byte (block 18). The Lab's own part lives in
+  ONE Lab-owned file, `ops/deploy/deploy.conf` (block 22):
+  - `services=` lists the Compose services besides `app` that run the Lab's
+    image (a worker, a jobs service for loops and scheduled jobs). Both
+    scripts build them with `app`, start them with `up -d app <services>`
+    after the migration and wait until each reports `healthy`; a service
+    that is not healthy fails the deploy with the same exit and alert as
+    the app. A listed name that is no service of the compose files fails
+    the deploy before the build. Block 22 fails a name that is not in
+    `docker/docker-compose.yml`, `app`, `postgres` or a `profiles:`
+    service, and every service of `docker/docker-compose.yml` that builds
+    the Lab's Dockerfile or runs the app's image but is not listed (it
+    would keep OLD code running against the migrated database, or never
+    start). Reason: a Lab moved its loops into a jobs service, the deploy
+    started only `app`, and requests stopped expiring.
+  - `mail=yes` (default) or `mail=no`. With `yes` the production deploy
+    stops before build and migration, with one line that names the
+    settings only, when `PLATFORM_MAIL_ENABLED` is not `true` or the
+    platform address or key is missing in the `.env`, and fails after the
+    swap when `/api/health` does not report `mail: on`. `mail=no` declares
+    that the Lab sends no mail at all; block 22 then fails any call of
+    `sendMail` or `sendCustomerMail` outside `src/lib/platform/`.
 - **Deploy and shell scripts** (block 22): a lock waits with a timeout and
   logs when it gives up, never `flock -n` (a skip leaves a merge
   undeployed, logged or not); a database dump only through the host's encrypted
@@ -1382,7 +1417,17 @@ stores the ZIP as it is. The ZIP (stored, ZIP64, one chunk
 in memory, `src/lib/zip-stream.ts`): `export.json` first (the same envelope as
 the JSON answer), the files under `files/`, `incomplete.json` last with
 `{ incomplete: [paths] }` for unsafe paths (traversal, absolute, control
-characters) and failed reads. `tests/unit/platform-export-zip.test.ts`
+characters) and failed reads. A cut-off file never looks valid: a file up
+to 16 MiB is read completely before its entry starts, so a read that fails
+half way leaves no entry and only a line in `incomplete.json`; a larger file
+is streamed, and a failure in it aborts the whole answer (`zipStream` errors
+the stream), so the collector sees a failed download instead of an archive
+with a truncated file. One spool at a time keeps memory bounded. A JSON-only
+answer of a Lab with `EXPORT_FILES` carries `files: { included: false,
+reason }`, and `exportOrganisation(organisationId, { filesInArchive })`
+tells the Lab's export whether its rows may point at `files/<path>`: with
+`false` a row says the file is not included, never a path to nothing.
+`tests/unit/platform-export-zip.test.ts`
 covers no header, the platform's header, `*/*`, JSON only and a Lab without
 files. Key and organisation checks come first, as before. Check 35b
 fails a missing `EXPORT_FILES` export, a non-null value without a query,
@@ -1398,7 +1443,7 @@ naming it in `incomplete.json`. `tests/unit/zip-stream.test.ts`,
 **Lab-owned health fields (check 35d).** `labHealthFields()` in the
 Lab-owned `src/lib/health-extra.ts` returns scalars that `/api/health`
 spreads first, so frame fields (`status`, `service`, `access`, `onBehalf`,
-`brain`) always win; a value is a string, number, boolean or null, or one
+`brain`, `mail`) always win; a value is a string, number, boolean or null, or one
 level deep a plain object or an array of such scalars (`workers: { mail:
 "ok" }`, `queues: ["mail"]`); anything deeper is dropped, and a throwing function answers `labFields: "error"`, never a
 500. The answer is public, so the function returns state words only: check
@@ -1590,6 +1635,21 @@ through `sendCustomerMail`'s `sender.name`. Check 35m fails every file under
 and 35p are text rules: they catch the literal path and the split
 `"/api/" + "mail/..."`; a path built from variables is left to the review. Tests:
 `tests/unit/platform-mail.test.ts`.
+
+**Loud mail door.** One switch, `PLATFORM_MAIL_ENABLED`
+(`src/lib/platform/mail-door.ts`, frame file): only `true` sends. `log`
+sends nothing and answers `{ ok: true, mode: "skipped" }` with one log line
+without addresses (a staging server may set it). Anything else, also unset,
+is off: in a production process (`NODE_ENV` production, no local session
+mode) every `sendMail` / `sendCustomerMail` then FAILS with `503
+MAIL_DOOR_OFF` (the message names the setting, never an address or key), so
+the Lab keeps its row and retries instead of losing the mail; locally and in
+tests it is skipped. A missing platform address or key stays
+`DOOR_NOT_CONFIGURED`. `/api/health` reports `mail`: `on`, `off` (also for
+`log`) or `not_configured`, and the production deploy stops on it (section
+7, `deploy.conf`). A Lab with its own switch or no-op mailer drops it and
+uses this one. Reason: with the switch off a Lab marked every delivery
+`skipped` and no signer got a link, silently.
 
 **Three retention categories (check 35n).** Every tenant table with
 personal data has exactly one entry in `src/server/retention/registry.ts`:
@@ -2463,7 +2523,10 @@ test; only the rest is review.
 - **22 Deploy scripts.** Section 7. Why: a silent lock skip leaves a merge
   undeployed, a plaintext dump leaks every tenant, a seed overwrites real
   data, `docker restart` keeps the old settings and `git clean` deletes the
-  `.env`. Enforced by: check block 22.
+  `.env`; a service missing from `ops/deploy/deploy.conf` keeps old code
+  against a migrated database, and a Lab that sends mail must not go live
+  with the mail door off. Enforced by: check block 22 (and block 18 for the
+  two scripts).
 - **23 Compose.** Section 7; the services of all `docker/*.yml` files are
   read together, so an override file needs no settings of its own. Why: a service without restart, health check
   or memory limit takes the host down with it; an open port or a socket
