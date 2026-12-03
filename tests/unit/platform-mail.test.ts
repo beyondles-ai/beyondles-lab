@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import { getMailStatus, sendMail } from "@/lib/platform/mail";
-import { mailDoorState } from "@/lib/platform/mail-door";
+import { mailDoorMode, mailDoorState } from "@/lib/platform/mail-door";
 import { mailDoorFindings } from "../../scripts/support/lab-extensions.mjs";
 
 /**
@@ -161,21 +161,38 @@ describe("loud mail door (PLATFORM_MAIL_ENABLED)", () => {
     const door = { PLATFORM_API_URL: "https://platform.test", PLATFORM_API_KEY: "lab-service-key" };
     expect(mailDoorState({ ...door, PLATFORM_MAIL_ENABLED: "true" })).toBe("on");
     expect(mailDoorState({ ...door, PLATFORM_MAIL_ENABLED: "TRUE " })).toBe("on");
-    expect(mailDoorState({ ...door })).toBe("off");
+    // Unset or empty with a configured door: on, the behaviour before the switch existed.
+    expect(mailDoorState({ ...door })).toBe("on");
+    expect(mailDoorState({ ...door, PLATFORM_MAIL_ENABLED: "" })).toBe("on");
+    expect(mailDoorState({ ...door, PLATFORM_MAIL_ENABLED: "  " })).toBe("on");
+    for (const value of ["1", "yes", "on", "On"]) expect(mailDoorState({ ...door, PLATFORM_MAIL_ENABLED: value }), value).toBe("on");
+    for (const value of ["false", "0", "no", "off", "OFF"]) expect(mailDoorState({ ...door, PLATFORM_MAIL_ENABLED: value }), value).toBe("off");
     expect(mailDoorState({ ...door, PLATFORM_MAIL_ENABLED: "log" })).toBe("off");
-    expect(mailDoorState({ ...door, PLATFORM_MAIL_ENABLED: "yes" })).toBe("off");
+    expect(mailDoorMode({ ...door, PLATFORM_MAIL_ENABLED: "log" })).toBe("log");
+    // A value outside the table is a configuration error: off, and visible as off.
+    expect(mailDoorMode({ ...door, PLATFORM_MAIL_ENABLED: "ture" })).toBe("invalid");
+    expect(mailDoorState({ ...door, PLATFORM_MAIL_ENABLED: "ture" })).toBe("off");
+    expect(mailDoorState({})).toBe("not_configured");
     expect(mailDoorState({ PLATFORM_MAIL_ENABLED: "true" })).toBe("not_configured");
   });
 
-  it("fails with MAIL_DOOR_OFF in production when the switch is not true, and never names an address", async () => {
+  it("fails with MAIL_DOOR_OFF in production when switched off or set to an unknown value, and never names an address or the value", async () => {
     const fetchImpl = vi.fn();
-    for (const value of [undefined, "false", "yes"]) {
+    for (const value of ["false", "off", "0", "secret-typo"]) {
       const env = { NODE_ENV: "production", PLATFORM_API_URL: "https://door.internal.test", PLATFORM_API_KEY: "k", PLATFORM_MAIL_ENABLED: value };
       const result = await sendMail(mail, fetchImpl as unknown as typeof fetch, env);
       expect(result).toMatchObject({ ok: false, status: 503, code: "MAIL_DOOR_OFF" });
-      expect(JSON.stringify(result)).not.toMatch(/door\.internal|someone@|"k"/);
+      expect(JSON.stringify(result)).not.toMatch(/door\.internal|someone@|"k"|secret-typo/);
     }
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("sends with a configured door and the switch unset, as before the switch existed", async () => {
+    const fetchImpl = vi.fn(async () => json(202, { success: true, data: { messageId: MSG, mode: "platform" } }));
+    const env = { NODE_ENV: "production", PLATFORM_API_URL: "https://platform.test", PLATFORM_API_KEY: "k" };
+    const result = await sendMail(mail, fetchImpl as unknown as typeof fetch, env);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({ ok: true, messageId: MSG, mode: "platform" });
   });
 
   it("skips in log mode (also in production) and when off outside production", async () => {
@@ -183,7 +200,7 @@ describe("loud mail door (PLATFORM_MAIL_ENABLED)", () => {
     const base = { PLATFORM_API_URL: "https://platform.test", PLATFORM_API_KEY: "k" };
     const log = vi.spyOn(console, "info").mockImplementation(() => undefined);
     expect(await sendMail(mail, fetchImpl as unknown as typeof fetch, { ...base, NODE_ENV: "production", PLATFORM_MAIL_ENABLED: "log" })).toEqual({ ok: true, messageId: null, mode: "skipped" });
-    expect(await sendMail(mail, fetchImpl as unknown as typeof fetch, { ...base, NODE_ENV: "development" })).toEqual({ ok: true, messageId: null, mode: "skipped" });
+    expect(await sendMail(mail, fetchImpl as unknown as typeof fetch, { ...base, NODE_ENV: "development", PLATFORM_MAIL_ENABLED: "off" })).toEqual({ ok: true, messageId: null, mode: "skipped" });
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(log.mock.calls.flat().join(" ")).not.toContain("someone@");
     log.mockRestore();

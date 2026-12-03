@@ -1031,7 +1031,7 @@ handled per Lab, and is not part of the profile deletion.
     started only `app`, and requests stopped expiring.
   - `mail=yes` (default) or `mail=no`. With `yes` the production deploy
     stops before build and migration, with one line that names the
-    settings only, when `PLATFORM_MAIL_ENABLED` is not `true` or the
+    settings only, when `PLATFORM_MAIL_ENABLED` is off, `log` or an unknown value (unset counts as on) or the
     platform address or key is missing in the `.env`, and fails after the
     swap when `/api/health` does not report `mail: on`. `mail=no` declares
     that the Lab sends no mail at all; block 22 then fails any call of
@@ -1664,10 +1664,14 @@ and 35p are text rules: they catch the literal path and the split
 `tests/unit/platform-mail.test.ts`.
 
 **Loud mail door.** One switch, `PLATFORM_MAIL_ENABLED`
-(`src/lib/platform/mail-door.ts`, frame file): only `true` sends. `log`
+(`src/lib/platform/mail-door.ts`, frame file). With platform address and
+key set: unset or empty is ON (the behaviour before the switch existed, so
+a server without the variable keeps sending); `true`, `1`, `yes`, `on` are
+on; `false`, `0`, `no`, `off` are off. `log`
 sends nothing and answers `{ ok: true, mode: "skipped" }` with one log line
-without addresses (a staging server may set it). Anything else, also unset,
-is off: in a production process (`NODE_ENV` production, no local session
+without addresses (a staging server may set it). Any other value is a
+configuration error: it counts as off, `/api/health` reports `off` and the
+production deploy stops naming the setting, never its value. Off: in a production process (`NODE_ENV` production, no local session
 mode) every `sendMail` / `sendCustomerMail` then FAILS with `503
 MAIL_DOOR_OFF` (the message names the setting, never an address or key), so
 the Lab keeps its row and retries instead of losing the mail; locally and in
@@ -1676,7 +1680,10 @@ tests it is skipped. A missing platform address or key stays
 `log`) or `not_configured`, and the production deploy stops on it (section
 7, `deploy.conf`). A Lab with its own switch or no-op mailer drops it and
 uses this one. Reason: with the switch off a Lab marked every delivery
-`skipped` and no signer got a link, silently.
+`skipped` and no signer got a link, silently. Unset means on because Labs
+that ran before the switch existed have no such variable on their servers;
+an "off unless true" default would have stopped their mail at the next
+release.
 
 **Three retention categories (check 35n).** Every tenant table with
 personal data has exactly one entry in `src/server/retention/registry.ts`:

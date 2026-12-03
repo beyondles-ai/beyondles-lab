@@ -64,13 +64,38 @@ const DOOR = "PLATFORM_API_URL=https://door.internal.test\nPLATFORM_API_KEY=secr
 describe("production deploy: loud mail door and listed services", () => {
   it("stops before build and migration when the mail door is off, naming settings only", { timeout: 60_000 }, () => {
     if (!bashWorks()) return; // no bash on this machine
-    for (const env of [DOOR, `${DOOR}PLATFORM_MAIL_ENABLED=log\n`, "PLATFORM_MAIL_ENABLED=true\n"]) {
+    for (const env of [
+      `${DOOR}PLATFORM_MAIL_ENABLED=false\n`,
+      `${DOOR}PLATFORM_MAIL_ENABLED=off\n`,
+      `${DOOR}PLATFORM_MAIL_ENABLED=log\n`,
+      "PLATFORM_MAIL_ENABLED=true\n",
+      "",
+    ]) {
       const out = runBash(harness(env, "services=\nmail=yes\n")).stdout;
       expect(out, env).toContain("rc=1");
       expect(out).toContain("migrate=0 builds=0");
       expect(out).toContain("MAIL DOOR OFF");
       expect(out).not.toMatch(/door\.internal|secret-key-value/);
     }
+  });
+
+  it("stops on an unknown switch value, naming the setting but never its content", { timeout: 60_000 }, () => {
+    if (!bashWorks()) return; // no bash on this machine
+    const out = runBash(harness(`${DOOR}PLATFORM_MAIL_ENABLED=secret-typo\n`, "services=\nmail=yes\n")).stdout;
+    expect(out).toContain("rc=1");
+    expect(out).toContain("migrate=0 builds=0");
+    expect(out).toContain("PLATFORM_MAIL_ENABLED");
+    expect(out).not.toMatch(/secret-typo|door\.internal|secret-key-value/);
+  });
+
+  it("door configured, switch unset: the deploy proceeds and health must say mail on", { timeout: 60_000 }, () => {
+    if (!bashWorks()) return; // no bash on this machine
+    const unset = runBash(harness(DOOR, "services=\nmail=yes\n")).stdout;
+    expect(unset).toContain("rc=0");
+    expect(unset).toContain("migrate=1 builds=1");
+    const notOn = runBash(harness(DOOR, "services=\nmail=yes\n", '{"status":"ok","access":"ok","mail":"off"}')).stdout;
+    expect(notOn).toContain("rc=1");
+    expect(notOn).toContain("MAIL DOOR NOT ON");
   });
 
   it("goes on with mail=no, and with the door on builds, starts and checks every listed service", { timeout: 60_000 }, () => {

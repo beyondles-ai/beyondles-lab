@@ -21,8 +21,10 @@ import { mailDoorMode, mailMustSend } from "@/lib/platform/mail-door";
  * NEVER THROWS. An error comes back as a result so the caller can leave its
  * record untouched and try again in the next run.
  *
- * THE SWITCH (src/lib/platform/mail-door.ts): only `PLATFORM_MAIL_ENABLED=true`
- * sends. `log` (a staging server may set it) answers `ok` with
+ * THE SWITCH (src/lib/platform/mail-door.ts): with the platform door configured,
+ * `PLATFORM_MAIL_ENABLED` unset, empty, `true`, `1`, `yes` or `on` sends;
+ * `false`, `0`, `no` or `off` is off; any other value is a configuration error
+ * and counts as off. `log` (a staging server may set it) answers `ok` with
  * `mode: "skipped"`. Off in a production process answers the failure
  * `MAIL_DOOR_OFF` (never "skipped", so no customer mail is lost silently);
  * off locally or in tests answers "skipped".
@@ -94,13 +96,15 @@ export async function sendMail(
   }
   const switchMode = mailDoorMode(env);
   if (switchMode !== "on") {
-    if (switchMode === "off" && mailMustSend(env)) {
+    if ((switchMode === "off" || switchMode === "invalid") && mailMustSend(env)) {
       // The message names the setting only, never an address or a key.
       return {
         ok: false,
         status: 503,
         code: "MAIL_DOOR_OFF",
-        message: "Mail is switched off on this server (PLATFORM_MAIL_ENABLED is not true); nothing was sent.",
+        message: switchMode === "invalid"
+          ? "Mail is off on this server (PLATFORM_MAIL_ENABLED has a value that is not understood); nothing was sent."
+          : "Mail is switched off on this server (PLATFORM_MAIL_ENABLED is off); nothing was sent.",
       };
     }
     console.info(`[mail] not sent, mail door ${switchMode}: ${purposeFor(request.action)}`);

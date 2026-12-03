@@ -287,7 +287,9 @@ Never change (this is the frame, reviewed centrally):
   use `flock -n`, a seed, `docker restart` or `git clean`, and dump only
   through the host's encrypted script (block 22). Every extra service that
   runs the Lab's image is in `ops/deploy/deploy.conf` (block 22).
-- **Loud mail door.** Mail sends only with `PLATFORM_MAIL_ENABLED=true`;
+- **Loud mail door.** With the platform door configured, mail sends unless
+  `PLATFORM_MAIL_ENABLED` switches it off (`false`, `0`, `no`, `off`); unset
+  means on, an unknown value counts as off;
   `log` skips (staging); off in production fails every mail with
   `MAIL_DOOR_OFF`, never silently. `/api/health` reports `mail`; the
   production deploy stops before the migration with the door off unless
