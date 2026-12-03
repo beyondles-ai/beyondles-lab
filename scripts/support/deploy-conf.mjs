@@ -11,8 +11,9 @@
  *                  `postgres` or a one-shot `profiles:` service; a typo would
  *                  leave old code running against a migrated database
  *   same image     every service of docker/docker-compose.yml without
- *                  `profiles:` that builds the Lab's Dockerfile or runs the
- *                  app's image is listed (else it keeps the OLD image)
+ *                  `profiles:` that builds from the repo (any `build:`, also
+ *                  a second Dockerfile) or runs the app's image is listed
+ *                  (else it keeps the OLD image)
  *   mail           `yes` or `no`; `no` only while no code under src/ (outside
  *                  src/lib/platform/) calls sendMail or sendCustomerMail
  */
@@ -51,7 +52,8 @@ function serviceFacts(text) {
     return {
       name: svc.name,
       profiles: /^\s+profiles:/m.test(body),
-      buildsDockerfile: /^\s+dockerfile:\s*["']?docker\/Dockerfile\b/m.test(body) || /^\s+build:\s*\S/m.test(body),
+      // Any `build:` builds the Lab's own code (docker/Dockerfile or another file of the repo).
+      buildsDockerfile: /^\s+build:/m.test(body),
       image: (/^\s+image:\s*["']?([^"'\s]+)/m.exec(body) ?? [])[1] ?? null,
       target: (/^\s+target:\s*["']?([\w-]+)/m.exec(body) ?? [])[1] ?? null,
     };

@@ -217,6 +217,10 @@ describe("block 22: ops/deploy/deploy.conf (extra services, mail declaration)", 
     "      - tools",
     "  redis:",
     "    image: redis:7",
+    "  mailer:",
+    "    build:",
+    "      context: ..",
+    "      dockerfile: docker/mailer.Dockerfile",
     "",
   ].join("\n");
   const base = { "ops/deploy/staging-auto-deploy.sh": "#!/bin/bash\n", "docker/docker-compose.yml": compose };
@@ -237,7 +241,7 @@ describe("block 22: ops/deploy/deploy.conf (extra services, mail declaration)", 
   });
 
   it("passes a Lab with a worker and a jobs service when both are listed", () => {
-    expect(deployConfFindings(ctxOf({ ...base, "ops/deploy/deploy.conf": "services=worker jobs\nmail=yes\n" }))).toEqual([]);
+    expect(deployConfFindings(ctxOf({ ...base, "ops/deploy/deploy.conf": "services=worker jobs mailer\nmail=yes\n" }))).toEqual([]);
   });
 
   it("fails a missing file, an unlisted service of the same image, an unknown name and a bad key", () => {
@@ -251,12 +255,13 @@ describe("block 22: ops/deploy/deploy.conf (extra services, mail declaration)", 
       'ops/deploy/deploy.conf:1: services names "app"',
       'ops/deploy/deploy.conf:1: services names "toolchain", a one-shot service with profiles:',
       "ops/deploy/deploy.conf:1: docker/docker-compose.yml service \"jobs\" runs the Lab's image but is not in services=",
+      "ops/deploy/deploy.conf:1: docker/docker-compose.yml service \"mailer\" runs the Lab's image but is not in services=",
       'ops/deploy/deploy.conf:2: mail= must be yes or no, not "maybe"',
     ]);
   });
 
   it("fails mail=no while the Lab's code sends mail, and passes it when nothing does", () => {
-    const conf = { ...base, "ops/deploy/deploy.conf": "services=worker jobs\nmail=no\n" };
+    const conf = { ...base, "ops/deploy/deploy.conf": "services=worker jobs mailer\nmail=no\n" };
     expect(
       deployConfFindings(ctxOf({ ...conf, "src/lib/platform/mail.ts": "export async function sendMail() {}\nsendMail();\n" })),
     ).toEqual([]);

@@ -16,7 +16,7 @@
     "scripts/support/ci-rules.mjs": "33ad5b8a0507c67cff1773dadb061726ee2f3f1dcefbdf332e7365d7a82b9dee",
     "scripts/support/core-profile.mjs": "1015bf63c31a4f3518be8e4aaf05373303aa3a074b047f0b7095a1dc9049a88e",
     "scripts/support/customer-surfaces.mjs": "20cb82c9e4219fc442a43feae66f1cca5047661712dd96ad58e69be9b8d290cf",
-    "scripts/support/deploy-conf.mjs": "01614222c67abe9cc47bc1ae63db719e8c83239ae95b47f36afb20ae0de4808f",
+    "scripts/support/deploy-conf.mjs": "603d7d8351fcf692d05e265ed3cb5becad163fadcd2ce64cd5fcbfd9cd51bb6c",
     "scripts/support/deploy-rules.mjs": "a58ee0edfa51ebb865dd7fdd685643b2509a0021cf132aec16daa455fe05df92",
     "scripts/support/design-rules.mjs": "a23a25a2b3bab13f2fa718ab17a792fab84f35d16db0ca886c6ffa7a63aa22b2",
     "scripts/support/docs-rules.mjs": "0802938f9e2ed007b5bed6ee2e664c7929cc0c78025837653e674c511f019373",

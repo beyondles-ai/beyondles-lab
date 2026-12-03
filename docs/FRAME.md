@@ -1024,7 +1024,8 @@ handled per Lab, and is not part of the profile deletion.
     the deploy before the build. Block 22 fails a name that is not in
     `docker/docker-compose.yml`, `app`, `postgres` or a `profiles:`
     service, and every service of `docker/docker-compose.yml` that builds
-    the Lab's Dockerfile or runs the app's image but is not listed (it
+    from the repo (any `build:`, also a second Dockerfile) or runs the
+    app's image but is not listed (it
     would keep OLD code running against the migrated database, or never
     start). Reason: a Lab moved its loops into a jobs service, the deploy
     started only `app`, and requests stopped expiring.
