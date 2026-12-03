@@ -198,6 +198,15 @@ Never change (this is the frame, reviewed centrally):
   of `check:frame` fails otherwise (`docs/FRAME.md` 5.4).
 - **Every new tenant table** is in the export, the deletion plan, the person
   deletion plan and the retention registry. Four tests fail until it is.
+- **Every tsx entry names the scripts tsconfig.** Start TypeScript outside
+  Next only as `tsx --tsconfig scripts/tsconfig.json <file>` (package.json,
+  shell scripts, Compose, Dockerfiles, CI): without it the `server-only`
+  marker does not resolve and the process crashes at start. Every worker,
+  scheduler or other tsx entry a Compose service starts checks
+  `TSX_ENTRY_LOAD_CHECK=1` after its imports (print
+  `tsx-entry-loaded <file>`, exit 0) and is named in an `expectEntryLoads`
+  test (`tests/support/tsx-entry-load.ts`). Block 36 of `check:frame`
+  (`docs/FRAME.md` 7).
 - **Jobs end with one line and an exit code** (`src/server/jobs/run-job.ts`).
   No empty `catch` (a catch may stay silent only with a comment that states
   the reason as a sentence; "ignore" or "noop" is no reason), no `|| true`. Anything that deletes stops on empty input

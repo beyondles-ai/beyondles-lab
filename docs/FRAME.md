@@ -1084,6 +1084,22 @@ handled per Lab, and is not part of the profile deletion.
   `/favicon.ico`) as public, so a phone gets the icon and not the login, and
   `docker/Dockerfile` copies `public/` into the runtime image.
 - "Back to Suite" in the topbar of the shared frame (section 3a).
+- **TypeScript entries outside Next (block 36).** Every place the Lab
+  starts TypeScript through tsx names the scripts tsconfig:
+  `tsx --tsconfig scripts/tsconfig.json <file>`. This holds for package.json
+  scripts, shell scripts under `scripts/` and `ops/`, Compose commands,
+  Dockerfiles (`CMD`, `ENTRYPOINT`, `RUN`) and CI steps. Why: the frame's
+  platform clients import the `server-only` marker, which only Next resolves;
+  `scripts/tsconfig.json` maps it to `scripts/support/server-only.ts`. A plain
+  `tsx <file>` crashes at start with "Cannot find module 'server-only'". Unit
+  tests run under vitest with their own alias and never see it; a worker
+  container crash-looped on staging for exactly this reason. Every
+  long-running or scheduled tsx entry (the jobs runner `scripts/run-job.ts`,
+  a Lab's worker or scheduler, any tsx entry a Compose service starts) has a
+  load test: `expectEntryLoads({ file, command })` from
+  `tests/support/tsx-entry-load.ts` starts it with the image's command and
+  `TSX_ENTRY_LOAD_CHECK=1`; the entry checks that variable after its imports,
+  prints `tsx-entry-loaded <file>` and exits 0 (docs/BUILDING.md, 2a).
 
 ## 7a. Lab learnings built in (since September 2026)
 
@@ -2645,6 +2661,19 @@ test; only the rest is review.
   Enforced by: check block 34,
   `tests/unit/personal-keys-check.test.ts` (the rule) and
   `tests/unit/keys-only-in-suite.test.ts` (the template).
+- **36 tsx entries name the scripts tsconfig and are load-tested.**
+  Section 7, "TypeScript entries outside Next". 36a: a tsx call on a `.ts`,
+  `.mts` or `.cts` file in package.json scripts, shell scripts under
+  `scripts/` and `ops/`, Compose files, Dockerfiles or CI workflows names
+  `--tsconfig scripts/tsconfig.json` before the file; comments, `tsx
+  --version`, JavaScript files and `.tsx` file names are not calls. 36b:
+  every tsx entry a Compose service's command starts (directly or through
+  `npm run <script>`), and `scripts/run-job.ts`, is named in a test that uses
+  `tests/support/tsx-entry-load.ts` (rule in
+  `scripts/support/tsx-entries.mjs`). Why: without the tsconfig the
+  `server-only` marker does not resolve and the process crashes at start,
+  which no unit test sees. Enforced by: check block 36 and
+  `tests/unit/tsx-entries.test.ts` (the rule and the template's own load test).
 - **Icon block.** Section 7, "Own icons". The middleware lists
   `/icon.png`, `/apple-icon.png`, `/icon-maskable.png` and `/favicon.ico` as
   public, and `docker/Dockerfile` copies `public/` into the runtime image.
