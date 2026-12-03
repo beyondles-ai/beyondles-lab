@@ -121,6 +121,33 @@ describe("production deploy: loud mail door and listed services", () => {
     expect(typo).toContain("deploy.conf names 'wroker'");
   });
 
+  it("stops before the dump and the migration when a required setting is missing or empty, naming it only", { timeout: 60_000 }, () => {
+    if (!bashWorks()) return; // no bash on this machine
+    const conf = "services=\nmail=yes\nrequire=LAB_REQUIRED_ONE,LAB_REQUIRED_TWO\n";
+    for (const env of [
+      `${DOOR}LAB_REQUIRED_ONE=one-secret-value\n`,
+      `${DOOR}LAB_REQUIRED_ONE=one-secret-value\nLAB_REQUIRED_TWO=\n`,
+      `${DOOR}LAB_REQUIRED_ONE=one-secret-value\nLAB_REQUIRED_TWO=""\n`,
+    ]) {
+      const out = runBash(harness(env, conf)).stdout;
+      expect(out, env).toContain("rc=1");
+      expect(out).toContain("migrate=0 builds=0");
+      expect(out).not.toContain("[safety dump");
+      expect(out).toContain("REQUIRED SETTING MISSING: LAB_REQUIRED_TWO");
+      expect(out).not.toContain("LAB_REQUIRED_ONE is missing");
+      expect(out).not.toMatch(/one-secret-value|door\.internal|secret-key-value/);
+    }
+  });
+
+  it("proceeds when every required setting has a value, and never prints a value", { timeout: 60_000 }, () => {
+    if (!bashWorks()) return; // no bash on this machine
+    const env = `${DOOR}LAB_REQUIRED_ONE=one-secret-value\nLAB_REQUIRED_TWO="two-secret-value"\n`;
+    const out = runBash(harness(env, "services=\nmail=yes\nrequire=LAB_REQUIRED_ONE, LAB_REQUIRED_TWO\n")).stdout;
+    expect(out).toContain("rc=0");
+    expect(out).toContain("migrate=1 builds=1");
+    expect(out).not.toMatch(/one-secret-value|two-secret-value|REQUIRED SETTING MISSING/);
+  });
+
   it("the script is valid bash", () => {
     const check = spawnSync("bash", ["-n"], { input: script(), encoding: "utf8" });
     if (check.error) return; // no bash on this machine

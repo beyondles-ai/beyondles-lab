@@ -108,8 +108,15 @@ Change freely (this is the product):
 - `ops/deploy/deploy.conf` — `services=`: the Compose services besides `app`
   that run the Lab's image (a worker, a jobs service); the deploy scripts
   build, start and health-check each and fail when one is not healthy.
-  `mail=yes` (default) or `mail=no` (the Lab sends no mail at all). Block 22
-  checks both against `docker/docker-compose.yml` and the code.
+  `mail=yes` (default) or `mail=no` (the Lab sends no mail at all).
+  Optional `require=NAME_ONE,NAME_TWO`: settings in the host's `.env` the
+  Lab cannot run without; the production deploy stops before the dump when
+  one is missing or empty (names only, never a value), staging only logs.
+  Block 22 checks all three against `docker/docker-compose.yml`, the code and
+  `.env.example`.
+- `messages/*.json` `noAccess.titleBlocked` / `noAccess.bodyBlocked` — the
+  no-access text for an organisation the Lab is blocked for (frame page
+  `/kein-zugriff`); overwrite them with the Lab's own words if needed.
 - `README.md` (the one sentence and the product description), `docs/OFFEN.md`.
 
 Never change (this is the frame, reviewed centrally):

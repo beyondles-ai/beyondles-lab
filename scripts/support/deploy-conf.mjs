@@ -16,13 +16,19 @@
  *                  (else it keeps the OLD image)
  *   mail           `yes` or `no`; `no` only while no code under src/ (outside
  *                  src/lib/platform/) calls sendMail or sendCustomerMail
+ *   require        optional, comma-separated names of host settings the Lab
+ *                  cannot run without (the production deploy stops before
+ *                  the dump when one is missing or empty); each a setting
+ *                  name (upper-case letters, digits, underscore), listed
+ *                  once, and used in the Lab's code or in .env.example
  */
 import { codeLines } from "./driver.mjs";
 import { composeServices } from "./hygiene.mjs";
 
 const CONF = "ops/deploy/deploy.conf";
 const COMPOSE = "docker/docker-compose.yml";
-const KEYS = new Set(["services", "mail"]);
+const KEYS = new Set(["services", "mail", "require"]);
+const SETTING = /^[A-Z_][A-Z0-9_]*$/;
 const NAME = /^[a-z0-9][a-z0-9_-]*$/;
 
 /** `{ key: { value, n } }` and the findings of the format. */
@@ -37,7 +43,7 @@ export function parseDeployConf(text) {
       if (!line) return;
       const m = /^([a-z_]+)\s*=\s*(.*)$/.exec(line);
       if (!m || !KEYS.has(m[1])) {
-        out.push(`${CONF}:${i + 1}: unknown line "${line}"; only services= and mail= belong here`);
+        out.push(`${CONF}:${i + 1}: unknown line "${line}"; only services=, mail= and require= belong here`);
         return;
       }
       if (values[m[1]]) out.push(`${CONF}:${i + 1}: ${m[1]}= is set twice; set it once`);
@@ -106,5 +112,35 @@ export function deployConfFindings(ctx) {
         );
     }
   }
+  out.push(...requireFindings(ctx, values.require));
+  return out;
+}
+
+const CODE_ROOTS = ["src", "scripts", "docker", "prisma"];
+
+/** `require=`: names of settings, each listed once and used somewhere in the Lab. */
+function requireFindings(ctx, entry) {
+  if (!entry) return [];
+  const out = [];
+  const names = entry.value.split(",").map((name) => name.trim()).filter(Boolean);
+  const used = (name) => {
+    const word = new RegExp(`\\b${name}\\b`);
+    if (ctx.files.includes(".env.example") && ctx.read(".env.example").split(/\r?\n/).some((l) => word.test(l))) return true;
+    return CODE_ROOTS.some((root) =>
+      ctx.under(root, /\.(ts|tsx|mjs|js|cjs|sh|ya?ml)$/).some((rel) => {
+        const text = ctx.read(rel);
+        if (!word.test(text)) return false;
+        if (/\.(sh|ya?ml)$/.test(rel)) return true;
+        return codeLines(text).some(({ line }) => word.test(line));
+      }),
+    );
+  };
+  for (const name of names) {
+    if (!SETTING.test(name))
+      out.push(`${CONF}:${entry.n}: require names "${name}", which is not a setting name (upper-case letters, digits, underscore); list names of settings in the host's .env`);
+    else if (!used(name))
+      out.push(`${CONF}:${entry.n}: require names "${name}", which appears nowhere in the Lab's code or .env.example; a typo would stop every production deploy`);
+  }
+  if (new Set(names).size !== names.length) out.push(`${CONF}:${entry.n}: require names a setting twice; list it once`);
   return out;
 }

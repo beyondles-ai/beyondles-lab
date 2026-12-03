@@ -141,6 +141,19 @@ if [ "$MAIL_DECLARED" != "no" ]; then
     exit 1
   fi
 fi
+# Required Lab settings (deploy.conf `require=NAME_ONE,NAME_TWO`): the Lab
+# cannot run without them, so a missing or empty one stops the deploy before
+# the dump and the migration. The line names the setting, never a value.
+for REQUIRED in $(deploy_conf require | tr ',' ' '); do
+  if [[ ! "$REQUIRED" =~ ^[A-Z_][A-Z0-9_]*$ ]]; then
+    say "deploy.conf require= names '$REQUIRED', which is not a setting name (upper-case letters, digits, underscore). Stopped before the migration."
+    exit 1
+  fi
+  if [ -z "$(host_setting "$REQUIRED")" ]; then
+    say "REQUIRED SETTING MISSING: $REQUIRED is missing or empty in the .env (listed in require= of ops/deploy/deploy.conf). Stopped before the migration."
+    exit 1
+  fi
+done
 read_extra_services
 
 say "[build] app toolchain ${EXTRA_SERVICES[*]}"

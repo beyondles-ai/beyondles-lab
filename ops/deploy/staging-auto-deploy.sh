@@ -74,6 +74,26 @@ read_extra_services() {
     EXTRA_SERVICES+=("$svc")
   done
 }
+# True when a host setting has a non-empty value: environment first, then the
+# .env (CR, blanks and one pair of quotes dropped). Never prints the value.
+setting_present() {
+  local v
+  if v="$(printenv "$1")" && [ -n "$v" ]; then return 0; fi
+  [ -f "$REPO/.env" ] || return 1
+  v="$(sed -n "s/^[[:space:]]*\(export[[:space:]]\+\)\?$1=//p" "$REPO/.env" | tail -n 1 | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*#.*$//; s/[[:space:]]*$//')"
+  local dq='^"(.*)"$' sq="^'(.*)'\$"
+  if [[ $v =~ $dq || $v =~ $sq ]]; then v="${BASH_REMATCH[1]}"; fi
+  [ -n "$v" ]
+}
+# Required Lab settings (deploy.conf `require=`): staging only logs a missing
+# one and goes on; the production deploy stops on it.
+log_required_settings() {
+  local name
+  for name in $(deploy_conf require | tr ',' ' '); do
+    setting_present "$name" || echo "[require] $name is missing or empty in the .env (the production deploy stops on it)"
+  done
+  return 0
+}
 # Waits up to 90 s until a service's container reports healthy.
 service_healthy() {
   local i health
@@ -118,6 +138,7 @@ if [ -f "$MARK" ] && [ "$(cat "$MARK")" = "$REMOTE" ]; then CURRENT=1; exit 0; f
 
   COMPOSE=(docker compose --env-file "$REPO/.env" -f "$REPO/docker/docker-compose.yml" -f "$REPO/docker/compose.staging.yml")
 
+  log_required_settings
   read_extra_services
   echo "[build] app toolchain ${EXTRA_SERVICES[*]}"
   "${COMPOSE[@]}" build app toolchain "${EXTRA_SERVICES[@]}"

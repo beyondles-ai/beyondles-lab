@@ -1,6 +1,6 @@
 # The frame — what every Beyondles Lab guarantees
 
-Checked on: 2026-12-03
+Checked on: 2026-12-04
 
 This template is the executable form of the Lab frame. A Lab built from it
 passes `/lab-pipeline check` for everything that lives in the repo. The
@@ -159,8 +159,14 @@ People without access land on `/kein-zugriff`: the shared no-access page
 (`NoAccess`, section 3a) with "Back to Suite" and, for the wrong account,
 "Switch account". When the Suite is unreachable or the platform door is
 missing, the same page shows the frame with the error state instead, because
-"ask your admin" would be the wrong advice there. The Suite tile points at
-`/`, which IS the app.
+"ask your admin" would be the wrong advice there. An organisation that is
+`blocked` for the Lab (the Suite gate says no) gets its own text on the
+shared page, `noAccess.titleBlocked` / `noAccess.bodyBlocked`: its admin
+cannot switch the Lab on, so the default "ask your organisation admin" would
+be wrong. The template's wording is neutral (open to selected organisations
+only, contact the Beyondles team); a Lab may overwrite the two keys in its
+own `messages/*.json`, both languages. `unavailable` keeps the error state.
+The Suite tile points at `/`, which IS the app.
 
 ## 3a. The screen: the shared frame (closed pages)
 
@@ -1036,6 +1042,15 @@ handled per Lab, and is not part of the profile deletion.
     swap when `/api/health` does not report `mail: on`. `mail=no` declares
     that the Lab sends no mail at all; block 22 then fails any call of
     `sendMail` or `sendCustomerMail` outside `src/lib/platform/`.
+  - `require=NAME_ONE,NAME_TWO` (optional): settings in the host's `.env`
+    the Lab cannot run without. The production deploy stops before the dump
+    and the migration when one is missing or empty, with a line that names
+    the setting, never its value; the staging deploy only logs a missing one
+    and goes on. Block 22 fails a name that is not upper-case letters,
+    digits and underscores, a name listed twice, and a name that appears
+    nowhere in the Lab's code (`src/`, `scripts/`, `docker/`, `prisma/`) or
+    `.env.example`. Reason: a Lab went live without a key it needs, and
+    only its health answer said so.
 - **Deploy and shell scripts** (block 22): a lock waits with a timeout and
   logs when it gives up, never `flock -n` (a skip leaves a merge
   undeployed, logged or not); a database dump only through the host's encrypted
