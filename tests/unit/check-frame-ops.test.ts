@@ -273,6 +273,34 @@ describe("block 22: ops/deploy/deploy.conf (extra services, mail declaration)", 
       expect.stringContaining("src/server/services/notice.ts:2: sends mail although ops/deploy/deploy.conf declares mail=no"),
     ]);
   });
+
+  it("passes require= names the Lab's code or .env.example uses", () => {
+    expect(
+      deployConfFindings(
+        ctxOf({
+          ...base,
+          "ops/deploy/deploy.conf": "services=worker jobs mailer\nmail=yes\nrequire=LAB_SIGNING_KEY, LAB_EXPORT_KEY_2\n",
+          "src/lib/signing.ts": "export const key = process.env.LAB_SIGNING_KEY;\n",
+          ".env.example": "# Lab settings\nLAB_EXPORT_KEY_2=\n",
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("fails a require= name that is not a setting name, is used nowhere, or is listed twice", () => {
+    const out = deployConfFindings(
+      ctxOf({
+        ...base,
+        "ops/deploy/deploy.conf": "services=worker jobs mailer\nrequire=lab_key,LAB_UNUSED,LAB_USED,LAB_USED\n",
+        "src/lib/used.ts": "// LAB_UNUSED only in a comment\nexport const v = process.env.LAB_USED;\n",
+      }),
+    );
+    expect(out.map((f: string) => f.split(";")[0])).toEqual([
+      'ops/deploy/deploy.conf:2: require names "lab_key", which is not a setting name (upper-case letters, digits, underscore)',
+      'ops/deploy/deploy.conf:2: require names "LAB_UNUSED", which appears nowhere in the Lab\'s code or .env.example',
+      "ops/deploy/deploy.conf:2: require names a setting twice",
+    ]);
+  });
 });
 
 describe("block 22: a Lab's daily full backup", () => {

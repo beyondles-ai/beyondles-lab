@@ -112,6 +112,26 @@ describe("staging auto-deploy starts every listed service (ops/deploy/deploy.con
   });
 });
 
+describe("staging auto-deploy and required settings (deploy.conf require=)", () => {
+  it("logs a missing required setting by name and goes on, never printing a value", { timeout: 60_000 }, () => {
+    if (!bashWorks()) return; // no bash on this machine
+    const run = runBash(
+      harness(
+        [
+          'mkdir -p "$T/repo/ops/deploy"; printf "services=\\nmail=yes\\nrequire=LAB_REQUIRED_ONE,LAB_REQUIRED_TWO\\n" > "$T/repo/ops/deploy/deploy.conf"',
+          "printf 'LAB_REQUIRED_ONE=one-secret-value\\nLAB_REQUIRED_TWO=\"\"\\n' > \"$T/repo/.env\"",
+          "tick 0",
+          'grep -c "LAB_REQUIRED_TWO is missing" "$T/deploy.log"',
+          'grep -c "LAB_REQUIRED_ONE is missing" "$T/deploy.log"',
+          'grep -c "one-secret-value" "$T/deploy.log"',
+        ].join("\n"),
+      ),
+    );
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stdout.trim().split("\n")).toEqual(["rc=0 builds=1 mails=1 resolves=1 mark=bbbb", "1", "0", "0"]);
+  });
+});
+
 describe("staging auto-deploy retries a failed deploy", () => {
   it("rebuilds the same commit until it succeeds and resolves the alert only after a real deploy", { timeout: 60_000 }, () => {
     if (!bashWorks()) return; // no bash on this machine
