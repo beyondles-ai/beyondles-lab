@@ -691,8 +691,7 @@ function design(ctx) {
   const onClosedPages = (rel) =>
     (isClosedPagesSurface(rel) || usedByClosed.has(rel)) && !outOfScope(rel);
   // [pattern, what, files it applies to, a CSS mask line passes]
-  const DESIGN = [
-    ...DARK_MODE,
+  const PALETTE_RULES = [
     // Not a custom property of the Lab's own (`var(--share-amber-50)`).
     [
       new RegExp(`(?<![\\w-])[a-z][a-z-]*-(${PALETTE})-\\d{2,3}\\b`),
@@ -704,6 +703,10 @@ function design(ctx) {
       `Tailwind default palette value: ${TOKENS}`,
       colourFile,
     ],
+  ];
+  const DESIGN = [
+    ...DARK_MODE,
+    ...PALETTE_RULES,
     [
       /\b[a-z-]+-\[(#|rgb|hsl|oklch)/,
       `arbitrary colour class: ${TOKENS}`,
@@ -732,6 +735,27 @@ function design(ctx) {
     ],
   ];
   const blank = (chunk) => chunk.replace(/[^\n]/g, " ");
+  // The share blocks (share-ui) are generated, but since beyondles-shared
+  // 1.18.0 they use only host colour names: a default palette class in them
+  // fails like one in the Lab's own code.
+  const shareDest = (ctx.sharedManifest?.modules ?? []).find(
+    (m) => m?.name === "share-ui",
+  )?.dest;
+  const isShareUi = (rel) =>
+    typeof shareDest === "string" &&
+    rel.startsWith(`${shareDest.replace(/\/$/, "")}/`);
+  for (const rel of ctx.under("src", /\.(ts|tsx|css)$/).filter(isShareUi)) {
+    ctx
+      .read(rel)
+      .replace(/\r\n/g, "\n")
+      .replace(/\/\*[\s\S]*?\*\//g, blank)
+      .split("\n")
+      .forEach((line, i) => {
+        if (/^\s*(\/\/|\*)/.test(line)) return;
+        for (const [pattern, what] of PALETTE_RULES)
+          if (pattern.test(line)) out.push(`${rel}:${i + 1}: ${what}`);
+      });
+  }
   const designFiles = ctx
     .under("src", /\.(ts|tsx|css|mjs|js)$/)
     .filter((f) => !ctx.isGenerated(f) && !f.startsWith("src/generated/"));
