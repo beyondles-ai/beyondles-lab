@@ -1534,7 +1534,17 @@ Lab key, an unknown or invalid token: the token's own
 `error="invalid_token"` challenge when the door gave one, else the discovery
 challenge), with `Access-Control-Expose-Headers: WWW-Authenticate` so a
 browser client can read it; the value is the door's public metadata address
-only. `tests/unit/mcp-route-challenge.test.ts` proves it at route level. The door's machine endpoints (`/.well-known/oauth-authorization-server`,
+only. `tests/unit/mcp-route-challenge.test.ts` proves it at route level.
+A live token of a registered OAuth door that is still refused (the person
+left the organisation: `person_gone`; the person's access was withdrawn
+after the token was issued: `unauthorized`; the token names no usable
+organisation or person; the door is not registered for this route) answers
+`401` with its machine code AND the door's
+`Bearer resource_metadata="...", error="invalid_token"` challenge, on
+`/api/v1` and `/api/mcp`, so an agent finds where to sign in again
+(`refusedTokenChallenge` in `src/lib/bearer-door.ts`); a Lab without an OAuth
+door keeps the plain `Bearer error="invalid_token"`.
+`tests/unit/oauth-refusal-challenge.test.ts`. The door's machine endpoints (`/.well-known/oauth-authorization-server`,
 `/.well-known/oauth-protected-resource`, `/oauth/register`, `/oauth/token`,
 `/oauth/revoke`) are public by the frame (`FRAME_PUBLIC_PATHS`); a Lab never
 lists them, and `/oauth/authorize` stays behind the Suite sign-in.
@@ -1741,7 +1751,9 @@ included, keeps the floor of 1024.
 
 **Media jobs, speech and music (check 35q).** Every media route of the
 platform is named only by `src/lib/platform/media.ts`:
-`generateImage`, `transcribe`, `generateSpeech` (`POST /api/media/tts`,
+`generateImage` (optional `quality` `low`, `medium` or `high`, the door's
+own field for OpenAI models; without it the door's default `medium` applies,
+any other value is refused before the call), `transcribe`, `generateSpeech` (`POST /api/media/tts`,
 text up to 5000 characters, optional voice name), `generateMusic`
 (`POST /api/media/music`, prompt up to 2000), and the video jobs:
 `startVideo` (`POST /api/media/video`, prompt up to 2000,
