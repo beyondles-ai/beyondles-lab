@@ -490,6 +490,27 @@ describe("block 13: design additions", () => {
     ]);
   });
 
+  it("fails a default palette class in a share component (beyondles-shared 1.18.0)", () => {
+    const withShare = {
+      ".beyondles-shared.json": JSON.stringify({
+        modules: [
+          { name: "app-shell", dest: "src/components/app-shell" },
+          { name: "share-ui", dest: "src/components/share" },
+        ],
+      }),
+    };
+    const ok = 'export const A = () => <p className="text-content-error bg-surface-warning">x</p>;\n';
+    expect(
+      block("13", { ...withShare, "src/components/share/A.tsx": ok }).findings,
+    ).toEqual([]);
+    const bad = 'export const A = () => <p className="text-red-600">x</p>;\n';
+    expect(
+      block("13", { ...withShare, "src/components/share/A.tsx": bad }).findings,
+    ).toEqual([
+      expect.stringContaining("src/components/share/A.tsx:1: Tailwind default palette class"),
+    ]);
+  });
+
   it("reads multi-line JSX tags with arrow functions inside", () => {
     const code =
       '<a\n  onClick={() => go()}\n  href="https://x.org"\n  target="_blank"\n  rel="noopener"\n>x</a>\n<a href="/notes">in</a>\n';

@@ -7,7 +7,7 @@
     "LICENSE": "56636078dcb02744a0dabb21ce1468d827dced94e2f9dadd712ed0ec21b6c762",
     "ops/deploy/production-deploy.sh": "f0399c14c959ce4e12a78dec6d0b735d16e0a1e1052d7caa947e94fbce49ccea",
     "ops/deploy/staging-auto-deploy.sh": "e7ac29f9334b1b9a3aea7e599b0af2962250e2b4aedfbf5fac3b70d1c108e541",
-    "scripts/check-frame.mjs": "024cdcdfba1035d190ebebd1b7328eaf57819527113a3dc11a45982c0d60a4a4",
+    "scripts/check-frame.mjs": "b13b3c7ea5b387ba4d5af80dbdea800dc34f0b698d70ba7d6b552e94b9ddc116",
     "scripts/rename-lab.mjs": "3c8012934e41e916eb3af1a1adbca65713603ce05d82ab3aa47a8bd56fc8fe02",
     "scripts/simulate.ts": "0d5305a2fdb8b36e934af79e9b3c4e8a46a5de18a9847a9047b2a5bc409a656b",
     "scripts/support/access-code.mjs": "00bb401e27cdd15f0e03a3dc00923238bbc1fc401e1323c159f04723155b3a97",

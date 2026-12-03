@@ -96,7 +96,7 @@ jobs:
             JWT_SECRET=build-only-placeholder
             ALLOW_LOCAL_JWT=true
       - name: Shared code is unchanged
-        uses: beyondles-ai/beyondles-shared/check@v1.17.0
+        uses: beyondles-ai/beyondles-shared/check@v1.18.0
 
   # Inside beyondles-ai only (external builders have no cards): the PR title
   # names its type and the card, e.g. "feat(#123): ..." or "fix(notes #123): ...".

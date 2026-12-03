@@ -156,7 +156,7 @@ export function VisibilityPicker({
             organisation" would point at two closed doors, and the only
             sentence that is true takes its place. See visibility-options.ts. */}
         {personalOffForExisting && (
-          <p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-800">
+          <p className="rounded-lg bg-surface-warning p-3 text-xs text-content-warning">
             {personalOffNoWayOut
               ? t('picker.personalOffNoWayOut')
               : t('picker.personalOffExisting')}
@@ -206,7 +206,7 @@ export function VisibilityPicker({
                     {t(`picker.${visibility}Hint`)}
                   </span>
                   {blocked && (
-                    <span id={rowReasonId} className="mt-1 block text-xs text-amber-700">
+                    <span id={rowReasonId} className="mt-1 block text-xs text-content-warning">
                       {reason}
                     </span>
                   )}
