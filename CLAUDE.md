@@ -300,7 +300,9 @@ Never change (this is the frame, reviewed centrally):
   `log` skips (staging); off in production fails every mail with
   `MAIL_DOOR_OFF`, never silently. `/api/health` reports `mail`; the
   production deploy stops before the migration with the door off unless
-  `deploy.conf` says `mail=no`. Never an own switch or no-op mailer.
+  `deploy.conf` says `mail=no`, or the server itself says
+  `PLATFORM_MAIL_OFF_ON_PURPOSE=yes` next to an explicit off or `log`.
+  Never an own switch or no-op mailer.
 - **Never an id as an organisation name.** Show a stored organisation name
   only through `organisationNameOrNull` / `organisationLabel`
   (`src/lib/organisation-name.ts`) with `common.yourOrganisation` as

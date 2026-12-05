@@ -1,6 +1,6 @@
 # The frame — what every Beyondles Lab guarantees
 
-Checked on: 2026-12-04
+Checked on: 2026-12-05
 
 This template is the executable form of the Lab frame. A Lab built from it
 passes `/lab-pipeline check` for everything that lives in the repo. The
@@ -1039,7 +1039,13 @@ handled per Lab, and is not part of the profile deletion.
     stops before build and migration, with one line that names the
     settings only, when `PLATFORM_MAIL_ENABLED` is off, `log` or an unknown value (unset counts as on) or the
     platform address or key is missing in the `.env`, and fails after the
-    swap when `/api/health` does not report `mail: on`. `mail=no` declares
+    swap when `/api/health` does not report `mail: on`. One exception, set
+    on the server and never in the repository: with an explicit off or
+    `log` AND `PLATFORM_MAIL_OFF_ON_PURPOSE=yes` in the same `.env` the
+    server holds mail back on purpose; the deploy writes `OFF ON PURPOSE`
+    into its log, goes on, and fails after the swap unless `/api/health`
+    reports `mail: off`. Use `log` there, so every send is skipped and the
+    Lab keeps its rows due instead of failing them. `mail=no` declares
     that the Lab sends no mail at all; block 22 then fails any call of
     `sendMail` or `sendCustomerMail` outside `src/lib/platform/`.
   - `require=NAME_ONE,NAME_TWO` (optional): settings in the host's `.env`

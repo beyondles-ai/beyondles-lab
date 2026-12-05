@@ -5,7 +5,7 @@
     ".github/workflows/contract-check.yml": "2b287ab52703cc783a551248f61fa8e012953ffa844879fdb0ca676870558f6f",
     ".github/workflows/relock.yml": "43261a103994ab69c38bbe2abdbae978bc75952e96df4e94b881d5dd3a0e67b4",
     "LICENSE": "56636078dcb02744a0dabb21ce1468d827dced94e2f9dadd712ed0ec21b6c762",
-    "ops/deploy/production-deploy.sh": "c1775dafb5dad69bc7fd6f61f8391a854c433fbf38360c87fc8c93784a5d6afd",
+    "ops/deploy/production-deploy.sh": "3d238c349091513253a914264c650ca7fed354ff1a6c0e71eb9937258deaf4e9",
     "ops/deploy/staging-auto-deploy.sh": "051907383881f35ff5c85ee8252417844ac4d88aa4b3e7002f56a2e70fb8fc3d",
     "scripts/check-frame.mjs": "5267074f636eb5cd0ae359a850beac373948e2d54afac14a107b22352f39d014",
     "scripts/rename-lab.mjs": "3c8012934e41e916eb3af1a1adbca65713603ce05d82ab3aa47a8bd56fc8fe02",
