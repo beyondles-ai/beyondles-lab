@@ -124,6 +124,7 @@ COMPOSE=(docker compose --env-file "$REPO/.env" -f "$REPO/docker/docker-compose.
 # (every customer mail would fail). Checked before build and migration; the
 # line names the settings only, never their values.
 MAIL_DECLARED="$(deploy_conf mail)"
+MAIL_HELD=""
 if [ "$MAIL_DECLARED" != "no" ]; then
   MAIL_SWITCH="$(host_setting PLATFORM_MAIL_ENABLED | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
   # Unset or empty counts as on (the behaviour before the switch existed).
@@ -136,8 +137,16 @@ if [ "$MAIL_DECLARED" != "no" ]; then
     say "MAIL DOOR OFF: PLATFORM_MAIL_ENABLED in the .env has a value that is not understood (allowed: true or false, or leave it unset). Stopped before the migration."
     exit 1
   fi
-  if [ "$MAIL_STATE" != "on" ] || [ -z "$(host_setting PLATFORM_API_URL)" ] || [ -z "$(host_setting PLATFORM_API_KEY)" ]; then
-    say "MAIL DOOR OFF: set PLATFORM_API_URL and PLATFORM_API_KEY in the .env and leave PLATFORM_MAIL_ENABLED unset or true, or declare mail=no in ops/deploy/deploy.conf. Stopped before the migration."
+  # Held back on purpose: the owner of this server decided that it sends no
+  # mail for now. Only an explicit off or log together with
+  # PLATFORM_MAIL_OFF_ON_PURPOSE=yes in the same .env counts; the deploy says
+  # so in its log and then expects the running app to report the door off.
+  MAIL_ON_PURPOSE="$(host_setting PLATFORM_MAIL_OFF_ON_PURPOSE | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+  if [ "$MAIL_STATE" = "off" ] && [ "$MAIL_ON_PURPOSE" = "yes" ]; then
+    MAIL_HELD="yes"
+    say "[mail door] OFF ON PURPOSE (PLATFORM_MAIL_OFF_ON_PURPOSE=yes): this server sends no mail."
+  elif [ "$MAIL_STATE" != "on" ] || [ -z "$(host_setting PLATFORM_API_URL)" ] || [ -z "$(host_setting PLATFORM_API_KEY)" ]; then
+    say "MAIL DOOR OFF: set PLATFORM_API_URL and PLATFORM_API_KEY in the .env and leave PLATFORM_MAIL_ENABLED unset or true, or declare mail=no in ops/deploy/deploy.conf. If this server holds mail back on purpose, set PLATFORM_MAIL_OFF_ON_PURPOSE=yes next to the switch. Stopped before the migration."
     exit 1
   fi
 fi
@@ -200,8 +209,13 @@ fi
 say "[access door] ok"
 if [ "$MAIL_DECLARED" != "no" ]; then
   MAIL_DOOR="$(curl -s --max-time 10 "http://127.0.0.1:${PORT}/api/health" | grep -oE '"mail":"[a-z_]+"' | cut -d'"' -f4)" || MAIL_DOOR=""
-  [ "${MAIL_DOOR:-}" = "on" ] || { say "MAIL DOOR NOT ON on :${PORT} (mail='${MAIL_DOOR:-empty}')"; exit 1; }
-  say "[mail door] on"
+  if [ "$MAIL_HELD" = "yes" ]; then
+    [ "${MAIL_DOOR:-}" = "off" ] || { say "MAIL DOOR NOT OFF on :${PORT} although held back on purpose (mail='${MAIL_DOOR:-empty}')"; exit 1; }
+    say "[mail door] off on purpose"
+  else
+    [ "${MAIL_DOOR:-}" = "on" ] || { say "MAIL DOOR NOT ON on :${PORT} (mail='${MAIL_DOOR:-empty}')"; exit 1; }
+    say "[mail door] on"
+  fi
 fi
 # Every listed service runs the new image and is healthy, or the deploy fails.
 for svc in "${EXTRA_SERVICES[@]}"; do

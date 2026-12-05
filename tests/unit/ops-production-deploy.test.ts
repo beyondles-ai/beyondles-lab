@@ -98,6 +98,36 @@ describe("production deploy: loud mail door and listed services", () => {
     expect(notOn).toContain("MAIL DOOR NOT ON");
   });
 
+  it("held back on purpose: explicit off or log plus PLATFORM_MAIL_OFF_ON_PURPOSE=yes proceeds, and health must say off", { timeout: 60_000 }, () => {
+    if (!bashWorks()) return; // no bash on this machine
+    const offHealth = '{"status":"ok","access":"ok","mail":"off"}';
+    for (const value of ["false", "log"]) {
+      const held = runBash(harness(`${DOOR}PLATFORM_MAIL_ENABLED=${value}\nPLATFORM_MAIL_OFF_ON_PURPOSE=yes\n`, "services=\nmail=yes\n", offHealth)).stdout;
+      expect(held, value).toContain("rc=0");
+      expect(held).toContain("migrate=1 builds=1");
+      expect(held).toContain("OFF ON PURPOSE");
+      expect(held).toContain("[mail door] off on purpose");
+    }
+    // The running app sends although the server says it holds mail back.
+    const sends = runBash(harness(`${DOOR}PLATFORM_MAIL_ENABLED=false\nPLATFORM_MAIL_OFF_ON_PURPOSE=yes\n`, "services=\nmail=yes\n")).stdout;
+    expect(sends).toContain("rc=1");
+    expect(sends).toContain("MAIL DOOR NOT OFF");
+    // Not an excuse for a typo, a missing switch or any other word than yes.
+    for (const env of [
+      `${DOOR}PLATFORM_MAIL_ENABLED=secret-typo\nPLATFORM_MAIL_OFF_ON_PURPOSE=yes\n`,
+      `${DOOR}PLATFORM_MAIL_ENABLED=false\nPLATFORM_MAIL_OFF_ON_PURPOSE=maybe\n`,
+      `PLATFORM_MAIL_OFF_ON_PURPOSE=yes\n`,
+    ]) {
+      const out = runBash(harness(env, "services=\nmail=yes\n", offHealth)).stdout;
+      expect(out, env).toContain("rc=1");
+      expect(out).toContain("migrate=0 builds=0");
+    }
+    // With the switch unset the door is on; the extra line changes nothing.
+    const on = runBash(harness(`${DOOR}PLATFORM_MAIL_OFF_ON_PURPOSE=yes\n`, "services=\nmail=yes\n")).stdout;
+    expect(on).toContain("rc=0");
+    expect(on).toContain("[mail door] on");
+  });
+
   it("goes on with mail=no, and with the door on builds, starts and checks every listed service", { timeout: 60_000 }, () => {
     if (!bashWorks()) return; // no bash on this machine
     const noMail = runBash(harness(DOOR, "services=\nmail=no\n", '{"status":"ok","access":"ok","mail":"off"}')).stdout;
