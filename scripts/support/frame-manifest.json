@@ -91,7 +91,7 @@
     "src/lib/platform/media.ts": "363baae99139a0ec70a049c45d636d0d56dfd265346daeda315edbac0a35c61c",
     "src/lib/platform/on-behalf.ts": "cf1e1267f0632acefdddac2beab2f538fb74f5a5a9790f5bd16702d64aa66961",
     "src/lib/platform/ops.ts": "3131e909a53ba30114be1b22ac8ceda657195f28d7783d51f5ab14d593027359",
-    "src/lib/platform/register.ts": "9dab610b938fcdeb7ec1d6821b7503d2076ff833e8668c36c3c5f23f16d7b224",
+    "src/lib/platform/register.ts": "9df500a1210e0c057a65e785f5fe494ea86fe0b7791bf38c558d3901f754652b",
     "src/lib/public-paths-rules.ts": "920ec7f4cb132cb179b7fa1f45f3333dd11b4be2121cf0ca32d6bf1e4b620196",
     "src/lib/rate-limit.ts": "033002410c60a6b2944b809738177fc81de9b2be2a6e73ffa14320dc0fd511cc",
     "src/lib/rbac.ts": "4410cd8d2c868d019005d7538fbedf548c63898454e8b45ef55c7ef1a7aebace",
