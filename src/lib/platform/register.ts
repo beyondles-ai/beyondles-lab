@@ -36,15 +36,39 @@ export type RegistrationResult =
   | { ok: true; outcome: string }
   | { ok: false; status: number; code: string; retry: boolean };
 
+const isLocalHost = (host: string): boolean =>
+  host === "localhost" || host === "127.0.0.1";
+
 /**
- * The platform refuses addresses outside *.beyondles.ai (plus localhost) and plain http outside
- * localhost. Such an address is left out instead of sent: a refused body would cost the whole
- * registration, and the name alone is enough to be listed.
+ * Does the platform door itself run on this machine (a local platform)? Only such a platform may
+ * accept a localhost address: a platform on a server refuses it with 400 (platform-api-14, card
+ * #446), and a 400 is final, so the Lab would not be listed at all.
  */
-function acceptableOrigin(url: URL): boolean {
+function platformIsLocal(env: Env): boolean {
+  const raw = env.PLATFORM_API_URL?.trim();
+  if (!raw) return false;
+  try {
+    return isLocalHost(new URL(raw).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The platform refuses addresses outside *.beyondles.ai and plain http outside localhost, and a
+ * platform on a server refuses localhost as well. Such an address is left out instead of sent: a
+ * refused body would cost the whole registration, and the name alone is enough to be listed. A
+ * Lab running on a developer's machine against api-staging therefore registers by name only; an
+ * address stored earlier stays as it is.
+ */
+function acceptableOrigin(url: URL, env: Env): boolean {
   const host = url.hostname;
-  const local = host === "localhost" || host === "127.0.0.1";
-  if (local) return url.protocol === "http:" || url.protocol === "https:";
+  if (isLocalHost(host)) {
+    return (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      platformIsLocal(env)
+    );
+  }
   return (
     url.protocol === "https:" &&
     (host === "beyondles.ai" || host.endsWith(".beyondles.ai"))
@@ -58,7 +82,7 @@ export function registrationBody(env: Env = process.env): RegistrationBody {
   if (raw) {
     try {
       const parsed = new URL(raw);
-      baseUrl = acceptableOrigin(parsed) ? parsed.origin : undefined;
+      baseUrl = acceptableOrigin(parsed, env) ? parsed.origin : undefined;
     } catch {
       baseUrl = undefined;
     }
