@@ -363,8 +363,9 @@ in `app-shell/HOST-CONTRACT.md` in the shared repo.
 - Retry only on 429/503 (`postDoor`), never after a timeout or a lost
   connection: a completion, an image or a transcription may already be
   billed. Between two attempts `postDoor` waits what the door asks for
-  (`retryAfterSeconds`, or `Retry-After`), otherwise a short pause; a door
-  that asks for more than 10 seconds is not asked again (section 4.2). The door's two refusals (below) are never retried, whatever the
+  (`retryAfterSeconds`, or `Retry-After`; section 4.2), otherwise a short
+  pause; a door that asks for more than 10 seconds is not asked again. The
+  door's two refusals (below) are never retried, whatever the
   status. Embeddings are the exception (free, no side effect) and retry a
   network error too. This retry rule lives in `src/lib/platform/llm.ts`,
   which block 18 holds byte for byte to the template.
@@ -1813,8 +1814,9 @@ a row id, 1 to 100 letters, digits and `. _ : -`), `getMediaJob(id)`,
 `useCase` and `level` (or a model the customer chose by name), never a
 model id of the Lab. A failure is a typed result (`DOOR_NOT_CONFIGURED`,
 `NETWORK`, `VALIDATION`, or the door's own code such as `QUOTA_EXCEEDED`,
-`JOB_UNKNOWN`), never a throw. `startVideo` is never repeated by itself: a
-500 or 503 there may already have cost money; after a timeout ask
+`JOB_UNKNOWN`), never a throw. `startVideo` repeats only `503 QUOTA_BUSY`
+by itself, which the door answers before anything runs (section 4.2): any
+other 500 or 503 there may already have cost money; after a timeout ask
 `findVideoJob` or start again with the same key (the door answers the
 existing job, `reused: true`). A job id is checked before it goes into a
 path. Usage figures in the answer are for the Lab's own logic, never for a
