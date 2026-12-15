@@ -85,7 +85,7 @@
     "src/lib/platform/door.ts": "fdbb9d8a8c6ac0ef872d89f8d4038659b9c8cfd17b90ceb9a461ad2525fc56a8",
     "src/lib/platform/embeddings.ts": "afdc3a7896ba21ba39b167da3f0efd89e2314a0714420414808ae2956c6c1c37",
     "src/lib/platform/function-catalogue.ts": "448e4866cbf0149dac24558c626d7bcd63d716d1ecdeec61c8bcac60cded338a",
-    "src/lib/platform/llm.ts": "8bd56185be9d48c52c77d6d4df14299885f9967bbc9a6b740dc9af0d96aa555c",
+    "src/lib/platform/llm.ts": "7a8bf72ec4c4851a8983e72b6607f0bfcfe0f0c9b297c2597aca26a0f3f7777e",
     "src/lib/platform/mail-door.ts": "25f8351dda3d0db1695ea842942b903cef13ba296566444d5c7a83eabe184681",
     "src/lib/platform/mail.ts": "c275443782aa7bbcbe97a7faf9af9f2d8f39546963ff8b38f75495eb269ba439",
     "src/lib/platform/media.ts": "363baae99139a0ec70a049c45d636d0d56dfd265346daeda315edbac0a35c61c",
