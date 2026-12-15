@@ -4,6 +4,8 @@ vi.mock("server-only", () => ({}));
 
 import { embed, storeFor } from "@/lib/platform/embeddings";
 import {
+  aiBusyCode,
+  AI_BUSY_CODES,
   aiRefusalCode,
   AI_REFUSAL_CODES,
   base64DecodedBytes,
@@ -430,5 +432,96 @@ describe("the calm sentence for a door refusal", () => {
       "Die KI-Funktionen stehen im Moment nicht zur Verfügung. Bitte wenden Sie sich an Ihre Administratorin oder Ihren Administrator.",
     );
     expect(`${en.common.aiUnavailable} ${de.common.aiUnavailable}`).not.toMatch(/limit|quota|package|paket|budget|€|eur|kosten|cost/i);
+  });
+});
+
+describe("card #498: a busy door (QUOTA_BUSY) is waited for quietly, as long as the door asks", () => {
+  const busy = (retryAfterSeconds?: number, headers: Record<string, string> = {}) =>
+    Response.json(
+      {
+        success: false,
+        error: {
+          code: "QUOTA_BUSY",
+          message: "Quota reservation did not finish in time",
+          details: retryAfterSeconds === undefined ? { scope: "org" } : { retryAfterSeconds, scope: "org", requestId: "r1" },
+        },
+      },
+      { status: 503, headers },
+    );
+  const ok = () => Response.json({ success: true, data: { url: "https://cdn.test/i.png" } });
+  const recorder = () => {
+    const waits: number[] = [];
+    return { waits, sleep: async (ms: number) => void waits.push(ms) };
+  };
+
+  it("waits the door's retryAfterSeconds between attempts instead of the short pause", async () => {
+    const door = platform(() => busy(5));
+    const { waits, sleep } = recorder();
+    const answer = await postDoor("/api/media/image", { a: 1 }, door.fetchImpl, { sleep });
+    expect(door.seen).toHaveLength(3);
+    expect(waits).toEqual([5000, 5000]);
+    expect(answer).toMatchObject({ ok: false, status: 503, code: "QUOTA_BUSY", retryAfterSeconds: 5 });
+    expect(aiBusyCode(answer)).toBe("QUOTA_BUSY");
+    expect(aiRefusalCode(answer)).toBeNull();
+  });
+
+  it("goes through on the next attempt when the door is free again: the person sees nothing", async () => {
+    const door = platform((_url, attempt) => (attempt === 1 ? busy(5) : ok()));
+    const { waits, sleep } = recorder();
+    expect(await postDoor("/api/media/image", {}, door.fetchImpl, { sleep })).toEqual({ ok: true, data: { url: "https://cdn.test/i.png" } });
+    expect(waits).toEqual([5000]);
+  });
+
+  it("a Retry-After header in seconds counts too; a date or nothing keeps the short pause", async () => {
+    const withHeader = recorder();
+    await postDoor("/api/llm/complete", {}, platform(() => busy(undefined, { "Retry-After": "2" })).fetchImpl, { sleep: withHeader.sleep });
+    expect(withHeader.waits).toEqual([2000, 2000]);
+
+    const withDate = recorder();
+    await postDoor("/api/llm/complete", {}, platform(() => busy(undefined, { "Retry-After": "Wed, 16 Dec 2026 10:00:00 GMT" })).fetchImpl, { sleep: withDate.sleep });
+    expect(withDate.waits).toEqual([500, 1000]);
+
+    const plain = recorder();
+    await postDoor("/api/llm/complete", {}, platform(() => refused(503, "BUSY")).fetchImpl, { sleep: plain.sleep });
+    expect(plain.waits).toEqual([500, 1000]);
+  });
+
+  it("never waits longer than 10 seconds, whatever the door names", async () => {
+    const { waits, sleep } = recorder();
+    await postDoor("/api/media/image", {}, platform(() => busy(600)).fetchImpl, { sleep });
+    expect(waits).toEqual([10_000, 10_000]);
+  });
+
+  it("noRetry and the refusals stay as they were: one call, no wait", async () => {
+    const once = recorder();
+    const video = platform(() => busy(5));
+    expect(await postDoor("/api/media/video", {}, video.fetchImpl, { sleep: once.sleep, noRetry: true })).toMatchObject({ code: "QUOTA_BUSY" });
+    expect(video.seen).toHaveLength(1);
+    expect(once.waits).toEqual([]);
+
+    const refusal = recorder();
+    const door = platform(() =>
+      Response.json({ success: false, error: { code: "QUOTA_EXCEEDED", message: "x", details: { retryAfterSeconds: 5 } } }, { status: 429 }),
+    );
+    await postDoor("/api/llm/complete", {}, door.fetchImpl, { sleep: refusal.sleep });
+    expect(door.seen).toHaveLength(1);
+    expect(refusal.waits).toEqual([]);
+  });
+
+  it("aiBusyCode matches the code only, on a failure object or a thrown error", () => {
+    expect(AI_BUSY_CODES).toEqual(["QUOTA_BUSY"]);
+    expect(aiBusyCode(Object.assign(new Error("x"), { code: "QUOTA_BUSY" }))).toBe("QUOTA_BUSY");
+    expect(aiBusyCode({ ok: false, status: 503, code: "BUSY", message: "x" })).toBeNull();
+    expect(aiBusyCode({ status: 503 })).toBeNull();
+    expect(aiBusyCode(null)).toBeNull();
+    expect(aiBusyCode("QUOTA_BUSY")).toBeNull();
+  });
+
+  it("the friendly sentence exists in both languages: one moment, try again, no error, money or limit words", async () => {
+    const en = (await import("../../messages/en.json")).default as { common: { aiBusy: string } };
+    const de = (await import("../../messages/de.json")).default as { common: { aiBusy: string } };
+    expect(en.common.aiBusy).toBe("One moment, please. Try again in a few seconds.");
+    expect(de.common.aiBusy).toBe("Einen Moment bitte. Versuchen Sie es in ein paar Sekunden noch einmal.");
+    expect(`${en.common.aiBusy} ${de.common.aiBusy}`).not.toMatch(/error|fehler|limit|quota|package|paket|budget|€|eur|kosten|cost/i);
   });
 });

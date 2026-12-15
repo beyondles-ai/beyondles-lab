@@ -362,7 +362,9 @@ in `app-shell/HOST-CONTRACT.md` in the shared repo.
 - Purposes are `<LAB_KEY>.<action>` (`purposeFor`), stable forever.
 - Retry only on 429/503 (`postDoor`), never after a timeout or a lost
   connection: a completion, an image or a transcription may already be
-  billed. The door's two refusals (below) are never retried, whatever the
+  billed. Between two attempts `postDoor` waits what the door asks for
+  (`retryAfterSeconds`, or `Retry-After`; at most 10 seconds), otherwise a
+  short pause (section 4.2). The door's two refusals (below) are never retried, whatever the
   status. Embeddings are the exception (free, no side effect) and retry a
   network error too. This retry rule lives in `src/lib/platform/llm.ts`,
   which block 18 holds byte for byte to the template.
@@ -413,6 +415,23 @@ a crash. The failure keeps the shape `{ ok: false, status, code, message }`.
   the AI answer.
 - Do not log the refusal as an error that pages somebody; it is an expected
   state of the organisation.
+
+### 4.2 When the door is busy
+
+The platform answers `503 QUOTA_BUSY` when it could not reserve the call in
+time (card #498). Nothing ran and nothing was billed, and the answer names
+how long to wait (`error.details.retryAfterSeconds`, about 5 seconds).
+
+- `postDoor` already waits that long and asks again, at most three attempts
+  in all. Do not add a retry loop of your own, and do not shorten the wait.
+- Still busy after that: ask `aiBusyCode(failure)` (`src/lib/platform/llm.ts`,
+  the CODE only, like `aiRefusalCode`) and show `common.aiBusy` ("One moment,
+  please. Try again in a few seconds." German: "Einen Moment bitte. Versuchen
+  Sie es in ein paar Sekunden noch einmal."). Never an error, never the
+  door's own message.
+- It is not a refusal: keep the person's input (rule R19) so that trying again
+  is one click, and do not count it as an outage. A queued item is simply
+  picked up again later.
 
 ## 4a. The memory door (The Brain)
 

@@ -7,6 +7,7 @@
     "loading": "Loading …",
     "error": "Something went wrong.",
     "aiUnavailable": "AI features are not available at the moment. Please talk to your administrator.",
+    "aiBusy": "One moment, please. Try again in a few seconds.",
     "yes": "Yes",
     "no": "No",
     "yourOrganisation": "your organisation"
