@@ -486,17 +486,39 @@ describe("card #498: a busy door (QUOTA_BUSY) is waited for quietly, as long as 
     expect(plain.waits).toEqual([500, 1000]);
   });
 
-  it("never waits longer than 10 seconds, whatever the door names", async () => {
-    const { waits, sleep } = recorder();
-    await postDoor("/api/media/image", {}, platform(() => busy(600)).fetchImpl, { sleep });
-    expect(waits).toEqual([10_000, 10_000]);
+  it("waits at most 10 seconds; a door that names more is not asked again, the answer comes at once with its hint", async () => {
+    const edge = recorder();
+    await postDoor("/api/media/image", {}, platform(() => busy(10)).fetchImpl, { sleep: edge.sleep });
+    expect(edge.waits).toEqual([10_000, 10_000]);
+
+    const long = recorder();
+    const busyLong = platform(() => busy(600));
+    expect(await postDoor("/api/media/image", {}, busyLong.fetchImpl, { sleep: long.sleep })).toMatchObject({ code: "QUOTA_BUSY", retryAfterSeconds: 600 });
+    expect(busyLong.seen).toHaveLength(1);
+    expect(long.waits).toEqual([]);
+
+    const window = recorder();
+    const limited = platform(() =>
+      Response.json({ success: false, error: { code: "RATE_LIMITED", message: "x", details: { retryAfterSeconds: 45 } } }, { status: 429, headers: { "Retry-After": "45" } }),
+    );
+    expect(await postDoor("/api/llm/complete", {}, limited.fetchImpl, { sleep: window.sleep })).toMatchObject({ code: "RATE_LIMITED", retryAfterSeconds: 45 });
+    expect(limited.seen).toHaveLength(1);
+    expect(window.waits).toEqual([]);
   });
 
-  it("noRetry and the refusals stay as they were: one call, no wait", async () => {
-    const once = recorder();
+  it("noRetry still repeats nothing but QUOTA_BUSY, and the refusals stay as they were: one call, no wait", async () => {
+    const busyVideo = recorder();
     const video = platform(() => busy(5));
-    expect(await postDoor("/api/media/video", {}, video.fetchImpl, { sleep: once.sleep, noRetry: true })).toMatchObject({ code: "QUOTA_BUSY" });
-    expect(video.seen).toHaveLength(1);
+    expect(await postDoor("/api/media/video", {}, video.fetchImpl, { sleep: busyVideo.sleep, noRetry: true })).toMatchObject({ code: "QUOTA_BUSY" });
+    expect(video.seen).toHaveLength(3);
+    expect(busyVideo.waits).toEqual([5000, 5000]);
+
+    const once = recorder();
+    const broken = platform(() =>
+      Response.json({ success: false, error: { code: "MEDIA_NOT_MIGRATED", message: "x", details: { retryAfterSeconds: 5 } } }, { status: 503 }),
+    );
+    expect(await postDoor("/api/media/video", {}, broken.fetchImpl, { sleep: once.sleep, noRetry: true })).toMatchObject({ code: "MEDIA_NOT_MIGRATED" });
+    expect(broken.seen).toHaveLength(1);
     expect(once.waits).toEqual([]);
 
     const refusal = recorder();

@@ -181,8 +181,9 @@ const MAX_ATTEMPTS = 3;
  * in the envelope, or a `Retry-After` header in seconds), the next attempt waits
  * that long instead of the short fixed pause. The platform answers
  * `503 QUOTA_BUSY` with about 5 seconds when it could not reserve the call's
- * quota in time; nothing ran. Capped, so an odd answer never holds a request
- * for minutes.
+ * quota in time; nothing ran. A door that names more than this is not asked
+ * again (the answer is returned at once), so an odd answer never holds a
+ * request for minutes.
  */
 const MAX_RETRY_AFTER_MS = 10_000;
 
@@ -320,6 +321,8 @@ export interface DoorCallOptions {
    * Never repeat the call, not even on 429/503: for a call where a 503 may
    * already have cost money (a video job start, platform-api docs "Video
    * jobs"). The caller repeats it itself with the same idempotency key.
+   * `QUOTA_BUSY` is still waited for and asked again: the door answers it
+   * before anything runs (card #498).
    */
   noRetry?: boolean;
   /** The door's body limit for this path: a larger JSON body is refused as `VALIDATION` without a call. */
@@ -399,10 +402,10 @@ export async function postDoor(
     const retryAfterSeconds = doorRetryAfterSeconds(envelope?.error?.details?.retryAfterSeconds, res.headers.get("retry-after"));
     if (retryAfterSeconds !== null) last.retryAfterSeconds = retryAfterSeconds;
     // A refusal is a decision (see AI_REFUSAL_CODES): the same answer again, never a retry.
-    if (options.noRetry || !RETRY_STATUSES.has(res.status) || aiRefusalCode(last)) return last;
-    if (attempt < MAX_ATTEMPTS) {
-      await sleep(retryAfterSeconds === null ? 500 * attempt : Math.min(retryAfterSeconds * 1000, MAX_RETRY_AFTER_MS));
-    }
+    if ((options.noRetry && !aiBusyCode(last)) || !RETRY_STATUSES.has(res.status) || aiRefusalCode(last)) return last;
+    // The door named a longer pause than a request waits: asking sooner only gets the same answer.
+    if (retryAfterSeconds !== null && retryAfterSeconds * 1000 > MAX_RETRY_AFTER_MS) return last;
+    if (attempt < MAX_ATTEMPTS) await sleep(retryAfterSeconds === null ? 500 * attempt : retryAfterSeconds * 1000);
   }
   return last;
 }

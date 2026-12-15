@@ -363,8 +363,8 @@ in `app-shell/HOST-CONTRACT.md` in the shared repo.
 - Retry only on 429/503 (`postDoor`), never after a timeout or a lost
   connection: a completion, an image or a transcription may already be
   billed. Between two attempts `postDoor` waits what the door asks for
-  (`retryAfterSeconds`, or `Retry-After`; at most 10 seconds), otherwise a
-  short pause (section 4.2). The door's two refusals (below) are never retried, whatever the
+  (`retryAfterSeconds`, or `Retry-After`), otherwise a short pause; a door
+  that asks for more than 10 seconds is not asked again (section 4.2). The door's two refusals (below) are never retried, whatever the
   status. Embeddings are the exception (free, no side effect) and retry a
   network error too. This retry rule lives in `src/lib/platform/llm.ts`,
   which block 18 holds byte for byte to the template.
@@ -423,7 +423,8 @@ time (card #498). Nothing ran and nothing was billed, and the answer names
 how long to wait (`error.details.retryAfterSeconds`, about 5 seconds).
 
 - `postDoor` already waits that long and asks again, at most three attempts
-  in all. Do not add a retry loop of your own, and do not shorten the wait.
+  in all, also for a video start (`startVideo`, which repeats no other
+  answer). Do not add a retry loop of your own, and do not shorten the wait.
 - Still busy after that: ask `aiBusyCode(failure)` (`src/lib/platform/llm.ts`,
   the CODE only, like `aiRefusalCode`) and show `common.aiBusy` ("One moment,
   please. Try again in a few seconds." German: "Einen Moment bitte. Versuchen
