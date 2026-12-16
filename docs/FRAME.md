@@ -1045,7 +1045,9 @@ handled per Lab, and is not part of the profile deletion.
     server holds mail back on purpose; the deploy writes `OFF ON PURPOSE`
     into its log, goes on, and fails after the swap unless `/api/health`
     reports `mail: off`. Use `log` there, so every send is skipped and the
-    Lab keeps its rows due instead of failing them. `mail=no` declares
+    Lab keeps its rows due instead of failing them, provided every caller
+    checks `mode === "skipped"` (section 7c, "A skipped mail is not a sent
+    mail"). `mail=no` declares
     that the Lab sends no mail at all; block 22 then fails any call of
     `sendMail` or `sendCustomerMail` outside `src/lib/platform/`.
   - `require=NAME_ONE,NAME_TWO` (optional): settings in the host's `.env`
@@ -1706,7 +1708,8 @@ that ran before the switch existed have no such variable on their servers;
 an "off unless true" default would have stopped their mail at the next
 release.
 
-**A skipped mail is not a sent mail (card #496).** `sendMail` answers
+**A skipped mail is not a sent mail (card #496).** `sendMail` (and
+`sendCustomerMail`, which passes its answer on) answers
 `{ ok: true, mode: "skipped" }` in two cases a caller cannot tell apart from
 the answer alone: `log`, and off in a process that is not a production
 process for the door. The job container (`toolchain`, where the host's cron

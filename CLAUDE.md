@@ -297,12 +297,16 @@ Never change (this is the frame, reviewed centrally):
 - **Loud mail door.** With the platform door configured, mail sends unless
   `PLATFORM_MAIL_ENABLED` switches it off (`false`, `0`, `no`, `off`); unset
   means on, an unknown value counts as off;
-  `log` skips (staging); off in production fails every mail with
-  `MAIL_DOOR_OFF`, never silently. `/api/health` reports `mail`; the
-  production deploy stops before the migration with the door off unless
-  `deploy.conf` says `mail=no`, or the server itself says
+  `log` skips (staging); off in the app container in production fails
+  every mail with `MAIL_DOOR_OFF`, never silently. `/api/health` reports
+  `mail`; the production deploy stops before the migration with the door
+  off unless `deploy.conf` says `mail=no`, or the server itself says
   `PLATFORM_MAIL_OFF_ON_PURPOSE=yes` next to an explicit off or `log`.
-  Never an own switch or no-op mailer.
+  Never an own switch or no-op mailer. A skip answers `ok` with
+  `mode: "skipped"`, for `log` and for off in the job container
+  (`toolchain`, no `NODE_ENV=production`): a caller that marks a mail sent
+  checks `mode === "skipped"` first and leaves the record due
+  (`docs/FRAME.md`, "A skipped mail is not a sent mail").
 - **Never an id as an organisation name.** Show a stored organisation name
   only through `organisationNameOrNull` / `organisationLabel`
   (`src/lib/organisation-name.ts`) with `common.yourOrganisation` as
