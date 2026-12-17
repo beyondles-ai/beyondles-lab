@@ -1,6 +1,6 @@
 # The frame — what every Beyondles Lab guarantees
 
-Checked on: 2026-12-15
+Checked on: 2026-12-16
 
 This template is the executable form of the Lab frame. A Lab built from it
 passes `/lab-pipeline check` for everything that lives in the repo. The
@@ -1066,7 +1066,9 @@ handled per Lab, and is not part of the profile deletion.
     server holds mail back on purpose; the deploy writes `OFF ON PURPOSE`
     into its log, goes on, and fails after the swap unless `/api/health`
     reports `mail: off`. Use `log` there, so every send is skipped and the
-    Lab keeps its rows due instead of failing them. `mail=no` declares
+    Lab keeps its rows due instead of failing them, provided every caller
+    checks `mode === "skipped"` (section 7c, "A skipped mail is not a sent
+    mail"). `mail=no` declares
     that the Lab sends no mail at all; block 22 then fails any call of
     `sendMail` or `sendCustomerMail` outside `src/lib/platform/`.
   - `require=NAME_ONE,NAME_TWO` (optional): settings in the host's `.env`
@@ -1726,6 +1728,22 @@ uses this one. Reason: with the switch off a Lab marked every delivery
 that ran before the switch existed have no such variable on their servers;
 an "off unless true" default would have stopped their mail at the next
 release.
+
+**A skipped mail is not a sent mail (card #496).** `sendMail` (and
+`sendCustomerMail`, which passes its answer on) answers
+`{ ok: true, mode: "skipped" }` in two cases a caller cannot tell apart from
+the answer alone: `log`, and off in a process that is not a production
+process for the door. The job container (`toolchain`, where the host's cron
+runs `npm run job -- <name>`) is such a process: only the `runtime` image sets
+`NODE_ENV=production`, so off there is skipped, not `MAIL_DOOR_OFF`. A caller
+that records a mail as delivered (a status `SENT`, a `sentAt`, a sequence step
+marked done, a bell item "sent") therefore checks `mode === "skipped"` before
+it writes, and leaves the record due without using an attempt: nothing went
+out, and the same `idempotencyKey` sends it in the first run with mail on.
+The switch holds for the whole process, so a batch job may stop sending at
+the first skip. Examples: LeadLab's sequence sender, and the reminder jobs of
+EventLab and FundingLab (#496). A test of such a caller includes the answer
+`{ ok: true, messageId: null, mode: "skipped" }`.
 
 **Three retention categories (check 35n).** Every tenant table with
 personal data has exactly one entry in `src/server/retention/registry.ts`:
