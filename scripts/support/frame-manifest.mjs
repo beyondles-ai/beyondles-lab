@@ -11,17 +11,24 @@
  * docs/OFFEN.md; a frame file changes only by taking the template's version.
  *
  * Deliberately NOT listed (each with its reason):
- *   src/middleware.ts, src/lib/api-errors.ts   no extension point yet for public paths and error codes
  *   src/lib/scopes.ts                          LAB_SCOPES: the Lab's own scopes
  *   src/lib/access-rules.ts                    typed on the Lab's own Prisma model
  *   src/lib/audit.ts                           the Lab's default object type
  *   src/lib/platform/access.ts                 OBJECT_TYPES: the Lab's own object types
  *   src/lib/platform/memory.ts                 the Lab's memory reference prefixes
  *   src/server/jobs/heartbeat.ts               SCHEDULED_JOBS: the Lab's own jobs
- *   docker/**, ops/**, .env.example            the Lab adds its own variables and jobs; blocks 5, 22, 23 check the rules
+ *   docker/**, ops/** (except the two deploy scripts), .env.example   the Lab adds its own variables and jobs; blocks 5, 22, 23 check the rules
+ *   ops/deploy/deploy.conf                     the Lab's extra services and mail declaration (block 22)
  *   src/app/globals.css, src/lib/lab.ts, src/lib/lab-nav.tsx   the Lab's own theme additions, name and pages
  *   generated shared copies                    blocks 5d, 5e and the shared check action
  *   src/lib/areas.ts, src/lib/notification-types.ts   the Lab's own areas and notification types (blocks 32, 33)
+ *   src/lib/health-extra.ts                    the Lab's own health fields (block 35, check 35d)
+ *   src/lib/lab-error-codes.ts                 the Lab's own stable error codes (block 35, check 35k)
+ *   src/lib/describe-extra.ts                  the Lab's own extra rights for describe (block 35, check 35l)
+ *   src/lib/access-extra.ts                    the Lab's own see-only rules (block 31)
+ *   src/lib/public-paths.ts                    the Lab's own public paths (block 35, check 35c)
+ *   src/lib/retired-tables.ts                  the Lab's retired notification tables (block 33)
+ *   src/server/services/platform-export-files.ts   the Lab's own export files (block 35, check 35b)
  *   src/server/function-catalogue.ts           `vocabulary`: the legacy scope names the Lab still checks
  *
  * The one allowed edit of a frame file (CLAUDE.md section 1, docs/FRAME.md
@@ -59,6 +66,26 @@ export const FRAME_FILES = [
   "src/lib/platform-access.ts",
   "src/lib/api-auth.ts",
   "src/lib/api-keys.ts",
+  "src/lib/credential.ts",
+  "src/lib/bearer-door.ts",
+  "src/lib/lab-platform-door.ts",
+  "src/lib/request-host.ts",
+  "src/lib/customer-host.ts",
+  "src/middleware.ts",
+  "src/lib/api-errors.ts",
+  "src/lib/self-address.ts",
+  "src/lib/customer-colour.ts",
+  "src/lib/confirm.ts",
+  "src/components/frame/CustomerColour.tsx",
+  "src/components/frame/ConfirmForm.tsx",
+  "src/lib/public-paths-rules.ts",
+  "src/lib/embed-framing.ts",
+  "src/lib/mcp/legacy-tools.ts",
+  "src/lib/zip-stream.ts",
+  "src/lib/platform/mail-door.ts",
+  "src/lib/organisation-name.ts",
+  "ops/deploy/staging-auto-deploy.sh",
+  "ops/deploy/production-deploy.sh",
   "src/lib/service-errors.ts",
   "src/lib/rate-limit.ts",
   "src/lib/actor.ts",
@@ -100,6 +127,7 @@ export const FRAME_FILES = [
   "src/app/api/mcp/route.ts",
   "src/app/api/mcp/describe/route.ts",
   "src/app/api/health/route.ts",
+  "src/app/api/embed-policy/route.ts",
   "src/app/api/v1/functions.json/route.ts",
   "src/app/api/platform-notifications/[...path]/route.ts",
   "src/app/kein-zugriff/page.tsx",
@@ -124,6 +152,7 @@ export const FRAME_FILES = [
   "scripts/support/frame-rules.mjs",
   "scripts/support/informal-address.mjs",
   "scripts/support/job-reporting.mjs",
+  "scripts/support/lab-extensions.mjs",
   "scripts/support/memory-door.mjs",
   "scripts/support/messages.mjs",
   "LICENSE",

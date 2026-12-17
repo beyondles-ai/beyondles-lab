@@ -17,6 +17,10 @@ export default defineConfig({
     exclude: ["node_modules", ".next", "mcp", "tests/db/**"],
   },
   resolve: {
-    alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
+    alias: {
+      "@": fileURLToPath(new URL("./src", import.meta.url)),
+      // A test may load a server-only module without mocking the guard.
+      "server-only": fileURLToPath(new URL("./tests/support/server-only.ts", import.meta.url)),
+    },
   },
 });

@@ -353,6 +353,7 @@ describe("[P1] the AI and mail doors share readDoorConfig with the access door",
   });
 
   it("control: with a real address and key both doors send their request", async () => {
+    vi.stubEnv("PLATFORM_MAIL_ENABLED", "true");
     fetchMock.mockRejectedValue(new Error("offline"));
     expect(await complete(llmRequest)).toMatchObject({ ok: false, code: "NETWORK" });
     expect(await sendMail(mailRequest)).toMatchObject({ ok: false, code: "NETWORK" });

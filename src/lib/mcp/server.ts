@@ -7,6 +7,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 
 import { LAB_KEY, LAB_NAME } from "@/lib/lab";
+import { selfBaseUrl } from "@/lib/self-address";
 import {
   TOOLS_BY_NAME,
   TOOL_DEFINITIONS,
@@ -67,16 +68,12 @@ export interface McpServerContext {
  * the self-call would let a stranger decide where this server sends the
  * credential. Several Labs share loopback ports on the Labs host.
  *
- * 1. `MCP_SELF_BASE_URL` if set (proxy, other network namespace).
- * 2. `http://127.0.0.1:${PORT}` — the runtime container sets PORT=3000.
- * 3. `http://127.0.0.1:3390` — `next dev` without PORT.
+ * The address comes from `selfBaseUrl()` in src/lib/self-address.ts
+ * (MCP_SELF_BASE_URL, then the loopback on PORT, then on LAB_DEV_PORT), the
+ * one place with a loopback literal (block 29).
  */
 export function resolveSelfBaseUrl(): string {
-  const override = process.env.MCP_SELF_BASE_URL?.trim();
-  if (override) return override.replace(/\/+$/, "");
-  const port = process.env.PORT?.trim();
-  if (port) return `http://127.0.0.1:${port}`;
-  return "http://127.0.0.1:3390";
+  return selfBaseUrl();
 }
 
 function asText(data: unknown): CallToolResult {
@@ -98,22 +95,46 @@ function shorten(text: string, limit = 500): string {
  * tag only on a tool that has one. Exported for the unit test.
  */
 export function listTools(definitions: readonly ToolDefinition[] = TOOL_DEFINITIONS): Tool[] {
-  return definitions.map((t) => {
+  // An alias that equals a real tool name is never listed: the call runs the
+  // real tool, so its listing must not carry another tool's annotations.
+  const real = new Set(definitions.map((t) => t.name));
+  const entries = definitions.flatMap((t) => [
+    { t, name: t.name, title: t.title.en },
+    ...(t.aliases ?? [])
+      .filter((alias) => !real.has(alias))
+      .map((alias) => ({ t, name: alias, title: `${t.title.en} (old name)` })),
+  ]);
+  return entries.map(({ t, name, title }) => {
     const meta = toolMeta(t);
     return {
-      name: t.name,
-      title: t.title.en,
+      name,
+      title,
       description: t.description,
       // Literal JSON Schema from the catalogue; the SDK types properties as objects.
       inputSchema: t.inputSchema as Tool["inputSchema"],
-      annotations: toolAnnotations(t),
+      annotations: { ...toolAnnotations(t), title },
       ...(meta ? { _meta: meta } : {}),
     };
   });
 }
 
+/**
+ * The tool behind a called name: its own name, or one of its legacy aliases.
+ * An alias runs the canonical tool unchanged (same scopes, same route).
+ */
+export function resolveTool(
+  name: string,
+  definitions: readonly ToolDefinition[] = TOOL_DEFINITIONS,
+): ToolDefinition | undefined {
+  if (definitions === TOOL_DEFINITIONS) {
+    const own = TOOLS_BY_NAME.get(name);
+    if (own) return own;
+  }
+  return definitions.find((t) => t.name === name) ?? definitions.find((t) => t.aliases?.includes(name));
+}
+
 async function runTool(context: McpServerContext, name: string, args: ToolArguments): Promise<CallToolResult> {
-  const tool = TOOLS_BY_NAME.get(name);
+  const tool = resolveTool(name);
   if (!tool) return asError(`Unknown tool: ${name}. Available: ${TOOL_NAMES.join(", ")}.`);
 
   const call = tool.toCall(args);
@@ -160,7 +181,8 @@ export async function callTool(
     organisationId: context.caller.organisationId,
     userId: context.caller.userId,
     agentLevel: context.caller.agentLevel,
-    tool: name,
+    // An alias is logged as its canonical tool, so one tool has one log name.
+    tool: resolveTool(name)?.name ?? name,
     outcome: result.isError ? "error" : "ok",
     tokenId: context.caller.tokenId,
     keyId: context.caller.keyId ?? null,

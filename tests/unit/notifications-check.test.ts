@@ -145,3 +145,42 @@ describe("notification rules (check-frame block 33)", () => {
     expect(withoutComments("a\n/* b\nc */\n// d\ne")).toBe("a\n    \n    \n\ne");
   });
 });
+
+describe("block 33: a retired notification table kept for export and deletion", () => {
+  const schema = "model Note {\n  id String @id\n}\nmodel Notification {\n  id String @id\n}\n";
+  const retired = 'export const RETIRED_TABLES = [\n  { model: "Notification", reason: "Old member notifications, kept until their retention ends so export and deletion cover them." },\n];\n';
+  const exportAndDelete = [
+    { rel: "src/server/services/platform-export.ts", text: "const rows = await db.notification.findMany({ where: { organisationId } });" },
+    { rel: "src/server/services/platform-delete.ts", text: "await tx.notification.deleteMany({ where: { organisationId } });" },
+  ];
+  it("passes a listed table with a reason that export and deletion cover and no code writes to", () => {
+    expect(run({ schema, read: { "src/lib/retired-tables.ts": retired }, files: exportAndDelete })).toEqual([]);
+  });
+  it("without the list the table still fails", () => {
+    expect(run({ schema, files: exportAndDelete }).join("\n")).toMatch(/"Notification" looks like an own notification table/);
+  });
+  it("still fails when code writes to it", () => {
+    for (const write of [
+      "await prisma.notification.create({ data });",
+      "await tx.notification.upsert({ where, create, update });",
+      "await db.notification.updateMany({ where, data });",
+      "const n = prisma.notification;\nawait n.create({ data });",
+      "await prisma[\"notification\"].create({ data });",
+      'await prisma.$executeRaw`INSERT INTO "Notification" (id) VALUES (${id})`;',
+    ]) {
+      const out = run({ schema, read: { "src/lib/retired-tables.ts": retired }, files: [...exportAndDelete, { rel: "src/server/services/x.ts", text: write }] });
+      expect(out.join("\n"), write).toMatch(/writes to the retired table/);
+    }
+  });
+  it("still fails without a reason, outside export or deletion, or with code in the list", () => {
+    const noReason = 'export const RETIRED_TABLES = [{ model: "Notification", reason: "old" }];';
+    expect(run({ schema, read: { "src/lib/retired-tables.ts": noReason }, files: exportAndDelete }).join("\n")).toMatch(/reason/);
+    expect(run({ schema, read: { "src/lib/retired-tables.ts": retired }, files: [exportAndDelete[0]] }).join("\n")).toMatch(/platform-delete\.ts/);
+    const withImport = 'import { x } from "./y";\n' + retired;
+    expect(run({ schema, read: { "src/lib/retired-tables.ts": withImport }, files: exportAndDelete }).join("\n")).toMatch(/plain data/);
+  });
+  it("a listed name that is not a notification table changes nothing", () => {
+    const other = 'export const RETIRED_TABLES = [{ model: "Note", reason: "Old notes, kept so export and deletion still cover the rows." }];';
+    expect(run({ read: { "src/lib/retired-tables.ts": other } }).join("\n")).toMatch(/only for a notification table/);
+  });
+});

@@ -9,6 +9,8 @@ import {
   manifestProblems,
 } from "@/lib/doors/catalogue";
 import { assertNoManifestProblems } from "@/lib/doors/parity";
+import { TOOL_DEFINITIONS } from "@/lib/mcp/catalog";
+import { legacyToolProblems } from "@/lib/mcp/legacy-tools";
 import { renderExclusions } from "@/server/exclusions";
 import { catalogueInput } from "@/server/function-catalogue";
 import {
@@ -47,6 +49,10 @@ const real: ParityManifest = {
 describe("the template", () => {
   it("has parity between services, actions, routes and tools", () => {
     expect(parityProblems(real, readParitySources())).toEqual([]);
+  });
+
+  it("legacy tools kept as their own entries (legacyOf) follow their tool's function (check 35e)", () => {
+    expect(legacyToolProblems(TOOL_DEFINITIONS, FUNCTIONS)).toEqual([]);
   });
 
   it("docs/EXCLUSIONS.md is the rendering of the manifest (run `npm run docs:exclusions`)", () => {

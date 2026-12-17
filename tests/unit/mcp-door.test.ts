@@ -16,7 +16,7 @@ vi.mock("@/lib/db", () => ({ db: h.dbMock }));
 import { GET as describeRoute } from "@/app/api/mcp/describe/route";
 import { POST as mcpRoute } from "@/app/api/mcp/route";
 import { GET as listNotesRoute, POST as createNoteRoute } from "@/app/api/v1/notes/route";
-import { requireApiKey } from "@/lib/api-auth";
+import { callLogSub, mcpEnabled, requireApiKey } from "@/lib/api-auth";
 import { ApiError } from "@/lib/api-errors";
 import { hashApiKey } from "@/lib/api-keys";
 import { OBO_REQUESTS_PER_MINUTE, __resetOboDoorForTests } from "@/lib/tool-door/obo-door";
@@ -566,5 +566,28 @@ describe("GET /api/mcp/describe", () => {
     });
     const none = await describeRoute(req("/api/mcp/describe", {}));
     expect(none.status).toBe(401);
+  });
+});
+
+describe("MCP kill switch and call-log sub (Dev #496)", () => {
+  it("MCP_ENABLED=false closes the MCP door and its describe route with 503 mcp_disabled", async () => {
+    vi.stubEnv("MCP_ENABLED", "FALSE");
+    const rpcRes = await mcpRoute(req("/api/mcp", { "x-api-key": "k" }, { method: "POST", body: { jsonrpc: "2.0", id: 1, method: "tools/list" } }));
+    expect(rpcRes.status).toBe(503);
+    expect(JSON.stringify(await rpcRes.json())).toContain("mcp_disabled");
+    const desc = await describeRoute(req("/api/mcp/describe", { "x-api-key": "k" }));
+    expect(desc.status).toBe(503);
+    expect((await desc.json()).error.code).toBe("mcp_disabled");
+    vi.stubEnv("MCP_ENABLED", "");
+    expect(mcpEnabled()).toBe(true);
+    vi.stubEnv("MCP_ENABLED", "true");
+    expect(mcpEnabled()).toBe(true);
+  });
+
+  it("the call log names only the token's own sub, never a private agent's owner", () => {
+    const obo = (userId: string | null) => ({ callingProduct: "x", userId, role: null, agent: null, tokenId: "t", issuedAt: new Date() });
+    expect(callLogSub({ onBehalf: null, createdByUserId: "key-person" })).toBe("key-person");
+    expect(callLogSub({ onBehalf: obo(null), createdByUserId: "owner" })).toBeNull();
+    expect(callLogSub({ onBehalf: obo("u-1"), createdByUserId: "owner" })).toBe("u-1");
   });
 });

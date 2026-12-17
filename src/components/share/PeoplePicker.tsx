@@ -169,7 +169,7 @@ export function PeoplePicker({
                     }}
                     className={cx(
                       'flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg text-content-tertiary transition-colors',
-                      'hover:bg-white hover:text-red-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                      'hover:bg-white hover:text-content-error focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
                       'disabled:cursor-not-allowed disabled:opacity-50'
                     )}
                   >

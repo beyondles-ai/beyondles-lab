@@ -60,6 +60,12 @@ import { keyAreaFindings } from "./support/key-areas.mjs";
 import { memoryDoorFindings } from "./support/memory-door.mjs";
 import { notificationFindings } from "./support/notifications.mjs";
 import { personalKeyFindings } from "./support/personal-keys.mjs";
+import { labExtensionFindings } from "./support/lab-extensions.mjs";
+import {
+  tsxLoadTestFindings,
+  tsxSourceKind,
+  tsxTsconfigFindings,
+} from "./support/tsx-entries.mjs";
 import { loadMessages } from "./support/messages.mjs";
 import {
   codeFilesIn,
@@ -95,6 +101,7 @@ import {
   migrationBaseBranch,
   migrationFindings,
 } from "./support/migrations.mjs";
+import { deployConfFindings } from "./support/deploy-conf.mjs";
 import { deployFindings } from "./support/deploy-rules.mjs";
 import { staffMailFindings } from "./support/staff-mail.mjs";
 import {
@@ -126,6 +133,7 @@ import {
   maskCustomerColourHex,
   maskLineIndexes,
   nativeDialogHits,
+  inlineStyleColourHits,
   publicPathsOf,
 } from "./support/design-rules.mjs";
 
@@ -204,6 +212,8 @@ const ENV_EXAMPLE_LINES = [
   "BRAIN_API_URL",
   "ON_BEHALF_ISSUER",
   "MCP_SELF_BASE_URL",
+  "MCP_ENABLED",
+  "CONTRACT_CHECK",
   "API_RATE_LIMIT_PER_MINUTE",
   "MCP_RATE_LIMIT_PER_MINUTE",
   "ON_BEHALF_RATE_LIMIT_PER_MINUTE",
@@ -667,7 +677,7 @@ function design(ctx) {
   // Owner decision D1: the colour rules apply to the pages behind the login
   // and their components only; public pages, mail, report, embed and widget
   // code cannot read the Lab's stylesheet.
-  const exempt = colourOutOfScope(publicPathsOf(ctx.read("src/middleware.ts")));
+  const exempt = colourOutOfScope(publicPathsOf(publicPathsSource(ctx.read)));
   const srcFiles = ctx.under("src").filter((f) => !ctx.isGenerated(f));
   // A file that a closed page or a closed component imports keeps the
   // colour rules, whatever its folder or name.
@@ -686,8 +696,7 @@ function design(ctx) {
   const onClosedPages = (rel) =>
     (isClosedPagesSurface(rel) || usedByClosed.has(rel)) && !outOfScope(rel);
   // [pattern, what, files it applies to, a CSS mask line passes]
-  const DESIGN = [
-    ...DARK_MODE,
+  const PALETTE_RULES = [
     // Not a custom property of the Lab's own (`var(--share-amber-50)`).
     [
       new RegExp(`(?<![\\w-])[a-z][a-z-]*-(${PALETTE})-\\d{2,3}\\b`),
@@ -699,6 +708,10 @@ function design(ctx) {
       `Tailwind default palette value: ${TOKENS}`,
       colourFile,
     ],
+  ];
+  const DESIGN = [
+    ...DARK_MODE,
+    ...PALETTE_RULES,
     [
       /\b[a-z-]+-\[(#|rgb|hsl|oklch)/,
       `arbitrary colour class: ${TOKENS}`,
@@ -727,6 +740,27 @@ function design(ctx) {
     ],
   ];
   const blank = (chunk) => chunk.replace(/[^\n]/g, " ");
+  // The share blocks (share-ui) are generated, but since beyondles-shared
+  // 1.18.0 they use only host colour names: a default palette class in them
+  // fails like one in the Lab's own code.
+  const shareDest = (ctx.sharedManifest?.modules ?? []).find(
+    (m) => m?.name === "share-ui",
+  )?.dest;
+  const isShareUi = (rel) =>
+    typeof shareDest === "string" &&
+    rel.startsWith(`${shareDest.replace(/\/$/, "")}/`);
+  for (const rel of ctx.under("src", /\.(ts|tsx|css)$/).filter(isShareUi)) {
+    ctx
+      .read(rel)
+      .replace(/\r\n/g, "\n")
+      .replace(/\/\*[\s\S]*?\*\//g, blank)
+      .split("\n")
+      .forEach((line, i) => {
+        if (/^\s*(\/\/|\*)/.test(line)) return;
+        for (const [pattern, what] of PALETTE_RULES)
+          if (pattern.test(line)) out.push(`${rel}:${i + 1}: ${what}`);
+      });
+  }
   const designFiles = ctx
     .under("src", /\.(ts|tsx|css|mjs|js)$/)
     .filter((f) => !ctx.isGenerated(f) && !f.startsWith("src/generated/"));
@@ -768,6 +802,9 @@ function design(ctx) {
         .join("\n");
       for (const { n, what } of inlineColourHits(codeText))
         out.push(`${rel}:${n}: ${what}${usedNote(rel)}`);
+      if (/\.[jt]sx$/.test(rel))
+        for (const { n, what } of inlineStyleColourHits(codeOnly(ctx.read(rel))))
+          out.push(`${rel}:${n}: ${what}${usedNote(rel)}`);
     }
     if (/\.tsx$/.test(rel)) {
       const jsx = codeOnly(ctx.read(rel));
@@ -868,6 +905,29 @@ function notifications(ctx) {
  * for a person's programs are created in the Beyondles Suite; a Lab creates
  * WORKER keys only. Rule in scripts/support/personal-keys.mjs.
  */
+/**
+ * Block 36: every tsx entry names scripts/tsconfig.json (36a) and every
+ * long-running tsx entry is load-tested (36b), docs/FRAME.md 7. Rule in
+ * scripts/support/tsx-entries.mjs.
+ */
+function tsxEntries(ctx) {
+  const files = ctx.files
+    .filter((rel) => tsxSourceKind(rel))
+    .map((rel) => ({ rel, text: ctx.read(rel) }));
+  const tests = ctx
+    .under("tests", /\.test\.ts$/)
+    .map((rel) => ({ rel, text: ctx.read(rel) }));
+  return [
+    ...tsxTsconfigFindings(files),
+    ...tsxLoadTestFindings({
+      files,
+      tests,
+      pkgText: ctx.exists("package.json") ? ctx.read("package.json") : "{}",
+      exists: ctx.exists,
+    }),
+  ];
+}
+
 function personalKeys(ctx) {
   const files = codeFilesIn(ctx, ["src", "scripts"], /\.(ts|tsx|mjs|js)$/).map(
     (rel) => ({ rel, text: ctx.read(rel) }),
@@ -880,6 +940,22 @@ function personalKeys(ctx) {
   });
 }
 
+/**
+ * Block 35: the Lab extension points stay narrow (docs/FRAME.md 7c). Rules in
+ * scripts/support/lab-extensions.mjs.
+ */
+function labExtensions(ctx) {
+  const files = codeFilesIn(ctx, ["src"], /\.(ts|tsx|mjs|js)$/).map((rel) => ({
+    rel,
+    text: ctx.read(rel),
+  }));
+  return labExtensionFindings({
+    files,
+    pkg: ctx.pkg,
+    envExample: ctx.exists(".env.example") ? ctx.read(".env.example") : "",
+  });
+}
+
 /** The md5 of the template's generic icon (fallback when the manifest has no assets). */
 const TEMPLATE_ICON_MD5 = "fef079bc613c67b840a2b602d7d704f3";
 
@@ -887,10 +963,15 @@ const TEMPLATE_ICON_MD5 = "fef079bc613c67b840a2b602d7d704f3";
  * The icons are public and shipped. Whether the Lab has its OWN icon is a
  * template leftover and lives in block 8 (which the template skips).
  */
+/** Where public paths are written: the middleware and, since Dev #496, the frame and Lab lists. */
+function publicPathsSource(read) {
+  return ["src/middleware.ts", "src/lib/public-paths-rules.ts", "src/lib/public-paths.ts"].map((rel) => read(rel) ?? "").join("\n");
+}
+
 function icons(ctx) {
   const out = [];
   // The icons are public, or the phone home screen gets a redirect to the login.
-  const middleware = ctx.read("src/middleware.ts");
+  const middleware = publicPathsSource(ctx.read);
   for (const icon of [
     "/icon.png",
     "/apple-icon.png",
@@ -980,7 +1061,11 @@ export function labBlocks(manifest) {
     { id: "19", title: "runtime pins", run: runtimePinFindings },
     { id: "20", title: "no build-time downloads", run: buildDownloadFindings },
     { id: "21", title: "repo hygiene", run: repoHygieneFindings },
-    { id: "22", title: "deploy and shell scripts", run: deployFindings },
+    {
+      id: "22",
+      title: "deploy and shell scripts",
+      run: (ctx) => [...deployFindings(ctx), ...deployConfFindings(ctx)],
+    },
     { id: "23", title: "Compose services", run: composeFindings },
     { id: "24", title: "migration folders", run: migrationFindings },
     { id: "25", title: "AI token floor", run: tokenFloorFindings },
@@ -1009,6 +1094,12 @@ export function labBlocks(manifest) {
       run: notifications,
     },
     { id: "34", title: "no personal key in the Lab", run: personalKeys },
+    { id: "35", title: "Lab extension points", run: labExtensions },
+    {
+      id: "36",
+      title: "tsx entries name the scripts tsconfig and are load-tested",
+      run: tsxEntries,
+    },
     {
       id: "icon",
       title: "app icons public and shipped",

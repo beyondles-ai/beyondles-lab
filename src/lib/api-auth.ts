@@ -3,6 +3,7 @@ import "server-only";
 import { db } from "@/lib/db";
 import { hashApiKey, hashEquals } from "@/lib/api-keys";
 import { ApiError } from "@/lib/api-errors";
+import { readCredential } from "@/lib/credential";
 import { MACHINE_DENY_STATUS } from "@/lib/platform-client/core/types";
 import { API_KEY_PREFIX, LAB_KEY } from "@/lib/lab";
 import { ensureOrganisationById } from "@/lib/rbac";
@@ -21,12 +22,13 @@ import {
 import {
   checkOnBehalfToken,
   oboDoorState,
-  onBehalfBearer,
   onBehalfRateSubject,
 } from "@/lib/tool-door/obo-door";
 import { checkLabReleased } from "@/lib/tool-door/release-gate";
 import { checkRateLimit, type RateCredential, type RateDoor } from "@/lib/rate-limit";
-import { BASE_SCOPES, missingScopesFor, scopesFromClaims, type GrantedScopes, type Scope } from "@/lib/scopes";
+import { discoveryChallenge, type BearerVerifier } from "@/lib/bearer-door";
+import { BEARER_VERIFIERS } from "@/lib/bearer-verifiers";
+import { ALL_SCOPES, BASE_SCOPES, missingScopesFor, scopesFromClaims, type GrantedScopes, type Scope } from "@/lib/scopes";
 import type { AreaScopedFunction } from "@/lib/doors/scopes";
 import { areaScope, isAreaId } from "@/lib/doors/areas";
 
@@ -101,13 +103,19 @@ export interface ApiKeyContext {
    */
   kind: "user" | "worker";
   access: AccessContext;
-  via: "api-key" | "on-behalf";
+  /** `bearer`: a token of a registered verifier (`src/lib/bearer-verifiers.ts`), acting as a USER key of its person. */
+  via: "api-key" | "on-behalf" | "bearer";
   onBehalf: OnBehalfCaller | null;
+  /** Set only for `via === "bearer"`: which verifier accepted which token. */
+  bearer?: { verifier: string; tokenId: string; clientId: string | null } | null;
   /** Key: the stored scopes (`*` = legacy full access). Token: `scopesFromClaims`. */
   scopes: GrantedScopes;
   /** The Beyondles key behind the request (sent as `x-api-key` or as a key token), else `null`. */
   beyondlesKeyId: string | null;
 }
+
+/** What a Lab's describe rule may read about the caller (src/lib/describe-extra.ts). */
+export type DescribeCaller = Readonly<Pick<ApiKeyContext, "via" | "kind" | "createdByUserId" | "access" | "scopes">>;
 
 /**
  * 403 `insufficient_scope` unless the credential covers the function's scopes:
@@ -115,6 +123,27 @@ export interface ApiKeyContext {
  * stands in for the base scope `read` / `write` of a function in that area
  * (card #495, `missingScopesFor`). Pass the manifest entry itself.
  */
+/**
+ * Dev #496: the `sub` of the tool-door call log (contract 2.4) is the token's
+ * own `sub` for an on-behalf token: a private agent's owner is never logged
+ * as if they had signed the call, and without a token `sub` the log says `-`.
+ * A key (own or Beyondles key) logs the person it belongs to, as before.
+ */
+export function callLogSub(key: Pick<ApiKeyContext, "onBehalf" | "createdByUserId">): string | null {
+  return key.onBehalf ? key.onBehalf.userId : key.createdByUserId;
+}
+
+/**
+ * Dev #496: the MCP kill switch. `MCP_ENABLED=false` (any case) closes the
+ * MCP door and its describe route with `503 mcp_disabled`; unset or any
+ * other value keeps it open. It only narrows: REST and screens stay as they are.
+ */
+export function mcpEnabled(): boolean {
+  return process.env.MCP_ENABLED?.trim().toLowerCase() !== "false";
+}
+
+export const MCP_DISABLED_MESSAGE = "The MCP door of this Lab is switched off.";
+
 export function requireScope(key: Pick<ApiKeyContext, "scopes">, fn: AreaScopedFunction<Scope>): void {
   const missing = missingScopesFor(key.scopes, fn);
   if (missing.length > 0) {
@@ -172,23 +201,48 @@ const INVALID_TOKEN_CHALLENGE = { "WWW-Authenticate": 'Bearer error="invalid_tok
 const REFUSED_TOKEN_MESSAGE = "The on-behalf token is not valid for this service.";
 
 /**
+ * The discovery challenge of the registered OAuth door that serves this door
+ * (src/lib/bearer-verifiers.ts), for a request without any credential; else
+ * no header. Never decides anything: the answer stays 401.
+ */
+function noTokenChallenge(request: Request): Record<string, string> {
+  const value = discoveryChallenge(BEARER_VERIFIERS, doorOf(request));
+  return value ? { "WWW-Authenticate": value } : {};
+}
+
+/**
+ * The challenge of a 401 for a token of a registered verifier: the refusal
+ * challenge of the registered OAuth door that serves this door (with
+ * `resource_metadata`, so an agent finds where to sign in again), else the
+ * plain invalid_token challenge. A Lab without an OAuth door answers as before.
+ */
+function refusedTokenChallenge(request: Request, verifier: BearerVerifier): Record<string, string> {
+  const door = doorOf(request);
+  if (verifier.doors.includes(door) && verifier.refusedTokenChallenge) {
+    const own = verifier.refusedTokenChallenge();
+    if (/(^|[\s,])resource_metadata=/.test(own)) return { "WWW-Authenticate": own };
+  }
+  const discovery = discoveryChallenge(BEARER_VERIFIERS, door);
+  if (discovery) return { "WWW-Authenticate": `${discovery}, error="invalid_token"` };
+  return { ...INVALID_TOKEN_CHALLENGE };
+}
+
+/**
  * Reads the credential, checks it and returns organisation plus view.
  * Key path: 401 for missing, unknown or revoked (all three answer the same, so
  * a guessed key learns nothing). 403/503 only after that.
  */
 export async function requireApiKey(request: Request): Promise<ApiKeyContext> {
-  const bearer = onBehalfBearer(request);
-  if (bearer && "ambiguous" in bearer) {
-    throw new ApiError(
-      400,
-      "ambiguous_credential",
-      "Send either an on-behalf token or an x-api-key, never both.",
-    );
+  // The one reader of the credential (src/lib/credential.ts, check 35a).
+  const credential = readCredential(request);
+  if (credential.kind === "on-behalf") return requireOnBehalf(request, credential.token, "bearer");
+  if (credential.kind === "registered-bearer") {
+    return requireRegisteredBearer(request, credential.token, credential.verifier);
   }
-  if (bearer) return requireOnBehalf(request, bearer.token, "bearer");
-
-  const plaintext = request.headers.get("x-api-key")?.trim();
-  if (!plaintext) throw new ApiError(401, "unauthorized", "Header x-api-key is missing.");
+  if (credential.kind === "none") {
+    throw new ApiError(401, "unauthorized", "Header x-api-key is missing.", undefined, noTokenChallenge(request));
+  }
+  const plaintext = credential.value;
 
   // A Beyondles key: exchanged at the platform, then the token path. The
   // shapes do not overlap (a Lab key starts with `<labkey>_`, a Beyondles key
@@ -197,6 +251,10 @@ export async function requireApiKey(request: Request): Promise<ApiKeyContext> {
   if (looksLikeBeyondlesKey(plaintext) && !plaintext.startsWith(API_KEY_PREFIX)) {
     return requireBeyondlesKey(request, plaintext);
   }
+
+  // A value without this Lab's prefix was never issued here: refused like an
+  // unknown key, before any database lookup.
+  if (!plaintext.startsWith(API_KEY_PREFIX)) throw new ApiError(401, "unauthorized", "API key invalid.");
 
   const hash = hashApiKey(plaintext);
   const row = await db.apiKey.findUnique({
@@ -392,6 +450,101 @@ async function requireOnBehalf(
     // A key token: exactly its `scp` for this Lab, prefix stripped. A classic token: the fallback rule.
     scopes: scopesFromClaims(claims, { personUserId: person }),
     beyondlesKeyId: keyId,
+  };
+}
+
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * A token of a registered verifier (docs/FRAME.md 7c, check 35h). The
+ * verifier only says "live token of person P in organisation O"; everything
+ * else is this door's, as for a USER key: the door list, release gate, rate
+ * limit, the person's access at the platform (lost access = refused), the
+ * organisation mirror on writes. The scopes are the verifier's list, and every
+ * function still checks its own (`requireScope` in the machine door).
+ */
+async function requireRegisteredBearer(
+  request: Request,
+  token: string,
+  verifier: BearerVerifier,
+): Promise<ApiKeyContext> {
+  // A door the verifier is not registered for answers as if no credential was sent.
+  if (!verifier.doors.includes(doorOf(request))) {
+    throw new ApiError(401, "unauthorized", "This kind of token is not accepted at this door.", undefined, refusedTokenChallenge(request, verifier));
+  }
+  const outcome = await verifier.verify(token);
+  if (!outcome.ok) {
+    if (outcome.reason === "not_configured") {
+      throw new ApiError(503, "not_configured", "This kind of token is not configured on this server.");
+    }
+    if (outcome.reason === "unavailable") {
+      throw new ApiError(503, "token_check_unavailable", "The person of this token could not be checked right now; try again later.");
+    }
+    throw new ApiError(
+      401,
+      "unauthorized",
+      "The access token is not valid (unknown, expired or revoked). Sign in again.",
+      undefined,
+      { "WWW-Authenticate": outcome.challenge },
+    );
+  }
+  const { organisationId, userId, tokenId, clientId, issuedAt, organisationName } = outcome.verified;
+  if (!UUID_SHAPE.test(organisationId) || !userId) {
+    throw new ApiError(401, "unauthorized", "The access token names no organisation or person.", undefined, refusedTokenChallenge(request, verifier));
+  }
+
+  const release = await checkLabReleased(organisationId, { localMode: localFallbackAllowed() });
+  if (!release.ok) throw new ApiError(release.status, release.code, release.message);
+
+  enforceRateLimit(request, "key", `bearer:${verifier.name}:${userId}`);
+
+  const keyId = `${verifier.name}:${tokenId}`;
+  const access = await getApiKeyAccessContext({
+    keyId,
+    organisationId,
+    createdByUserId: userId,
+    mintedAt: issuedAt,
+    kind: "user",
+  });
+  if (!access.ok) {
+    switch (access.reason) {
+      case "KEY_REVOKED":
+      case "PERSON_GONE":
+        throw new ApiError(
+          401,
+          access.reason === "PERSON_GONE" ? "person_gone" : "unauthorized",
+          access.reason === "PERSON_GONE"
+            ? "The person of this token is no longer a member of the organisation."
+            : "This token was issued before the person's access was withdrawn. Sign in again.",
+          undefined,
+          refusedTokenChallenge(request, verifier),
+        );
+      case "KEY_OWNER_NO_ACCESS":
+        throw new ApiError(403, "no_product_access", "The person of this token has no access to this Lab.");
+      default:
+        throw new ApiError(503, "token_check_unavailable", "The person of this token could not be checked right now; try again later.");
+    }
+  }
+
+  // Created on a write, named from the verified check; a read only fills in
+  // the name of a row that holds the id as a placeholder.
+  if (isWrite(request) || organisationName) {
+    await ensureOrganisationById(organisationId, organisationName, { create: isWrite(request) });
+  }
+
+  return {
+    organisationId,
+    keyId,
+    keyName: verifier.name,
+    createdByUserId: userId,
+    kind: "user",
+    access: access.context,
+    via: "bearer",
+    onBehalf: null,
+    bearer: { verifier: verifier.name, tokenId, clientId },
+    // Only scopes of this Lab's model; anything else in the list is dropped.
+    scopes: verifier.scopes.filter((s) => (ALL_SCOPES as readonly string[]).includes(s)),
+    beyondlesKeyId: null,
   };
 }
 

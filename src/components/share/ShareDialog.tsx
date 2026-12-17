@@ -383,7 +383,7 @@ export function ShareDialog({
                 {loading && <p className="text-sm text-content-secondary">{t('dialog.loading')}</p>}
 
                 {loadFailed && (
-                  <p role="alert" className="text-sm text-red-600">
+                  <p role="alert" className="text-sm text-content-error">
                     {t('dialog.loadError')}
                   </p>
                 )}
@@ -465,7 +465,7 @@ export function ShareDialog({
                     )}
 
                     {state.usesPersonalConnections && state.usesPersonalConnections.length > 0 && (
-                      <p className="rounded-lg border border-amber-100 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                      <p className="rounded-lg border border-surface-warning bg-surface-warning px-3 py-2 text-xs text-content-warning">
                         {t('dialog.personalConnections', {
                           labels: state.usesPersonalConnections.join(', '),
                         })}
@@ -473,7 +473,7 @@ export function ShareDialog({
                     )}
 
                     {saveError !== null && (
-                      <div role="alert" className="text-xs text-red-600">
+                      <div role="alert" className="text-xs text-content-error">
                         <p>{t('dialog.saveError')}</p>
                         {saveError ? <p className="mt-1 opacity-80">{saveError}</p> : null}
                       </div>
@@ -485,7 +485,7 @@ export function ShareDialog({
               {discardPrompt && (
                 <div
                   role="status"
-                  className="mt-5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+                  className="mt-5 rounded-lg border border-surface-warning bg-surface-warning px-3 py-2 text-xs text-content-warning"
                 >
                   <p>{t('dialog.discardQuestion')}</p>
                   <div className="mt-2 flex flex-wrap gap-2">

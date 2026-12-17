@@ -38,6 +38,32 @@ export const MAIL_ENV =
 /** Retired variable names (PLATFORM_SSO_URL became NEXT_PUBLIC_PLATFORM_URL). */
 export const RETIRED_ENV = /\bPLATFORM_SSO_URL\b/;
 
+/**
+ * The end date of a retired name (block 4, docs/FRAME.md 10.1). Until then
+ * ONE file under src/ may still read it, only as the fallback of its
+ * replacement (the file names both); never a second file, never a setting in
+ * .env.example, Compose or CI. From the day after `until` every read fails.
+ * The date is the template's, the same for every Lab.
+ */
+export const RETIRED_ENV_GRACE = [
+  { name: "PLATFORM_SSO_URL", replacedBy: "NEXT_PUBLIC_PLATFORM_URL", until: "2027-01-31" },
+];
+
+/** The src files whose only forbidden lines are a grace read of a retired name (at most one file per name). */
+export function retiredGraceFiles(files, today = new Date()) {
+  const allowed = new Set();
+  const day = today.toISOString().slice(0, 10);
+  for (const g of RETIRED_ENV_GRACE) {
+    if (day > g.until) continue;
+    const re = new RegExp(String.raw`\b${g.name}\b`);
+    const users = files.filter((f) => re.test(f.code));
+    if (users.length !== 1) continue;
+    const [only] = users;
+    if (only.rel.startsWith("src/") && new RegExp(String.raw`\b${g.replacedBy}\b`).test(only.code)) allowed.add(only.rel);
+  }
+  return allowed;
+}
+
 /** A comment line: it may NAME a rule; reading a forbidden name is the finding. */
 export const COMMENT_LINE = /^\s*(#|\/\/|\*|\/\*)/;
 

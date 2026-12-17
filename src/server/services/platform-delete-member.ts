@@ -87,6 +87,53 @@ export const PERSON_PLAN: readonly PersonPlanEntry[] = [
   },
 ];
 
+/**
+ * Data that hangs only on the person's e-mail address (docs/FRAME.md 7c,
+ * item 2). The platform may send the address in the body of the person
+ * deletion; the Lab then also erases rows that carry the address but no user
+ * id (guests, sign-up forms, invitations the person received before joining).
+ *
+ * Rules (tests/unit/platform-delete-member-coverage.test.ts):
+ *  - every entry has an executor in ADDRESS_EXECUTORS;
+ *  - an entry names an address column, never a user-id column;
+ *  - every executor filters by `organisationId` AND the address (case
+ *    insensitive), so an address used in two organisations is erased only in
+ *    the one being processed; rows that also carry another person's user id
+ *    are not touched.
+ *
+ * The template stores no address, so the list is empty. Example:
+ *
+ *   { id: "invites_email", table: "invites", column: "email",
+ *     treatment: "delete_rows", scope: "invitations sent to the address" }
+ *   invites_email: async (tx, { organisationId, email }) =>
+ *     (await tx.invite.deleteMany({ where: { organisationId,
+ *       email: { equals: email, mode: "insensitive" } } })).count,
+ */
+export interface AddressPlanEntry {
+  id: string;
+  table: string;
+  column: string;
+  treatment: "delete_rows" | "anonymise";
+  scope: string;
+}
+
+export const ADDRESS_PLAN: readonly AddressPlanEntry[] = [];
+
+export interface AddressScope {
+  organisationId: string;
+  /** Trimmed and lower-cased by the route. */
+  email: string;
+}
+
+type AddressExecutor = (tx: Prisma.TransactionClient, scope: AddressScope) => Promise<number>;
+
+export const ADDRESS_EXECUTORS: Record<string, AddressExecutor> = {};
+
+export interface PersonDeletionOptions {
+  /** The person's address from the platform, if it sent one. Never logged or echoed. */
+  email?: string | null;
+}
+
 export interface PersonScope {
   organisationId: string;
   userId: string;
@@ -219,6 +266,7 @@ export async function deletePerson(
   userId: string,
   toUserId: string,
   runId: string,
+  options: PersonDeletionOptions = {},
 ): Promise<PersonDeletion> {
   const result = (items: DeletionItem[]): PersonDeletion => {
     const failures = items
@@ -281,6 +329,20 @@ export async function deletePerson(
             outcome: "success",
             detail: entry.scope,
           });
+        }
+        const email = options.email?.trim().toLowerCase();
+        if (email) {
+          for (const entry of ADDRESS_PLAN) {
+            const count = await ADDRESS_EXECUTORS[entry.id](tx, { organisationId: scope.organisationId, email });
+            lines.push({
+              store: "postgres",
+              target: `${entry.table}.${entry.column}`,
+              action: entry.treatment === "delete_rows" ? "delete_rows" : "anonymise_rows",
+              itemCount: count,
+              outcome: "success",
+              detail: `${entry.scope} (by address)`,
+            });
+          }
         }
         return lines;
       },

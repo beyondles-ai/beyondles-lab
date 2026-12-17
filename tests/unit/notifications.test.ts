@@ -28,7 +28,7 @@ describe("the wiring of the bell", () => {
     expect(route).toMatch(/createNotificationRoutes\(/);
     expect(route).not.toMatch(/settings\s*:\s*true/);
     expect(route).toMatch(/getAuthToken/);
-    expect(route).toMatch(/getSession/);
+    expect(route).toMatch(/getSessionState/);
   });
 
   it("writes the four handlers out as `export async function` (readers of routes do not see `export const`)", () => {
@@ -69,7 +69,7 @@ describe("the bell route", () => {
 
   it("answers 401 for a forged or expired cookie and never calls the door", async () => {
     // A cookie is present, but the Lab's own session check rejects it.
-    vi.doMock("@/lib/auth", () => ({ getAuthToken: async () => "forged-token", getSession: async () => null }));
+    vi.doMock("@/lib/auth", () => ({ getAuthToken: async () => "forged-token", getSessionState: async () => ({ state: "signed-out" as const }) }));
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
     const { GET, POST } = await import("@/app/api/platform-notifications/[...path]/route");
@@ -84,7 +84,7 @@ describe("the bell route", () => {
   });
 
   it("answers 401 without a session and never calls the door", async () => {
-    vi.doMock("@/lib/auth", () => ({ getAuthToken: async () => undefined, getSession: async () => null }));
+    vi.doMock("@/lib/auth", () => ({ getAuthToken: async () => undefined, getSessionState: async () => ({ state: "signed-out" as const }) }));
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
     const { GET } = await import("@/app/api/platform-notifications/[...path]/route");
@@ -94,7 +94,7 @@ describe("the bell route", () => {
   });
 
   it("passes the person's session token and the Lab's key to the door", async () => {
-    vi.doMock("@/lib/auth", () => ({ getAuthToken: async () => "person-token", getSession: async () => VALID_SESSION }));
+    vi.doMock("@/lib/auth", () => ({ getAuthToken: async () => "person-token", getSessionState: async () => ({ state: "ok" as const, session: VALID_SESSION }) }));
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ success: true, data: { count: 3 } }), { status: 200, headers: { "Content-Type": "application/json" } }));
     vi.stubGlobal("fetch", fetchMock);
     const { GET } = await import("@/app/api/platform-notifications/[...path]/route");
@@ -108,7 +108,7 @@ describe("the bell route", () => {
   });
 
   it("does not mount the settings routes", async () => {
-    vi.doMock("@/lib/auth", () => ({ getAuthToken: async () => "person-token", getSession: async () => VALID_SESSION }));
+    vi.doMock("@/lib/auth", () => ({ getAuthToken: async () => "person-token", getSessionState: async () => ({ state: "ok" as const, session: VALID_SESSION }) }));
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
     const { GET } = await import("@/app/api/platform-notifications/[...path]/route");

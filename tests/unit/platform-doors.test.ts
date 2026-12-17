@@ -73,6 +73,14 @@ describe("llm.ts: useCase + level on the wire", () => {
     expect(choiceWays(seen[0].body)).toBe(1);
   });
 
+  it("forwards anonymised only when the Lab sets it (text from the anonymise door)", async () => {
+    const { seen, fetchImpl } = platform(() => ok({ text: "hi", model: "m", provider: "p", usage: {} }));
+    await complete({ organisationId: ORG, action: "a", messages: [{ role: "user", content: "x" }], anonymised: true }, fetchImpl);
+    await complete({ organisationId: ORG, action: "a", messages: [{ role: "user", content: "x" }] }, fetchImpl);
+    expect(seen[0].body.anonymised).toBe(true);
+    expect(seen[1].body).not.toHaveProperty("anonymised");
+  });
+
   it("translates an old tier for existing callers, and an explicit level wins", () => {
     expect(TIER_TO_LEVEL).toEqual({ fast: "economy", balanced: "workhorse", best: "frontier" });
     expect(modelChoice({ tier: "fast" })).toEqual({ useCase: "general", level: "economy" });
@@ -294,6 +302,26 @@ describe("media.ts", () => {
     expect(await transcribe({ ...base, audio: Buffer.alloc(0) }, fetchImpl)).toMatchObject({ code: "VALIDATION" });
     expect(await transcribe({ ...base, audio: Buffer.from("a"), mimeType: "video/mp4" }, fetchImpl)).toMatchObject({ code: "VALIDATION" });
     expect(await transcribe({ ...base, audio: Buffer.from("a"), language: "deu" }, fetchImpl)).toMatchObject({ code: "VALIDATION" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("passes an image quality to the door; without one the door's default applies", async () => {
+    const { seen, fetchImpl } = platform(() => ok({ model: "img-1", provider: "openai", artefacts: [] }));
+    const base = { organisationId: ORG, action: "cover", choice: { level: "economy" as const }, prompt: "p" };
+    for (const quality of ["low", "medium", "high"] as const) {
+      expect((await generateImage({ ...base, quality }, fetchImpl)).ok).toBe(true);
+    }
+    expect(seen.map((s) => s.body.quality)).toEqual(["low", "medium", "high"]);
+    await generateImage(base, fetchImpl);
+    expect("quality" in seen[3].body).toBe(false);
+  });
+
+  it("refuses an unknown image quality before any call", async () => {
+    const { fetchImpl } = platform(() => ok({}));
+    const base = { organisationId: ORG, action: "x", choice: { level: "economy" as const }, prompt: "p" };
+    // @ts-expect-error the type allows only low, medium and high
+    const result = await generateImage({ ...base, quality: "ultra" }, fetchImpl);
+    expect(result).toMatchObject({ ok: false, code: "VALIDATION" });
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 

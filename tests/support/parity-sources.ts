@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import { TOOL_DEFINITIONS } from "@/lib/mcp/catalog";
+import { withoutLegacyTools } from "@/lib/mcp/legacy-tools";
 import { nodeSourceFiles } from "@/lib/doors/readers/node-fs";
 import {
   readNextAppRouterSources,
@@ -32,7 +33,9 @@ const SAMPLE_ARGS = {
 };
 
 export function toolsFound(definitions = TOOL_DEFINITIONS): FoundTool[] {
-  return toolsFromCatalogue(definitions, SAMPLE_ARGS);
+  // A legacy entry (`legacyOf`) belongs to its tool's manifest entry; its own
+  // rules are checked by legacyToolProblems (tests/unit/legacy-tools.test.ts).
+  return toolsFromCatalogue(withoutLegacyTools(definitions), SAMPLE_ARGS);
 }
 
 export function readParitySources(): ParitySources {

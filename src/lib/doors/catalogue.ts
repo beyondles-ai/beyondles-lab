@@ -61,6 +61,12 @@ export interface ScopeText {
   grantable?: boolean;
 }
 
+/** The texts of one base scope (see `FunctionCatalogueInput.baseScopeTexts`). */
+export interface BaseScopeText {
+  title: LocalisedText;
+  description?: LocalisedText;
+}
+
 export interface FunctionCatalogueInput {
   /** The product's registry key: `leadlab`, `suite`, `horaizon`, `brain`. */
   product: string;
@@ -74,6 +80,12 @@ export interface FunctionCatalogueInput {
   baseScopes: readonly string[];
   /** Every NON-base scope the product knows, by its short name. */
   scopes: Readonly<Record<string, ScopeText>>;
+  /**
+   * Optional texts for base scopes, by name. Needed only for a base scope other than `read` and
+   * `write` (InsightLab's `events:read`): the key screen shows its title instead of the raw name.
+   * Every name must be a base scope. Written into the document as `baseScopeTexts`, only when set.
+   */
+  baseScopeTexts?: Readonly<Record<string, BaseScopeText>>;
   /**
    * EVERY scope name the product knows, in the names its manifest uses: its scope model's
    * `ALL_SCOPES` (`defineScopes(...).ALL_SCOPES`), plus any legacy name still stored on keys.
@@ -102,6 +114,12 @@ export interface CatalogueScope {
   grantable: boolean;
 }
 
+export interface CatalogueBaseScopeText {
+  name: string;
+  title: LocalisedText;
+  description?: LocalisedText;
+}
+
 export interface CatalogueFunction {
   id: string;
   area: string;
@@ -117,6 +135,8 @@ export interface FunctionCatalogue {
   product: string;
   name: string;
   baseScopes: string[];
+  /** Only when the product gives any; by name. */
+  baseScopeTexts?: CatalogueBaseScopeText[];
   areas: CatalogueArea[];
   scopes: CatalogueScope[];
   functions: CatalogueFunction[];
@@ -304,6 +324,19 @@ export function buildFunctionCatalogue(input: FunctionCatalogueInput): FunctionC
       };
     });
 
+  const baseScopeTexts: CatalogueBaseScopeText[] = ownKeys(input.baseScopeTexts)
+    .filter((name) => base.has(name))
+    .sort(compare)
+    .map((name) => {
+      const text = own(input.baseScopeTexts, name);
+      const description = own(text, "description");
+      return {
+        name,
+        title: copyText(own(text, "title")),
+        ...(description !== undefined && description !== null ? { description: copyText(description) } : {}),
+      };
+    });
+
   const functions: CatalogueFunction[] = [];
   for (const id of ownKeys(input.functions)) {
     const entry = own(input.functions, id);
@@ -328,6 +361,8 @@ export function buildFunctionCatalogue(input: FunctionCatalogueInput): FunctionC
     product: input.product,
     name: input.name,
     baseScopes,
+    // Only when set: a document without texts keeps its form and hash from before.
+    ...(baseScopeTexts.length > 0 ? { baseScopeTexts } : {}),
     areas,
     scopes,
     functions,
@@ -403,6 +438,16 @@ function collectManifestProblems(input: FunctionCatalogueInput): string[] {
       const value = own(text, flag);
       if (value !== undefined && typeof value !== "boolean") problems.push(`scope "${name}": ${flag} must be true or false`);
     }
+  }
+  const baseTexts = own(raw, "baseScopeTexts");
+  if (baseTexts !== undefined && baseTexts !== null && !isRecord(baseTexts)) {
+    problems.push("baseScopeTexts must be an object of base scope texts");
+  }
+  for (const name of ownKeys(baseTexts)) {
+    const text = own(baseTexts, name);
+    if (!base.has(name)) problems.push(`base scope text "${name}" names no base scope`);
+    problems.push(...localisedTextProblems(own(text, "title"), `base scope text "${name}": title`));
+    problems.push(...localisedTextProblems(own(text, "description") ?? undefined, `base scope text "${name}": description`, true));
   }
   const declared = (name: string) => base.has(name) || Object.prototype.hasOwnProperty.call(raw.scopes ?? {}, name);
 
@@ -569,6 +614,29 @@ function parseUnsafe(value: unknown): ParseFunctionCatalogueResult {
     else baseScopes.push(entry);
   }
 
+  const baseScopeTexts: CatalogueBaseScopeText[] = [];
+  const rawBaseTexts = own(doc, "baseScopeTexts");
+  if (rawBaseTexts !== undefined && rawBaseTexts !== null) {
+    for (const [index, entry] of (readList(rawBaseTexts, "baseScopeTexts", limits.baseScopes, problems) ?? []).entries()) {
+      if (!isRecord(entry)) {
+        problems.add(`base scope text ${index + 1} is not an object`);
+        continue;
+      }
+      const scopeName = own(entry, "name");
+      if (typeof scopeName !== "string" || !baseScopes.includes(scopeName)) {
+        problems.add(`base scope text "${String(scopeName)}" names no base scope`);
+        continue;
+      }
+      if (baseScopeTexts.some((known) => known.name === scopeName)) {
+        problems.add(`base scope text "${scopeName}" appears twice`);
+        continue;
+      }
+      const title = readText(own(entry, "title"), `base scope text "${scopeName}": title`, problems);
+      const description = readText(own(entry, "description"), `base scope text "${scopeName}": description`, problems, true);
+      if (title) baseScopeTexts.push({ name: scopeName, title, ...(description ? { description } : {}) });
+    }
+  }
+
   const areas: CatalogueArea[] = [];
   const rawAreas = readList(own(doc, "areas"), "areas", limits.areas, problems);
   if (rawAreas && rawAreas.length < 1) problems.add("the catalogue needs at least 1 area");
@@ -711,6 +779,7 @@ function parseUnsafe(value: unknown): ParseFunctionCatalogueResult {
   // The output is always in the builder's order, whatever order the sender used: areas as
   // declared, scopes by name, functions by area position then id (equal documents hash equally).
   scopes.sort((a, b) => compare(a.name, b.name));
+  baseScopeTexts.sort((a, b) => compare(a.name, b.name));
   const areaPosition = new Map(areas.map((area, position) => [area.id, position] as const));
   functions.sort((a, b) => (areaPosition.get(a.area)! - areaPosition.get(b.area)!) || compare(a.id, b.id));
   return {
@@ -720,6 +789,7 @@ function parseUnsafe(value: unknown): ParseFunctionCatalogueResult {
       product: product as string,
       name: name as string,
       baseScopes,
+      ...(baseScopeTexts.length > 0 ? { baseScopeTexts } : {}),
       areas,
       scopes,
       functions,

@@ -17,7 +17,10 @@ import { SUPPORT_MAILTO } from "@/lib/suite-url";
  *  - `not-assigned` (level 2: the organisation has not given this person the
  *    Lab, or the platform could not be asked) and `blocked` (level 1: not
  *    released in the Suite): the shared no-access page (`NoAccess`) with
- *    "Back to Suite" and, for the wrong account, "Switch account".
+ *    "Back to Suite" and, for the wrong account, "Switch account". `blocked`
+ *    carries its own text (`noAccess.titleBlocked` / `noAccess.bodyBlocked`,
+ *    Lab-owned messages): the organisation's admin cannot switch the Lab on,
+ *    so "ask your admin" would be wrong advice.
  *  - `unreachable` (the Suite could not be asked) and `not-configured` (the
  *    door state is `unconfigured` or `off`: the platform door is missing in
  *    this environment, an operator problem, not the person's): the frame with
@@ -57,6 +60,7 @@ export default async function NoAccessPage() {
         variant="access"
         organisation={organisation}
         signedInAs={session.email}
+        {...(reason === "blocked" ? { title: t("titleBlocked"), description: t("bodyBlocked") } : {})}
         links={{ suite: frame.links.suite, switchAccount: frame.links.switchAccount }}
         sessionHint={frame.sessionHint}
         sessionHintCookie={frame.sessionHintCookie}

@@ -6,10 +6,17 @@ import { redirect } from "next/navigation";
 
 import { resolvePersonAccess } from "@/lib/platform-client/core/decide";
 import type { AccessDenyReason, DoorState } from "@/lib/platform-client/core/types";
-import { getAuthToken, getSession, organisationDisplayName, type PlatformSession } from "@/lib/auth";
+import {
+  SessionUnavailableError,
+  getAuthToken,
+  getSessionState,
+  organisationDisplayName,
+  type PlatformSession,
+} from "@/lib/auth";
 import { db } from "@/lib/db";
+import { cleanOrganisationName, isPlaceholderOrganisationName } from "@/lib/organisation-name";
 import { getLabGate, type LabGate } from "@/lib/platform-access";
-import { door, platformUrl } from "@/lib/platform/door";
+import { door, localJwtActive, platformUrl } from "@/lib/platform/door";
 import { appStartUrl } from "@/lib/suite-url";
 import {
   PRODUCT,
@@ -75,7 +82,10 @@ export function loginUrl(returnPath?: string | null, appBase?: string | null): s
   const login = `${suite}/login`;
   const base = appBase?.trim().replace(/\/+$/, "");
   if (!base || !returnPath || !/^\/(?![/\\])/.test(returnPath)) return login;
-  return `${login}?callbackUrl=${encodeURIComponent(`${base}${returnPath}`)}`;
+  // Dev #496: the page keeps its query string; longer than 2048 characters
+  // returns to the home page.
+  const local = returnPath.length <= 2048 ? returnPath : "/";
+  return `${login}?callbackUrl=${encodeURIComponent(`${base}${local}`)}`;
 }
 
 /**
@@ -95,9 +105,18 @@ async function requestReturnTarget(): Promise<{ path: string | null; base: strin
   }
 }
 
-/** The signed-in session, or a redirect to the Suite login (back to this page). */
+/**
+ * The signed-in session, or a redirect to the Suite login (back to this page).
+ * When the Suite could not be asked it throws `SessionUnavailableError`
+ * instead: the error page offers "try again", never a login loop.
+ */
 export async function requireSession(): Promise<PlatformSession> {
-  const session = await getSession();
+  const result = await getSessionState();
+  if (result.state === "unavailable") {
+    console.error("[rbac] session=unavailable: the Suite could not be asked; answering try again, not the login.");
+    throw new SessionUnavailableError();
+  }
+  const session = result.state === "ok" ? result.session : null;
   if (!session) {
     const target = await requestReturnTarget();
     const login = loginUrl(target.path, target.base);
@@ -117,6 +136,22 @@ async function loadOrg(fresh: boolean): Promise<OrgContext> {
   const session = await requireSession();
   const token = (await getAuthToken())?.trim() || null;
   const state = door();
+
+  // No Suite address outside local mode is a configuration error of this
+  // server, not a closed gate: "unavailable" (try again, tell the operator),
+  // never "blocked", and nobody is asked. Nobody gets in either way.
+  if (!localJwtActive() && !platformUrl()) {
+    console.error("[rbac] access=unavailable: NEXT_PUBLIC_PLATFORM_URL is not configured.");
+    return {
+      session,
+      organisationId: session.organisationId,
+      gate: { allowed: false, reason: "unreachable", lab: null },
+      token,
+      doorState: state.state,
+      access: null,
+      denied: "unavailable",
+    };
+  }
 
   const outcome = await resolvePersonAccess({
     token,
@@ -208,7 +243,7 @@ export async function ensureOrganisation(session: PlatformSession): Promise<void
   const data: { slug?: string; name?: string } = {};
   if (existing.slug !== slug) data.slug = slug;
   const suiteName = session.organisationName?.trim();
-  const placeholder = existing.name === existing.id || existing.name === existing.slug;
+  const placeholder = isPlaceholderOrganisationName(existing) || existing.name === existing.slug;
   const name = suiteName || (placeholder ? slug : existing.name);
   if (name !== existing.name) data.name = name;
   if (Object.keys(data).length === 0) return;
@@ -216,15 +251,37 @@ export async function ensureOrganisation(session: PlatformSession): Promise<void
 }
 
 /**
- * Mirror row for a caller WITHOUT a Suite session: an on-behalf token names
- * only the organisation id. Created with id = slug = name; an existing row is
- * left alone, and a later Suite sign-in overwrites slug and name as above.
+ * Mirror row for a caller WITHOUT a Suite session: an on-behalf token or a
+ * registered bearer token names the organisation id, and a verified check
+ * may carry its name. With a usable name (`cleanOrganisationName`: never an
+ * id shape, never the id itself) the row is created with it, and a stored
+ * placeholder (the id) is replaced by it; a real stored name is never
+ * overwritten here. Without a name the row is created with id = slug = name
+ * as before; that placeholder is never shown (`organisationNameOrNull`), and
+ * a later Suite sign-in or verified contact fills in the name.
  */
-export async function ensureOrganisationById(organisationId: string): Promise<void> {
+export async function ensureOrganisationById(
+  organisationId: string,
+  verifiedName?: string | null,
+  /** `create: false` (a read) only names an existing placeholder row. */
+  options: { create?: boolean } = {},
+): Promise<void> {
+  const name = cleanOrganisationName(verifiedName, [organisationId]);
+  if (options.create === false && !name) return;
+  if (name) {
+    const existing = await db.organisation.findUnique({ where: { id: organisationId } });
+    if (existing) {
+      if (isPlaceholderOrganisationName(existing)) {
+        await db.organisation.update({ where: { id: organisationId }, data: { name } });
+      }
+      return;
+    }
+    if (options.create === false) return;
+  }
   await createIfMissing(() =>
     db.organisation.upsert({
       where: { id: organisationId },
-      create: { id: organisationId, slug: organisationId, name: organisationId },
+      create: { id: organisationId, slug: organisationId, name: name ?? organisationId },
       update: {},
     }),
   );

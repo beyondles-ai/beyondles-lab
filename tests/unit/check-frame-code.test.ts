@@ -176,12 +176,35 @@ describe("block 6: no hard-coded Suite address", () => {
   });
 });
 
+describe("block 29: the one self-address helper (src/lib/self-address.ts)", () => {
+  it("a loopback literal anywhere else still fails, the MCP server and the middleware included", () => {
+    const out = requestAddressFindings(
+      ctxOf({
+        "src/lib/mcp/server.ts": "return `http://127.0.0.1:${port}`;\n",
+        "src/middleware.ts": 'const base = process.env.EMBED_LOOKUP_BASE ?? "http://127.0.0.1:3000";\n',
+        "src/lib/self-address-extra.ts": 'return "http://localhost:3390";\n',
+      }),
+    );
+    expect(out.map((f: string) => f.split(":")[0]).sort()).toEqual([
+      "src/lib/mcp/server.ts",
+      "src/lib/self-address-extra.ts",
+      "src/middleware.ts",
+    ]);
+  });
+  it("the helper itself may not read the request", () => {
+    const out = requestAddressFindings(
+      ctxOf({ "src/lib/self-address.ts": "export const x = (r: NextRequest) => r.nextUrl.origin;\n" }),
+    );
+    expect(out).toHaveLength(1);
+  });
+});
+
 describe("block 29: no request-derived or local addresses", () => {
-  it("passes the MCP self-call default, a configured origin and an outside address", () => {
+  it("passes the frame's self-address helper, a configured origin and an outside address", () => {
     expect(
       requestAddressFindings(
         ctxOf({
-          "src/lib/mcp/server.ts": 'return "http://127.0.0.1:3390";\n',
+          "src/lib/self-address.ts": 'return "http://127.0.0.1:3390";\n',
           "src/lib/a.ts":
             "const o = new URL(process.env.NEXT_PUBLIC_APP_URL!).origin;\nconst s = new URL(record.sourceUrl).origin;\n",
           "src/app/api/v1/search/route.ts":
@@ -210,6 +233,24 @@ describe("block 29: no request-derived or local addresses", () => {
       "src/server/jobs/send.ts:1: a localhost address in code",
     ]);
   });
+
+  it("lets only src/lib/request-host.ts read the plain Host header (#496 item 11)", () => {
+    expect(
+      requestAddressFindings(ctxOf({ "src/lib/request-host.ts": 'const raw = request.headers.get("host");\n' })),
+    ).toEqual([]);
+    const out = requestAddressFindings(
+      ctxOf({
+        "src/lib/request-host.ts": 'const f = request.headers.get("x-forwarded-host");\n',
+        "src/lib/customer-domains.ts": 'const h = request.headers.get("host");\n',
+        "src/middleware.ts": 'const h = request.headers.get("host");\n',
+      }),
+    );
+    expect(out.map((f: string) => f.split(":")[0]).sort()).toEqual([
+      "src/lib/customer-domains.ts",
+      "src/lib/request-host.ts",
+      "src/middleware.ts",
+    ]);
+  });
 });
 
 describe("block 25: token floor", () => {
@@ -234,6 +275,82 @@ describe("block 25: token floor", () => {
         /^src\/server\/jobs\/simulation\.ts:2: maxTokens: 200 is below 1024/,
       ),
     ]);
+  });
+});
+
+describe("blocks 25 and 27: the Lab's contract probe (src/lib/contract-check.ts)", () => {
+  const guarded =
+    'import { CONTRACT_PROBE_EDGES, contractProbeAllowed } from "@/lib/platform/door";\nif (!contractProbeAllowed()) throw new Error("off");\n';
+
+  it("passes a guarded probe of a listed edge with at most 8 tokens", () => {
+    const ctx = ctxOf({
+      "src/lib/contract-check.ts":
+        guarded +
+        "await fetch(`${base}/api/llm/complete`, { body: JSON.stringify({ maxTokens: 8 }) });\n",
+    });
+    expect(tokenFloorFindings(ctx)).toEqual([]);
+    expect(doorCallFindings(ctx)).toEqual([]);
+  });
+
+  it("the probe may also give a reasoning model the full 1024; every other file keeps the floor", () => {
+    expect(
+      tokenFloorFindings(ctxOf({ "src/lib/contract-check.ts": guarded + "complete({ maxTokens: 1024 });\n" })),
+    ).toEqual([]);
+    const elsewhere = tokenFloorFindings(
+      ctxOf({
+        "src/lib/contract-check-helper.ts": "complete({ maxTokens: 8 });\n",
+        "src/server/jobs/contract-check.ts": "complete({ maxTokens: 8 });\n",
+        "src/lib/contract-check.ts": guarded + "complete({ maxTokens: 0 });\ncomplete({ maxTokens: 16 });\n",
+      }),
+    );
+    expect(elsewhere.map((f: string) => f.split(": ")[0]).sort()).toEqual([
+      "src/lib/contract-check-helper.ts:1",
+      "src/lib/contract-check.ts:3",
+      "src/lib/contract-check.ts:4",
+      "src/server/jobs/contract-check.ts:1",
+    ]);
+  });
+
+  it("still fails 9 tokens, an unlisted edge and a probe without the production guard", () => {
+    const ctx = ctxOf({
+      "src/lib/contract-check.ts":
+        'import { CONTRACT_PROBE_EDGES } from "@/lib/platform/door";\n' +
+        "await fetch(`${base}/api/mail/send`, { body: JSON.stringify({ maxTokens: 9 }) });\n",
+    });
+    expect(tokenFloorFindings(ctx)).toEqual([
+      expect.stringMatching(
+        /^src\/lib\/contract-check\.ts:2: maxTokens: 9 is below 1024/,
+      ),
+    ]);
+    expect(doorCallFindings(ctx)).toEqual([
+      expect.stringMatching(
+        /^src\/lib\/contract-check\.ts: the contract probe never calls contractProbeAllowed/,
+      ),
+      expect.stringMatching(
+        /^src\/lib\/contract-check\.ts:2: probes a door path that is not in CONTRACT_PROBE_EDGES/,
+      ),
+    ]);
+  });
+
+  it("passes the free routing question and still fails a near name", () => {
+    const ok = ctxOf({
+      "src/lib/contract-check.ts": guarded + "await fetch(`${base}/api/llm/route?organisationId=${org}`);\n",
+    });
+    expect(doorCallFindings(ok)).toEqual([]);
+    const bad = ctxOf({
+      "src/lib/contract-check.ts": guarded + "await fetch(`${base}/api/llm/routes?organisationId=${org}`);\n",
+    });
+    expect(doorCallFindings(bad)).toHaveLength(1);
+  });
+
+  it("keeps the allowance to that one file", () => {
+    const ctx = ctxOf({
+      "src/server/contract-check.ts":
+        guarded +
+        "await fetch(`${b}/api/llm/complete`, { body: JSON.stringify({ maxTokens: 8 }) });\n",
+    });
+    expect(tokenFloorFindings(ctx)).toHaveLength(1);
+    expect(doorCallFindings(ctx)).toHaveLength(1);
   });
 });
 
@@ -380,7 +497,21 @@ describe("block 30: no staff mail, no own push", () => {
   });
 });
 
+/**
+ * Block 31 cases work on the template's access wrappers as fixtures, not on
+ * this repo's files: a Lab types access-rules.ts on its own model, so its
+ * copy differs and the cases would test the Lab instead of the rule.
+ */
+const ACCESS_RULES_FIXTURE = path.join(repoRoot, "tests", "fixtures", "check-frame", "access", "access-rules.ts.txt");
+const ACCESS_EXTRA_FIXTURE = path.join(repoRoot, "tests", "fixtures", "check-frame", "access", "access-extra.ts.txt");
+
 describe("block 31: no local access code", () => {
+  const isTemplate = (JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8")) as { name: string }).name === ["example", "lab"].join("");
+  it.runIf(isTemplate)("its fixtures are the template's own wrappers (checked only in the template)", () => {
+    expect(readFileSync(ACCESS_RULES_FIXTURE, "utf8")).toBe(readFileSync(path.join(repoRoot, "src", "lib", "access-rules.ts"), "utf8"));
+    expect(readFileSync(ACCESS_EXTRA_FIXTURE, "utf8")).toBe(readFileSync(path.join(repoRoot, "src", "lib", "access-extra.ts"), "utf8"));
+  });
+
   it("passes imports, calls, the wrappers and a variable holding one shared answer", () => {
     expect(
       accessCodeFindings(
@@ -388,7 +519,7 @@ describe("block 31: no local access code", () => {
           "src/server/services/x.ts":
             'import { canEdit } from "@/lib/access-rules";\nif (!canEdit(ctx, "note", row)) throw e;\n',
           "src/lib/access-rules.ts": readFileSync(
-            path.join(repoRoot, "src", "lib", "access-rules.ts"),
+            ACCESS_RULES_FIXTURE,
             "utf8",
           ),
           "src/app/(app)/settings/page.tsx":
@@ -413,7 +544,7 @@ describe("block 31: no local access code", () => {
 
   it("fails own access code inside the access-rules wrapper", () => {
     const template = readFileSync(
-      path.join(repoRoot, "src", "lib", "access-rules.ts"),
+      ACCESS_RULES_FIXTURE,
       "utf8",
     );
     const out = accessCodeFindings(
@@ -429,6 +560,65 @@ describe("block 31: no local access code", () => {
         /^src\/lib\/access-rules\.ts:\d+: canEdit must be only `return sharedCanEdit\(\.\.\.\)`/,
       ),
     ]);
+  });
+
+  it("passes the template's see-only wiring and a data-only access-extra.ts", () => {
+    expect(
+      accessCodeFindings(
+        ctxOf({
+          "src/lib/access-rules.ts": readFileSync(ACCESS_RULES_FIXTURE, "utf8"),
+          "src/lib/access-extra.ts": readFileSync(ACCESS_EXTRA_FIXTURE, "utf8"),
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("fails see-only rules used for edit, read elsewhere, or importing code", () => {
+    const template = readFileSync(ACCESS_RULES_FIXTURE, "utf8");
+    const out = accessCodeFindings(
+      ctxOf({
+        "src/lib/access-rules.ts": template.replace(
+          "return sharedCanEdit(ctx, type, row);",
+          "return sharedCanEdit(ctx, type, row) || seeOnlyMatch(ctx, type, row);",
+        ),
+        "src/lib/access-extra.ts": 'import { db } from "@/lib/db";\nexport const SEE_ONLY_RULES = {};\n',
+        "src/server/services/x.ts": 'import { SEE_ONLY_RULES } from "@/lib/access-extra";\n',
+      }),
+    );
+    expect(out).toEqual([
+      expect.stringMatching(/^src\/lib\/access-rules\.ts:\d+: canEdit must be only/),
+      expect.stringMatching(/^src\/lib\/access-extra\.ts:1: imports @\/lib\/db/),
+      expect.stringMatching(/^src\/server\/services\/x\.ts:1: reads the see-only rules/),
+    ]);
+  });
+
+  it("fails a forged context, a discarded shared visibility, or hidden imports in the see-only wiring", () => {
+    const template = readFileSync(ACCESS_RULES_FIXTURE, "utf8");
+    const extra = readFileSync(ACCESS_EXTRA_FIXTURE, "utf8");
+    const run = (rules: string, extraFile = extra) =>
+      accessCodeFindings(ctxOf({ "src/lib/access-rules.ts": rules, "src/lib/access-extra.ts": extraFile }));
+    const forged = run(
+      template.replace(
+        "|| seeOnlyMatch(ctx, type, row);",
+        "|| seeOnlyMatch({ ...ctx, organisationId: (row as any).organisationId }, type, row);",
+      ),
+    );
+    expect(forged).toEqual([expect.stringMatching(/canSee must be only/)]);
+    const otherArgs = run(template.replace("|| seeOnlyMatch(ctx, type, row);", "|| seeOnlyMatch(other, type, row);"));
+    expect(otherArgs).toEqual([expect.stringMatching(/canSee must be only/)]);
+    const spread = run(template.replace("return sharedCanEdit(ctx, type, row);", "return sharedCanEdit({ ...ctx, userId: row.ownerUserId }, type, row);"));
+    expect(spread).toEqual([expect.stringMatching(/canEdit must be only/)]);
+    const discarded = run(
+      template.replace("const shared = visibilityWhere(ctx, type);", "const shared = (visibilityWhere(ctx, type), { OR: [{}] });"),
+    );
+    expect(discarded).toEqual([expect.stringMatching(/seeWhere is frame code/)]);
+    const matchChanged = run(template.replace("if (record.organisationId !== ctx.organisationId) return false;", ""));
+    expect(matchChanged).toEqual([expect.stringMatching(/seeOnlyMatch is frame code/)]);
+    expect(run(template, '/* x */ import { db } from "@/lib/db";\n' + extra)).toEqual([
+      expect.stringMatching(/access-extra\.ts:1: imports @\/lib\/db/),
+    ]);
+    expect(run(template, 'import "@/lib/db";\n' + extra)).toEqual([expect.stringMatching(/access-extra\.ts:1: imports @\/lib\/db/)]);
+    expect(run(template, extra + '\nconst m = require("@/lib/db");\n').join()).toMatch(/imports @\/lib\/db/);
   });
 
   it("fails an own definition, also as an arrow or a comparison", () => {
@@ -475,5 +665,29 @@ describe("block 15: no usage figure in a Lab", () => {
       "src/app/(app)/page.tsx:2: renders a usage tile (packageUsageTile)",
       "src/app/(app)/page.tsx:3: calls the Suite's usage endpoint (/api/platform/usage-status)",
     ]);
+  });
+});
+
+describe("block 4: the retired PLATFORM_SSO_URL until its end date", () => {
+  const reader =
+    'const NEW_NAME = "NEXT_PUBLIC_PLATFORM_URL";\nconst OLD_NAME = "PLATFORM_SSO_URL";\nexport const url = () => process.env[NEW_NAME] ?? process.env[OLD_NAME];\n';
+  const before = new Date("2027-01-15T12:00:00Z");
+  const after = new Date("2027-02-01T00:00:00Z");
+  const sso = (out: string[]) => out.filter((f) => f.includes("PLATFORM_SSO_URL"));
+
+  it("passes one src file that reads it only as the fallback of NEXT_PUBLIC_PLATFORM_URL, before the end date", () => {
+    expect(sso(providerFindings(ctxOf({ "src/lib/platform/url.ts": reader }), { today: before }))).toEqual([]);
+  });
+  it("still fails after the end date, in a second file, without the new name, or as a setting", () => {
+    expect(sso(providerFindings(ctxOf({ "src/lib/platform/url.ts": reader }), { today: after }))).toHaveLength(1);
+    expect(
+      sso(providerFindings(ctxOf({ "src/lib/platform/url.ts": reader, "src/lib/b.ts": reader }), { today: before })),
+    ).toHaveLength(2);
+    expect(
+      sso(providerFindings(ctxOf({ "src/lib/a.ts": 'const u = process.env.PLATFORM_SSO_URL;\n' }), { today: before })),
+    ).toHaveLength(1);
+    expect(
+      sso(providerFindings(ctxOf({ ".env.example": "PLATFORM_SSO_URL=\n", "docker/docker-compose.yml": "PLATFORM_SSO_URL: x\n" }), { today: before })),
+    ).toHaveLength(2);
   });
 });

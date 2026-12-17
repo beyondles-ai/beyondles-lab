@@ -96,6 +96,8 @@ describe("blocks 5 and 5b: one platform key per purpose", () => {
     "BRAIN_API_URL=",
     "ON_BEHALF_ISSUER=",
     "MCP_SELF_BASE_URL=",
+    "MCP_ENABLED=",
+    "CONTRACT_CHECK=",
     "API_RATE_LIMIT_PER_MINUTE=",
     "MCP_RATE_LIMIT_PER_MINUTE=",
     "ON_BEHALF_RATE_LIMIT_PER_MINUTE=",
@@ -115,6 +117,11 @@ describe("blocks 5 and 5b: one platform key per purpose", () => {
   it("passes every line, every key passed by app, one key per file", () => {
     expect(block("5", ok).findings).toEqual([]);
     expect(block("5b", ok).findings).toEqual([]);
+  });
+
+  it("fails without the MCP kill switch line (Dev #496)", () => {
+    const { findings } = block("5", { ...ok, ".env.example": env.replace("MCP_ENABLED=\n", "") });
+    expect(findings).toEqual([".env.example has no line MCP_ENABLED= (a frame variable; never remove one)"]);
   });
 
   it("fails a missing line and a rate limit set to 0", () => {
@@ -480,6 +487,27 @@ describe("block 13: design additions", () => {
       "src/components/a.tsx:1",
       "src/components/a.tsx:2",
       "src/components/a.tsx:3",
+    ]);
+  });
+
+  it("fails a default palette class in a share component (beyondles-shared 1.18.0)", () => {
+    const withShare = {
+      ".beyondles-shared.json": JSON.stringify({
+        modules: [
+          { name: "app-shell", dest: "src/components/app-shell" },
+          { name: "share-ui", dest: "src/components/share" },
+        ],
+      }),
+    };
+    const ok = 'export const A = () => <p className="text-content-error bg-surface-warning">x</p>;\n';
+    expect(
+      block("13", { ...withShare, "src/components/share/A.tsx": ok }).findings,
+    ).toEqual([]);
+    const bad = 'export const A = () => <p className="text-red-600">x</p>;\n';
+    expect(
+      block("13", { ...withShare, "src/components/share/A.tsx": bad }).findings,
+    ).toEqual([
+      expect.stringContaining("src/components/share/A.tsx:1: Tailwind default palette class"),
     ]);
   });
 

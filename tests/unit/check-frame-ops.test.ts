@@ -1,8 +1,9 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { deployConfFindings } from "../../scripts/support/deploy-conf.mjs";
 import {
   deployFindings,
   joinedLines,
@@ -27,12 +28,16 @@ import { cleanLabs, ctxOf, repoRoot, TEMPLATE_KEY } from "../fixtures/check-fram
 
 afterEach(cleanLabs);
 
+/**
+ * This repo's own files. A Lab that keeps no copy of an example ops script
+ * (it lives on the server, docs/FRAME.md 7b) simply has nothing to read; the
+ * rules themselves are pinned by the fixtures below.
+ */
 const fromRepo = (...rels: string[]) =>
   Object.fromEntries(
-    rels.map((rel) => [
-      rel,
-      readFileSync(path.join(repoRoot, ...rel.split("/")), "utf8"),
-    ]),
+    rels
+      .filter((rel) => existsSync(path.join(repoRoot, ...rel.split("/"))))
+      .map((rel) => [rel, readFileSync(path.join(repoRoot, ...rel.split("/")), "utf8")]),
   );
 
 describe("block 19: runtime pins", () => {
@@ -184,6 +189,156 @@ describe("block 22: deploy and shell scripts", () => {
       "ops/deploy/staging-auto-deploy.sh:3: seeds a database",
       "ops/deploy/staging-auto-deploy.sh:4: restarts a container",
       "ops/deploy/staging-auto-deploy.sh:5: git clean deletes the untracked .env of the server",
+    ]);
+  });
+});
+
+describe("block 22: ops/deploy/deploy.conf (extra services, mail declaration)", () => {
+  const compose = [
+    "services:",
+    "  postgres:",
+    "    image: postgres:16",
+    "  app:",
+    "    image: ${APP_IMAGE:-examplelab-app:latest}",
+    "    build:",
+    "      context: ..",
+    "      dockerfile: docker/Dockerfile",
+    "  worker:",
+    "    image: ${APP_IMAGE:-examplelab-app:latest}",
+    "    command: npm run worker",
+    "  jobs:",
+    "    build:",
+    "      context: ..",
+    "      dockerfile: docker/Dockerfile",
+    "  toolchain:",
+    "    build:",
+    "      dockerfile: docker/Dockerfile",
+    "    profiles:",
+    "      - tools",
+    "  redis:",
+    "    image: redis:7",
+    "  mailer:",
+    "    build:",
+    "      context: ..",
+    "      dockerfile: docker/mailer.Dockerfile",
+    "",
+  ].join("\n");
+  const base = { "ops/deploy/staging-auto-deploy.sh": "#!/bin/bash\n", "docker/docker-compose.yml": compose };
+
+  it("passes the template's own files", () => {
+    expect(
+      deployConfFindings(
+        ctxOf(
+          fromRepo(
+            "ops/deploy/production-deploy.sh",
+            "ops/deploy/staging-auto-deploy.sh",
+            "ops/deploy/deploy.conf",
+            "docker/docker-compose.yml",
+          ),
+        ),
+      ),
+    ).toEqual([]);
+  });
+
+  it("passes a Lab with a worker and a jobs service when both are listed", () => {
+    expect(deployConfFindings(ctxOf({ ...base, "ops/deploy/deploy.conf": "services=worker jobs mailer\nmail=yes\n" }))).toEqual([]);
+  });
+
+  it("fails a missing file, an unlisted service of the same image, an unknown name and a bad key", () => {
+    expect(deployConfFindings(ctxOf(base))).toEqual([expect.stringContaining("ops/deploy/deploy.conf: missing")]);
+    const out = deployConfFindings(
+      ctxOf({ ...base, "ops/deploy/deploy.conf": "services=worker wroker app toolchain\nmail=maybe\nport=1\n" }),
+    );
+    expect(out.map((f: string) => f.split(";")[0])).toEqual([
+      'ops/deploy/deploy.conf:3: unknown line "port=1"',
+      'ops/deploy/deploy.conf:1: services names "wroker", which is no service of docker/docker-compose.yml',
+      'ops/deploy/deploy.conf:1: services names "app"',
+      'ops/deploy/deploy.conf:1: services names "toolchain", a one-shot service with profiles:',
+      "ops/deploy/deploy.conf:1: docker/docker-compose.yml service \"jobs\" runs the Lab's image but is not in services=",
+      "ops/deploy/deploy.conf:1: docker/docker-compose.yml service \"mailer\" runs the Lab's image but is not in services=",
+      'ops/deploy/deploy.conf:2: mail= must be yes or no, not "maybe"',
+    ]);
+  });
+
+  it("fails mail=no while the Lab's code sends mail, and passes it when nothing does", () => {
+    const conf = { ...base, "ops/deploy/deploy.conf": "services=worker jobs mailer\nmail=no\n" };
+    expect(
+      deployConfFindings(ctxOf({ ...conf, "src/lib/platform/mail.ts": "export async function sendMail() {}\nsendMail();\n" })),
+    ).toEqual([]);
+    expect(
+      deployConfFindings(
+        ctxOf({ ...conf, "src/server/services/notice.ts": 'import { sendCustomerMail } from "x";\nawait sendCustomerMail({});\n' }),
+      ),
+    ).toEqual([
+      expect.stringContaining("src/server/services/notice.ts:2: sends mail although ops/deploy/deploy.conf declares mail=no"),
+    ]);
+  });
+
+  it("passes require= names the Lab's code or .env.example uses", () => {
+    expect(
+      deployConfFindings(
+        ctxOf({
+          ...base,
+          "ops/deploy/deploy.conf": "services=worker jobs mailer\nmail=yes\nrequire=LAB_SIGNING_KEY, LAB_EXPORT_KEY_2\n",
+          "src/lib/signing.ts": "export const key = process.env.LAB_SIGNING_KEY;\n",
+          ".env.example": "# Lab settings\nLAB_EXPORT_KEY_2=\n",
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("fails a require= name that is not a setting name, is used nowhere, or is listed twice", () => {
+    const out = deployConfFindings(
+      ctxOf({
+        ...base,
+        "ops/deploy/deploy.conf": "services=worker jobs mailer\nrequire=lab_key,LAB_UNUSED,LAB_USED,LAB_USED\n",
+        "src/lib/used.ts": "// LAB_UNUSED only in a comment\nexport const v = process.env.LAB_USED;\n",
+      }),
+    );
+    expect(out.map((f: string) => f.split(";")[0])).toEqual([
+      'ops/deploy/deploy.conf:2: require names "lab_key", which is not a setting name (upper-case letters, digits, underscore)',
+      'ops/deploy/deploy.conf:2: require names "LAB_UNUSED", which appears nowhere in the Lab\'s code or .env.example',
+      "ops/deploy/deploy.conf:2: require names a setting twice",
+    ]);
+  });
+});
+
+describe("block 22: a Lab's daily full backup", () => {
+  it("passes the one supported way: each part through the host's encrypted dump call", () => {
+    const out = deployFindings(
+      ctxOf({
+        "ops/cron/daily-backup.sh": [
+          'DAILY="$BACKUPS/daily"',
+          '/opt/scripts/pre-deploy-dump.sh dump "$DAILY" -- \\',
+          "  docker exec examplelab-production-postgres-1 pg_dump -U examplelab -d examplelab -Fc",
+          '/opt/scripts/pre-deploy-dump.sh dump "$DAILY/files" -- tar -C /opt/examplelab -cf - storage .env',
+          'PRE_DEPLOY_DUMP_KEEP=7 /opt/scripts/pre-deploy-dump.sh dump "$DAILY" -- bash -c "pg_dump -Fc x | cat"',
+        ].join("\n"),
+      }),
+    );
+    expect(out).toEqual([]);
+  });
+
+  it("still fails a dump or an archive of .env that only stands next to the call", () => {
+    const out = deployFindings(
+      ctxOf({
+        "scripts/backup.sh": [
+          "echo /opt/scripts/pre-deploy-dump.sh; pg_dump -Fc x > /tmp/x.dump",
+          "pg_dump -Fc x > /tmp/x.dump # pre-deploy-dump.sh",
+          "tar -czf /opt/examplelab/backups/full.tgz storage .env",
+          'pre-deploy-dump.sh dump "$D" -- true && pg_dump x > y',
+          "pre-deploy-dump.sh dump \"$D\" -- sh -c 'pg_dump x > /tmp/plain; cat /tmp/plain'",
+          'pre-deploy-dump.sh dump "$D" -- pg_dump x | tee /tmp/plain',
+        ].join("\n"),
+      }),
+    );
+    expect(out.map((f: string) => f.split(" outside")[0])).toEqual([
+      "scripts/backup.sh:1: a database dump",
+      "scripts/backup.sh:2: a database dump",
+      "scripts/backup.sh:3: an archive of .env or the storage",
+      "scripts/backup.sh:4: a database dump",
+      "scripts/backup.sh:5: a database dump",
+      "scripts/backup.sh:6: a database dump",
     ]);
   });
 });

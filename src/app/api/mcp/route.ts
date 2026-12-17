@@ -1,10 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 
-import { requireApiKey, type ApiKeyContext } from "@/lib/api-auth";
+import { callLogSub, MCP_DISABLED_MESSAGE, mcpEnabled, requireApiKey, type ApiKeyContext } from "@/lib/api-auth";
 import { ApiError } from "@/lib/api-errors";
+import { discoveryChallenge } from "@/lib/bearer-door";
+import { BEARER_VERIFIERS } from "@/lib/bearer-verifiers";
 import { createMcpServer, resolveSelfBaseUrl, type McpCredential } from "@/lib/mcp/server";
-import { onBehalfBearer } from "@/lib/tool-door/obo-door";
+import { readCredential } from "@/lib/credential";
 
 /**
  * `POST /api/mcp` — the Lab as a tool for agents, over HTTP.
@@ -62,21 +64,44 @@ async function withAcceptHeader(request: NextRequest): Promise<Request> {
 
 /** Exactly the credential that was accepted, for the self-call. Never both. */
 function receivedCredential(request: Request, key: ApiKeyContext): McpCredential {
-  if (key.via === "on-behalf") {
-    const bearer = onBehalfBearer(request);
-    const token = bearer && "token" in bearer ? bearer.token : "";
+  // readCredential already ran (and passed) in requireApiKey. A Lab key sent as
+  // Bearer is forwarded in x-api-key, so the self-call sees one plain key.
+  const credential = readCredential(request);
+  if (key.via === "on-behalf" || key.via === "bearer") {
+    // An on-behalf token or a registered bearer token goes on unchanged.
+    const token =
+      credential.kind === "on-behalf" || credential.kind === "registered-bearer" ? credential.token : "";
     return { header: "authorization", value: `Bearer ${token}` };
   }
-  return { header: "x-api-key", value: request.headers.get("x-api-key")?.trim() ?? "" };
+  return { header: "x-api-key", value: credential.kind === "key" ? credential.value : "" };
+}
+
+/**
+ * The headers of a refusal. A 401 of this door always points an MCP client to
+ * the Lab's sign-in when the Lab registered an OAuth door for `mcp`
+ * (src/lib/bearer-verifiers.ts): the challenge the credential check set, else
+ * the door's discovery challenge (also for an unknown key or token). A browser
+ * client may read it. Without such a door nothing is added.
+ */
+function refusalHeaders(status: number, headers: Readonly<Record<string, string>> = {}): Record<string, string> {
+  const out: Record<string, string> = { ...headers };
+  if (status === 401 && !Object.keys(out).some((k) => k.toLowerCase() === "www-authenticate")) {
+    const challenge = discoveryChallenge(BEARER_VERIFIERS, "mcp");
+    if (challenge) out["WWW-Authenticate"] = challenge;
+  }
+  const challenge = Object.entries(out).find(([k]) => k.toLowerCase() === "www-authenticate")?.[1] ?? "";
+  if (/(^|[\s,])resource_metadata=/.test(challenge)) out["Access-Control-Expose-Headers"] = "WWW-Authenticate";
+  return out;
 }
 
 export async function POST(request: NextRequest): Promise<Response> {
+  if (!mcpEnabled()) return jsonRpcError(503, -32000, `mcp_disabled: ${MCP_DISABLED_MESSAGE}`);
   let key: ApiKeyContext;
   try {
     key = await requireApiKey(request);
   } catch (error) {
     if (error instanceof ApiError) {
-      return jsonRpcError(error.status, rpcCodeFor(error.status), error.message, error.headers);
+      return jsonRpcError(error.status, rpcCodeFor(error.status), error.message, refusalHeaders(error.status, error.headers));
     }
     console.error("[mcp] credential check failed:", error);
     return jsonRpcError(500, -32603, "Internal error in the MCP endpoint.");
@@ -86,10 +111,11 @@ export async function POST(request: NextRequest): Promise<Response> {
     baseUrl: resolveSelfBaseUrl(),
     credential: receivedCredential(request, key),
     caller: {
-      via: key.via,
+      // The shared call log knows two kinds; a registered bearer acts as a USER key of its person.
+      via: key.via === "bearer" ? "api-key" : key.via,
       callingProduct: key.onBehalf?.callingProduct ?? null,
       organisationId: key.organisationId,
-      userId: key.onBehalf?.userId ?? key.createdByUserId,
+      userId: callLogSub(key),
       agentLevel: key.onBehalf?.agent?.level ?? null,
       tokenId: key.onBehalf?.tokenId ?? null,
       keyId: key.beyondlesKeyId,

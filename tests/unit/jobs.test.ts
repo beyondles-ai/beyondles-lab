@@ -228,13 +228,32 @@ describe("reporting desk", () => {
     });
     const report: OpsReport = { check: "examplelab.job.x", level: 2, graceMinutes: 30, state: "failing", summary: "x" };
     await expect(reportOps(report, { env: {}, warn })).resolves.toBe(false);
-    const fallbackEnv = { ...env, OPS_ALERT_ORGANISATION_ID: "org-ops" };
+    const fallbackEnv = { ...env, OPS_ALERT_ORGANISATION_ID: "org-ops", PLATFORM_MAIL_ENABLED: "true" };
     const missing = vi.fn().mockResolvedValue(new Response("{}", { status: 404 }));
     await expect(reportOps(report, { env: fallbackEnv, warn, fetchImpl: missing, sendFallback: vi.fn().mockResolvedValue({ ok: true }) })).resolves.toBe(true);
     const quiet = vi.fn();
     const broken = vi.fn<FallbackSend>().mockRejectedValue(new Error("mail door down"));
     await expect(reportOps(report, { env: fallbackEnv, warn: quiet, fetchImpl: missing, sendFallback: broken })).resolves.toBe(false);
-    expect(quiet.mock.calls.map((c) => c[0])).toContain("ops_fallback=failed check=examplelab.job.x code=SEND_THREW");
+    expect(quiet.mock.calls.map((c) => c[0])).toContain("ops_fallback=failed check=examplelab.job.x code=MAIL_FAILED");
+    // The default emergency mail uses the injected fetchImpl too (a test never reaches the network).
+    vi.stubEnv("PLATFORM_API_URL", "https://door.test");
+    vi.stubEnv("PLATFORM_API_KEY", "k");
+    try {
+      const calls: string[] = [];
+      const recording = vi.fn(async (url: string | URL | Request) => {
+        calls.push(String(url));
+        return String(url).includes("/api/mail/")
+          ? new Response(JSON.stringify({ success: true, data: { messageId: null, mode: "sent" } }), { status: 200 })
+          : new Response("{}", { status: 404 });
+      }) as unknown as typeof fetch;
+      await expect(reportOps(report, { env: fallbackEnv, warn: quiet, fetchImpl: recording })).resolves.toBe(true);
+      expect(calls.some((u) => u.includes("/api/mail/send"))).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    // An answer whose body reader throws synchronously still resolves.
+    const odd = { status: 500, ok: false, json: () => { throw new Error("boom"); } } as unknown as Response;
+    await expect(reportOps(report, { env, warn: quiet, fetchImpl: vi.fn().mockResolvedValue(odd) })).resolves.toBe(false);
   });
 });
 
@@ -393,7 +412,7 @@ describe("heartbeat: first runs and jobs that never ran", () => {
 });
 
 describe("desk missing: emergency mail through the mail door", () => {
-  const env = { PLATFORM_API_URL: "https://platform.beyondles.ai", PLATFORM_API_KEY: "pk_test_key_1234567890", ON_BEHALF_ISSUER: "beyondles-platform:production", OPS_ALERT_ORGANISATION_ID: "org-ops" };
+  const env = { PLATFORM_API_URL: "https://platform.beyondles.ai", PLATFORM_API_KEY: "pk_test_key_1234567890", ON_BEHALF_ISSUER: "beyondles-platform:production", OPS_ALERT_ORGANISATION_ID: "org-ops", PLATFORM_MAIL_ENABLED: "true" };
   const failing: OpsReport = { check: "examplelab.job.retention", level: 1, state: "failing", summary: "job=retention status=incomplete counts=none error=TypeError" };
   const answer = (status: number, code?: string) => vi.fn().mockResolvedValue(new Response(JSON.stringify(code ? { success: false, error: { code } } : {}), { status }));
 
@@ -426,6 +445,23 @@ describe("desk missing: emergency mail through the mail door", () => {
     await reportOps(failing, { ...deps, fetchImpl: answer(403, "OPS_CHECK_NOT_ALLOWED_FOR_KEY") });
     await reportOps(failing, { ...deps, fetchImpl: answer(400, "VALIDATION") });
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it("the default mail door uses the injected env and fetch, not process.env", async () => {
+    const saved = { url: process.env.PLATFORM_API_URL, key: process.env.PLATFORM_API_KEY };
+    delete process.env.PLATFORM_API_URL;
+    delete process.env.PLATFORM_API_KEY;
+    try {
+      const fetchImpl = vi.fn(async (url: string | URL | Request) => String(url).includes("/api/mail/send")
+        ? new Response(JSON.stringify({ success: true, data: { messageId: "00000000-0000-4000-8000-000000000001", status: "queued" } }), { status: 202 })
+        : new Response("{}", { status: 404 }));
+      const ok = await reportOps(failing, { env, fetchImpl: fetchImpl as unknown as typeof fetch, warn: vi.fn() });
+      expect(ok).toBe(true);
+      expect(fetchImpl.mock.calls.map((c) => String(c[0]))).toContain("https://platform.beyondles.ai/api/mail/send");
+    } finally {
+      if (saved.url !== undefined) process.env.PLATFORM_API_URL = saved.url;
+      if (saved.key !== undefined) process.env.PLATFORM_API_KEY = saved.key;
+    }
   });
 
   it("without the booking organisation the emergency path is off, and says so", async () => {

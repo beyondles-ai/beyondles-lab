@@ -54,11 +54,40 @@ describe("registrationBody", () => {
         kind: "lab",
       });
     }
+  });
+  it("sends a localhost address only to a platform that runs locally too", () => {
+    for (const platform of ["http://localhost:3346", "http://127.0.0.1:3346"]) {
+      for (const app of ["http://localhost:3390", "http://127.0.0.1:3390"]) {
+        expect(
+          registrationBody({
+            PLATFORM_API_URL: platform,
+            NEXT_PUBLIC_APP_URL: app,
+          }),
+        ).toMatchObject({ baseUrl: app, toolDoorUrl: `${app}/api/mcp` });
+      }
+    }
+  });
+  it("against a platform on a server a localhost address is left out (it would get a final 400, card #446)", () => {
+    for (const platform of [
+      "https://api-staging.beyondles.ai",
+      "https://api.beyondles.ai",
+      undefined,
+      "not a url",
+    ]) {
+      for (const app of ["http://localhost:3390", "https://127.0.0.1:3390"]) {
+        expect(
+          registrationBody({
+            PLATFORM_API_URL: platform,
+            NEXT_PUBLIC_APP_URL: app,
+          }),
+        ).toEqual({ name: LAB_NAME, kind: "lab" });
+      }
+    }
+    // A real address is sent whatever the platform is.
     expect(
-      registrationBody({ NEXT_PUBLIC_APP_URL: "http://localhost:3390" }),
+      registrationBody({ PLATFORM_API_URL: "http://localhost:3346", ...APP }),
     ).toMatchObject({
-      baseUrl: "http://localhost:3390",
-      toolDoorUrl: "http://localhost:3390/api/mcp",
+      baseUrl: `https://${LAB_KEY}-staging.beyondles.ai`,
     });
   });
   it("never carries a key, a protection flag or role labels", () => {
@@ -100,6 +129,25 @@ describe("registerOnce", () => {
     expect((init.headers as Record<string, string>)["X-API-Key"]).toBe(
       DOOR.PLATFORM_API_KEY,
     );
+  });
+
+  it("a Lab on localhost against api-staging registers by name only, so the platform accepts it", async () => {
+    const fetchImpl = vi.fn(async () =>
+      reply(200, { success: true, data: { outcome: "refreshed" } }),
+    );
+    const result = await registerOnce(fetchImpl as unknown as typeof fetch, {
+      ...DOOR,
+      NEXT_PUBLIC_APP_URL: "http://localhost:3390",
+    });
+    expect(result).toEqual({ ok: true, outcome: "refreshed" });
+    const [, init] = fetchImpl.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(JSON.parse(String(init.body))).toEqual({
+      name: LAB_NAME,
+      kind: "lab",
+    });
   });
 
   it("a 4xx is final, a 5xx and a network error may be retried", async () => {

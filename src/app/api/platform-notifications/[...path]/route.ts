@@ -1,4 +1,4 @@
-import { getAuthToken, getSession } from "@/lib/auth";
+import { getAuthToken, getSessionState } from "@/lib/auth";
 import { createNotificationRoutes } from "@/lib/notifications/next/routes";
 
 /**
@@ -29,13 +29,20 @@ const routes = createNotificationRoutes({
 
 type Context = { params: Promise<{ path?: string[] }> };
 
-/** 401 without a session the Lab itself accepts; no platform call. */
+/** 401 without a session the Lab itself accepts, 503 when the Suite could not be asked; no platform call. */
 async function withSession(
   handler: (request: Request, context: Context) => Promise<Response>,
   request: Request,
   context: Context,
 ): Promise<Response> {
-  if (!(await getSession())) {
+  const session = await getSessionState();
+  if (session.state === "unavailable") {
+    return Response.json(
+      { success: false, error: { code: "UNAVAILABLE", message: "Notifications could not be loaded right now; try again later." } },
+      { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "30" } },
+    );
+  }
+  if (session.state !== "ok") {
     return Response.json(
       { success: false, error: { code: "UNAUTHENTICATED", message: "Sign in to see notifications." } },
       { status: 401, headers: { "Cache-Control": "no-store" } },

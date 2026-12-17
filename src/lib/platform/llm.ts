@@ -140,6 +140,12 @@ export interface LlmRequest {
   /** The acting person, for the ledger. Omit for worker calls. */
   userId?: string;
   metadata?: Record<string, string>;
+  /**
+   * Extension point (docs/FRAME.md 7c): `true` only for text that came back from
+   * the platform's anonymise door. The door decides what it allows with it;
+   * never set it on raw customer text.
+   */
+  anonymised?: boolean;
 }
 
 export interface LlmUsage {
@@ -280,6 +286,12 @@ export interface DoorCallOptions {
    * may already have run and been billed when the answer got lost.
    */
   retryOnNetworkError?: boolean;
+  /**
+   * Never repeat the call, not even on 429/503: for a call where a 503 may
+   * already have cost money (a video job start, platform-api docs "Video
+   * jobs"). The caller repeats it itself with the same idempotency key.
+   */
+  noRetry?: boolean;
   /** The door's body limit for this path: a larger JSON body is refused as `VALIDATION` without a call. */
   maxBodyBytes?: number;
   /** Tests: the pause between attempts. */
@@ -350,7 +362,7 @@ export async function postDoor(
       message: envelope?.error?.message ?? `The platform answered HTTP ${res.status}.`,
     };
     // A refusal is a decision (see AI_REFUSAL_CODES): the same answer again, never a retry.
-    if (!RETRY_STATUSES.has(res.status) || aiRefusalCode(last)) return last;
+    if (options.noRetry || !RETRY_STATUSES.has(res.status) || aiRefusalCode(last)) return last;
     if (attempt < MAX_ATTEMPTS) await sleep(500 * attempt);
   }
   return last;
@@ -386,6 +398,7 @@ export async function complete(
       temperature: request.temperature,
       userId: request.userId,
       metadata: request.metadata,
+      ...(request.anonymised === true ? { anonymised: true } : {}),
     },
     fetchImpl,
     { timeoutMs: TIMEOUT_MS, sleep: options.sleep, maxBodyBytes: LLM_MAX_BODY_BYTES },
@@ -406,6 +419,120 @@ export async function complete(
     ledgerId: typeof d.ledgerId === "string" ? d.ledgerId : null,
     ...outputLimitFields(d),
   };
+}
+
+/**
+ * The streamed answer of the same door (`stream: true`, platform-api
+ * `src/routes/llm.js`): every `delta` text goes to `onDelta` the moment it
+ * arrives, the `done` event gives the same result as `complete`. Never
+ * throws: an `error` event, a JSON refusal before the stream, or a stream
+ * that ends without `done` (`STREAM_CUT`) come back as a typed failure.
+ * No retry at all: once the stream is open the platform may already have
+ * billed the call, and a refusal is a decision.
+ */
+export async function streamComplete(
+  request: LlmRequest,
+  onDelta: (text: string) => void,
+  fetchImpl: typeof fetch = fetch,
+  options: { signal?: AbortSignal } = {},
+): Promise<LlmResult> {
+  const problem = checkContent(request.messages);
+  if (problem) return { ok: false, status: 400, code: "VALIDATION", message: problem };
+  const config = readDoorConfig();
+  if (!config) {
+    return { ok: false, status: 503, code: "DOOR_NOT_CONFIGURED", message: "The platform door is not configured." };
+  }
+  const payload = JSON.stringify({
+    organisationId: request.organisationId,
+    purpose: purposeFor(request.action),
+    messages: request.messages,
+    system: request.system,
+    ...modelChoice(request),
+    maxTokens: request.maxTokens,
+    temperature: request.temperature,
+    userId: request.userId,
+    metadata: request.metadata,
+    ...(request.anonymised === true ? { anonymised: true } : {}),
+    stream: true,
+  });
+  if (Buffer.byteLength(payload, "utf8") > LLM_MAX_BODY_BYTES) {
+    return { ok: false, status: 400, code: "VALIDATION", message: "The request is too large; send fewer or smaller files." };
+  }
+  const timeout = AbortSignal.timeout(TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await fetchImpl(`${config.baseUrl}/api/llm/complete`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream", "X-API-Key": config.apiKey },
+      body: payload,
+      cache: "no-store",
+      signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
+    });
+  } catch (error) {
+    return { ok: false, status: 0, code: "NETWORK", message: error instanceof Error ? error.message : "network error" };
+  }
+  const type = res.headers.get("content-type") ?? "";
+  if (!res.ok || !type.includes("text/event-stream") || !res.body) {
+    const envelope = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
+    return {
+      ok: false,
+      status: res.status,
+      code: envelope?.error?.code ?? (res.ok ? "BAD_RESPONSE" : `HTTP_${res.status}`),
+      message: envelope?.error?.message ?? `The platform answered HTTP ${res.status}.`,
+    };
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (value) buffer += decoder.decode(value, { stream: true });
+      let cut: number;
+      while ((cut = buffer.indexOf("\n\n")) >= 0) {
+        const block = buffer.slice(0, cut);
+        buffer = buffer.slice(cut + 2);
+        let event = "message";
+        let data = "";
+        for (const line of block.split("\n")) {
+          if (line.startsWith("event:")) event = line.slice(6).trim();
+          else if (line.startsWith("data:")) data += line.slice(5).trim();
+        }
+        if (!data) continue;
+        const parsed = JSON.parse(data) as Record<string, unknown>;
+        if (event === "delta") {
+          if (typeof parsed.text === "string") onDelta(parsed.text);
+        } else if (event === "error") {
+          void reader.cancel().catch(() => {
+            // The answer is already complete; a failed cancel of the finished stream changes nothing for the caller.
+          });
+          return { ok: false, status: 502, code: String(parsed.code ?? "STREAM_ERROR"), message: String(parsed.message ?? "") };
+        } else if (event === "done") {
+          void reader.cancel().catch(() => {
+            // The answer is already complete; a failed cancel of the finished stream changes nothing for the caller.
+          });
+          const usage = (parsed.usage ?? {}) as Record<string, unknown>;
+          return {
+            ok: true,
+            text: String(parsed.text ?? ""),
+            model: String(parsed.model ?? ""),
+            provider: String(parsed.provider ?? ""),
+            usage: {
+              inputTokens: safeNumber(usage.inputTokens),
+              outputTokens: safeNumber(usage.outputTokens),
+              costCents: safeNumber(usage.costCents),
+            },
+            ledgerId: typeof parsed.ledgerId === "string" ? parsed.ledgerId : null,
+            ...outputLimitFields(parsed),
+          };
+        }
+      }
+      if (done) break;
+    }
+  } catch (error) {
+    return { ok: false, status: 502, code: "STREAM_CUT", message: error instanceof Error ? error.message : "stream broken" };
+  }
+  return { ok: false, status: 502, code: "STREAM_CUT", message: "The answer stream ended without a result." };
 }
 
 /**

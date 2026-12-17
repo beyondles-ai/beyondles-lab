@@ -214,6 +214,25 @@ export function codeOnly(text, kind = "js") {
     );
 }
 
+/**
+ * Every module a file loads, after `codeOnly` (comments blanked, strings
+ * kept, so a comment in front of an import hides nothing): `import ... from`,
+ * `export ... from`, a bare `import "x"`, `import("x")` and `require("x")`.
+ * `typeOnly` is true for `import type` / `export type`; `line` is 1-based.
+ * A dynamic `import(` or `require(` without a literal yields spec `null`.
+ */
+export function importsOf(text) {
+  const code = codeOnly(text);
+  const out = [];
+  const lineAt = (i) => code.slice(0, i).split("\n").length;
+  for (const m of code.matchAll(/\b(import|export)\s+(type\s+)?(?:[\w$*{},\s]+?\s+)?from\s*["'`]([^"'`]+)["'`]/g))
+    out.push({ spec: m[3], typeOnly: Boolean(m[2]), line: lineAt(m.index) });
+  for (const m of code.matchAll(/\bimport\s*["'`]([^"'`]+)["'`]/g)) out.push({ spec: m[1], typeOnly: false, line: lineAt(m.index) });
+  for (const m of code.matchAll(/\b(?:import|require)\s*\(\s*(?:["'`]([^"'`]+)["'`])?/g))
+    out.push({ spec: m[1] ?? null, typeOnly: false, line: lineAt(m.index) });
+  return out.sort((a, b) => a.line - b.line);
+}
+
 /** Lines of `text` with their 1-based number, after `codeOnly`. */
 export function codeLines(text, kind = "js") {
   return codeOnly(text, kind)

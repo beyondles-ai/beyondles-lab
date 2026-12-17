@@ -60,20 +60,77 @@ Change freely (this is the product):
 - `src/lib/notification-types.ts` — the notification types your Lab sends to
   members (section 2, "Notifications"); `notify()` calls at the event sites in
   `src/server/**`.
+- `src/server/services/platform-export-files.ts` — `EXPORT_FILES`, the
+  Lab's stored files for the tenant export as a streamed ZIP (filter by
+  `organisationId`, read through your storage service; check 35b).
+- `src/lib/access-extra.ts` — `SEE_ONLY_RULES`: a narrow extra "may see"
+  rule per object type (`where` + `matches`), plain data with only
+  `import type`, never edit, person with product access only, organisation
+  bound by the frame (block 31; the helpers in `access-rules.ts` stay
+  unchanged).
+- `src/lib/lab-error-codes.ts` — `LAB_ERROR_CODES`: the Lab's own stable
+  error codes (`owner_required: 409`), status 400, 403, 409, 422 or 503,
+  never a frame code; thrown as `ServiceError(code, …)`; and
+  `LAB_CONTAINER_REQUIRED_CODE` if programs read `container_required` (check 35k).
+- `src/lib/describe-extra.ts` — `TOOL_EXTRA_RIGHTS`: per tool a synchronous
+  rule that can only mark it unavailable in `/api/mcp/describe` (check 35l).
+- `src/lib/customer-colour-names.ts` — `LEGACY_COLOUR_NAMES`: colours stored
+  as names of an older palette, lower-case name to hex, read only through
+  `customerColourStyle()` (check 35s).
+- `src/lib/model-aliases.ts` — `LAB_MODEL_ALIASES`: old model names the Lab
+  stored, mapped to catalogue ids (check 35p).
+- `src/lib/health-extra.ts` — extra fields of the public health answer:
+  state words only (one level of object or array at most), synchronous, no
+  database or network (check 35d).
+- `src/lib/customer-domains.ts` — customer domains for public pages, off
+  by default; verified domains only (check 35f).
+- `src/lib/bearer-verifiers.ts` — extra Bearer tokens the Lab already
+  accepted (its OAuth door, a forwarded Suite token), only as
+  `oauthDoorVerifier` / `suiteSessionVerifier` calls (check 35h); with an
+  OAuth door the 401 without a token carries its discovery challenge, and
+  the door's `/.well-known/...` and `/oauth/...` machine routes are public
+  by the frame.
+- `src/lib/lab-platform-routes.ts` and `src/app/api/lab-platform/<id>/route.ts`
+  — routes for a Beyondles product acting for many organisations, each with
+  its own `LAB_PLATFORM_<NAME>_KEY` and `checkLabPlatformKey` first (check 35i).
+- `src/lib/retired-tables.ts` — `RETIRED_TABLES`: an old notification table
+  kept only so export and deletion cover its old rows (`{ model, reason }`,
+  in both platform-export and platform-delete, nothing writes to it; block 33).
+- `src/lib/public-paths.ts` — the Lab's own public paths (`{ path, reason }`,
+  optional `methods: ["POST"]` and then `rewriteTo: "/api/public/..."`, or
+  `embed: true` for a page customers frame in their sites, one file
+  extension allowed in the last segment; no imports, never at or above a
+  frame path or frame page, no dot segment or `//`); each route there answers 401 or 404 itself, never a redirect
+  (check 35c).
+- `src/lib/embed-policy.ts` — `embedPolicyFor(pathname)`: the stored origins
+  (and own language) of the object behind an `embed: true` page, or null; the
+  frame validates them and sends `frame-ancestors` (never a wildcard).
+- `ops/deploy/deploy.conf` — `services=`: the Compose services besides `app`
+  that run the Lab's image (a worker, a jobs service); the deploy scripts
+  build, start and health-check each and fail when one is not healthy.
+  `mail=yes` (default) or `mail=no` (the Lab sends no mail at all).
+  Optional `require=NAME_ONE,NAME_TWO`: settings in the host's `.env` the
+  Lab cannot run without; the production deploy stops before the dump when
+  one is missing or empty (names only, never a value), staging only logs.
+  Block 22 checks all three against `docker/docker-compose.yml`, the code and
+  `.env.example`.
+- `messages/*.json` `noAccess.titleBlocked` / `noAccess.bodyBlocked` — the
+  no-access text for an organisation the Lab is blocked for (frame page
+  `/kein-zugriff`); overwrite them with the Lab's own words if needed.
 - `README.md` (the one sentence and the product description), `docs/OFFEN.md`.
 
 Never change (this is the frame, reviewed centrally):
 - `src/lib/auth.ts`, `src/middleware.ts`, `src/lib/jwt-guard.ts`,
   `src/instrumentation.ts`, `src/lib/rbac.ts`, `src/lib/access-rules.ts`,
   `src/lib/platform-access.ts`, `src/lib/platform/**`, `src/lib/api-auth.ts`,
-  `src/lib/api-keys.ts`, `src/lib/api-errors.ts`, `src/lib/service-errors.ts`,
+  `src/lib/api-keys.ts`, `src/lib/credential.ts`, `src/lib/bearer-door.ts`, `src/lib/lab-platform-door.ts`, `src/lib/request-host.ts`, `src/lib/customer-host.ts`, `src/lib/self-address.ts`, `src/lib/customer-colour.ts`, `src/lib/confirm.ts`, `src/components/frame/**`, `src/lib/public-paths-rules.ts`, `src/lib/embed-framing.ts`, `src/lib/mcp/legacy-tools.ts`, `src/lib/zip-stream.ts`, `src/lib/api-errors.ts`, `src/lib/service-errors.ts`,
   `src/lib/scopes.ts` (except `LAB_SCOPES` and `LAB_SCOPE_FLAGS`), `src/lib/rate-limit.ts`, `src/lib/actor.ts`,
   `src/lib/audit.ts`, `src/lib/subject-erasure.ts`, `src/lib/tool-door/**`, `src/lib/platform-client/**`,
   `src/lib/brain-client/**`, `src/lib/doors/**` and `src/lib/notifications/**`
   (generated from `beyondles-ai/beyondles-shared`), `src/app/api/platform-notifications/**`,
   `src/server/machine-door.ts`,
   `src/server/jobs/**` (add jobs, do not change the frame files),
-  `src/app/api/platform/**`, `src/app/api/mcp/**`, `src/app/api/health/**`,
+  `src/app/api/platform/**`, `src/app/api/mcp/**`, `src/app/api/health/**`, `src/app/api/embed-policy/**`,
   `src/app/api/v1/openapi.json/**`, `src/app/api/v1/functions.json/**`,
   `src/lib/platform/function-catalogue.ts`,
   `src/app/kein-zugriff/**`, `src/components/app-shell/**` (the shared frame,
@@ -82,7 +139,8 @@ Never change (this is the frame, reviewed centrally):
   `src/app/(app)/not-found.tsx`, `src/app/not-found.tsx`, `src/app/error.tsx`,
   `src/lib/frame.ts`, `src/lib/suite-url.ts`, `src/lib/session-cookies.ts`, the theme mapping in
   `src/app/globals.css`, `scripts/check-frame.mjs`, `scripts/rename-lab.mjs`,
-  `.github/workflows/ci.yml`, `docker/**`, `ops/**`, `.env.example` (add your
+  `.github/workflows/ci.yml`, `docker/**`, `ops/**` (except
+  `ops/deploy/deploy.conf`; the two deploy scripts are byte for byte), `.env.example` (add your
   own variables below the frame block, never remove a frame variable).
 - A subset of these files is checked byte for byte against the template
   (block 18 of `check:frame`, list in `scripts/support/frame-manifest.json`);
@@ -128,7 +186,9 @@ Never change (this is the frame, reviewed centrally):
 - **Every function has an area.** `area: "<id>"` on every manifest entry,
   from `src/lib/areas.ts`; every area has a function; no area `A` while an
   extra scope `A:read` or `A:write` exists. The parity test
-  (`manifestProblems`) and block 32 of `check:frame` fail otherwise.
+  (`manifestProblems`) and block 32 of `check:frame` fail otherwise. An
+  area without a scoped machine-door function is not published
+  (`withPublishedAreasOnly` in `src/server/function-catalogue.ts`, block 32).
 - **Scopes.** A function needs all scopes its entry names. The one
   substitution: in area `A`, `A:read` also satisfies `read` and `A:write`
   satisfies `write`. `A:write` never satisfies `read`, an area scope never
@@ -145,6 +205,15 @@ Never change (this is the frame, reviewed centrally):
   of `check:frame` fails otherwise (`docs/FRAME.md` 5.4).
 - **Every new tenant table** is in the export, the deletion plan, the person
   deletion plan and the retention registry. Four tests fail until it is.
+- **Every tsx entry names the scripts tsconfig.** Start TypeScript outside
+  Next only as `tsx --tsconfig scripts/tsconfig.json <file>` (package.json,
+  shell scripts, Compose, Dockerfiles, CI): without it the `server-only`
+  marker does not resolve and the process crashes at start. Every worker,
+  scheduler or other tsx entry a Compose service starts checks
+  `TSX_ENTRY_LOAD_CHECK=1` after its imports (print
+  `tsx-entry-loaded <file>`, exit 0) and is named in an `expectEntryLoads`
+  test (`tests/support/tsx-entry-load.ts`). Block 36 of `check:frame`
+  (`docs/FRAME.md` 7).
 - **Jobs end with one line and an exit code** (`src/server/jobs/run-job.ts`).
   No empty `catch` (a catch may stay silent only with a comment that states
   the reason as a sentence; "ignore" or "noop" is no reason), no `|| true`. Anything that deletes stops on empty input
@@ -202,12 +271,12 @@ Never change (this is the frame, reviewed centrally):
 - **AI door.** Calls to `/api/llm`, `/api/media`, `/api/embeddings` and
   `/api/mail/send` only from `src/lib/platform/`; pages, layouts and
   read-only routes never import the paid clients (block 27). A literal
-  `maxTokens` is at least 1024 (block 25). No model id anywhere (block 26).
+  `maxTokens` is at least 1024 (block 25; the one exception is the contract probe, section 7c). No model id anywhere (block 26).
 - **No own login.** No login, registration or password route, no auth or
   password library, no session cookie of the Suite named by hand: read it
   with `platformCookieName()` / `sessionCookies()` from
   `src/lib/session-cookies.ts` (block 28). No address taken from the request: no
-  `.nextUrl.origin`, no `host` header, no `localhost` literal in `src/`
+  `.nextUrl.origin`, no `host` header (only `src/lib/request-host.ts`), no `localhost` literal in `src/`
   (block 29). No production Suite address as a fallback (block 6).
 - **No staff mail, no own push.** Alerts go through the frame's reporting
   desk, never a mail to a Beyondles address; no `web-push` (block 30).
@@ -223,12 +292,90 @@ Never change (this is the frame, reviewed centrally):
   the image (block 21). Compose services have restart, health check and a
   memory limit, ports only on `127.0.0.1` (block 23). Deploy scripts never
   use `flock -n`, a seed, `docker restart` or `git clean`, and dump only
-  through the host's encrypted script (block 22).
+  through the host's encrypted script (block 22). Every extra service that
+  runs the Lab's image is in `ops/deploy/deploy.conf` (block 22).
+- **Loud mail door.** With the platform door configured, mail sends unless
+  `PLATFORM_MAIL_ENABLED` switches it off (`false`, `0`, `no`, `off`); unset
+  means on, an unknown value counts as off;
+  `log` skips (staging); off in the app container in production fails
+  every mail with `MAIL_DOOR_OFF`, never silently. `/api/health` reports
+  `mail`; the production deploy stops before the migration with the door
+  off unless `deploy.conf` says `mail=no`, or the server itself says
+  `PLATFORM_MAIL_OFF_ON_PURPOSE=yes` next to an explicit off or `log`.
+  Never an own switch or no-op mailer. A skip answers `ok` with
+  `mode: "skipped"`, for `log` and for off in the job container
+  (`toolchain`, no `NODE_ENV=production`): a caller that marks a mail sent
+  checks `mode === "skipped"` first and leaves the record due
+  (`docs/FRAME.md`, "A skipped mail is not a sent mail").
+- **Never an id as an organisation name.** Show a stored organisation name
+  only through `organisationNameOrNull` / `organisationLabel`
+  (`src/lib/organisation-name.ts`) with `common.yourOrganisation` as
+  fallback; a mirror row made from a token takes the verified name.
 - **One strictness.** Every block of `check:frame` fails, the cosmetic ones
   too; there is no waiver list. The full rule book with reasons is
   `docs/FRAME.md`, section 10.
 - **Docs are dated.** Every file in `docs/` carries `Checked on: YYYY-MM-DD`
   (today's date when you touch it) or is generated.
+- **Extension points, not special paths** (`docs/FRAME.md`, section 7c).
+  A Lab need goes into the one named place the frame offers for it:
+  hand-over with the same person answers `200 unchanged` by itself with
+  `UNCHANGED_REASSIGNED` (your reassign service's names, literal zeros,
+  check 35r; return integer `details` if you want more counts reported);
+  a next step for the caller goes into the 4th argument of `ServiceError`
+  (`hint`); a sender name without own address goes into `sendCustomerMail`'s
+  `sender.name`; mail attachments, the acting `userId` and the delivery
+  status (uuid ids only, as the door; optional `env` argument), `cc` and `bcc` go only through `sendMail` / `getMailStatus` in
+  `src/lib/platform/mail.ts`, never an own call of `/api/mail/` (check 35m);
+  retention has three categories, only in `src/server/retention/registry.ts`:
+  an age period (`RETENTION_REGISTRY`), the row's own date
+  (`RETENTION_BY_ROW_DATE`, `dateColumn`, a `reason` and `maxDays` 1 to
+  3650 after creation as upper limit) or a lifecycle (`LIFECYCLE_BOUND`,
+  `endsWith: "member"` with a `PERSON_PLAN` erase, or `"organisation"`;
+  check 35n); the organisation's members come only from
+  `getOrganisationMembers()` in `src/lib/platform-access.ts`, never an own
+  call of the Suite member route (check 35o); the model catalogue only through `listModels()` in
+  `src/lib/platform/models.ts`, old model names only in `LAB_MODEL_ALIASES`
+  (`src/lib/model-aliases.ts`, check 35p); text from the anonymise door is sent with `anonymised: true`. A streamed AI answer only through `streamComplete()` in `src/lib/platform/llm.ts`.
+  The sign-in return address keeps the query string by itself, and
+  `MCP_ENABLED=false` in the server settings closes the MCP door without
+  touching REST; with an OAuth door registered, every 401 of `/api/mcp` carries
+  its discovery challenge, and every 401 of a live door token (person gone,
+  access withdrawn, no organisation) carries it on `/api/v1` too. No Suite address in production is `unavailable`,
+  never `blocked`. Person deletion reads an optional body `{ email }` (`null` = none); rows that hang
+  only on the address go into `ADDRESS_PLAN` with an executor in
+  `ADDRESS_EXECUTORS` (organisation and address in every `where`). A Lab key also works as `Authorization: Bearer <key>`;
+  credentials are read only by `readCredential()` (`src/lib/credential.ts`,
+  check 35a), never by a route itself. A route that answers 401 reads the session with
+  `getSessionState()` / `verifySuiteTokenState()` and answers 503 when the
+  Suite is `unavailable`, never 401 (check 35j; a session read only through `?.`/`??` for display is not a decision); `signed-out` has a `reason`
+  for the Lab's own log only. A token that is not a key (the Lab's
+  OAuth door, a forwarded Suite token) is accepted only when registered in
+  `src/lib/bearer-verifiers.ts` (check 35h); it then acts as a USER key of
+  its person and every scope check still runs. A caller for many
+  organisations never gets a machine-door key: it gets a listed Lab platform
+  route with its own key (check 35i). With `EXPORT_FILES` set the tenant
+  export answers the ZIP unless the caller asks for JSON only; a file that
+  fails half way is never a valid-looking entry (small files are left out
+  and listed, a failure in a large one aborts the download), and with
+  `filesInArchive: false` the Lab's export rows never point at a file. A page open without sign-in goes into
+  `LAB_PUBLIC_PATHS` (`src/lib/public-paths.ts`, check 35c), never into the
+  middleware. Stored files join the tenant export through `EXPORT_FILES`
+  (`src/server/services/platform-export-files.ts`, check 35b), never through
+  a route of your own; every query there names `organisationId` in its own
+  `where` and every yielded file carries its `organisationId`. A renamed tool keeps its old name in `aliases` on
+  its catalogue entry only, never in the manifest (plain names, no own scope or area; check 35e; describe lists it too); an old tool with its own argument shape stays its own entry with `legacyOf: "<tool>"` (same function, area, scopes, route; `legacyToolProblems`). The
+  dev port lives once in `LAB_DEV_PORT` (`src/lib/lab.ts`) and must equal
+  package.json `"dev"` (check 35g). A raw probe of a platform edge lives
+  only in `src/lib/contract-check.ts`: paths from `CONTRACT_PROBE_EDGES`,
+  `maxTokens` at most 8 or at least 1024 (`/api/llm/route` is the free routing question), guarded by `contractProbeAllowed()` (blocks 25/27). Media (image, speech, music, video jobs and their download) only through `src/lib/platform/media.ts` (an image quality only as `generateImage`'s `quality`), a video always with its `callerKey` (check 35q). Absolute links from `publicBaseUrl()`, a self-call from `selfBaseUrl()` (`src/lib/self-address.ts`, the one loopback literal; block 29). A colour the customer stored only through `customerColourStyle()` / `<CustomerColour>`, never another colour in an inline style (block 13). Destructive actions ask with `<ConfirmForm>` (`disabled`, `triggerTestId` allowed) and check `isConfirmed(formData)` on the server. A daily backup only as `pre-deploy-dump.sh dump <dir> -- <command>` per part (block 22). Alert flags may sit in a bash array that always holds all three, also through a spread of an unchanged array set on an earlier line (block 17). `PLATFORM_SSO_URL` only as the fallback in one file until 2027-01-31 (block 4). The legal footer is the frame's; a Lab adds none. A change between two values is written in words ("moved from {from} to {to}"), never with an arrow. Public pages under a
+  customer's own domain: switch on `CUSTOMER_DOMAINS_ENABLED` in
+  `src/lib/customer-domains.ts` and match only verified domains; every host
+  that is not the Lab's own address or loopback (verified or not) reaches
+  only `LAB_PUBLIC_PATHS` and the frame icons; everything else is 404, also
+  the machine routes and the sign-in (check 35f). Domains kept in the database:
+  `CUSTOMER_DOMAINS_FROM_DATABASE = true` and `resolveCustomerHost()` from
+  `src/lib/customer-host.ts` (verified rows only) in the public page. The host is read only by
+  `src/lib/request-host.ts`, never for callbacks, mail or addresses.
 - **Secrets never in git.** `.env` is ignored; `.env.example` has names only.
 
 ## 3. How to add a function (the recipe)

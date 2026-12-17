@@ -29,9 +29,19 @@ async function main(): Promise<void> {
   await runJobCli(name, () => job(deps.now()), deps);
 }
 
-main()
-  .catch((error: unknown) => {
-    console.error(`job=${process.argv[2] ?? "none"} status=incomplete counts=none error=crash`, error);
-    process.exitCode = 1;
-  })
-  .finally(() => db.$disconnect());
+// Load check (tests/support/tsx-entry-load.ts): every module above is loaded
+// by now; print one line and stop before any job or database work.
+if (process.env.TSX_ENTRY_LOAD_CHECK === "1") {
+  console.log("tsx-entry-loaded scripts/run-job.ts");
+} else {
+  void runMain();
+}
+
+function runMain(): Promise<void> {
+  return main()
+    .catch((error: unknown) => {
+      console.error(`job=${process.argv[2] ?? "none"} status=incomplete counts=none error=crash`, error);
+      process.exitCode = 1;
+    })
+    .finally(() => db.$disconnect());
+}
