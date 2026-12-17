@@ -1,6 +1,6 @@
 # The frame — what every Beyondles Lab guarantees
 
-Checked on: 2026-12-16
+Checked on: 2026-12-17
 
 This template is the executable form of the Lab frame. A Lab built from it
 passes `/lab-pipeline check` for everything that lives in the repo. The
@@ -24,8 +24,9 @@ shared number (section 7, block 24).
 - **The Lab registers itself.** On every start `src/instrumentation.ts` calls
   `registerInBackground()` (`src/lib/platform/register.ts`): `POST
   /api/registry/self` with the Lab's own service key, body `{ name, kind:
-  "lab", baseUrl, toolDoorUrl, toolDoorProtocol: "mcp" }` from `LAB_NAME` and
-  `NEXT_PUBLIC_APP_URL`. The platform files it in its product registry, the
+  "lab" }` from `LAB_NAME` and, when the platform accepts the Lab's
+  `NEXT_PUBLIC_APP_URL`, also `baseUrl`, `toolDoorUrl` and `toolDoorProtocol:
+  "mcp"` (next item). The platform files it in its product registry, the
   Suite reads the registry and creates the Lab's release switch (`labs`,
   `enabled = FALSE`, `stage = 'beta'`). No platform migration, no Suite
   migration, no Suite list. **Every Lab carries the "Beta" label** on its
@@ -37,6 +38,18 @@ shared number (section 7, block 24).
   the Lab under `/operator/labs`. Protection and product-specific role names
   are set by a platform migration only. Fallback for a Lab that cannot
   register: the two migrations as before (platform `products`, Suite `labs`).
+- **Which address the Lab sends.** An https address on `beyondles.ai` or a
+  subdomain always. A loopback address (`localhost`, `*.localhost`,
+  `127.0.0.0/8`, `[::1]`, http or https) only when `PLATFORM_API_URL` is a
+  loopback address too: a platform on a server refuses it with a final 400, a
+  platform on your machine accepts it with `PLATFORM_ENVIRONMENT=local`. Every
+  other address is left out, and the start logs one line that says why. The
+  Lab is then listed by name without a tool door; an address stored earlier
+  stays. So a Lab on your machine against `api-staging` still writes its
+  display name to the staging row, and a new Lab key gets a new row there.
+  `host.docker.internal` and Compose service names are not loopback: as the
+  Lab's own address the platform always refuses them, and a platform reached
+  by such a name does not count as local.
 - **A Lab works on its own** (rule R1). It delivers its result from start to
   finish with its own screens, jobs and the platform door. An agent in
   Beyondles HorAIzon may use it through the MCP door; it is never a
@@ -2319,7 +2332,12 @@ test; only the rest is review.
 
 - A frame file changes only by copying the template's version of it. A Lab
   that needs something else writes it into `docs/OFFEN.md`; the change is
-  made in the template and reaches every Lab from there.
+  made in the template and reaches every Lab from there. The unit test of the
+  file comes along in the same commit: block 18 does not list tests, and the
+  Lab's older copy tests the older rule and goes red. For
+  `src/lib/platform/register.ts` that makes three files: the file itself,
+  `scripts/support/frame-manifest.json` and
+  `tests/unit/platform-register.test.ts`.
 - Every block prints one line: `[<id>] ok`, `[<id>] FAIL (<n>)` with its
   findings, or `[<id>] skipped: <reason>`. "Skipped" is never "passed": the
   last line is `Frame check passed.` or names every skipped block
