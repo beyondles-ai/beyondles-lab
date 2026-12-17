@@ -58,7 +58,7 @@ server — see `src/lib/jwt-guard.ts`.
 | `src/lib/platform-access.ts` | level 1: release switch (Suite) |
 | `src/lib/platform/access.ts` | level 2 + 3: product access, collections, grants (platform) |
 | `src/lib/access-rules.ts` | the container filter every query uses |
-| `src/lib/platform/llm.ts`, `mail.ts` | AI and mail through the platform door (`aiRefusalCode` for the package stop, docs/FRAME.md 4.1) |
+| `src/lib/platform/llm.ts`, `mail.ts` | AI and mail through the platform door (`aiRefusalCode` for the package stop, docs/FRAME.md 4.1; `aiBusyCode` for a busy door, 4.2) |
 | `src/lib/platform/customer-mail.ts` | optional: mail to the customer's own customers from their own sender address, never `strictFrom` (docs/FRAME.md 9.3) |
 | `src/lib/subject-erasure.ts` | optional: who may erase a data subject's records, and the counts-only audit line (docs/FRAME.md 9.4) |
 | `src/app/api/platform/export/route.ts` | tenant export for the platform |
