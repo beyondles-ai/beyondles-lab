@@ -138,6 +138,12 @@ export interface LlmRequest {
   fallback?: "auto" | "none";
   maxTokens?: number;
   temperature?: number;
+  /**
+   * `batch`: nobody waits for this answer (a background job). The door then waits out a provider rate limit
+   * for up to 110 s instead of failing after 3 s (platform-api docs/API.md, `patience`). Omit it for any call
+   * a person waits for: the field is then not sent at all. Only `complete` sends it, never a stream.
+   */
+  patience?: "interactive" | "batch";
   /** The acting person, for the ledger. Omit for worker calls. */
   userId?: string;
   metadata?: Record<string, string>;
@@ -451,6 +457,7 @@ export async function complete(
       temperature: request.temperature,
       userId: request.userId,
       metadata: request.metadata,
+      ...(request.patience !== undefined ? { patience: request.patience } : {}),
       ...(request.anonymised === true ? { anonymised: true } : {}),
     },
     fetchImpl,
