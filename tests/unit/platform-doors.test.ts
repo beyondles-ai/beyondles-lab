@@ -102,6 +102,16 @@ describe("llm.ts: useCase + level on the wire", () => {
     expect(modelChoice({ useCase: "verification", level: "economy" })).toEqual({ useCase: "verification", level: "economy" });
   });
 
+  it("a batch call makes two attempts at most on 429/503, an interactive call still three (Dev #520)", async () => {
+    const message = [{ role: "user" as const, content: "x" }];
+    const batch = platform(() => refused(503, "BUSY"));
+    expect(await complete({ organisationId: ORG, action: "a", messages: message, patience: "batch" }, batch.fetchImpl, { sleep: noSleep })).toMatchObject({ ok: false, status: 503 });
+    expect(batch.seen).toHaveLength(2);
+    const interactive = platform(() => refused(503, "BUSY"));
+    await complete({ organisationId: ORG, action: "a", messages: message, patience: "interactive" }, interactive.fetchImpl, { sleep: noSleep });
+    expect(interactive.seen).toHaveLength(3);
+  });
+
   it("sends a customer's model with fallback and nothing else", () => {
     expect(modelChoice({ model: "gpt-x", level: "economy", tier: "best" })).toEqual({ model: "gpt-x", fallback: "auto" });
     expect(modelChoice({ model: "gpt-x", fallback: "none" })).toEqual({ model: "gpt-x", fallback: "none" });

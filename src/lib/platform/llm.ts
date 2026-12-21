@@ -331,6 +331,8 @@ export interface DoorCallOptions {
    * before anything runs (card #498).
    */
   noRetry?: boolean;
+  /** Fewer attempts than the default three on 429/503 (a `patience: "batch"` completion: the door already waited). */
+  maxAttempts?: number;
   /** The door's body limit for this path: a larger JSON body is refused as `VALIDATION` without a call. */
   maxBodyBytes?: number;
   /** Tests: the pause between attempts. */
@@ -366,7 +368,8 @@ export async function postDoor(
   }
 
   let last: DoorFailure = { ok: false, status: 0, code: "NETWORK", message: "no attempt made" };
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+  const attempts = Math.min(options.maxAttempts ?? MAX_ATTEMPTS, MAX_ATTEMPTS);
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
     let res: Response;
     try {
       res = await fetchImpl(`${config.baseUrl}${path}`, {
@@ -383,7 +386,7 @@ export async function postDoor(
       // it did nothing) are always retried below.
       last = { ok: false, status: 0, code: "NETWORK", message: error instanceof Error ? error.message : "network error" };
       if (!options.retryOnNetworkError) return last;
-      if (attempt < MAX_ATTEMPTS) await sleep(500 * attempt);
+      if (attempt < attempts) await sleep(500 * attempt);
       continue;
     }
 
@@ -411,7 +414,7 @@ export async function postDoor(
     if ((options.noRetry && !aiBusyCode(last)) || !RETRY_STATUSES.has(res.status) || aiRefusalCode(last)) return last;
     // The door named a longer pause than a request waits: asking sooner only gets the same answer.
     if (retryAfterSeconds !== null && retryAfterSeconds * 1000 > MAX_RETRY_AFTER_MS) return last;
-    if (attempt < MAX_ATTEMPTS) await sleep(retryAfterSeconds === null ? 500 * attempt : retryAfterSeconds * 1000);
+    if (attempt < attempts) await sleep(retryAfterSeconds === null ? 500 * attempt : retryAfterSeconds * 1000);
   }
   return last;
 }
@@ -461,7 +464,13 @@ export async function complete(
       ...(request.anonymised === true ? { anonymised: true } : {}),
     },
     fetchImpl,
-    { timeoutMs: TIMEOUT_MS, sleep: options.sleep, maxBodyBytes: LLM_MAX_BODY_BYTES },
+    {
+      timeoutMs: TIMEOUT_MS,
+      sleep: options.sleep,
+      maxBodyBytes: LLM_MAX_BODY_BYTES,
+      // A batch call: the door already waited up to 110 s; one retry stays for a door restart.
+      ...(request.patience === "batch" ? { maxAttempts: 2 } : {}),
+    },
   );
   if (!answer.ok) return answer;
   const d = answer.data;
