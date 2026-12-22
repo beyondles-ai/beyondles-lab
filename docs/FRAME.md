@@ -1,6 +1,6 @@
 # The frame — what every Beyondles Lab guarantees
 
-Checked on: 2026-12-16
+Checked on: 2026-12-22
 
 This template is the executable form of the Lab frame. A Lab built from it
 passes `/lab-pipeline check` for everything that lives in the repo. The
@@ -434,6 +434,17 @@ how long to wait (`error.details.retryAfterSeconds`, about 5 seconds).
 - It is not a refusal: keep the person's input (rule R19) so that trying again
   is one click, and do not count it as an outage. A queued item is simply
   picked up again later.
+
+### 4.3 A call nobody waits for
+
+`complete({ ..., patience: "batch" })` tells the door that no person waits for
+this answer (card #521). The door then waits out a provider's rate limit for up
+to 110 seconds instead of failing after about 3. Only a background job sends it,
+never a page, a button or a live check: they would hang for minutes. Because the
+door already waited, `complete` then makes two attempts instead of three. A job
+with many calls needs its own stop for an outage: after a few calls in a row
+without an answer, ask without `patience` until one answers again (example:
+`crawl-patience.ts` in EventLab and FundingLab).
 
 ## 4a. The memory door (The Brain)
 

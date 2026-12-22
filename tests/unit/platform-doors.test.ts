@@ -112,6 +112,16 @@ describe("llm.ts: useCase + level on the wire", () => {
     expect(interactive.seen).toHaveLength(3);
   });
 
+  it("pauses between the attempts only: after the last one the caller gets the answer at once (card #521)", async () => {
+    const message = [{ role: "user" as const, content: "x" }];
+    for (const [patience, pauses] of [["batch", 1], ["interactive", 2]] as const) {
+      const waits: number[] = [];
+      const busy = platform(() => refused(503, "BUSY"));
+      await complete({ organisationId: ORG, action: "a", messages: message, patience }, busy.fetchImpl, { sleep: async (ms) => void waits.push(ms) });
+      expect(waits).toHaveLength(pauses);
+    }
+  });
+
   it("sends a customer's model with fallback and nothing else", () => {
     expect(modelChoice({ model: "gpt-x", level: "economy", tier: "best" })).toEqual({ model: "gpt-x", fallback: "auto" });
     expect(modelChoice({ model: "gpt-x", fallback: "none" })).toEqual({ model: "gpt-x", fallback: "none" });
