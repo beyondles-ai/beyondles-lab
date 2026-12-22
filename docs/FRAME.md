@@ -441,10 +441,12 @@ how long to wait (`error.details.retryAfterSeconds`, about 5 seconds).
 this answer (card #521). The door then waits out a provider's rate limit for up
 to 110 seconds instead of failing after about 3. Only a background job sends it,
 never a page, a button or a live check: they would hang for minutes. Because the
-door already waited, `complete` then makes two attempts instead of three. A job
-with many calls needs its own stop for an outage: after a few calls in a row
-without an answer, ask without `patience` until one answers again (example:
-`crawl-patience.ts` in EventLab and FundingLab).
+door already waited, `complete` then makes at most two attempts instead of
+three. One call can take about four minutes, so the lease of a queue (rule R36)
+has to be longer. A job with many calls needs its own stop for an outage: after
+a few calls in a row without an answer (a refusal, section 4.1, is an answer),
+ask without `patience` until one answers again (example: `crawl-patience.ts` in
+EventLab and FundingLab).
 
 ## 4a. The memory door (The Brain)
 
