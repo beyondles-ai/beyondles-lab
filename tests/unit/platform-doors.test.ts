@@ -83,12 +83,33 @@ describe("llm.ts: useCase + level on the wire", () => {
     expect(seen[1].body).not.toHaveProperty("anonymised");
   });
 
+  it("forwards patience only when the Lab sets it (Dev #520: nobody waits for a background call)", async () => {
+    const { seen, fetchImpl } = platform(() => ok({ text: "hi", model: "m", provider: "p", usage: {} }));
+    const message = [{ role: "user" as const, content: "x" }];
+    await complete({ organisationId: ORG, action: "a", messages: message, patience: "batch" }, fetchImpl);
+    await complete({ organisationId: ORG, action: "a", messages: message, patience: "interactive" }, fetchImpl);
+    await complete({ organisationId: ORG, action: "a", messages: message }, fetchImpl);
+    expect(seen[0].body.patience).toBe("batch");
+    expect(seen[1].body.patience).toBe("interactive");
+    expect(seen[2].body).not.toHaveProperty("patience");
+  });
+
   it("translates an old tier for existing callers, and an explicit level wins", () => {
     expect(TIER_TO_LEVEL).toEqual({ fast: "economy", balanced: "workhorse", best: "frontier" });
     expect(modelChoice({ tier: "fast" })).toEqual({ useCase: "general", level: "economy" });
     expect(modelChoice({ tier: "best", useCase: "writing" })).toEqual({ useCase: "writing", level: "frontier" });
     expect(modelChoice({ tier: "fast", level: "frontier" })).toEqual({ useCase: "general", level: "frontier" });
     expect(modelChoice({ useCase: "verification", level: "economy" })).toEqual({ useCase: "verification", level: "economy" });
+  });
+
+  it("a batch call makes two attempts at most on 429/503, an interactive call still three (Dev #520)", async () => {
+    const message = [{ role: "user" as const, content: "x" }];
+    const batch = platform(() => refused(503, "BUSY"));
+    expect(await complete({ organisationId: ORG, action: "a", messages: message, patience: "batch" }, batch.fetchImpl, { sleep: noSleep })).toMatchObject({ ok: false, status: 503 });
+    expect(batch.seen).toHaveLength(2);
+    const interactive = platform(() => refused(503, "BUSY"));
+    await complete({ organisationId: ORG, action: "a", messages: message, patience: "interactive" }, interactive.fetchImpl, { sleep: noSleep });
+    expect(interactive.seen).toHaveLength(3);
   });
 
   it("sends a customer's model with fallback and nothing else", () => {
