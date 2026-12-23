@@ -36,7 +36,8 @@ import { readDoorConfig } from "@/lib/platform/door";
  *
  * Retry only on 429/503, never on other 4xx, and never on the door's two
  * refusals (`AI_REFUSAL_CODES`); the error code is surfaced to the caller,
- * never swallowed.
+ * never swallowed. Between two attempts the door's own `retryAfterSeconds`
+ * (or `Retry-After`) is waited, when it names one (`QUOTA_BUSY`, card #498).
  */
 
 /** The quality levels of the platform's model choice. */
@@ -137,6 +138,12 @@ export interface LlmRequest {
   fallback?: "auto" | "none";
   maxTokens?: number;
   temperature?: number;
+  /**
+   * `batch`: nobody waits for this answer (a background job). The door then waits out a provider rate limit
+   * for up to 110 s instead of failing after 3 s (platform-api docs/API.md, `patience`). Omit it for any call
+   * a person waits for: the field is then not sent at all. Only `complete` sends it, never a stream.
+   */
+  patience?: "interactive" | "batch";
   /** The acting person, for the ledger. Omit for worker calls. */
   userId?: string;
   metadata?: Record<string, string>;
@@ -175,6 +182,16 @@ export type LlmResult =
 const TIMEOUT_MS = 120_000;
 const RETRY_STATUSES = new Set([429, 503]);
 const MAX_ATTEMPTS = 3;
+/**
+ * Card #498: when the door says how long to wait (`error.details.retryAfterSeconds`
+ * in the envelope, or a `Retry-After` header in seconds), the next attempt waits
+ * that long instead of the short fixed pause. The platform answers
+ * `503 QUOTA_BUSY` with about 5 seconds when it could not reserve the call's
+ * quota in time; nothing ran. A door that names more than this is not asked
+ * again (the answer is returned at once), so an odd answer never holds a
+ * request for minutes.
+ */
+const MAX_RETRY_AFTER_MS = 10_000;
 
 /**
  * The door refuses a call on purpose when the organisation's package is used
@@ -198,6 +215,24 @@ export function aiRefusalCode(error: unknown): AiRefusalCode | null {
   if (!error || typeof error !== "object") return null;
   const code = (error as { code?: unknown }).code;
   return typeof code === "string" && (AI_REFUSAL_CODES as readonly string[]).includes(code) ? (code as AiRefusalCode) : null;
+}
+
+/**
+ * Card #498: the door was busy (`QUOTA_BUSY`, HTTP 503): it could not reserve
+ * the call in time and did nothing. `postDoor` has already waited and asked
+ * again; when it is still busy, the person gets the friendly
+ * `common.aiBusy` ("One moment, please …"), never an error and never the
+ * door's own message. Not a refusal: the person may simply try again.
+ */
+export const AI_BUSY_CODES = ["QUOTA_BUSY"] as const;
+
+export type AiBusyCode = (typeof AI_BUSY_CODES)[number];
+
+/** The busy code of a failed door call or a thrown error, or `null` (the code only, like `aiRefusalCode`). */
+export function aiBusyCode(error: unknown): AiBusyCode | null {
+  if (!error || typeof error !== "object") return null;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === "string" && (AI_BUSY_CODES as readonly string[]).includes(code) ? (code as AiBusyCode) : null;
 }
 
 /**
@@ -274,6 +309,8 @@ export interface DoorFailure {
   status: number;
   code: string;
   message: string;
+  /** Card #498: how long the door asked to wait before the next attempt, when it named it. */
+  retryAfterSeconds?: number;
 }
 
 export type DoorAnswer = { ok: true; data: Record<string, unknown> } | DoorFailure;
@@ -290,8 +327,12 @@ export interface DoorCallOptions {
    * Never repeat the call, not even on 429/503: for a call where a 503 may
    * already have cost money (a video job start, platform-api docs "Video
    * jobs"). The caller repeats it itself with the same idempotency key.
+   * `QUOTA_BUSY` is still waited for and asked again: the door answers it
+   * before anything runs (card #498).
    */
   noRetry?: boolean;
+  /** Fewer attempts than the default three on 429/503 (a `patience: "batch"` completion: the door already waited). */
+  maxAttempts?: number;
   /** The door's body limit for this path: a larger JSON body is refused as `VALIDATION` without a call. */
   maxBodyBytes?: number;
   /** Tests: the pause between attempts. */
@@ -302,7 +343,8 @@ export interface DoorCallOptions {
  * One JSON call to a door of the platform (`/api/llm/complete`,
  * `/api/media/*`, `/api/embeddings`): the Lab's service key, the platform
  * envelope, retry ONLY where the platform itself said it did nothing (429,
- * 503, but not the refusal codes), at most three attempts. Never throws.
+ * 503, but not the refusal codes), at most three attempts, waiting the
+ * door's `retryAfterSeconds` between them when it names one. Never throws.
  */
 export async function postDoor(
   path: string,
@@ -326,7 +368,8 @@ export async function postDoor(
   }
 
   let last: DoorFailure = { ok: false, status: 0, code: "NETWORK", message: "no attempt made" };
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+  const attempts = Math.min(options.maxAttempts ?? MAX_ATTEMPTS, MAX_ATTEMPTS);
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
     let res: Response;
     try {
       res = await fetchImpl(`${config.baseUrl}${path}`, {
@@ -343,12 +386,16 @@ export async function postDoor(
       // it did nothing) are always retried below.
       last = { ok: false, status: 0, code: "NETWORK", message: error instanceof Error ? error.message : "network error" };
       if (!options.retryOnNetworkError) return last;
-      if (attempt < MAX_ATTEMPTS) await sleep(500 * attempt);
+      if (attempt < attempts) await sleep(500 * attempt);
       continue;
     }
 
     const envelope = (await res.json().catch(() => null)) as
-      | { success?: boolean; data?: Record<string, unknown>; error?: { code?: string; message?: string } }
+      | {
+          success?: boolean;
+          data?: Record<string, unknown>;
+          error?: { code?: string; message?: string; details?: { retryAfterSeconds?: unknown } };
+        }
       | null;
 
     if (res.ok && envelope?.success === true && envelope.data && typeof envelope.data === "object") {
@@ -361,11 +408,26 @@ export async function postDoor(
       code: envelope?.error?.code ?? (res.ok ? "BAD_RESPONSE" : `HTTP_${res.status}`),
       message: envelope?.error?.message ?? `The platform answered HTTP ${res.status}.`,
     };
+    const retryAfterSeconds = doorRetryAfterSeconds(envelope?.error?.details?.retryAfterSeconds, res.headers.get("retry-after"));
+    if (retryAfterSeconds !== null) last.retryAfterSeconds = retryAfterSeconds;
     // A refusal is a decision (see AI_REFUSAL_CODES): the same answer again, never a retry.
-    if (options.noRetry || !RETRY_STATUSES.has(res.status) || aiRefusalCode(last)) return last;
-    if (attempt < MAX_ATTEMPTS) await sleep(500 * attempt);
+    if ((options.noRetry && !aiBusyCode(last)) || !RETRY_STATUSES.has(res.status) || aiRefusalCode(last)) return last;
+    // The door named a longer pause than a request waits: asking sooner only gets the same answer.
+    if (retryAfterSeconds !== null && retryAfterSeconds * 1000 > MAX_RETRY_AFTER_MS) return last;
+    if (attempt < attempts) await sleep(retryAfterSeconds === null ? 500 * attempt : retryAfterSeconds * 1000);
   }
   return last;
+}
+
+/**
+ * The seconds the door asked to wait: the envelope's `retryAfterSeconds`
+ * first, else a `Retry-After` header in seconds (a date form is ignored).
+ * `null` when neither names a finite, non-negative number.
+ */
+function doorRetryAfterSeconds(fromBody: unknown, fromHeader: string | null): number | null {
+  if (typeof fromBody === "number" && Number.isFinite(fromBody) && fromBody >= 0) return fromBody;
+  if (fromHeader !== null && /^\s*\d+(\.\d+)?\s*$/.test(fromHeader)) return Number(fromHeader);
+  return null;
 }
 
 /**
@@ -398,10 +460,17 @@ export async function complete(
       temperature: request.temperature,
       userId: request.userId,
       metadata: request.metadata,
+      ...(request.patience !== undefined ? { patience: request.patience } : {}),
       ...(request.anonymised === true ? { anonymised: true } : {}),
     },
     fetchImpl,
-    { timeoutMs: TIMEOUT_MS, sleep: options.sleep, maxBodyBytes: LLM_MAX_BODY_BYTES },
+    {
+      timeoutMs: TIMEOUT_MS,
+      sleep: options.sleep,
+      maxBodyBytes: LLM_MAX_BODY_BYTES,
+      // A batch call: the door already waited up to 110 s; one retry stays for a door restart.
+      ...(request.patience === "batch" ? { maxAttempts: 2 } : {}),
+    },
   );
   if (!answer.ok) return answer;
   const d = answer.data;

@@ -415,7 +415,9 @@ async function readEnvelope(res: Response): Promise<DoorAnswer> {
 
 /**
  * Starts a video job. Never repeated automatically: a 500 or 503 may already
- * have cost money. After a timeout or an error, ask `findVideoJob` with the
+ * have cost money. The one exception is `503 QUOTA_BUSY`, which the door
+ * answers before anything runs: `postDoor` waits and asks again with the same
+ * caller key (card #498). After a timeout or an error, ask `findVideoJob` with the
  * same caller key, or start again with the SAME key (the door then answers
  * the existing job, `reused: true`).
  */

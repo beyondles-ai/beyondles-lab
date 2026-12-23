@@ -4,6 +4,8 @@ vi.mock("server-only", () => ({}));
 
 import { embed, storeFor } from "@/lib/platform/embeddings";
 import {
+  aiBusyCode,
+  AI_BUSY_CODES,
   aiRefusalCode,
   AI_REFUSAL_CODES,
   base64DecodedBytes,
@@ -81,12 +83,43 @@ describe("llm.ts: useCase + level on the wire", () => {
     expect(seen[1].body).not.toHaveProperty("anonymised");
   });
 
+  it("forwards patience only when the Lab sets it (Dev #520: nobody waits for a background call)", async () => {
+    const { seen, fetchImpl } = platform(() => ok({ text: "hi", model: "m", provider: "p", usage: {} }));
+    const message = [{ role: "user" as const, content: "x" }];
+    await complete({ organisationId: ORG, action: "a", messages: message, patience: "batch" }, fetchImpl);
+    await complete({ organisationId: ORG, action: "a", messages: message, patience: "interactive" }, fetchImpl);
+    await complete({ organisationId: ORG, action: "a", messages: message }, fetchImpl);
+    expect(seen[0].body.patience).toBe("batch");
+    expect(seen[1].body.patience).toBe("interactive");
+    expect(seen[2].body).not.toHaveProperty("patience");
+  });
+
   it("translates an old tier for existing callers, and an explicit level wins", () => {
     expect(TIER_TO_LEVEL).toEqual({ fast: "economy", balanced: "workhorse", best: "frontier" });
     expect(modelChoice({ tier: "fast" })).toEqual({ useCase: "general", level: "economy" });
     expect(modelChoice({ tier: "best", useCase: "writing" })).toEqual({ useCase: "writing", level: "frontier" });
     expect(modelChoice({ tier: "fast", level: "frontier" })).toEqual({ useCase: "general", level: "frontier" });
     expect(modelChoice({ useCase: "verification", level: "economy" })).toEqual({ useCase: "verification", level: "economy" });
+  });
+
+  it("a batch call makes two attempts at most on 429/503, an interactive call still three (Dev #520)", async () => {
+    const message = [{ role: "user" as const, content: "x" }];
+    const batch = platform(() => refused(503, "BUSY"));
+    expect(await complete({ organisationId: ORG, action: "a", messages: message, patience: "batch" }, batch.fetchImpl, { sleep: noSleep })).toMatchObject({ ok: false, status: 503 });
+    expect(batch.seen).toHaveLength(2);
+    const interactive = platform(() => refused(503, "BUSY"));
+    await complete({ organisationId: ORG, action: "a", messages: message, patience: "interactive" }, interactive.fetchImpl, { sleep: noSleep });
+    expect(interactive.seen).toHaveLength(3);
+  });
+
+  it("pauses between the attempts only: after the last one the caller gets the answer at once (card #521)", async () => {
+    const message = [{ role: "user" as const, content: "x" }];
+    for (const [patience, pauses] of [["batch", 1], ["interactive", 2]] as const) {
+      const waits: number[] = [];
+      const busy = platform(() => refused(503, "BUSY"));
+      await complete({ organisationId: ORG, action: "a", messages: message, patience }, busy.fetchImpl, { sleep: async (ms) => void waits.push(ms) });
+      expect(waits).toHaveLength(pauses);
+    }
   });
 
   it("sends a customer's model with fallback and nothing else", () => {
@@ -430,5 +463,118 @@ describe("the calm sentence for a door refusal", () => {
       "Die KI-Funktionen stehen im Moment nicht zur Verfügung. Bitte wenden Sie sich an Ihre Administratorin oder Ihren Administrator.",
     );
     expect(`${en.common.aiUnavailable} ${de.common.aiUnavailable}`).not.toMatch(/limit|quota|package|paket|budget|€|eur|kosten|cost/i);
+  });
+});
+
+describe("card #498: a busy door (QUOTA_BUSY) is waited for quietly, as long as the door asks", () => {
+  const busy = (retryAfterSeconds?: number, headers: Record<string, string> = {}) =>
+    Response.json(
+      {
+        success: false,
+        error: {
+          code: "QUOTA_BUSY",
+          message: "Quota reservation did not finish in time",
+          details: retryAfterSeconds === undefined ? { scope: "org" } : { retryAfterSeconds, scope: "org", requestId: "r1" },
+        },
+      },
+      { status: 503, headers },
+    );
+  const ok = () => Response.json({ success: true, data: { url: "https://cdn.test/i.png" } });
+  const recorder = () => {
+    const waits: number[] = [];
+    return { waits, sleep: async (ms: number) => void waits.push(ms) };
+  };
+
+  it("waits the door's retryAfterSeconds between attempts instead of the short pause", async () => {
+    const door = platform(() => busy(5));
+    const { waits, sleep } = recorder();
+    const answer = await postDoor("/api/media/image", { a: 1 }, door.fetchImpl, { sleep });
+    expect(door.seen).toHaveLength(3);
+    expect(waits).toEqual([5000, 5000]);
+    expect(answer).toMatchObject({ ok: false, status: 503, code: "QUOTA_BUSY", retryAfterSeconds: 5 });
+    expect(aiBusyCode(answer)).toBe("QUOTA_BUSY");
+    expect(aiRefusalCode(answer)).toBeNull();
+  });
+
+  it("goes through on the next attempt when the door is free again: the person sees nothing", async () => {
+    const door = platform((_url, attempt) => (attempt === 1 ? busy(5) : ok()));
+    const { waits, sleep } = recorder();
+    expect(await postDoor("/api/media/image", {}, door.fetchImpl, { sleep })).toEqual({ ok: true, data: { url: "https://cdn.test/i.png" } });
+    expect(waits).toEqual([5000]);
+  });
+
+  it("a Retry-After header in seconds counts too; a date or nothing keeps the short pause", async () => {
+    const withHeader = recorder();
+    await postDoor("/api/llm/complete", {}, platform(() => busy(undefined, { "Retry-After": "2" })).fetchImpl, { sleep: withHeader.sleep });
+    expect(withHeader.waits).toEqual([2000, 2000]);
+
+    const withDate = recorder();
+    await postDoor("/api/llm/complete", {}, platform(() => busy(undefined, { "Retry-After": "Wed, 16 Dec 2026 10:00:00 GMT" })).fetchImpl, { sleep: withDate.sleep });
+    expect(withDate.waits).toEqual([500, 1000]);
+
+    const plain = recorder();
+    await postDoor("/api/llm/complete", {}, platform(() => refused(503, "BUSY")).fetchImpl, { sleep: plain.sleep });
+    expect(plain.waits).toEqual([500, 1000]);
+  });
+
+  it("waits at most 10 seconds; a door that names more is not asked again, the answer comes at once with its hint", async () => {
+    const edge = recorder();
+    await postDoor("/api/media/image", {}, platform(() => busy(10)).fetchImpl, { sleep: edge.sleep });
+    expect(edge.waits).toEqual([10_000, 10_000]);
+
+    const long = recorder();
+    const busyLong = platform(() => busy(600));
+    expect(await postDoor("/api/media/image", {}, busyLong.fetchImpl, { sleep: long.sleep })).toMatchObject({ code: "QUOTA_BUSY", retryAfterSeconds: 600 });
+    expect(busyLong.seen).toHaveLength(1);
+    expect(long.waits).toEqual([]);
+
+    const window = recorder();
+    const limited = platform(() =>
+      Response.json({ success: false, error: { code: "RATE_LIMITED", message: "x", details: { retryAfterSeconds: 45 } } }, { status: 429, headers: { "Retry-After": "45" } }),
+    );
+    expect(await postDoor("/api/llm/complete", {}, limited.fetchImpl, { sleep: window.sleep })).toMatchObject({ code: "RATE_LIMITED", retryAfterSeconds: 45 });
+    expect(limited.seen).toHaveLength(1);
+    expect(window.waits).toEqual([]);
+  });
+
+  it("noRetry still repeats nothing but QUOTA_BUSY, and the refusals stay as they were: one call, no wait", async () => {
+    const busyVideo = recorder();
+    const video = platform(() => busy(5));
+    expect(await postDoor("/api/media/video", {}, video.fetchImpl, { sleep: busyVideo.sleep, noRetry: true })).toMatchObject({ code: "QUOTA_BUSY" });
+    expect(video.seen).toHaveLength(3);
+    expect(busyVideo.waits).toEqual([5000, 5000]);
+
+    const once = recorder();
+    const broken = platform(() =>
+      Response.json({ success: false, error: { code: "MEDIA_NOT_MIGRATED", message: "x", details: { retryAfterSeconds: 5 } } }, { status: 503 }),
+    );
+    expect(await postDoor("/api/media/video", {}, broken.fetchImpl, { sleep: once.sleep, noRetry: true })).toMatchObject({ code: "MEDIA_NOT_MIGRATED" });
+    expect(broken.seen).toHaveLength(1);
+    expect(once.waits).toEqual([]);
+
+    const refusal = recorder();
+    const door = platform(() =>
+      Response.json({ success: false, error: { code: "QUOTA_EXCEEDED", message: "x", details: { retryAfterSeconds: 5 } } }, { status: 429 }),
+    );
+    await postDoor("/api/llm/complete", {}, door.fetchImpl, { sleep: refusal.sleep });
+    expect(door.seen).toHaveLength(1);
+    expect(refusal.waits).toEqual([]);
+  });
+
+  it("aiBusyCode matches the code only, on a failure object or a thrown error", () => {
+    expect(AI_BUSY_CODES).toEqual(["QUOTA_BUSY"]);
+    expect(aiBusyCode(Object.assign(new Error("x"), { code: "QUOTA_BUSY" }))).toBe("QUOTA_BUSY");
+    expect(aiBusyCode({ ok: false, status: 503, code: "BUSY", message: "x" })).toBeNull();
+    expect(aiBusyCode({ status: 503 })).toBeNull();
+    expect(aiBusyCode(null)).toBeNull();
+    expect(aiBusyCode("QUOTA_BUSY")).toBeNull();
+  });
+
+  it("the friendly sentence exists in both languages: one moment, try again, no error, money or limit words", async () => {
+    const en = (await import("../../messages/en.json")).default as { common: { aiBusy: string } };
+    const de = (await import("../../messages/de.json")).default as { common: { aiBusy: string } };
+    expect(en.common.aiBusy).toBe("One moment, please. Try again in a few seconds.");
+    expect(de.common.aiBusy).toBe("Einen Moment bitte. Versuchen Sie es in ein paar Sekunden noch einmal.");
+    expect(`${en.common.aiBusy} ${de.common.aiBusy}`).not.toMatch(/error|fehler|limit|quota|package|paket|budget|€|eur|kosten|cost/i);
   });
 });

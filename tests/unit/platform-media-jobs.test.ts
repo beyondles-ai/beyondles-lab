@@ -66,6 +66,17 @@ describe("startVideo", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("waits for a busy door (QUOTA_BUSY, nothing ran) and asks again with the same caller key (card #498)", async () => {
+    const busy = () =>
+      new Response(JSON.stringify({ success: false, error: { code: "QUOTA_BUSY", message: "busy", details: { retryAfterSeconds: 5 } } }), { status: 503 });
+    const { calls, fetchImpl } = door((_url, n) => (n === 1 ? busy() : okJson({ job: jobData, estimate: { costUsd: 0.3 } }, 202)));
+    const waits: number[] = [];
+    const out = await startVideo({ ...base, prompt: "x", callerKey: "row-1" }, fetchImpl, { sleep: async (ms) => void waits.push(ms) });
+    expect(out).toMatchObject({ ok: true, reused: false, job: { id: JOB } });
+    expect(calls.map((c) => bodyOf(c).callerKey)).toEqual(["row-1", "row-1"]);
+    expect(waits).toEqual([5000]);
+  });
+
   it("refuses bad input without a call", async () => {
     const { calls, fetchImpl } = door(() => okJson({}));
     for (const bad of [
