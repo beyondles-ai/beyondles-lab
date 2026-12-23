@@ -17,6 +17,11 @@ import { LAB_KEY, LAB_NAME } from "@/lib/lab";
  * NEVER THROWS AND NEVER BLOCKS THE START. Without a platform door (local development, CI) it does
  * nothing; a refused or failed call is logged once and retried a few times, then given up until the
  * next start. The Lab works either way: registration is about being listed, not about access.
+ *
+ * TAKING THIS FILE OVER INTO A LAB needs three files in one commit: this one,
+ * `scripts/support/frame-manifest.json` (its digest, block 18) and
+ * `tests/unit/platform-register.test.ts`. A Lab's older copy of that test expects the older rule
+ * and goes red.
  */
 
 const TIMEOUT_MS = 10_000;
@@ -36,57 +41,82 @@ export type RegistrationResult =
   | { ok: true; outcome: string }
   | { ok: false; status: number; code: string; retry: boolean };
 
-const isLocalHost = (host: string): boolean =>
-  host === "localhost" || host === "127.0.0.1";
-
 /**
- * Does the platform door itself run on this machine (a local platform)? Only such a platform may
- * accept a localhost address: a platform on a server refuses it with 400 (platform-api-14, card
- * #446), and a 400 is final, so the Lab would not be listed at all.
+ * A loopback host by the platform's own rule (platform-api `src/registry/local-addresses.js`
+ * `isLoopbackHost`; keep both equal): `localhost`, every name under `.localhost` (a trailing dot
+ * does not matter), 127.0.0.0/8 and the IPv6 loopback. `host` is the `URL.hostname` of an http(s)
+ * address, so it is lower case, other IPv4 spellings (`127.1`, `2130706433`) read `127.0.0.1` and
+ * every spelling of `::1` reads `[::1]`. Not loopback, as at the platform: `0.0.0.0`, the
+ * IPv4-mapped `[::ffff:7f00:1]`, `host.docker.internal` and Compose service names.
  */
-function platformIsLocal(env: Env): boolean {
-  const raw = env.PLATFORM_API_URL?.trim();
-  if (!raw) return false;
+function isLoopbackHost(host: string): boolean {
+  const name = host.replace(/\.$/, "");
+  return (
+    name === "localhost" ||
+    name.endsWith(".localhost") ||
+    /^127(\.\d{1,3}){3}$/.test(name) ||
+    name === "[::1]"
+  );
+}
+
+/** `raw` as an http(s) URL, or null. */
+function httpUrl(raw: string): URL | null {
   try {
-    return isLocalHost(new URL(raw).hostname);
+    const url = new URL(raw);
+    return url.protocol === "http:" || url.protocol === "https:" ? url : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
 /**
- * The platform refuses addresses outside *.beyondles.ai and plain http outside localhost, and a
- * platform on a server refuses localhost as well. Such an address is left out instead of sent: a
+ * Does the platform door itself run on this machine (a local platform)? Only such a platform may
+ * accept a loopback address: a platform on a server refuses it with 400 (platform-api-14, card
+ * #446), and a 400 is final, so the Lab would not be listed at all.
+ *
+ * The platform decides by its own `PLATFORM_ENVIRONMENT=local`, which the Lab cannot see; the
+ * address it calls is the only sign. A platform reached as `host.docker.internal` or by a Compose
+ * service name looks like any other server on the network and therefore does not count as local.
+ */
+function platformIsLocal(env: Env): boolean {
+  const url = httpUrl(env.PLATFORM_API_URL?.trim() ?? "");
+  return url !== null && isLoopbackHost(url.hostname);
+}
+
+/**
+ * The public address this Lab may send, or (`leftOut`) why `NEXT_PUBLIC_APP_URL` is not sent.
+ * Neither when the variable is not set.
+ *
+ * The platform refuses addresses outside *.beyondles.ai and plain http outside loopback, and a
+ * platform on a server refuses loopback as well. Such an address is left out instead of sent: a
  * refused body would cost the whole registration, and the name alone is enough to be listed. A
  * Lab running on a developer's machine against api-staging therefore registers by name only; an
  * address stored earlier stays as it is.
+ *
+ * `leftOut` goes into the log: it names the origin at most, never a path, a query or a password.
  */
-function acceptableOrigin(url: URL, env: Env): boolean {
-  const host = url.hostname;
-  if (isLocalHost(host)) {
-    return (
-      (url.protocol === "http:" || url.protocol === "https:") &&
-      platformIsLocal(env)
-    );
+function ownAddress(env: Env): { origin?: string; leftOut?: string } {
+  const raw = env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, "");
+  if (!raw) return {};
+  const url = httpUrl(raw);
+  if (!url) return { leftOut: "is not an http(s) address" };
+  const { hostname: host, origin } = url;
+  if (isLoopbackHost(host)) {
+    if (platformIsLocal(env)) return { origin };
+    return {
+      leftOut: `(${origin}) is a loopback address and PLATFORM_API_URL is not`,
+    };
   }
-  return (
-    url.protocol === "https:" &&
-    (host === "beyondles.ai" || host.endsWith(".beyondles.ai"))
-  );
+  const onOurDomain = host === "beyondles.ai" || host.endsWith(".beyondles.ai");
+  if (url.protocol === "https:" && onOurDomain) return { origin };
+  return {
+    leftOut: `(${origin}) is neither https on beyondles.ai nor a loopback address`,
+  };
 }
 
 /** The body this Lab sends: its name and, when known, its public address and tool door. */
 export function registrationBody(env: Env = process.env): RegistrationBody {
-  const raw = env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, "");
-  let baseUrl: string | undefined;
-  if (raw) {
-    try {
-      const parsed = new URL(raw);
-      baseUrl = acceptableOrigin(parsed, env) ? parsed.origin : undefined;
-    } catch {
-      baseUrl = undefined;
-    }
-  }
+  const baseUrl = ownAddress(env).origin;
   return baseUrl
     ? {
         name: LAB_NAME,
@@ -184,6 +214,14 @@ async function registerWithRetries(
     if (result === null || result.ok || !result.retry) break;
     await wait(delay);
     result = await registerOnce(fetchImpl, env);
+  }
+  // Once per start, after the attempts, and only when there is a door to register at.
+  const { leftOut } = ownAddress(env);
+  if (result && leftOut) {
+    log(
+      `[${LAB_KEY}] the platform registry gets no address and no tool door from this start: ` +
+        `NEXT_PUBLIC_APP_URL ${leftOut}.`,
+    );
   }
   if (result && result.ok) {
     console.log(
