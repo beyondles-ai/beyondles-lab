@@ -23,10 +23,17 @@ import { dropOrg, seedOrg, type SeededOrg } from "./seed";
  * (HOST-CONTRACT 9.9): the real route files, sessions, tokens and rows. Only
  * the Suite and the platform are played, at the network.
  */
-const h = vi.hoisted(() => ({
-  token: null as string | null,
-  forgotten: [] as string[],
-}));
+const h = vi.hoisted(() => {
+  const state = {
+    token: null as string | null,
+    forgotten: [] as string[],
+    /** The clock of this process runs ahead by so much. The limiter keeps the clock it finds at the import. */
+    ahead: 0,
+  };
+  const now = Date.now;
+  Date.now = () => now() + state.ahead;
+  return state;
+});
 vi.mock("server-only", () => ({}));
 vi.mock("next/headers", () => ({
   cookies: async () => ({
@@ -187,6 +194,7 @@ describe.skipIf(!url)("the access routes", () => {
       also: () => undefined,
     });
     h.forgotten = [];
+    h.ahead = 0;
     vi.stubGlobal("fetch", world.fetch);
     for (const method of ["warn", "log", "error"] as const)
       vi.spyOn(console, method).mockImplementation(() => undefined);
@@ -967,6 +975,261 @@ describe.skipIf(!url)("the access routes", () => {
     );
     expect([steps.slice(0, 10).includes(429), steps[10]]).toEqual([false, 429]);
   }, 60_000);
+
+  describe("the other numbers of a minute", () => {
+    interface Limited {
+      /** So many calls pass; the next one does not. */
+      times: number;
+      call: () => Promise<Answer>;
+      /** What the calls within the number answer, in turn. */
+      within: number[];
+    }
+    /** Uses the number up, then lets the minute pass. */
+    const usesUp = async ({ times, call, within }: Limited) => {
+      const statuses: number[] = [];
+      let last = "";
+      for (let at = 0; at < times; at += 1) {
+        const { status, text } = await call();
+        statuses.push(status);
+        last = text;
+      }
+      expect(statuses).toEqual(
+        Array.from({ length: times }, (_, at) => within[at % within.length]),
+      );
+      const calls = world.sent.length;
+      const over = await call();
+      expect(over).toMatchObject({ status: 429, code: "RATE_LIMITED" });
+      // Refused before anything is asked or looked up.
+      expect(world.sent).toHaveLength(calls);
+      return {
+        over,
+        last,
+        aMinuteLater: async () => {
+          h.ahead += 60_000;
+          return (await call()).status;
+        },
+      };
+    };
+    /** A person nobody has counted yet. */
+    const fresh = (seed: { admin?: boolean } = {}) => {
+      const id = randomUUID();
+      world.people.set(id, seed);
+      return id;
+    };
+
+    it("10 requests for access; the 11th does not reach the platform, and says the same about a hidden note", async () => {
+      const asker = fresh();
+      const [seen, hidden] = [
+        await note({ entries: [[`user:${asker}`, "see"]] }),
+        await note({ title: "Budget 2027" }),
+      ];
+      const ask = (id: string) => () =>
+        as(asker)("POST", `note/${id}/requests`, { level: "change" });
+      world.also = (path) =>
+        path.endsWith("/requests")
+          ? { requestId: randomUUID(), expiresAt: new Date().toISOString() }
+          : undefined;
+      const { over, aMinuteLater } = await usesUp({
+        times: 10,
+        call: ask(seen),
+        within: [201],
+      });
+      const created = () =>
+        world.sent.filter(
+          ({ method, path }) => method === "POST" && path.endsWith("/requests"),
+        ).length;
+      expect(created()).toBe(10);
+      // Over the number nothing tells a hidden note, a visible one and an unknown id apart.
+      for (const id of [hidden, randomUUID()])
+        expect((await ask(id)()).text).toBe(over.text);
+      expect(created()).toBe(10);
+      // Counted per person: a colleague is not stopped.
+      expect(
+        (
+          await as(fresh())("POST", `note/${randomUUID()}/requests`, {
+            level: "see",
+          })
+        ).status,
+      ).toBe(404);
+      expect(await aMinuteLater()).toBe(201);
+    }, 60_000);
+
+    it("60 searches for people", async () => {
+      const searcher = fresh();
+      const { aMinuteLater } = await usesUp({
+        times: 60,
+        call: () => as(searcher)("GET", "people?q=an"),
+        within: [200],
+      });
+      expect((await as(fresh())("GET", "people?q=an")).status).toBe(200);
+      expect(await aMinuteLater()).toBe(200);
+    }, 60_000);
+
+    it("120 previews and 120 looks at labels, each with a number of its own", async () => {
+      const person = fresh();
+      const hidden = await note({ title: "Budget 2027" });
+      const preview = await usesUp({
+        times: 120,
+        call: () =>
+          as(person)("POST", `note/${hidden}/preview`, {
+            expectedVersion: 1,
+            set: [{ principal: `user:${ben}`, level: "see" }],
+          }),
+        within: [404],
+      });
+      const labels = await usesUp({
+        times: 120,
+        call: () =>
+          as(person)("POST", "labels", {
+            refs: [{ type: "note", id: hidden }],
+          }),
+        within: [200],
+      });
+      // Neither the last answer within the number nor the one over it tells of the hidden note.
+      for (const { last, over } of [preview, labels])
+        for (const text of [last, over.text])
+          expect(text).not.toMatch(new RegExp(`Budget|${anna}`));
+      expect(await labels.aMinuteLater()).toBe(200);
+    }, 60_000);
+
+    it("60 for the trash, counted together: put in, restore, erase, move", async () => {
+      const person = fresh();
+      const mine = await note({ ownerUserId: person });
+      const target = await note({ ownerUserId: person });
+      const section = await seedThing(client, org, { noteId: mine });
+      const unknown = randomUUID();
+      const ways: [string, unknown][] = [
+        [`note/${unknown}/trash`, {}],
+        [`trash/note/${unknown}/restore`, {}],
+        [`trash/note/${unknown}/purge`, { confirm: true }],
+        [
+          `note_section/${unknown}/move`,
+          { expectedVersion: 1, toParentId: target },
+        ],
+      ];
+      let at = 0;
+      const { over, aMinuteLater } = await usesUp({
+        times: 60,
+        call: () => as(person)("POST", ...ways[at++ % ways.length]!),
+        within: [404],
+      });
+      // Over the number nothing changes, not even one's own things.
+      for (const [path, body] of [
+        [`note/${mine}/trash`, {}],
+        [
+          `note_section/${section}/move`,
+          { expectedVersion: 1, toParentId: target },
+        ],
+      ] as const)
+        expect((await as(person)("POST", path, body)).text).toBe(over.text);
+      expect(
+        await db.note.findUniqueOrThrow({ where: { id: mine } }),
+      ).toMatchObject({ deletedAt: null });
+      expect(
+        await db.noteSection.findUniqueOrThrow({ where: { id: section } }),
+      ).toMatchObject({ noteId: mine });
+      expect(await aMinuteLater()).toBe(404);
+    }, 60_000);
+
+    it("60 decisions, reminders and withdrawals", async () => {
+      const person = fresh();
+      const id = await note({ ownerUserId: person });
+      const request = `note/${id}/requests/${randomUUID()}`;
+      const consent = `consents/${randomUUID()}`;
+      const ways: [Method, string, unknown?][] = [
+        ["DELETE", request],
+        ["POST", `${request}/remind`],
+        ["POST", `${consent}/decision`, { approve: true }],
+        ["DELETE", consent],
+      ];
+      let at = 0;
+      const { over, aMinuteLater } = await usesUp({
+        times: 60,
+        call: () => as(person)(...ways[at++ % ways.length]!),
+        // The platform played here says yes to every request, the Lab knows no such consent.
+        within: [200, 200, 404, 404],
+      });
+      expect(
+        (await as(person)("POST", `${request}/decision`, { approve: true }))
+          .text,
+      ).toBe(over.text);
+      expect(await aMinuteLater()).toBe(200);
+    }, 60_000);
+
+    it("300 calls of a product in an organisation, all its service routes together", async () => {
+      const usedBy = `cap:${randomUUID()}`;
+      const summary = {
+        userId: anna,
+        usedBy: [`thing:examplelab/note/${randomUUID()}`],
+      };
+      const ref = { type: "note", id: randomUUID() };
+      const calls: [string, unknown, Partial<TestClaims>][] = [
+        ["things/summary", summary, {}],
+        ["references/check", { userId: anna, ref, target: ref }, {}],
+        ["consents/check", { actorUserId: anna }, {}],
+        ["consents/end", { usedBy }, {}],
+        ["consents/used", {}, {}],
+        ["consents/register", {}, { sub: anna }],
+      ];
+      const from = (cp: string, organisation: string, at: number) => {
+        const [path, body, claims] = calls[at % calls.length]!;
+        return serve(
+          "POST",
+          path,
+          body,
+          bearer({ cp, org: organisation, ...claims }),
+        );
+      };
+      const statuses: number[] = [];
+      for (let at = 0; at < 300; at += 1)
+        statuses.push((await from("leadlab", org.id, at)).status);
+      expect(statuses.filter((status) => status === 429)).toEqual([]);
+      // Every one of the six counts, and every one is stopped.
+      for (let at = 0; at < calls.length; at += 1)
+        expect(await from("leadlab", org.id, at), calls[at]![0]).toMatchObject({
+          status: 429,
+          code: "RATE_LIMITED",
+        });
+      // Another product, and the same one in another organisation, go on.
+      expect((await from("contentlab", org.id, 0)).status).toBe(200);
+      expect((await from("leadlab", other.id, 3)).status).not.toBe(429);
+      // A wrong proof is a wrong proof, however many calls came before.
+      expect(
+        await serve("POST", "things/summary", summary, {
+          authorization: "Bearer wrong",
+        }),
+      ).toMatchObject({ status: 401 });
+      h.ahead += 60_000;
+      expect((await from("leadlab", org.id, 0)).status).toBe(200);
+    }, 60_000);
+
+    it("10 times an hour a person hands his things over", async () => {
+      const leaver = fresh();
+      const id = await note({ ownerUserId: leaver });
+      const call = () =>
+        serve(
+          "POST",
+          "handover",
+          {
+            organisationId: org.id,
+            userId: leaver,
+            successorUserId: ben,
+            // A version of long ago: nothing moves, and the call counts.
+            items: [{ ref: { type: "note", id }, version: 999 }],
+          },
+          {
+            "x-api-key": KEYS.reassign,
+            "x-user-token": world.tokenOf(leaver),
+          },
+        );
+      const { aMinuteLater } = await usesUp({ times: 10, call, within: [200] });
+      // This window is an hour, not a minute.
+      expect(await aMinuteLater()).toBe(429);
+      expect(
+        (await db.note.findUniqueOrThrow({ where: { id } })).ownerUserId,
+      ).toBe(leaver);
+    }, 60_000);
+  });
 
   it("asks the platform at its own address only", () => {
     expect(PLATFORM).toBe("https://platform.test");
