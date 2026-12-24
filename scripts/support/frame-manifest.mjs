@@ -135,9 +135,7 @@ export const FRAME_FILES = [
   "scripts/simulate.ts",
   "src/app/api/access/[...path]/route.ts",
   "src/app/api/platform/access/[...path]/route.ts",
-  "src/app/api/platform/offboarding/inventory/route.ts",
-  "src/app/api/platform/offboarding/execute/route.ts",
-  "src/app/api/platform/offboarding/reinstate/route.ts",
+  "src/app/api/platform/offboarding/[...path]/route.ts",
   "src/app/api/platform/brain-status/route.ts",
   "src/app/api/platform/export/route.ts",
   "src/app/api/platform/member/route.ts",
@@ -449,6 +447,15 @@ if (isMainModule(import.meta.url)) {
   if (labKey !== TEMPLATE.key || !/\btemplate\b/.test(pkg.description ?? "")) {
     console.error(
       `refused: only the template (LAB_KEY ${TEMPLATE.key}, package description names the template) writes the frame manifest; a Lab takes the template's file`,
+    );
+    process.exit(1);
+  }
+  const missing = [...FRAME_FILES, ...EXAMPLE_FILES].filter(
+    (rel) => !existsSync(path.join(root, ...rel.split("/"))),
+  );
+  if (missing.length > 0) {
+    console.error(
+      `refused: listed but not on disk, so nothing would pin them:\n  ${missing.join("\n  ")}`,
     );
     process.exit(1);
   }
