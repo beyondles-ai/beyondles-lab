@@ -1,0 +1,235 @@
+/**
+ * The decisions of the access dialog that need no screen. Pure, so they can be
+ * read and tested on their own. Texts are named by their key in the `share`
+ * namespace; the key test of this package reads every `'access.…'` string here.
+ */
+import { AccessError } from './endpoint';
+import type {
+  AccessPatch,
+  AccessState,
+  AccessWarning,
+  EffectiveLevel,
+  FullAccessState,
+  SlotChoice,
+  StoredLevel,
+} from './types';
+
+export function isFull(state: AccessState | null): state is FullAccessState {
+  return state !== null && (state.myLevel === 'change' || state.myLevel === 'owner');
+}
+
+/** Things that are worked with rather than read. */
+const WORKED_WITH = ['agent', 'capability', 'connection'];
+
+export function isWorkedWith(type: string): boolean {
+  return WORKED_WITH.includes(type);
+}
+
+/** The level a new person starts with. Never `change`. */
+export function preselectedLevel(type: string, offered: readonly StoredLevel[]): StoredLevel {
+  return isWorkedWith(type) && offered.includes('use') ? 'use' : 'see';
+}
+
+export function levelKey(level: EffectiveLevel): string {
+  if (level === 'see') return 'access.level.see';
+  if (level === 'use') return 'access.level.use';
+  if (level === 'change') return 'access.level.change';
+  return 'access.owner';
+}
+
+/** One sentence under the level select: what this level means on this kind of thing. */
+export function hintKey(type: string, level: StoredLevel): string | null {
+  if (level === 'change') return 'access.hint.change';
+  if (level === 'see') return type === 'agent' ? 'access.hint.agent.see' : 'access.hint.see';
+  if (type === 'agent') return 'access.hint.agent.use';
+  if (type === 'capability') return 'access.hint.capability.use';
+  if (type === 'connection') return 'access.hint.connection.use';
+  return null;
+}
+
+/**
+ * How a warning is named in `confirm`: `<product>/<type>/<id>`, and the kind for
+ * a warning that is not about one thing.
+ */
+export function confirmRef(warning: Pick<AccessWarning, 'kind' | 'ref'>): string {
+  const ref = warning.ref;
+  return ref ? `${ref.product}/${ref.type}/${ref.id}` : warning.kind;
+}
+
+export interface WarningAnswers {
+  confirmed: string[];
+  slots: Record<string, SlotChoice>;
+}
+
+export const NO_ANSWERS: WarningAnswers = { confirmed: [], slots: {} };
+
+/** The slot of a warning that is answered by a choice instead of a tick. */
+export function choiceSlot(warning: AccessWarning): string | null {
+  return warning.choices && warning.choices.length > 0 && warning.slot ? warning.slot : null;
+}
+
+function isAnswered(warning: AccessWarning, answers: WarningAnswers): boolean {
+  const slot = choiceSlot(warning);
+  return slot ? slot in answers.slots : answers.confirmed.includes(confirmRef(warning));
+}
+
+export function allAnswered(warnings: readonly AccessWarning[], answers: WarningAnswers): boolean {
+  return warnings.every((warning) => !warning.needsConfirm || isAnswered(warning, answers));
+}
+
+/** The answers as members of the patch. Only answers to warnings that are really shown. */
+export function answersPatch(
+  warnings: readonly AccessWarning[],
+  answers: WarningAnswers
+): Pick<AccessPatch, 'confirm' | 'slotChoices'> {
+  const answered = warnings.filter((warning) => isAnswered(warning, answers));
+  const confirm = [
+    ...new Set(answered.filter((warning) => warning.needsConfirm).map((warning) => confirmRef(warning))),
+  ];
+  const slotChoices: Record<string, SlotChoice> = {};
+  for (const warning of answered) {
+    const slot = choiceSlot(warning);
+    if (slot) slotChoices[slot] = answers.slots[slot];
+  }
+  return {
+    ...(confirm.length > 0 ? { confirm } : {}),
+    ...(Object.keys(slotChoices).length > 0 ? { slotChoices } : {}),
+  };
+}
+
+export function mergeWarnings(
+  first: readonly AccessWarning[],
+  second: readonly AccessWarning[]
+): AccessWarning[] {
+  const id = (warning: AccessWarning): string =>
+    `${warning.kind}|${confirmRef(warning)}|${warning.slot ?? ''}`;
+  const known = new Set(first.map(id));
+  return [...first, ...second.filter((warning) => !known.has(id(warning)))];
+}
+
+/**
+ * The patch that takes `patch` back, seen from the list before it. Null when a
+ * second click cannot undo it (a new owner, a switched inheritance, an entry of
+ * an archived team).
+ */
+export function inversePatch(
+  before: FullAccessState,
+  patch: AccessPatch
+): Omit<AccessPatch, 'expectedVersion'> | null {
+  if (patch.inherits !== undefined || patch.transferTo !== undefined) return null;
+  const own = new Map(
+    before.entries.filter((entry) => !entry.inheritedFrom).map((entry) => [entry.principal, entry])
+  );
+  const set: Array<{ principal: string; level: StoredLevel }> = [];
+  const remove: string[] = [];
+  for (const { principal } of patch.set ?? []) {
+    const old = own.get(principal);
+    if (old) set.push({ principal, level: old.level });
+    else remove.push(principal);
+  }
+  for (const principal of patch.remove ?? []) {
+    const old = own.get(principal);
+    if (!old) continue;
+    if (old.archived) return null;
+    set.push({ principal, level: old.level });
+  }
+  if (set.length === 0 && remove.length === 0 && patch.public === undefined) return null;
+  return {
+    ...(set.length > 0 ? { set } : {}),
+    ...(remove.length > 0 ? { remove } : {}),
+    ...(patch.public !== undefined ? { public: before.public.level } : {}),
+  };
+}
+
+/** Nobody but the owner: no entry, nothing hidden, nobody waiting, not public. */
+export function isOnlyOwner(state: FullAccessState): boolean {
+  return (
+    state.entries.length === 0 &&
+    state.hiddenEntries === 0 &&
+    state.pending.length === 0 &&
+    state.public.level === null
+  );
+}
+
+export interface RequestAnswer {
+  approve: boolean;
+  level?: StoredLevel;
+  textKey: string;
+}
+
+/** The answers to a request: yes as asked, the next smaller yes, no. */
+export function requestAnswers(
+  level: StoredLevel,
+  offered: readonly StoredLevel[]
+): RequestAnswer[] {
+  const no: RequestAnswer = { approve: false, textKey: 'access.request.no' };
+  const onlyView: RequestAnswer = {
+    approve: true,
+    level: 'see',
+    textKey: 'access.request.onlyView',
+  };
+  if (level === 'see') {
+    return [{ approve: true, level: 'see', textKey: 'access.request.yesView' }, no];
+  }
+  if (level === 'use') {
+    return [{ approve: true, level: 'use', textKey: 'access.request.yesUse' }, onlyView, no];
+  }
+  return [
+    { approve: true, level: 'change', textKey: 'access.request.yesChange' },
+    offered.includes('use')
+      ? { approve: true, level: 'use', textKey: 'access.request.onlyUse' }
+      : onlyView,
+    no,
+  ];
+}
+
+/** The thing is not there for this person. The dialog must not tell the two cases apart. */
+export function isGone(error: unknown): boolean {
+  return (
+    error instanceof AccessError &&
+    ['NOT_FOUND', 'ACCESS_REQUIRED', 'NOT_AVAILABLE'].includes(error.code)
+  );
+}
+
+export function codeOf(error: unknown): string {
+  return error instanceof AccessError ? error.code : 'NETWORK';
+}
+
+/** The warnings of a `409 CONFIRM_REQUIRED`, which the person has to answer. Empty for everything else. */
+export function warningsOf(error: unknown): AccessWarning[] {
+  const warnings = codeOf(error) === 'CONFIRM_REQUIRED' ? (error as AccessError).details.warnings : null;
+  return Array.isArray(warnings) ? (warnings as AccessWarning[]) : [];
+}
+
+/** The sentence for a change that did not go through. */
+export function errorKey(error: unknown): string {
+  switch (codeOf(error)) {
+    case 'NETWORK':
+    case 'BAD_ANSWER':
+      return 'access.error.network';
+    case 'RATE_LIMITED':
+    case 'REQUEST_LIMIT':
+      return 'access.error.tooMany';
+    case 'UNAUTHENTICATED':
+      return 'access.error.signedOut';
+    case 'HUMAN_ONLY':
+      return 'access.error.humanOnly';
+    case 'FORBIDDEN':
+      return 'access.error.forbidden';
+    case 'ORG_SHARING_OFF':
+      return 'access.orgOff';
+    case 'PRINCIPAL_UNKNOWN':
+    case 'PRINCIPAL_NOT_ALLOWED':
+      return 'access.error.principal';
+    case 'TARGET_NOT_ELIGIBLE':
+      return 'access.error.target';
+    case 'CONSENT_REQUIRED':
+      return 'access.error.consentRequired';
+    case 'ACCESS_UNAVAILABLE':
+    case 'PRINCIPAL_CHECK_UNAVAILABLE':
+    case 'CONSENT_CHECK_UNAVAILABLE':
+      return 'access.error.unavailable';
+    default:
+      return 'access.error.failed';
+  }
+}

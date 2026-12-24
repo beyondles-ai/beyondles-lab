@@ -26,6 +26,13 @@
  * is `invalid_claims`. A malformed `scp` or `key`, an `scp` entry for another product, or a key
  * token without a person is `invalid_claims` too. Other unknown claims stay ignored.
  *
+ * Four further types (runs, things, keys that outlive their creator) are described in
+ * `on-behalf-run.ts`, which holds their claim types and readers; this file checks signature, issuer,
+ * audience and time for all six. A product opts in: `verifyOnBehalfTokenAny`, `verifier.verifyAny`
+ * and `createOboDoor(host, { accept: "all" })` take the four, everything that existed before keeps
+ * refusing them as `unsupported`. A product that vendors this file alone needs `on-behalf-run.ts`
+ * next to it.
+ *
  * The scopes of a verified token come from `scopesFromClaims` (`scopes.ts`), never from the
  * fallback rule alone.
  *
@@ -34,11 +41,30 @@
  */
 import { createPublicKey, verify as verifySignature, type KeyObject } from "node:crypto";
 
+import {
+  ON_BEHALF_MAX_SCOPES,
+  ON_BEHALF_OPAQUE_ID,
+  ON_BEHALF_ORG_ROLES,
+  ON_BEHALF_RUN_TYPS,
+  ON_BEHALF_SCOPE_PATTERN,
+  ON_BEHALF_UUID,
+  readRunClaims,
+  type OnBehalfReach,
+  type OnBehalfRunClaims,
+  type OnBehalfVia,
+} from "./on-behalf-run";
+
+export { ON_BEHALF_MAX_SCOPES, ON_BEHALF_SCOPE_PATTERN };
+
 export const ON_BEHALF_ALG = "EdDSA";
 export const ON_BEHALF_TYP = "beyondles-obo+jwt";
 /** #383: the type of a token the platform exchanged for a Beyondles key. Requires `scp` and `key`. */
 export const ON_BEHALF_KEY_TYP = "beyondles-obo-key+jwt";
 const ON_BEHALF_TYPS: readonly string[] = [ON_BEHALF_TYP, ON_BEHALF_KEY_TYP];
+/** All six types: the two above and the four of `on-behalf-run.ts`. */
+export const ON_BEHALF_ALL_TYPS: readonly string[] = [...ON_BEHALF_TYPS, ...ON_BEHALF_RUN_TYPS];
+/** The most characters a token may have. */
+export const ON_BEHALF_MAX_TOKEN_LENGTH = 4096;
 /** A token lives five minutes. A longer one is refused even when it is signed correctly. */
 export const ON_BEHALF_MAX_LIFETIME_SECONDS = 300;
 /** Tolerance for clock differences between two of our servers. */
@@ -59,6 +85,11 @@ export interface OnBehalfAgent {
 }
 
 export interface OnBehalfClaims {
+  /**
+   * The header type. Set by `verifyOnBehalfTokenAny` only, so that the claims of all six types can
+   * be told apart by it; `verifyOnBehalfToken` leaves it out, as it always did.
+   */
+  typ?: typeof ON_BEHALF_TYP | typeof ON_BEHALF_KEY_TYP;
   /** `beyondles-platform:staging` or `beyondles-platform:production`. */
   iss: string;
   /** Product key of the target, for example `connections`. */
@@ -101,18 +132,21 @@ export type OnBehalfVerdict =
   | { ok: true; claims: OnBehalfClaims }
   | { ok: false; reason: OnBehalfDenyReason };
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** The claims of any of the six types, told apart by `typ`. */
+export type OnBehalfClaimsAny = OnBehalfClaims | OnBehalfRunClaims;
+
+export type OnBehalfVerdictAny =
+  | { ok: true; claims: OnBehalfClaimsAny }
+  | { ok: false; reason: OnBehalfDenyReason };
+
+const UUID = ON_BEHALF_UUID;
 const PRODUCT_KEY = /^[a-z0-9_]{2,40}$/;
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
 const KEY_ID = /^[A-Za-z0-9_-]{4,32}$/;
-const AGENT_ID = /^[\x21-\x7e]{1,128}$/;
-const ORG_ROLES: readonly string[] = ["owner", "admin", "member"];
+const AGENT_ID = ON_BEHALF_OPAQUE_ID;
+const ORG_ROLES = ON_BEHALF_ORG_ROLES;
 const AGENT_LEVELS: readonly string[] = ["private", "collection", "organisation"];
 const ED25519_SIGNATURE_BYTES = 64;
-/** #383: one entry of `scp`. */
-export const ON_BEHALF_SCOPE_PATTERN = /^[a-z0-9_]{2,40}:[a-z0-9_:-]{1,60}$/;
-/** #383: at most this many entries in `scp`. */
-export const ON_BEHALF_MAX_SCOPES = 64;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -128,15 +162,28 @@ function decodeJsonSegment(segment: string): Record<string, unknown> | null {
   }
 }
 
-/**
- * Cheap look at the header, WITHOUT any check: does this string claim to be an on-behalf token?
- * For doors that accept several kinds of bearer tokens and must pick the right check.
- */
-export function looksLikeOnBehalfToken(token: string): boolean {
+function headerTypeIn(token: string, typs: readonly string[]): boolean {
   const parts = token.split(".");
   if (parts.length !== 3) return false;
   const header = decodeJsonSegment(parts[0] ?? "");
-  return header !== null && typeof header["typ"] === "string" && ON_BEHALF_TYPS.includes(header["typ"]);
+  return header !== null && typeof header["typ"] === "string" && typs.includes(header["typ"]);
+}
+
+/**
+ * Cheap look at the header, WITHOUT any check: does this string claim to be an on-behalf token
+ * (one of the two types `verifyOnBehalfToken` accepts)? For doors that accept several kinds of
+ * bearer tokens and must pick the right check.
+ */
+export function looksLikeOnBehalfToken(token: string): boolean {
+  return headerTypeIn(token, ON_BEHALF_TYPS);
+}
+
+/**
+ * The same look for all six types. A door that tells bearers apart uses this one even when it does
+ * not accept the four new types: otherwise such a token would fall through to its own key check.
+ */
+export function looksLikeAnyOnBehalfToken(token: string): boolean {
+  return headerTypeIn(token, ON_BEHALF_ALL_TYPS);
 }
 
 function readAgent(value: unknown): OnBehalfAgent | null {
@@ -201,24 +248,26 @@ function readClaims(payload: Record<string, unknown>, keyToken: boolean): OnBeha
 }
 
 /**
- * The check itself, pure and synchronous: signature, issuer, audience, time, claim shapes.
- * `keys` maps key id to public key. `nowMs` is the current time in milliseconds.
+ * The check behind both public functions. `accepted` are the header types it lets through, `read`
+ * turns the signed payload of such a type into claims (`null` = invalid).
  */
-export function verifyOnBehalfToken(
+function checkToken<C extends { iat: number; exp: number }>(
   token: string,
   keys: ReadonlyMap<string, KeyObject>,
   expected: { issuer: string; audience: string },
   nowMs: number,
-): OnBehalfVerdict {
-  const deny = (reason: OnBehalfDenyReason): OnBehalfVerdict => ({ ok: false, reason });
-  if (typeof token !== "string" || token.length > 4096) return deny("malformed");
+  accepted: readonly string[],
+  read: (typ: string, payload: Record<string, unknown>) => C | null,
+): { ok: true; claims: C } | { ok: false; reason: OnBehalfDenyReason } {
+  const deny = (reason: OnBehalfDenyReason): { ok: false; reason: OnBehalfDenyReason } => ({ ok: false, reason });
+  if (typeof token !== "string" || token.length > ON_BEHALF_MAX_TOKEN_LENGTH) return deny("malformed");
   const parts = token.split(".");
   if (parts.length !== 3) return deny("malformed");
   const [headerPart, payloadPart, signaturePart] = parts as [string, string, string];
   const header = decodeJsonSegment(headerPart);
   if (!header) return deny("malformed");
   const typ = header["typ"];
-  if (header["alg"] !== ON_BEHALF_ALG || typeof typ !== "string" || !ON_BEHALF_TYPS.includes(typ)) return deny("unsupported");
+  if (header["alg"] !== ON_BEHALF_ALG || typeof typ !== "string" || !accepted.includes(typ)) return deny("unsupported");
   const kid = header["kid"];
   if (typeof kid !== "string" || !KEY_ID.test(kid)) return deny("malformed");
   const key = keys.get(kid);
@@ -239,7 +288,7 @@ export function verifyOnBehalfToken(
   if (!payload) return deny("malformed");
   if (payload["iss"] !== expected.issuer) return deny("wrong_issuer");
   if (payload["aud"] !== expected.audience) return deny("wrong_audience");
-  const claims = readClaims(payload, typ === ON_BEHALF_KEY_TYP);
+  const claims = read(typ, payload);
   if (!claims) return deny("invalid_claims");
   if (claims.exp <= claims.iat || claims.exp - claims.iat > ON_BEHALF_MAX_LIFETIME_SECONDS) {
     return deny("invalid_claims");
@@ -248,6 +297,42 @@ export function verifyOnBehalfToken(
   if (nowSeconds >= claims.exp + ON_BEHALF_CLOCK_SKEW_SECONDS) return deny("expired");
   if (nowSeconds < claims.iat - ON_BEHALF_CLOCK_SKEW_SECONDS) return deny("not_yet_valid");
   return { ok: true, claims };
+}
+
+const readClassicClaims = (typ: string, payload: Record<string, unknown>): OnBehalfClaims | null =>
+  readClaims(payload, typ === ON_BEHALF_KEY_TYP);
+
+function readAnyClaims(typ: string, payload: Record<string, unknown>): OnBehalfClaimsAny | null {
+  if (typ !== ON_BEHALF_TYP && typ !== ON_BEHALF_KEY_TYP) return readRunClaims(typ, payload);
+  const claims = readClassicClaims(typ, payload);
+  return claims && { ...claims, typ };
+}
+
+/**
+ * The check itself, pure and synchronous: signature, issuer, audience, time, claim shapes.
+ * `keys` maps key id to public key. `nowMs` is the current time in milliseconds.
+ *
+ * Accepts the classic type and the key type only. The four types of `on-behalf-run.ts` are
+ * `unsupported` here on purpose: a product that syncs this module before its own code knows them
+ * opens nothing by accident.
+ */
+export function verifyOnBehalfToken(
+  token: string,
+  keys: ReadonlyMap<string, KeyObject>,
+  expected: { issuer: string; audience: string },
+  nowMs: number,
+): OnBehalfVerdict {
+  return checkToken(token, keys, expected, nowMs, ON_BEHALF_TYPS, readClassicClaims);
+}
+
+/** The same check for all six types. The claims carry the header type as `typ`. */
+export function verifyOnBehalfTokenAny(
+  token: string,
+  keys: ReadonlyMap<string, KeyObject>,
+  expected: { issuer: string; audience: string },
+  nowMs: number,
+): OnBehalfVerdictAny {
+  return checkToken(token, keys, expected, nowMs, ON_BEHALF_ALL_TYPS, readAnyClaims);
 }
 
 /** Reads the platform's key document `{ issuer, keys: [{ kty, crv, kid, x }] }`. Unusable keys are skipped. */
@@ -295,6 +380,8 @@ export interface OnBehalfVerifierConfig {
 
 export interface OnBehalfVerifier {
   verify(token: string): Promise<OnBehalfVerdict>;
+  /** `verifyOnBehalfTokenAny` (all six types) with the same key cache. */
+  verifyAny(token: string): Promise<OnBehalfVerdictAny>;
   /** Tests only: forget the fetched keys. */
   reset(): void;
 }
@@ -364,20 +451,31 @@ export function createOnBehalfVerifier(config: OnBehalfVerifierConfig): OnBehalf
     return typeof kid === "string" ? kid : null;
   }
 
+  /** Brings the key cache up to date for this token; the reason when nothing can be checked. */
+  async function prepare(token: string): Promise<"not_configured" | "keys_unavailable" | null> {
+    if (!config.jwksUrl || !config.issuer || !config.audience) return "not_configured";
+    const haveKeys = keys.size > 0;
+    const stale = !haveKeys || now() - fetchedAt > keysTtlMs;
+    const kid = typeof token === "string" ? keyIdOf(token) : null;
+    const unknownKey = haveKeys && kid !== null && !keys.has(kid);
+    const mayAsk = lastAttemptAt === 0 || now() - lastAttemptAt > refetchCooldownMs;
+    // A fetch already in flight is awaited even inside the cooldown: otherwise a call that
+    // arrives while the first key fetch runs sees an empty cache and answers keys_unavailable.
+    if (inflight) await inflight;
+    else if ((stale || unknownKey) && mayAsk) await refresh();
+    return keys.size === 0 || now() - fetchedAt > staleMaxMs ? "keys_unavailable" : null;
+  }
+
+  const expected = { issuer: config.issuer, audience: config.audience };
+
   return {
     async verify(token: string): Promise<OnBehalfVerdict> {
-      if (!config.jwksUrl || !config.issuer || !config.audience) return { ok: false, reason: "not_configured" };
-      const haveKeys = keys.size > 0;
-      const stale = !haveKeys || now() - fetchedAt > keysTtlMs;
-      const kid = typeof token === "string" ? keyIdOf(token) : null;
-      const unknownKey = haveKeys && kid !== null && !keys.has(kid);
-      const mayAsk = lastAttemptAt === 0 || now() - lastAttemptAt > refetchCooldownMs;
-      // A fetch already in flight is awaited even inside the cooldown: otherwise a call that
-      // arrives while the first key fetch runs sees an empty cache and answers keys_unavailable.
-      if (inflight) await inflight;
-      else if ((stale || unknownKey) && mayAsk) await refresh();
-      if (keys.size === 0 || now() - fetchedAt > staleMaxMs) return { ok: false, reason: "keys_unavailable" };
-      return verifyOnBehalfToken(token, keys, { issuer: config.issuer, audience: config.audience }, now());
+      const reason = await prepare(token);
+      return reason ? { ok: false, reason } : verifyOnBehalfToken(token, keys, expected, now());
+    },
+    async verifyAny(token: string): Promise<OnBehalfVerdictAny> {
+      const reason = await prepare(token);
+      return reason ? { ok: false, reason } : verifyOnBehalfTokenAny(token, keys, expected, now());
     },
     reset(): void {
       keys = new Map();
@@ -391,6 +489,8 @@ export function createOnBehalfVerifier(config: OnBehalfVerifierConfig): OnBehalf
 /* ------------------------------------------------------------------ client */
 
 export interface OnBehalfTokenRequest {
+  /** The classic request has no `type`; the four below are told apart by it. */
+  type?: undefined;
   /** Product key of the target. */
   audience: string;
   organisationId: string;
@@ -405,8 +505,60 @@ export interface OnBehalfTokenRequest {
   } | null;
 }
 
+/** A person who speaks through an agent, or who started a capability by hand (`via` token). */
+export interface OnBehalfViaRequest {
+  type: "via";
+  audience: string;
+  organisationId: string;
+  userId: string;
+  via: OnBehalfVia;
+  scopes: readonly string[];
+  /** Id of the root task. */
+  run: string;
+}
+
+/** A run without a human (`cap` token). */
+export interface OnBehalfCapRequest {
+  type: "cap";
+  audience: string;
+  organisationId: string;
+  capabilityId: string;
+  ownerUserId?: string | null;
+  reach: OnBehalfReach;
+  scopes: readonly string[];
+  run: string;
+}
+
+/** A thing of the calling product that works by itself (`thing` token). */
+export interface OnBehalfThingRequest {
+  type: "thing";
+  audience: string;
+  organisationId: string;
+  thing: { type: string; id: string };
+  scopes: readonly string[];
+}
+
+/**
+ * A product that was itself called with a `via` or `cap` token and must call a third product. The
+ * platform copies person, capability and run from the parent token. Never use a classic request
+ * with `userId` there: it would give back the rights the parent token took away.
+ */
+export interface OnBehalfOnwardRequest {
+  type: "onward";
+  audience: string;
+  parentToken: string;
+  scopes: readonly string[];
+}
+
+export type OnBehalfTokenRequestAny =
+  | OnBehalfTokenRequest
+  | OnBehalfViaRequest
+  | OnBehalfCapRequest
+  | OnBehalfThingRequest
+  | OnBehalfOnwardRequest;
+
 export class OnBehalfError extends Error {
-  /** The platform's error code, or `NETWORK` / `BAD_RESPONSE`. */
+  /** The platform's error code, or `NETWORK` / `BAD_RESPONSE` / `BAD_REQUEST` (never sent). */
   readonly code: string;
   /** HTTP status, 0 when the platform did not answer. */
   readonly status: number;
@@ -435,12 +587,71 @@ export interface OnBehalfClientConfig {
 }
 
 export interface OnBehalfClient {
-  /** A token for this target, organisation, person and agent. Cached in memory until shortly before it expires. */
-  getToken(request: OnBehalfTokenRequest): Promise<string>;
+  /**
+   * A token for exactly this request. Cached in memory until shortly before it expires; the whole
+   * request is the cache key. A long run asks again before EACH outward call.
+   */
+  getToken(request: OnBehalfTokenRequestAny): Promise<string>;
   /** Forget the cached token of exactly this request (after a 401 from its target). */
-  forget(request: OnBehalfTokenRequest): void;
+  forget(request: OnBehalfTokenRequestAny): void;
   /** Tests only: forget every cached token. */
   clear(): void;
+}
+
+/** The request as the platform reads it: only members it knows (it answers an unknown one with 400). */
+function requestBody(request: OnBehalfTokenRequestAny): Record<string, unknown> {
+  switch (request.type) {
+    case undefined: {
+      const body: Record<string, unknown> = { audience: request.audience, organisationId: request.organisationId };
+      if (request.userId) body["userId"] = request.userId;
+      if (request.agent) {
+        const agent: Record<string, unknown> = { id: request.agent.id, level: request.agent.level };
+        if (request.agent.ownerUserId) agent["ownerUserId"] = request.agent.ownerUserId;
+        if (request.agent.collectionId) agent["collectionId"] = request.agent.collectionId;
+        body["agent"] = agent;
+      }
+      return body;
+    }
+    case "via":
+      return {
+        type: request.type,
+        audience: request.audience,
+        organisationId: request.organisationId,
+        userId: request.userId,
+        via: { kind: request.via.kind, id: request.via.id },
+        scopes: [...request.scopes],
+        run: request.run,
+      };
+    case "cap":
+      return {
+        type: request.type,
+        audience: request.audience,
+        organisationId: request.organisationId,
+        capabilityId: request.capabilityId,
+        ...(request.ownerUserId ? { ownerUserId: request.ownerUserId } : {}),
+        reach: request.reach,
+        scopes: [...request.scopes],
+        run: request.run,
+      };
+    case "thing":
+      return {
+        type: request.type,
+        audience: request.audience,
+        organisationId: request.organisationId,
+        thing: { type: request.thing.type, id: request.thing.id },
+        scopes: [...request.scopes],
+      };
+    case "onward":
+      return {
+        type: request.type,
+        audience: request.audience,
+        parentToken: request.parentToken,
+        scopes: [...request.scopes],
+      };
+    default:
+      // Untyped callers only. Never fall back to the classic body: that would ask for more rights.
+      throw new OnBehalfError("BAD_REQUEST", 0, `Unknown token request type ${JSON.stringify((request as { type: unknown }).type)}.`);
+  }
 }
 
 export function createOnBehalfClient(config: OnBehalfClientConfig): OnBehalfClient {
@@ -451,18 +662,6 @@ export function createOnBehalfClient(config: OnBehalfClientConfig): OnBehalfClie
   const maxEntries = config.maxEntries ?? 1_000;
   const cache = new Map<string, { token: string; expiresAtMs: number }>();
   const pending = new Map<string, Promise<string>>();
-
-  function bodyOf(request: OnBehalfTokenRequest): Record<string, unknown> {
-    const body: Record<string, unknown> = { audience: request.audience, organisationId: request.organisationId };
-    if (request.userId) body["userId"] = request.userId;
-    if (request.agent) {
-      const agent: Record<string, unknown> = { id: request.agent.id, level: request.agent.level };
-      if (request.agent.ownerUserId) agent["ownerUserId"] = request.agent.ownerUserId;
-      if (request.agent.collectionId) agent["collectionId"] = request.agent.collectionId;
-      body["agent"] = agent;
-    }
-    return body;
-  }
 
   async function issue(key: string, body: Record<string, unknown>): Promise<string> {
     let response: Response;
@@ -504,11 +703,11 @@ export function createOnBehalfClient(config: OnBehalfClientConfig): OnBehalfClie
   }
 
   return {
-    getToken(request: OnBehalfTokenRequest): Promise<string> {
-      const body = bodyOf(request);
+    async getToken(request: OnBehalfTokenRequestAny): Promise<string> {
+      const body = requestBody(request);
       const key = JSON.stringify(body);
       const hit = cache.get(key);
-      if (hit && hit.expiresAtMs - now() > refreshBeforeMs) return Promise.resolve(hit.token);
+      if (hit && hit.expiresAtMs - now() > refreshBeforeMs) return hit.token;
       const running = pending.get(key);
       if (running) return running;
       const started = issue(key, body).finally(() => {
@@ -517,8 +716,8 @@ export function createOnBehalfClient(config: OnBehalfClientConfig): OnBehalfClie
       pending.set(key, started);
       return started;
     },
-    forget(request: OnBehalfTokenRequest): void {
-      cache.delete(JSON.stringify(bodyOf(request)));
+    forget(request: OnBehalfTokenRequestAny): void {
+      cache.delete(JSON.stringify(requestBody(request)));
     },
     clear(): void {
       cache.clear();

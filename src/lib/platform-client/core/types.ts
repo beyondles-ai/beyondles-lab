@@ -86,6 +86,11 @@ export interface AccessCollection {
   id: string;
   name: string;
   isOwner: boolean;
+  /**
+   * The role in the team (access lists, Dev #453). Only set when the platform sent it; without
+   * it `isOwner` decides who manages the team.
+   */
+  role?: "manager" | "member";
 }
 
 /** Individually granted object ids of one object type, split by level. An id is in one list only. */
@@ -154,7 +159,18 @@ export interface AccessContext<T extends string = string> {
   membersMayCreateCollections: boolean;
   source: ContextSource;
   productRoleSource: ProductRoleSource;
+  /**
+   * The person's principals as the platform computed them (access lists, Dev #453). Only set
+   * when the platform sent them. Never read this directly: `core/access-list` checks each one
+   * and applies the product gate (`principalsOf`).
+   */
+  principals?: string[];
+  /** Which rule the platform holds for this product. Only set when the platform sent it. */
+  accessModel?: AccessModel;
 }
+
+/** `legacy`: container and grants (`rules.ts`). `lists`: access lists (`access-list/`). */
+export type AccessModel = "legacy" | "lists";
 
 /**
  * The part of a context the container rules read. Structural on purpose: a product whose own

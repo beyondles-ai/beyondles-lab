@@ -1,0 +1,107 @@
+/**
+ * Access lists (Dev #453): the barrel of this folder. It is separate from `core`, which has
+ * none, so a product takes the new rule in one import and never the old one by accident.
+ */
+export * from "./types";
+export * from "./principals";
+export * from "./levels";
+export * from "./filters";
+export * from "./search-keys";
+export * from "./registry";
+// Named on purpose: what writes single rows stays inside. A list, an owner or a consent changes
+// through `writeAccess` and the consent functions only.
+export { assertInTransaction, fromPg, fromPrisma, isUuid, loadEntries, loadThing, type LoadedThing } from "./executor";
+export { accessIds, listPlan } from "./ids";
+export {
+  ENTRY_CONSENT,
+  circleOf,
+  consentCovers,
+  consentNeeded,
+  coveredCapability,
+  levelThroughSlot,
+  loadConsents,
+  loadConsentsOf,
+} from "./consents";
+export {
+  ENTRIES_MAX,
+  PATCH_PRINCIPALS_MAX,
+  entriesOfEvent,
+  ownershipForCreate,
+  parseAccessPatch,
+  planAccessChange,
+  warningName,
+  type EntryChange,
+} from "./patch";
+export { reconcileAccess, writeAccess } from "./write";
+export {
+  CONSENT_ITEMS_MAX,
+  checkConsents,
+  decideConsent,
+  endConsent,
+  endConsentsFor,
+  registerConsents,
+  usedByConsents,
+  type AskedConsent,
+  type ItemOwner,
+  type ServiceAnswer,
+  type ServiceRefusal,
+} from "./consent-service";
+export {
+  createAccessPlatformClient,
+  createAccessProductClient,
+  type AccessPlatformClientOptions,
+  type AccessProductClientOptions,
+} from "./platform";
+export { accessNoticeDefinitions, recordAccessEvent, type AccessNoticeDefinitions } from "./notices";
+export { accessOutboxHealth, deleteDeliveredEvents, deliverAccessEvents, startAccessOutboxLoop } from "./outbox";
+export {
+  checkConsentLocally,
+  recheckPendingEntries,
+  type RecheckPendingInput,
+  type RecheckPendingResult,
+} from "./pending";
+export {
+  offboardingExecute,
+  offboardingInventory,
+  offboardingReinstate,
+  ownedSharedThings,
+  personDeletion,
+  purgeDue,
+  type OffboardingExecuteInput,
+  type OffboardingInventoryInput,
+  type OffboardingRefusal,
+  type OffboardingReinstateInput,
+  type PersonDeletionResult,
+  type PurgeDueInput,
+} from "./offboarding";
+export { accessLinks, parseVia, type AccessLinks, type HmacSha256 } from "./links";
+export {
+  AccessNames,
+  COMPANY_WORDS,
+  accessBody,
+  applyChange,
+  applyMove,
+  confirmedChange,
+  consentDecidedBy,
+  decidersOf,
+  loadDialogFacts,
+  loadLockedFacts,
+  loadNames,
+  lockedDetails,
+  mayShareWithCompany,
+  ownerLabels,
+  prepareChange,
+  previewBody,
+  refreshWaiting,
+  seesTeam,
+  summarizeThings,
+  trashPage,
+  type AccessLanguage,
+  type AccessViewSources,
+  type DialogFacts,
+  type DialogReader,
+  type LockedFacts,
+  type PreparedChange,
+  type Refused,
+  type TrashCursor,
+} from "./view";

@@ -32,6 +32,10 @@ action, page, route or tool that does not exist (or a route opens the door for a
 or a tool declares other scopes or calls another route), (iii) a route, tool or action exists that
 the manifest does not know, (iv) a door is missing without a reason.
 
+**Access lists (card #453).** A product that has moved to access lists says for every function which
+list decides and at which level (`access`), whether it costs money or acts outside (`effects`), and
+whether only a person in a signed-in session may call it (`humanOnly`). Section 8 lists the checks.
+
 **Generated, never hand-written.** `docs/EXCLUSIONS.md` (`renderExclusions`, staleness test with
 `staleExclusions`), the OpenAPI document of the REST door (`buildOpenApi`, served next to the
 REST door as `openapi.json`) and the function catalogue (`buildFunctionCatalogue`, section 7).
@@ -66,8 +70,9 @@ does, in this order and nothing else before it:
 3. **Rate limit** (`rate-limit.ts`): per key (`key:<id>`) or per calling product and organisation
    (`cp:<product>:<org>`), per door, fixed one-minute windows. `429 rate_limited` with `Retry-After`.
    A Beyondles key counts as a key in every form, under `key:<the key claim>` with the key limits;
-   `onBehalfRateSubject` (`tool-door/obo-door.ts`) gives the subject of a verified token. Only a
-   classic token counts per `cp:<product>:<org>`.
+   `onBehalfRateSubject` (`tool-door/obo-door.ts`) gives the subject of a verified token. A
+   classic token, a `via` token and a `thing` token count per `cp:<product>:<org>`, a `cap` token
+   per capability (`cp:<product>:<org>:cap:<id>`), an `orgkey` token as its key.
 4. **Scopes** (`scopes.ts`): the credential must carry EVERY scope of the function's manifest entry,
    checked with `missingScopesFor(granted, entry)`. One substitution and no other (card #495): for a
    function in area `A` (`entry.area`), a required `read` is also satisfied by the area scope
@@ -101,7 +106,7 @@ and optionally to one organisation. New keys are Beyondles keys.
 **`Authorization: Bearer <on-behalf token>`**: a token the platform signed (Ed25519, compact JWS,
 at most 300 seconds) for audience = this product. Verified locally with the platform's public keys
 (`on-behalf.ts`, `GET <PLATFORM_API_URL>/api/on-behalf/jwks`); nothing is asked at the platform per
-request. Two types, told apart by the header `typ`:
+request. Two types every door takes, told apart by the header `typ`, and four a door opts in to:
 
 - **Classic token**, `typ: beyondles-obo+jwt`: another product calls. Claims `iss`, `aud`, `cp`
   (calling product), `org`, `sub` and `role` (the person, when there is one), `agt` (the agent),
@@ -111,7 +116,28 @@ request. Two types, told apart by the header `typ`:
   key's scopes at THIS audience only: every entry starts with `<aud>:`; the platform never writes
   another product's scopes into it) and `key` (the key's id). No `agt`.
 
-Why two types: a verifier from before #383 ignores claims it does not know and gives a token that
+- **The four run types** (since #453, `on-behalf-run.ts`), each with its own `scp` (1 to 64 entries at
+  this audience) and strict about unknown claims:
+  - `beyondles-obo-via+jwt`: a person through an agent, or a capability he started by hand. Claims
+    `sub`, `role`, `via` (`{ kind: "agent" | "capability", id }`), `scp`, `run`, `onw`.
+  - `beyondles-obo-cap+jwt`: a capability running without a person. Claims `cap`, `owner`, `reach`
+    (`person:<owner>`, `team:<id>` or `org`), `scp`, `run`, `onw`. Never a `sub`.
+  - `beyondles-obo-thing+jwt`: a thing of the calling product that works by itself. Claim `thing`
+    (`<cp>/<type>/<id>`), `scp`.
+  - `beyondles-obo-orgkey+jwt`: a Beyondles key that outlives its creator. Claims `key`, `scp`.
+
+  `onw: true` marks an onward token, one a called product asked for with its own caller's token; it
+  cannot be passed on again.
+
+**Which types a door takes** is the product's decision: `createOboDoor(host)` and
+`verifyOnBehalfToken` take the two old types and answer the four with `401` (log reason
+`unsupported`); `createOboDoor(host, { accept: "all" })` and `verifyOnBehalfTokenAny` take all six,
+and their claims carry `typ`. A product switches to `"all"` together with the code that gives those
+callers their view (`callerFromClaims` of platform-client), never earlier. `onBehalfBearer`
+recognises all six in both cases, so a type the door does not take is refused and never tried as a
+key of the product.
+
+Why a type of its own for each: a verifier from before #383 ignores claims it does not know and gives a token that
 names a person every scope. A scope-limited key read through the classic type would become a full
 key at every product that has not synced. A verifier from before #383 refuses the key type as
 `unsupported`, so a key token fails CLOSED there. The platform signs a key token only with the key
@@ -119,7 +145,8 @@ type, and only for audiences the key's scopes name.
 
 **Scopes of a token** (`scopesFromClaims`, never anything else): a key token carries exactly the
 entries of `scp` that start with its own `<aud>:`, never more and never another product's (a
-product in the unprefixed transition form strips its own prefix, `stripProductPrefix`). A classic
+product in the unprefixed transition form strips its own prefix, `stripProductPrefix`). So does a
+token of the four run types; the fallback never applies to them. A classic
 token gets the fallback rule: a token that names a person gets every scope of the product; a token
 without a person (organisation or collection agent) gets read and write only. `onBehalfScopes`
 alone answers NO scopes for a token that carries `scp`.
@@ -258,7 +285,53 @@ query on the platform's active keys must show that no stored key already carries
 to accept such Lab names by their shape, and they granted nothing until now). Any hit: rename the
 area, or the owner decides per key. The result belongs in the release PR.
 
-## 8. What stays in the product
+## 8. Access lists: the field `access` and the build checks (card #453)
+
+For products that have moved to access lists. The checks are in `access-checks.ts`; a product runs
+them in its unit tests, and each returns readable lines (empty = holds). They read the manifest and
+the source text. They find a forgotten check; that a check is the right one is proven by the leak
+kit (`access-kit`), which calls every function as every kind of caller.
+
+| Check | Function | Fails when |
+|---|---|---|
+| access 1 | `parityProblems(manifest, found, { requireAccess: true, registryTypes })` | a function has no `access`, or one of a wrong shape |
+| access 2 | the same | `effects` is not empty and level `see` is enough |
+| access 3 | `accessRouteProblems` with `readAccessRoutes` or the Express reader | a handler belongs to no function and is not in `src/server/access-exclusions.ts` |
+| access 4 | as 1 | a type is not in the registry, or a registry type has no function with level `see` (a public one does not count: its own people must see it too) |
+| access 5 | as 1 | a purge, transfer, share or request decision is not `humanOnly` |
+| access 6 | `accessEffectProblems` | a function reaches the AI door, the mail sender, the connections door or the notification door without `cost` or `outward` |
+| access 7 | as 1 | a writing function asks for reading scopes only, or for none |
+| access 8 | `principalsModeProblems` | `principalsOf` without a written `mode`, or `"session"` outside the session helper |
+| guard write | `accessWriteProblems` | `accessKeys`, `managedBy`, `deletedAt`, `access_entries` or `access_blocked` are written outside the shared folder and the migration script |
+| guard spread | `whereAccessSpreadProblems` | `whereAccess(…)` is spread into an object |
+| guard unfiltered | `unfilteredAccessProblems` | a query on a registry table has no `whereAccess`, `sqlAccess` or earlier `levelOf`, and is not in `src/server/access-unfiltered.ts` |
+
+**How check 5 recognises a function.** Every function with level `own` counts: what only the owner may
+do is exactly the list of actions reserved for people. At any other level its words decide (id, REST
+path without parameters, tool name): `purge`, `erase`, `delete … permanently`, `empty … trash`;
+`transfer`, `handover`, `set … owner`; `share`, `unshare`, `update … access`; `decide`, `approve`,
+`decline`, `grant`, `reject` and the like together with `request`. Functions that only read are left
+out. What is caught by mistake, and a scheduled purge no person clicks, is listed in
+`humanOnlyExempt` with a reason. The other actions reserved for people (publishing as a human, giving
+or ending a consent, pausing everything) have no reliable word: mark them by hand.
+
+**What counts as writing** (check 7 and the scope test): `create`, level `change` or `own`, an effect,
+`humanOnly`, PUT, PATCH, DELETE, and a POST unless it is a list, needs only `see`, or its name begins
+with `search`, `list`, `count`, `find` or `preview`. A level never replaces a scope word:
+`expect(writingFunctionsOpenTo(FUNCTIONS, ["read"])).toEqual([])` belongs in every product's tests.
+
+**Exceptions** are lists `{ name: "reason" }` with at least 10 characters per reason. A line nothing
+needs any more fails the build. Keys: a function id (5, 6, 7), `"POST /api/x"` or `"/api/x"` (3),
+`"<file>#<function at the top of the file>"` (guard unfiltered). An exception for a function that
+registers many handlers covers all of them, so keep such handlers in functions of their own.
+
+**What the source checks cannot see:** a table or model name put together at run time, a relation
+loaded through `include`, an outward door handed in as an argument (check 6), a filter built in another file (they report that one: write
+`whereAccess` where the query is), and code outside the scanned folders. A product whose shared
+copies do not lie in `src/lib/platform-client`, `src/lib/doors` and `src/components/share` names its
+folders in `sharedDirs`.
+
+## 9. What stays in the product
 
 The door call itself (`openMachineDoor`), the key store of a product that still has its own keys,
 the actor, the access context from the platform, the error envelope and the HTTP framework glue.
@@ -266,4 +339,5 @@ The `doors` module gives the shared parts: manifest types, parity check and read
 exclusions, scopes (with the area substitution), areas, the function catalogue (builder, checks,
 parser, publisher), rate limiter, on-behalf verification and client, tool markers, describe, call
 log, the on-behalf part of the door and the Lab release gate. The product keeps its area list, its
-scope texts and the two wiring points of section 7 (the route and the start-up call).
+scope texts, the two wiring points of section 7 (the route and the start-up call), its access
+registry and the exception lists of section 8.

@@ -37,6 +37,38 @@ export interface RestDoor<TSchema = unknown> {
 
 export type McpDoor = { tool: string } | Excluded;
 
+/** A level an access entry can carry. `own` beside it asks for the owner; nobody is given it by an entry. */
+export type AccessEntryLevel = "see" | "use" | "change";
+
+/** A second thing a function touches, with the level it needs there (the target of a move). */
+export interface AccessAlso {
+  type: string;
+  level: AccessEntryLevel;
+  idParam: string;
+}
+
+/**
+ * What a caller must be allowed to do for a function to answer him (access-core contract, 20.1).
+ * `type` is a type of the product's access registry, `idParam` the parameter that holds the id.
+ */
+export type AccessRequirement =
+  | { kind: "thing"; type: string; level: AccessEntryLevel | "own"; idParam: string; also?: readonly AccessAlso[] }
+  /** List, search, count, export, statistics. */
+  | { kind: "list"; type: string; level: AccessEntryLevel }
+  | { kind: "create"; type: string; inside?: AccessAlso }
+  | { kind: "role"; needs: "org-admin" | "product-admin" | "team-manager" | "lab-group"; group?: string }
+  /** Only the caller's own data. */
+  | { kind: "person" }
+  /** No sign-in; loads one thing by its address. */
+  | { kind: "public"; type: string; level: "see" | "use" }
+  /** A machine route between products; `callers` are product keys. */
+  | { kind: "service"; callers: readonly string[] }
+  /** Health, sign-in, static. The reason has at least 10 characters. */
+  | { kind: "open"; reason: string };
+
+/** `cost`: spends money or credits. `outward`: something leaves the product (mail, post, message). */
+export type FunctionEffect = "cost" | "outward";
+
 export interface FunctionEntry<S extends string = string, TSchema = unknown, A extends string = string> {
   /** The service file the function lives in, without extension. */
   service: string;
@@ -55,6 +87,16 @@ export interface FunctionEntry<S extends string = string, TSchema = unknown, A e
   title?: { en: string; de: string };
   /** What a MACHINE credential needs (people in the screen are limited by the product's own rules). */
   scopes: readonly S[];
+  /**
+   * Which access list decides, and at which level. Optional in the type so that a product that has
+   * not moved to access lists still compiles; `parityProblems(…, { requireAccess: true })` fails for
+   * every function without it. A level never replaces a scope word, nor the other way round.
+   */
+  access?: AccessRequirement;
+  /** Set when the function spends money or acts outside the product. Needs at least level `use`. */
+  effects?: readonly FunctionEffect[];
+  /** Only a person in a signed-in session: no key, no token, no run (contract 3.3). */
+  humanOnly?: boolean;
   /** `worker`: a cron-style trigger; WORKER key only, REST only. */
   trigger?: "worker";
   screen: ScreenDoor;

@@ -1,0 +1,628 @@
+/**
+ * The migration runner (SPEC-access-core 19.2): rehearsal, final run, restore of the owners.
+ *
+ * It writes through `writeAccess` with `op: "migrate"` only. The two exceptions are written out
+ * here because the rule has no word for them: a row nobody may see yet is emptied, and an owner
+ * column gets its old value back. Nothing of today's columns is changed beside the owner, and the
+ * owner only in the final run, only in two cases, and with the old value kept.
+ */
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import {
+  compareRules,
+  forProduct,
+  loadAccepted,
+  type AcceptedDifference,
+  type CompareResult,
+  type ComparedThing,
+  type CompareRulesInput,
+} from "./compare";
+import { indexOf, mapThing, personOf, type MapFacts, type Mapped, type MigrationMap, type PlatformExport, type TodayThing } from "./map";
+import {
+  quoted,
+  typeOf,
+  type AccessRegistry,
+  type AccessRule,
+  type AccessThing,
+  type LabPrincipals,
+  type MigratedState,
+  type RunInTransaction,
+  type SqlExecutor,
+} from "./rule";
+
+export interface MigrationConfig {
+  rule: AccessRule;
+  registry: AccessRegistry;
+  /** One transaction in the database (or the schema) of this organisation. */
+  transaction(organisationId: string): RunInTransaction;
+  /** The product's `migration-map.ts`. */
+  map: MigrationMap;
+  /** Asks the platform. Called once per run, and never when an export file is given. */
+  fetchExport(organisationId: string): Promise<PlatformExport>;
+  /** Every writing route and job of the organisation answers `503 MAINTENANCE` while it is closed. */
+  maintenance: { close(organisationId: string): Promise<void>; open(organisationId: string): Promise<void> };
+  /** Where the export, the records and the report are written. Never inside the repository. */
+  workFolder: string;
+  /** The folder this kit lies in, for the accepted list. */
+  kitFolder: string;
+  labPrincipals?: LabPrincipals;
+  adminLikeGroups?: readonly string[];
+  /** Further machines for the comparison, once the export is known. */
+  machines?(exported: PlatformExport): Promise<NonNullable<CompareRulesInput["machines"]>>;
+  companyKeyIds?(tx: SqlExecutor, organisationId: string): Promise<string[]>;
+  /** Default 500. */
+  batch?: number;
+  now?: () => Date;
+}
+
+export type MigrationMode = "dry-run" | "rehearsal" | "final";
+export type MigrationCode =
+  | "ALREADY_COMPLETE"
+  | "EXPORT_CHECKSUM"
+  | "EXPORT_WRONG"
+  | "NO_EXPORT";
+
+export class MigrationError extends Error {
+  constructor(
+    readonly code: MigrationCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = "MigrationError";
+  }
+}
+
+interface Id {
+  type: string;
+  id: string;
+}
+export interface OwnerBefore extends Id {
+  before: string | null;
+  /** What the migration wrote, so that the way back overwrites nothing else. */
+  after: string | null;
+}
+
+/** Ids and numbers only. No title, no name. */
+export interface MigrationReport {
+  organisationId: string;
+  product: string;
+  mode: MigrationMode;
+  exportChecksum: string;
+  startedAt: string;
+  finishedAt: string;
+  written: number;
+  /** How often each row of the mapping table applied, by type. */
+  cases: Record<string, Record<string, number>>;
+  /** Everything skipped or unusual, by fixed word. */
+  unusual: Record<string, Id[]>;
+  ownersBefore: number;
+  comparison: null | {
+    compared: number;
+    differences: number;
+    byAccepted: Record<string, number>;
+    unexplained: CompareResult["unexplained"];
+    consents: ConsentProblem[];
+  };
+  completed: boolean;
+}
+
+export interface ConsentProblem extends Id {
+  usedBy: string;
+  problem: "entry_without_consent" | "starter_not_covered";
+}
+
+export interface MigrationRun {
+  report: MigrationReport;
+  /** The accepted entries nobody has decided yet. Printed on every run. */
+  ownChoice: AcceptedDifference[];
+  ok: boolean;
+}
+
+/* ------------------------------------------------------------------------------ export */
+
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+export const exportFile = (folder: string, organisationId: string) => join(folder, `access-export.${organisationId}.json`);
+export const reportFile = (folder: string, organisationId: string) => join(folder, `access-report.${organisationId}.json`);
+
+function checkExport(exported: PlatformExport, organisationId: string, product: string): PlatformExport {
+  const whole =
+    exported?.schemaVersion === 1 &&
+    [exported.grants, exported.teams, exported.members, exported.shares].every(Array.isArray) &&
+    typeof exported.settings?.personalAllowed === "boolean";
+  if (!whole) throw new MigrationError("EXPORT_WRONG", "This is no whole export of the platform.");
+  if (exported.organisationId !== organisationId || exported.product !== product) {
+    throw new MigrationError("EXPORT_WRONG", "This export belongs to another organisation or product.");
+  }
+  return exported;
+}
+
+/** Fetches the export once and writes it down with its checksum. */
+export async function takeExport(config: MigrationConfig, organisationId: string): Promise<{ exported: PlatformExport; checksum: string }> {
+  const exported = checkExport(await config.fetchExport(organisationId), organisationId, config.registry.productKey);
+  mkdirSync(config.workFolder, { recursive: true });
+  const text = `${JSON.stringify(exported, null, 2)}\n`;
+  const file = exportFile(config.workFolder, organisationId);
+  writeFileSync(file, text);
+  const checksum = sha256(text);
+  writeFileSync(`${file}.sha256`, `${checksum}\n`);
+  return { exported, checksum };
+}
+
+/** Reads an export that was taken before. A changed file is refused. */
+export function readExport(config: MigrationConfig, organisationId: string): { exported: PlatformExport; checksum: string } {
+  const file = exportFile(config.workFolder, organisationId);
+  if (!existsSync(file) || !existsSync(`${file}.sha256`)) {
+    throw new MigrationError("NO_EXPORT", "There is no export with a checksum for this organisation.");
+  }
+  const text = readFileSync(file, "utf8");
+  const checksum = sha256(text);
+  if (readFileSync(`${file}.sha256`, "utf8").trim() !== checksum) {
+    throw new MigrationError("EXPORT_CHECKSUM", "The export was changed after it was taken. Take a new one.");
+  }
+  return { exported: checkExport(JSON.parse(text) as PlatformExport, organisationId, config.registry.productKey), checksum };
+}
+
+/* -------------------------------------------------------------------------------- plan */
+
+interface Planned extends Id {
+  today: TodayThing;
+  mapped: Mapped;
+  /** The owner column would get another value. */
+  ownerChanges: boolean;
+}
+
+/** Everything of the organisation, parents before their children. */
+async function plan(
+  config: MigrationConfig,
+  tx: SqlExecutor,
+  exported: PlatformExport,
+  now: Date,
+  /** Owners as they were before the final run, for the comparison after it. */
+  before: readonly OwnerBefore[] = [],
+): Promise<Planned[]> {
+  const { registry, rule, map } = config;
+  const organisationId = exported.organisationId;
+  for (const type of Object.keys(registry.types)) {
+    if (map[type] === undefined) throw new Error(`access-kit: the migration map says nothing about "${type}".`);
+  }
+  const types = Object.keys(map).sort(
+    (a, b) => Number(typeOf(registry, a).parent !== undefined) - Number(typeOf(registry, b).parent !== undefined),
+  );
+  const facts: MapFacts = { organisationId, registry, rule, exported, now };
+  const index = indexOf(exported);
+  const today = new Map<string, Map<string, TodayThing>>();
+  const planned: Planned[] = [];
+  const states = new Map<string, Planned>();
+  const owners = new Map(before.map((one) => [`${one.type}/${one.id}`, one.before]));
+  for (const type of types) {
+    const declared = map[type] as MigrationMap[string];
+    const rows = new Map((await declared.read(tx, organisationId)).map((row) => {
+      const owner = owners.get(`${type}/${row.id}`);
+      return [row.id, owner === undefined ? row : { ...row, ownerUserId: owner }];
+    }));
+    today.set(type, rows);
+    const above = typeOf(registry, type).parent;
+    for (const thing of rows.values()) {
+      const parentId = thing.parentId ?? null;
+      const parent = above === undefined || parentId === null ? undefined : (today.get(above.type)?.get(parentId) ?? null);
+      const mapped = mapThing(type, thing, parent, declared, facts, index);
+      const ownerChanges = mapped.state !== null && mapped.state.ownerUserId !== thing.ownerUserId;
+      const one = { type, id: thing.id, today: thing, mapped, ownerChanges };
+      planned.push(one);
+      states.set(`${type}/${thing.id}`, one);
+    }
+  }
+  // The circle of a using thing of the same product is known only now.
+  for (const { mapped, today: thing } of planned) {
+    for (const slot of thing.slots ?? []) {
+      if (slot.circle !== undefined) continue;
+      const user = states.get(slot.usedBy.replace(`thing:${registry.productKey}/`, ""));
+      if (user === undefined) throw new Error(`access-kit: ${slot.usedBy} uses a thing, but its circle is not known.`);
+      const consent = mapped.state?.consents.find((one) => one.usedBy === slot.usedBy && one.slotOrKind === slot.slot);
+      if (consent !== undefined) consent.circle = circleToday(user, states, config);
+    }
+  }
+  return planned;
+}
+
+function circleToday(user: Planned, states: ReadonlyMap<string, Planned>, config: MigrationConfig): string[] {
+  const { rule, registry } = config;
+  const { state } = user.mapped;
+  if (state === null) return [];
+  const own = rule.circleOf(state);
+  const above = typeOf(registry, user.type).parent;
+  const parent = state.inherits && above ? states.get(`${above.type}/${user.today.parentId}`)?.mapped.state : null;
+  return [...new Set([...own, ...(parent ? rule.circleOf(parent) : [])])].sort();
+}
+
+/* --------------------------------------------------------------------------------- run */
+
+export async function migrate(
+  config: MigrationConfig,
+  organisationId: string,
+  mode: MigrationMode,
+  options: { /** Use the export file of an earlier run. Never for the final run. */ keepExport?: boolean } = {},
+): Promise<MigrationRun> {
+  const run = config.transaction(organisationId);
+  const clock = config.now ?? (() => new Date());
+  const startedAt = clock();
+  const accepted = loadAccepted(config.kitFolder);
+  const final = mode === "final";
+  if (final && options.keepExport === true) {
+    throw new MigrationError("EXPORT_WRONG", "The final run takes a fresh export, always.");
+  }
+  await run((tx) => refuseCompleted(tx, organisationId));
+  if (final) await config.maintenance.close(organisationId);
+
+  const { exported, checksum } = options.keepExport === true ? readExport(config, organisationId) : await takeExport(config, organisationId);
+  const report: MigrationReport = {
+    organisationId,
+    product: config.registry.productKey,
+    mode,
+    exportChecksum: checksum,
+    startedAt: startedAt.toISOString(),
+    finishedAt: "",
+    written: 0,
+    cases: {},
+    unusual: {},
+    ownersBefore: 0,
+    comparison: null,
+    completed: false,
+  };
+
+  let compared: CompareResult | null = null;
+  let consents: ConsentProblem[] = [];
+  if (mode === "dry-run") {
+    // The same work in one transaction that never commits.
+    try {
+      await run(async (tx) => {
+        const nested: RunInTransaction = (work) => work(tx);
+        await fill(config, nested, exported, checksum, mode, report, startedAt);
+        ({ compared, consents } = await compareNow(config, tx, exported, accepted));
+        throw new RolledBack();
+      });
+    } catch (error) {
+      if (!(error instanceof RolledBack)) throw error;
+    }
+  } else {
+    await fill(config, run, exported, checksum, mode, report, startedAt);
+    ({ compared, consents } = await run((tx) => compareNow(config, tx, exported, accepted)));
+  }
+  const result = compared as CompareResult | null;
+  report.comparison = {
+    compared: result?.compared ?? 0,
+    differences: result?.differences.length ?? 0,
+    byAccepted: countBy((result?.differences ?? []).map((one) => one.accepted ?? "unexplained")),
+    unexplained: result?.unexplained ?? [],
+    consents,
+  };
+  const foreign = report.unusual.already_managed ?? [];
+  const ok = (result?.unexplained.length ?? 0) === 0 && consents.length === 0 && (!final || foreign.length === 0);
+
+  report.finishedAt = clock().toISOString();
+  if (mode !== "dry-run") {
+    report.completed = final && ok;
+    await run(async (tx) => {
+      // The file holds every single difference; the row holds how many there were.
+      const last = { ...report, comparison: { ...report.comparison, unexplained: result?.unexplained.length ?? 0 } };
+      await tx.query(
+        `UPDATE access_migration SET report = report || $2::jsonb${report.completed ? ", completed_at = now()" : ""}
+          WHERE organisation_id = $1 AND completed_at IS NULL`,
+        [organisationId, JSON.stringify({ last })],
+      );
+    });
+  }
+  mkdirSync(config.workFolder, { recursive: true });
+  writeFileSync(reportFile(config.workFolder, organisationId), `${JSON.stringify(report, null, 2)}\n`);
+  return { report, ok, ownChoice: forProduct(accepted, config.registry.productKey).filter((one) => one.status === "own_choice") };
+}
+
+class RolledBack extends Error {}
+
+async function refuseCompleted(tx: SqlExecutor, organisationId: string): Promise<void> {
+  const rows = await tx.query<{ completed_at: unknown }>(
+    "SELECT completed_at FROM access_migration WHERE organisation_id = $1 FOR UPDATE",
+    [organisationId],
+  );
+  if (rows[0] !== undefined && rows[0].completed_at !== null) {
+    throw new MigrationError("ALREADY_COMPLETE", "This organisation is migrated. The script does nothing more.");
+  }
+}
+
+/**
+ * Writes the result for today's data, batch by batch. Everything is computed again on every run,
+ * also after an abort: what an earlier run wrote is replaced, and what is no longer shared goes.
+ */
+async function fill(
+  config: MigrationConfig,
+  run: RunInTransaction,
+  exported: PlatformExport,
+  checksum: string,
+  mode: MigrationMode,
+  report: MigrationReport,
+  now: Date,
+): Promise<void> {
+  const { organisationId } = exported;
+  const planned = await run(async (tx) => {
+    await refuseCompleted(tx, organisationId);
+    await tx.query(
+      `INSERT INTO access_migration (organisation_id, export_checksum) VALUES ($1, $2)
+       ON CONFLICT (organisation_id) DO UPDATE SET export_checksum = EXCLUDED.export_checksum
+         WHERE access_migration.completed_at IS NULL`,
+      [organisationId, checksum],
+    );
+    return plan(config, tx, exported, now);
+  });
+  const unusual = (word: string, { type, id }: Id) => (report.unusual[word] ??= []).push({ type, id });
+  for (const one of planned) {
+    const counts = (report.cases[one.type] ??= {});
+    for (const name of new Set(one.mapped.cases)) counts[name] = (counts[name] ?? 0) + 1;
+    for (const word of new Set(one.mapped.reports)) unusual(word, one);
+  }
+
+  const size = config.batch ?? 500;
+  for (let from = 0; from < planned.length; from += size) {
+    const batch = planned.slice(from, from + size);
+    const { written, left, managed } = await run((tx) => writeBatch(config, tx, organisationId, batch, mode === "final", now));
+    report.written += written;
+    for (const one of left) unusual("left_until_the_final_run", one);
+    for (const one of managed) unusual("already_managed", one);
+  }
+  report.ownersBefore = (await run((tx) => ownersBefore(tx, organisationId))).length;
+}
+
+async function writeBatch(
+  config: MigrationConfig,
+  tx: SqlExecutor,
+  organisationId: string,
+  batch: readonly Planned[],
+  final: boolean,
+  now: Date,
+): Promise<{ written: number; left: Id[]; managed: Id[] }> {
+  // Locks the row of this organisation: two runs at once work one after the other.
+  await refuseCompleted(tx, organisationId);
+  const left: Id[] = [];
+  const managed: Id[] = [];
+  const owners: OwnerBefore[] = [];
+  let written = 0;
+  for (const { type, id, today, mapped, ownerChanges } of batch) {
+    const ref = { type, id, organisationId };
+    if (mapped.state === null || (ownerChanges && !final)) {
+      if (!(await emptyThing(config, tx, organisationId, { type, id }))) managed.push({ type, id });
+      else if (mapped.state !== null) left.push({ type, id });
+      continue;
+    }
+    const answer = await config.rule.writeAccess(tx, config.registry, {
+      ref,
+      caller: { system: true, organisationId, service: "migration" },
+      now,
+      op: "migrate",
+      state: mapped.state,
+    });
+    if (!answer.ok) {
+      if (answer.code !== "ALREADY_MANAGED") throw new Error(`access-kit: ${type} ${id} was refused with ${answer.code}.`);
+      managed.push({ type, id });
+      continue;
+    }
+    written += 1;
+    if (ownerChanges) owners.push({ type, id, before: today.ownerUserId, after: mapped.state.ownerUserId });
+  }
+  if (owners.length > 0) {
+    // The first value that was ever kept wins: after an abort the column holds the new one already.
+    const kept = await ownersBefore(tx, organisationId);
+    const known = new Set(kept.map((one) => `${one.type}/${one.id}`));
+    await keepOwners(tx, organisationId, [...kept, ...owners.filter((one) => !known.has(`${one.type}/${one.id}`))]);
+  }
+  return { written, left, managed };
+}
+
+async function ownersBefore(tx: SqlExecutor, organisationId: string): Promise<OwnerBefore[]> {
+  const rows = await tx.query<{ owners: OwnerBefore[] | null }>(
+    `SELECT report -> 'ownersBefore' AS owners FROM access_migration WHERE organisation_id = $1`,
+    [organisationId],
+  );
+  return rows[0]?.owners ?? [];
+}
+
+async function keepOwners(tx: SqlExecutor, organisationId: string, owners: readonly OwnerBefore[]): Promise<void> {
+  await tx.query(
+    `UPDATE access_migration SET report = jsonb_set(report, '{ownersBefore}', $2::jsonb) WHERE organisation_id = $1`,
+    [organisationId, JSON.stringify(owners)],
+  );
+}
+
+/**
+ * Nobody sees this thing until the final run, or at all (the clearing list). What an earlier
+ * rehearsal wrote goes. `false` = a person has changed the list already, so nothing was touched.
+ */
+async function emptyThing(config: MigrationConfig, tx: SqlExecutor, organisationId: string, { type, id }: Id): Promise<boolean> {
+  const { table, columns } = typeOf(config.registry, type);
+  const at = [organisationId, type, id];
+  const touched = await tx.query(
+    `SELECT 1 FROM ${quoted(table)} WHERE ${quoted(columns.id)}::text = $1 AND ${quoted(columns.accessVersion)} <> 1`,
+    [id],
+  );
+  const persons = await tx.query(
+    `SELECT 1 FROM access_entries WHERE organisation_id = $1 AND object_type = $2 AND object_id = $3 AND origin = 'person'`,
+    at,
+  );
+  if (touched.length > 0 || persons.length > 0) return false;
+  await tx.query(
+    `UPDATE ${quoted(table)} SET ${quoted(columns.accessKeys)} = '{}', ${quoted(columns.managedBy)} = NULL,
+            ${quoted(columns.inherits)} = false, ${quoted(columns.firstSharedAt)} = NULL
+      WHERE ${quoted(columns.id)}::text = $1`,
+    [id],
+  );
+  for (const name of ["access_entries", "access_consents", "access_blocked"]) {
+    await tx.query(`DELETE FROM ${name} WHERE organisation_id = $1 AND object_type = $2 AND object_id = $3`, at);
+  }
+  return true;
+}
+
+/* ----------------------------------------------------------------------------- compare */
+
+/** The comparison of 19.3 on what stands in the database now. */
+export async function compareNow(
+  config: MigrationConfig,
+  tx: SqlExecutor,
+  exported: PlatformExport,
+  accepted: readonly AcceptedDifference[],
+): Promise<{ compared: CompareResult; consents: ConsentProblem[] }> {
+  const { registry, rule, map } = config;
+  const { organisationId } = exported;
+  const totals: CompareResult = { compared: 0, differences: [], unexplained: [] };
+  const machines = await config.machines?.(exported);
+  const companyKeyIds = await config.companyKeyIds?.(tx, organisationId);
+  const consents: ConsentProblem[] = [];
+  const planned = await plan(config, tx, exported, new Date(0), await ownersBefore(tx, organisationId));
+  const today = new Map(planned.map((one) => [`${one.type}/${one.id}`, one]));
+  const now = new Map<string, AccessThing>();
+  for (const type of Object.keys(map)) {
+    for (const thing of await thingsOf(config, tx, type, organisationId)) now.set(`${type}/${thing.id}`, thing);
+  }
+
+  for (const type of Object.keys(map)) {
+    const above = typeOf(registry, type).parent;
+    const things: ComparedThing[] = [];
+    for (const one of planned.filter((candidate) => candidate.type === type)) {
+      const thing = now.get(`${type}/${one.id}`);
+      if (thing === undefined) continue;
+      // Left alone by the rehearsal, and standing in the report: nothing to compare yet.
+      if (one.ownerChanges && thing.accessKeys.length === 0) continue;
+      const parentKey = thing.parentId === null || above === undefined ? null : `${above.type}/${thing.parentId}`;
+      const parentToday = parentKey === null ? undefined : today.get(parentKey);
+      const parent = parentKey === null ? null : (now.get(parentKey) ?? null);
+      if (parentToday?.ownerChanges === true && parent?.accessKeys.length === 0) continue;
+      const container = one.today.visibility === undefined && one.today.collectionId === undefined ? parentToday?.today : one.today;
+      const fields = {
+        ownerUserId: container?.ownerUserId ?? null,
+        visibility: container?.visibility ?? null,
+        collectionId: container?.collectionId ?? null,
+      };
+      things.push({
+        today: { type, id: one.id, ...fields },
+        // A contained thing without a container of its own is judged by the one it lies in.
+        ...(container === one.today || container === undefined || above === undefined
+          ? {}
+          : { judged: { type: above.type, id: container.id, ...fields } }),
+        thing,
+        parent,
+        parentOwnerUserId: personOf(parentToday?.today.ownerUserId),
+      });
+    }
+    const part = await compareRules({
+      rule,
+      productKey: registry.productKey,
+      exported,
+      things,
+      accepted,
+      judge: map[type]?.legacy,
+      labPrincipals: config.labPrincipals,
+      adminLikeGroups: config.adminLikeGroups,
+      companyKeyIds,
+      machines,
+    });
+    totals.compared += part.compared;
+    totals.differences.push(...part.differences);
+    totals.unexplained.push(...part.unexplained);
+  }
+
+  /* ---- no cap or thing entry without a live consent, and every starter of today is covered */
+  const loose = await tx.query<{ object_type: string; object_id: string; principal: string }>(
+    `SELECT e.object_type, e.object_id, e.principal FROM access_entries e
+      WHERE e.organisation_id = $1 AND (e.principal LIKE 'cap:%' OR e.principal LIKE 'thing:%') AND NOT EXISTS (
+        SELECT 1 FROM access_consents c
+         WHERE c.organisation_id = e.organisation_id AND c.object_type = e.object_type AND c.object_id = e.object_id
+           AND c.used_by = e.principal AND c.slot_or_kind = 'entry' AND c.given_at IS NOT NULL AND c.ended_at IS NULL)`,
+    [organisationId],
+  );
+  for (const row of loose) {
+    consents.push({ type: row.object_type, id: row.object_id, usedBy: row.principal, problem: "entry_without_consent" });
+  }
+  const live = await tx.query<{ object_type: string; object_id: string; used_by: string; slot_or_kind: string; circle: string[] }>(
+    `SELECT object_type, object_id, used_by, slot_or_kind, circle FROM access_consents
+      WHERE organisation_id = $1 AND given_at IS NOT NULL AND ended_at IS NULL`,
+    [organisationId],
+  );
+  const circles = new Map(live.map((row) => [JSON.stringify([row.object_type, row.object_id, row.used_by, row.slot_or_kind]), new Set(row.circle)]));
+  for (const one of planned) {
+    const state: MigratedState | null = one.mapped.state;
+    if (state === null || (now.get(`${one.type}/${one.id}`)?.accessKeys.length ?? 0) === 0) continue;
+    for (const { usedBy, slotOrKind, circle } of state.consents) {
+      const given = circles.get(JSON.stringify([one.type, one.id, usedBy, slotOrKind]));
+      if (!circle.every((starter) => given?.has(starter))) {
+        consents.push({ type: one.type, id: one.id, usedBy, problem: "starter_not_covered" });
+      }
+    }
+  }
+  return { compared: totals, consents };
+}
+
+async function thingsOf(config: MigrationConfig, tx: SqlExecutor, type: string, organisationId: string): Promise<AccessThing[]> {
+  const { registry, rule } = config;
+  const { table, columns, parent } = typeOf(registry, type);
+  const names = new Set(Object.values(columns).filter((name): name is string => name !== null));
+  if (parent !== undefined) names.add(parent.column);
+  const rows = await tx.query(
+    `SELECT ${[...names].map(quoted).join(", ")} FROM ${quoted(table)}${columns.organisationId === null ? "" : ` WHERE ${quoted(columns.organisationId)} = $1`}`,
+    columns.organisationId === null ? [] : [organisationId],
+  );
+  // Today's rule knows no trash and no lock. Both are new, so the comparison looks past them.
+  return rows.map((row) => ({ ...rule.thingFromRow(registry, type, row, organisationId), deletedAt: null, lockedAt: null }));
+}
+
+function countBy(words: readonly string[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const word of words) counts[word] = (counts[word] ?? 0) + 1;
+  return counts;
+}
+
+/* ------------------------------------------------------------------------ the way back */
+
+export interface RestoreResult {
+  restored: number;
+  /** The column holds neither what the migration wrote nor the old value. Left as it is. */
+  changedSince: Id[];
+}
+
+/** Writes the old owners back, exactly, and opens the writes. Only while nothing is completed. */
+export async function restoreOwners(config: MigrationConfig, organisationId: string): Promise<RestoreResult> {
+  const run = config.transaction(organisationId);
+  const result = await run(async (tx) => {
+    // Without a row nothing was written yet, but the writes may be closed already.
+    await refuseCompleted(tx, organisationId);
+    const owners = await ownersBefore(tx, organisationId);
+    const changedSince: Id[] = [];
+    let restored = 0;
+    for (const { type, id, before, after } of owners) {
+      const { table, columns } = typeOf(config.registry, type);
+      const rows = await tx.query<{ owner: string | null }>(
+        `SELECT ${quoted(columns.ownerUserId)}::text AS owner FROM ${quoted(table)} WHERE ${quoted(columns.id)}::text = $1 FOR UPDATE`,
+        [id],
+      );
+      const current = rows[0];
+      if (current === undefined) continue;
+      if (current.owner !== after && current.owner !== before) {
+        changedSince.push({ type, id });
+        continue;
+      }
+      // Without its keys the row is what it was before the final run: today's code reads only the owner.
+      if (!(await emptyThing(config, tx, organisationId, { type, id }))) {
+        changedSince.push({ type, id });
+        continue;
+      }
+      await tx.query(
+        `UPDATE ${quoted(table)} SET ${quoted(columns.ownerUserId)} = $2 WHERE ${quoted(columns.id)}::text = $1`,
+        [id, before],
+      );
+      restored += 1;
+    }
+    const left = new Set(changedSince.map((one) => `${one.type}/${one.id}`));
+    await keepOwners(tx, organisationId, owners.filter((one) => left.has(`${one.type}/${one.id}`)));
+    return { restored, changedSince };
+  });
+  await config.maintenance.open(organisationId);
+  return result;
+}

@@ -1,0 +1,336 @@
+[
+  {
+    "id": "1",
+    "product": "all",
+    "type": "all",
+    "who": "holders of change",
+    "before": "only the owner shares",
+    "after": "may share and decide requests",
+    "reason": "Sharing belongs to the level change.",
+    "status": "decided",
+    "source": "23.12., `AUFTRAG-rechte.md` Punkt 3 und Punkt 16, `01-entscheidungen.md` Zeilen 34, 39 und 56"
+  },
+  {
+    "id": "2",
+    "product": "all",
+    "type": "all",
+    "who": "holders of see and use",
+    "before": "see the full list of who has access",
+    "after": "see the owner and their own level",
+    "reason": "Fewer names are shown.",
+    "status": "own_choice",
+    "source": "ANHANG21-einordnung.md Nr. 2: eigene Wahl des Baus; Frage 7 vom 23.12. abends, unbeantwortet (`BAUPLAN-rechte.md` Abschnitt 9)"
+  },
+  {
+    "id": "3",
+    "product": "all",
+    "type": "all",
+    "who": "holders of change who are not the owner",
+    "before": "could delete for good, open to the public, detach and move",
+    "after": "trash only; public, detaching, moving and erasing are the owner's",
+    "reason": "After the move the whole company often holds change.",
+    "status": "own_choice",
+    "source": "ANHANG21-einordnung.md Nr. 3: eigene Wahl des Baus; `ABNAHME-rechte.md` W10"
+  },
+  {
+    "id": "4",
+    "product": "all",
+    "type": "all",
+    "who": "holders of change",
+    "before": "some actions were the owner's",
+    "after": "every action of the level change, archive and trash included",
+    "reason": "One rule everywhere.",
+    "status": "own_choice",
+    "source": "ANHANG21-einordnung.md Nr. 4: eigene Wahl des Baus"
+  },
+  {
+    "id": "5",
+    "product": "all",
+    "type": "contained things",
+    "who": "owner of the parent",
+    "before": "sees or changes what colleagues made in it",
+    "after": "has owner rights on everything that inherits",
+    "reason": "What inherits has no owner of its own; it belongs to the whole.",
+    "status": "own_choice",
+    "source": "ANHANG21-einordnung.md Nr. 5: eigene Wahl des Baus; Festlegung im Rechte-Chat vom 24.12. (`PROTOKOLL-rechte.md`)",
+    "match": [
+      {
+        "layer": "rule",
+        "who": [
+          "parent-owner"
+        ],
+        "before": [
+          "see",
+          "edit"
+        ],
+        "after": [
+          "own"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "6",
+    "product": "all",
+    "type": "all",
+    "who": "admins, through an agent or a capability",
+    "before": "admin rights counted",
+    "after": "only what they may as an ordinary person",
+    "reason": "A text somebody planted must not use the power of an admin.",
+    "status": "own_choice",
+    "source": "ANHANG21-einordnung.md Nr. 6: eigene Wahl des Baus"
+  },
+  {
+    "id": "7",
+    "product": "all",
+    "type": "all",
+    "who": "people whose company switched \"only me\" off",
+    "before": "private things are readable, but frozen",
+    "after": "private things are usable again",
+    "reason": "The old switch no longer freezes anything.",
+    "status": "decided",
+    "source": "23.12., `AUFTRAG-rechte.md` Punkt 2, `01-entscheidungen.md` Zeile 33",
+    "match": [
+      {
+        "layer": "rule",
+        "frozen": true,
+        "who": [
+          "owner"
+        ],
+        "before": [
+          "own-locked"
+        ],
+        "after": [
+          "own"
+        ]
+      },
+      {
+        "layer": "rule",
+        "frozen": true,
+        "who": [
+          "grant:edit"
+        ],
+        "before": [
+          "see"
+        ],
+        "after": [
+          "edit"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "8",
+    "product": "all",
+    "type": "all",
+    "who": "people who create something in a chat or in a run they start",
+    "before": "often open to the team or company of the agent",
+    "after": "belongs to them and is private",
+    "reason": "Sharing later is always possible, taking back is not.",
+    "status": "own_choice",
+    "source": "ANHANG21-einordnung.md Nr. 8: eigene Wahl des Baus"
+  },
+  {
+    "id": "10",
+    "product": "advisorlab,bookinglab",
+    "type": "contacts and guests",
+    "who": "holders of a person grant view",
+    "before": "may download the whole list",
+    "after": "no bulk export; opening one by one stays",
+    "reason": "A downloaded list with data of others cannot be taken back.",
+    "status": "own_choice",
+    "source": "ANHANG21-einordnung.md Nr. 10: eigene Wahl des Baus"
+  },
+  {
+    "id": "11",
+    "product": "advisorlab,bookinglab",
+    "type": "pages",
+    "who": "editors",
+    "before": "may make a page public for the first time",
+    "after": "cannot; pausing and resuming stays",
+    "reason": "One person decides on purpose that the whole world sees it.",
+    "status": "own_choice",
+    "source": "ANHANG21-einordnung.md Nr. 11: eigene Wahl des Baus; Einzelfall von Nr. 3"
+  },
+  {
+    "id": "12",
+    "product": "bookinglab",
+    "type": "host",
+    "who": "editors of a host",
+    "before": "may change the public handle and the domain",
+    "after": "cannot; only the owner of the profile",
+    "reason": "It is the public address of a person, and links already sent would break.",
+    "status": "own_choice",
+    "source": "ANHANG21-einordnung.md Nr. 12: eigene Wahl des Baus"
+  },
+  {
+    "id": "74",
+    "product": "all",
+    "type": "all",
+    "who": "people who create something at the screen or with their own key",
+    "before": "a preset company or team",
+    "after": "private until shared",
+    "reason": "Sharing later is always possible, taking back is not.",
+    "status": "own_choice",
+    "source": "ANHANG21-einordnung.md Nr. 74: eigene Wahl des Baus; `ABNAHME-rechte.md` Z31"
+  },
+  {
+    "id": "75",
+    "product": "all",
+    "type": "all",
+    "who": "agents, runs and keys, the owner's own included",
+    "before": "could share, decide, hand over and delete for good",
+    "after": "cannot",
+    "reason": "Only a person does what is hard to take back.",
+    "status": "own_choice",
+    "source": "ANHANG21-einordnung.md Nr. 75: eigene Wahl des Baus; `SPEC-access-core.md` 24.2 und 24.13"
+  },
+  {
+    "id": "76",
+    "product": "labs",
+    "type": "all",
+    "who": "owners",
+    "before": "could hand a thing over only when they left",
+    "after": "may hand it over at any time",
+    "reason": "An owner decides.",
+    "status": "decided",
+    "source": "23.12., `AUFTRAG-rechte.md` Punkt 3, `01-entscheidungen.md` Zeile 29"
+  },
+  {
+    "id": "77",
+    "product": "all",
+    "type": "all, and agents and capabilities",
+    "who": "organisation admins",
+    "before": "no way to stop a company-wide share",
+    "after": "may take back a company-wide share and pause an agent or a capability of others, without seeing the content",
+    "reason": "Two emergency brakes.",
+    "status": "decided",
+    "source": "Antwort auf Frage 5, 23.12. abends (\"Ja, beide\")"
+  },
+  {
+    "id": "88",
+    "product": "bookinglab",
+    "type": "booking page",
+    "who": "holders of see who may use its calendars and people",
+    "before": "needed change to copy a page",
+    "after": "may copy it; the copy is theirs",
+    "reason": "The copy changes nothing on the first page.",
+    "status": "own_choice",
+    "source": "ANHANG21-einordnung.md Nr. 88: eigene Wahl des Baus"
+  },
+  {
+    "id": "106",
+    "product": "bookinglab",
+    "type": "booking page",
+    "who": "people who open a page with another person as host",
+    "before": "no question to the host",
+    "after": "the host agrees once; pages that are active today keep running",
+    "reason": "Nobody's free times are on the web without him knowing.",
+    "status": "own_choice",
+    "source": "ANHANG21-einordnung.md Nr. 106: eigene Wahl des Baus; `SPEC-access-core.md` 24.23, 24a und 22.2"
+  },
+  {
+    "id": "107",
+    "product": "all",
+    "type": "copied links",
+    "who": "people without access who open an old copied link",
+    "before": "the locked page",
+    "after": "\"not found\", unless the link carries the new proof",
+    "reason": "Whoever guesses an id does not learn that the thing exists or whose it is.",
+    "status": "own_choice",
+    "source": "ANHANG21-einordnung.md Nr. 107: eigene Wahl des Baus; `SPEC-access-core.md` 24.6, 24a und 13.5"
+  },
+  {
+    "id": "108",
+    "product": "all",
+    "type": "all",
+    "who": "owners whose id the old column holds in upper case",
+    "before": "were not recognised as the owner",
+    "after": "are the owner again",
+    "reason": "The same person in another spelling.",
+    "status": "own_choice",
+    "source": "SPEC-access-core.md 19.1 (upper-case ids)",
+    "match": [
+      {
+        "layer": "rule",
+        "cause": "owner_spelling",
+        "who": [
+          "outsider",
+          "team",
+          "organisation",
+          "parent-owner",
+          "grant:view",
+          "grant:edit"
+        ],
+        "before": [
+          "nothing",
+          "see",
+          "edit"
+        ],
+        "after": [
+          "own"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "109",
+    "product": "all",
+    "type": "things of a team or of the whole company without a person as owner",
+    "who": "the managers of the team; the admins of the place",
+    "before": "could change them like every member",
+    "after": "have owner rights on them",
+    "reason": "What nobody owns is managed by a role.",
+    "status": "own_choice",
+    "source": "AUFTRAG-rechte.md point 11; SPEC-access-core.md 19.1",
+    "match": [
+      {
+        "layer": "rule",
+        "cause": "ownerless",
+        "who": [
+          "team",
+          "organisation",
+          "grant:view",
+          "grant:edit"
+        ],
+        "before": [
+          "edit"
+        ],
+        "after": [
+          "own"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "110",
+    "product": "all",
+    "type": "private things without a person as owner that were shared by name",
+    "who": "the admins of the place",
+    "before": "saw them only when they were let in by name",
+    "after": "have owner rights on them; the named people keep their level",
+    "reason": "The people who were let in by name keep what they can do today, and somebody has to look after the thing.",
+    "status": "own_choice",
+    "source": "SPEC-access-core.md 24e.1",
+    "match": [
+      {
+        "layer": "rule",
+        "cause": "ownerless_shared_by_name",
+        "who": [
+          "outsider",
+          "parent-owner",
+          "grant:view",
+          "grant:edit"
+        ],
+        "before": [
+          "nothing",
+          "see",
+          "edit"
+        ],
+        "after": [
+          "own"
+        ]
+      }
+    ]
+  }
+]
