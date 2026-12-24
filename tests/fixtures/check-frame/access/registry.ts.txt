@@ -1,0 +1,16 @@
+import { defineAccessRegistry } from "@/lib/platform-client/core/access-list";
+
+export const accessRegistry = defineAccessRegistry({
+  productKey: "demo",
+  types: {
+    report: {
+      table: "reports",
+      columns: "camel",
+      titleColumn: "title",
+      usable: false,
+      allowed: { user: "change", team: "change", org: "change" },
+      link: (id) => `/reports/${id}`,
+      labels: { en: "Report", de: "Bericht" },
+    },
+  },
+});

@@ -1,0 +1,3 @@
+import type { LabPrincipals } from "@/lib/platform-client/core/access-list";
+
+export const labPrincipals: LabPrincipals = () => [];
