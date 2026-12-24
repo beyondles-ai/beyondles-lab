@@ -1,5 +1,6 @@
 import { LAB_KEY } from "@/lib/lab";
 import type { NotifyDefinition } from "@/lib/notifications/core";
+import { accessNoticeDefinitions } from "@/lib/platform-client/core/access-list";
 
 /**
  * Every notification type this Lab sends to a signed-in member, in ONE file
@@ -27,6 +28,11 @@ import type { NotifyDefinition } from "@/lib/notifications/core";
  * - Change the list: raise `definitionVersion` by 1 and run
  *   `npm run notifications:hash` to rewrite `definitionHash`.
  *   `tests/unit/notifications.test.ts` fails otherwise.
+ * - The nine types of the group "access" (Dev #453: something was shared,
+ *   somebody asks for access, ...) come from the shared package, texts
+ *   included, and its outbox loop sends them. They stay in every Lab with an
+ *   access registry; a new shared version may change them, then the same rule
+ *   applies: raise the version, write the hash.
  * - Only INTERNAL events for signed-in members belong here. Anything for
  *   people outside the organisation (guests, signers, subscribers, leads),
  *   system mails and operator alerts do not (docs/FRAME.md 9.7).
@@ -46,10 +52,12 @@ export const NOTIFY_TYPE = {
   exampleSample: `${LAB_KEY}.example.sample`,
 } as const;
 
+const access = accessNoticeDefinitions(LAB_KEY);
+
 export const NOTIFICATION_TYPES: NotifyDefinition = {
-  definitionVersion: 1,
-  definitionHash: "6c2c0c304563c9d753ed36d8f5bf91c37a9744d0654aab5200a15171fa50a935",
-  groups: [{ key: "example", labels: { en: "Example", de: "Beispiel" } }],
+  definitionVersion: 2,
+  definitionHash: "b079521488c9152f4e5b60dd9317d92b972523596f83b6117956af78e89cb7a6",
+  groups: [{ key: "example", labels: { en: "Example", de: "Beispiel" } }, access.group],
   types: [
     {
       key: NOTIFY_TYPE.exampleSample,
@@ -62,5 +70,6 @@ export const NOTIFICATION_TYPES: NotifyDefinition = {
       importance: "normal",
       defaultChannels: { email: false, webpush: false },
     },
+    ...access.types,
   ],
 };
