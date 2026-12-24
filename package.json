@@ -24,6 +24,7 @@
     "job": "tsx --tsconfig scripts/tsconfig.json scripts/run-job.ts",
     "contract:check": "tsx --tsconfig scripts/tsconfig.json scripts/contract-check.ts",
     "simulate": "tsx --tsconfig scripts/tsconfig.json scripts/simulate.ts",
+    "access:kit": "tsx --tsconfig scripts/tsconfig.json tests/access-migration/run.ts",
     "rename": "node scripts/rename-lab.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
