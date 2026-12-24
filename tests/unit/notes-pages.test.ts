@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MESSAGES, current, inHtml, intlServer, renderPage, type TestLocale } from "../support/render-page";
@@ -353,5 +354,17 @@ describe("the navigation", () => {
     const { labNavGroups } = await import("@/lib/lab-nav");
     const items = (await labNavGroups(false)).flatMap((group) => group.items);
     expect(items).toContainEqual(expect.objectContaining({ href: "/trash", label: MESSAGES[locale].nav.trash }));
+  });
+});
+
+describe("the index of the share blocks", () => {
+  it("is loaded by no page: it brings hooks along, and then the build of a server page fails", () => {
+    const pages = readdirSync("src/app", { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".tsx"));
+    expect(pages.length).toBeGreaterThan(5);
+    const loading = pages.filter((file) => {
+      const source = readFileSync(`src/app/${file}`, "utf8");
+      return !/^["']use client["']/.test(source) && /from ["']@\/components\/share(\/access)?["']/.test(source);
+    });
+    expect(loading).toEqual([]);
   });
 });

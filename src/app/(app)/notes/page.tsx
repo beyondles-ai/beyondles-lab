@@ -2,7 +2,7 @@ import Link from "next/link";
 import { getFormatter, getTranslations } from "next-intl/server";
 
 import { PageHeader, PageState, Panel } from "@/components/app-shell";
-import { AccessBadge } from "@/components/share/access";
+import { AccessBadge } from "@/components/share/access/AccessBadge";
 import { NoteOwner, NoteOwners } from "@/components/notes/access-client";
 import { NoteError } from "@/components/notes/note-error";
 import { FIELD, LABEL, TEXTAREA } from "@/components/ui/form-classes";
