@@ -2,14 +2,13 @@
 //
 // Tenant separation is NOT enforced by the database but by `src/lib/rbac.ts`
 // and the service layer: every query carries `organisationId`, and every
-// query on a shared object also carries the visibility filter from
-// `src/lib/access-rules.ts`. There is deliberately no way around that layer.
+// query on a shared object also carries the filter of the access lists
+// (`whereAccess`, docs/ACCESS-LISTS.md). There is deliberately no way around that layer.
 //
 // Two tables are part of the frame and stay in every Lab:
 //   Organisation — mirror of the Suite organisation (id = Suite uuid)
 //   ApiKey       — machine access (`x-api-key`) for the HTTP and MCP doors
-// `Note` is the worked example of a tenant object with the three container
-// columns (visibility, ownerUserId, collectionId). Replace it with your own
+// `Note` is the worked example of a tenant object with an access list. Replace it with your own
 // objects, keep the three columns.
 
 generator client {
@@ -60,8 +59,9 @@ model Organisation {
   @@map("organisations")
 }
 
-/// Worked example of a tenant object. Every Lab object carries these three
-/// container columns and an owner; `src/lib/access-rules.ts` filters on them.
+/// Worked example of a tenant object. Who sees and changes it stands
+/// in its access list; `visibility` and `collectionId` decide nothing any more
+/// and stay until every product has moved (docs/ACCESS-LISTS.md).
 model Note {
   id             String     @id @default(uuid())
   organisationId String

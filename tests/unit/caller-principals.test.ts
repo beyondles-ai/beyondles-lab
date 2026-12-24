@@ -52,7 +52,6 @@ import { machineActor } from "@/lib/actor";
 import { requireApiKey, type ApiKeyContext } from "@/lib/api-auth";
 import { ApiError } from "@/lib/api-errors";
 import { hashApiKey } from "@/lib/api-keys";
-import { canSee } from "@/lib/access-rules";
 import { __clearGateCacheForTests } from "@/lib/platform-access";
 import { AccessRefusedError, AccessUnavailableError, AccessUsageError } from "@/lib/platform-client/core/access-list";
 import {
@@ -307,8 +306,6 @@ const via = (kind: "agent" | "capability", id: string): Partial<TestClaims> => (
 const cap = (reach: string, owner?: string): Partial<TestClaims> => ({
   typ: "beyondles-obo-cap+jwt", scp: ["examplelab:read"], extra: { cap: CAP, reach, ...(owner ? { owner } : {}), ...RUN },
 });
-const row = (visibility: "PRIVATE" | "COLLECTION" | "ORGANISATION", collectionId: string | null = null) =>
-  ({ id: "n", ownerUserId: ANNA, visibility, collectionId }) as const;
 
 describe("tokens of the time before the lists", () => {
   it("a person of another product keeps his groups", async () => {
@@ -374,34 +371,31 @@ describe("the new tokens", () => {
   it("a run without a human carries the capability and what its reach adds", async () => {
     const person = await withToken(cap(`person:${ANNA}`, ANNA));
     expect(person.caller.principals).toEqual([`cap:${CAP}`, ...WITHOUT_ADMIN, `runs:${ORG}`].sort());
-    expect(canSee(person.access, "note", row("PRIVATE"))).toBe(true);
+    expect(person.access.userId).toBe(ANNA);
 
     const team = await withToken(cap(`team:${TEAM}`, ANNA));
     expect(team.caller.principals).toEqual([`cap:${CAP}`, `org:${ORG}`, `runs:${ORG}`, `team:${TEAM}`]);
-    expect(canSee(team.access, "note", row("COLLECTION", TEAM))).toBe(true);
-    expect(canSee(team.access, "note", row("PRIVATE"))).toBe(false);
+    expect(team.access).toMatchObject({ userId: "", collections: [{ id: TEAM }] });
 
     const company = await withToken(cap("org"));
     expect(company.caller.principals).toEqual([`cap:${CAP}`, `org:${ORG}`, `runs:${ORG}`]);
     expect(company.caller.personUserId).toBeNull();
-    expect(canSee(company.access, "note", row("ORGANISATION"))).toBe(true);
-    expect(canSee(company.access, "note", row("COLLECTION", TEAM))).toBe(false);
+    expect(company.access.collections).toEqual([]);
   });
 
-  it("a run whose owner lost the product keeps what names it, and nothing by the old rule either", async () => {
+  it("a run whose owner lost the product keeps what names it, and is let into nothing", async () => {
     productRole = null;
     const run = await withToken(cap("org", ANNA));
     expect(run.caller.principals).toEqual([`cap:${CAP}`]);
     expect(hasProductAccess(run.access)).toBe(false);
-    for (const one of [row("ORGANISATION"), row("COLLECTION", TEAM), row("PRIVATE")]) expect(canSee(run.access, "note", one)).toBe(false);
   });
 
-  it("a thing carries its own name only: no company things, by neither rule", async () => {
+  it("a thing carries its own name only: no company things", async () => {
     const thing = await withToken({
       typ: "beyondles-obo-thing+jwt", cp: "leadlab", scp: ["examplelab:read"], extra: { thing: "leadlab/lead/l1" },
     });
     expect(thing.caller.principals).toEqual(["thing:leadlab/lead/l1"]);
-    expect(canSee(thing.access, "note", row("ORGANISATION"))).toBe(false);
+    expect(hasProductAccess(thing.access)).toBe(false);
   });
 
   it("a continued company key is a company key", async () => {
@@ -416,7 +410,7 @@ describe("the new tokens", () => {
     released = false;
     const run = await withToken(cap("org"));
     expect(run.caller.principals).toEqual([]);
-    expect(canSee(run.access, "note", row("ORGANISATION"))).toBe(false);
+    expect(hasProductAccess(run.access)).toBe(false);
     __resetReleaseGateForTests();
     released = "down";
     expect(await refusal(withToken(cap("org")))).toMatchObject({ status: 503, code: "token_check_unavailable" });

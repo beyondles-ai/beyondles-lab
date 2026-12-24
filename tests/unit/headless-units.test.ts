@@ -2,13 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { chooseContainer } from "@/lib/access-rules";
 import { machineActor, uiActor, type Actor } from "@/lib/actor";
 import { ApiError } from "@/lib/api-errors";
 import type { ApiKeyContext } from "@/lib/api-auth";
 import { auditActorOf } from "@/lib/audit";
 import {
-  agentAccessContext,
   apiKeyAccessContext,
   companyKeyCaller,
   personCaller,
@@ -58,43 +56,6 @@ function key(over: Partial<ApiKeyContext>): ApiKeyContext {
     ...over,
   };
 }
-
-describe("chooseContainer", () => {
-  it("defaults to private for a person", () => {
-    expect(chooseContainer(person, undefined)).toEqual({
-      visibility: "PRIVATE",
-      collectionId: null,
-    });
-  });
-
-  it("refuses the default when nobody acts", () => {
-    expect(() => chooseContainer(worker, undefined)).toThrow(ServiceError);
-    try {
-      chooseContainer(worker, undefined);
-    } catch (e) {
-      expect((e as ServiceError).code).toBe("container_required");
-    }
-  });
-
-  it("checks an explicit wish against the allowed containers", () => {
-    expect(chooseContainer(worker, "organisation")).toEqual({
-      visibility: "ORGANISATION",
-      collectionId: null,
-    });
-    expect(() => chooseContainer(worker, "private")).toThrow(
-      /may not use the container 'private'/,
-    );
-  });
-
-  it("puts a collection agent's rows into its collection, and refuses any wish", () => {
-    const agent = agentAccessContext(ORG, "col-1");
-    expect(chooseContainer(agent, undefined)).toEqual({
-      visibility: "COLLECTION",
-      collectionId: "col-1",
-    });
-    expect(() => chooseContainer(agent, "organisation")).toThrow(ServiceError);
-  });
-});
 
 describe("the actor and its audit form", () => {
   it("screen: the person's token; all scopes", () => {

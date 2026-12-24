@@ -34,14 +34,14 @@ import {
 /**
  * Tenant guard AND access — the only place where an organisation is
  * determined. The whole service layer takes `organisationId` as a MANDATORY
- * argument and filters every query by it, plus the container filter from
- * `src/lib/access-rules.ts`.
+ * argument and filters every query by it, plus the access lists
+ * (`src/lib/access`, docs/ACCESS-LISTS.md).
  *
  * THREE levels, never to be confused:
  *  1. Is this Lab released for this account at all? — the SUITE (`getLabGate`).
  *  2. May this person use this Lab? — the PLATFORM (`productRole`, `governed`).
- *  3. What does she see and change in it? — the CONTAINER on the single row,
- *     together with collections and individual grants from the platform.
+ *  3. What does she see and change in it? — the ACCESS LIST of the single
+ *     thing, asked with the principals this file's caller carries.
  *
  * Levels 1 and 2 are decided by the shared decision of
  * beyondles-ai/beyondles-shared (`core/decide.ts` `resolvePersonAccess`):

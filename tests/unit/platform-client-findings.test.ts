@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * this template (CONTRACT 4.3, FINDINGS-COVERAGE.md), plus the behaviour the
  * contract changes on purpose (policies P1 and P3). Each case was run against
  * the code on origin/develop first and failed there; it passes because the
- * product's files now delegate to `src/lib/platform-client`.
+ * product's files now delegate to `src/lib/platform-client`. The findings about
+ * who sees and changes a row are answered by the access lists; their tests are
+ * tests/db/notes.db.test.ts and `npm run test:leak`.
  *
  * The tests use the product's own exports only, so they prove the wiring, not
  * the shared code (that has its own tests upstream).
@@ -18,17 +20,13 @@ const h = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/db", () => ({ db: { apiKey: h.apiKey } }));
 
-import { canEdit, canSee } from "@/lib/access-rules";
 import { requireApiKey } from "@/lib/api-auth";
 import { hashApiKey } from "@/lib/api-keys";
 import { __clearGateCacheForTests, getLabGate } from "@/lib/platform-access";
 import {
   __clearAccessCacheForTests,
-  emptyGrants,
   getAccessContext,
   getApiKeyAccessContext,
-  localAccessContext,
-  type AccessContext,
 } from "@/lib/platform/access";
 import { accessDoorState } from "@/lib/platform/door";
 import { complete } from "@/lib/platform/llm";
@@ -36,19 +34,7 @@ import { sendMail } from "@/lib/platform/mail";
 
 const ORG = "11111111-1111-4111-8111-111111111111";
 const ANNA = "22222222-2222-4222-8222-222222222222";
-const BEN = "33333333-3333-4333-8333-333333333333";
 const MINTED = new Date("2026-09-01T10:00:00.000Z");
-
-/** A governed person with product access, built from the product's own factory. */
-function person(overrides: Partial<AccessContext> = {}): AccessContext {
-  return {
-    ...localAccessContext({ userId: ANNA, email: "anna@example.test", organisationId: ORG, role: "member" }),
-    source: "platform",
-    governed: true,
-    productRole: "user",
-    ...overrides,
-  };
-}
 
 /** The `data` of `/api/access/me` and of the machine route, as platform-api sends it. */
 function contextBody(patch: Record<string, unknown> = {}): Record<string, unknown> {
@@ -118,24 +104,6 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-});
-
-describe("[B1] a view grant never yields edit", () => {
-  it("Anna's note sits in collection c1; Ben is not in c1 and holds a VIEW grant: he sees it and must not edit it", () => {
-    const row = { id: "n2", ownerUserId: ANNA, visibility: "COLLECTION" as const, collectionId: "c1" };
-    const ben = person({ userId: BEN, grantedIds: { ...emptyGrants(), note: { view: ["n2"], edit: [] } } });
-    expect(canSee(ben, "note", row)).toBe(true);
-    expect(canEdit(ben, "note", row)).toBe(false);
-  });
-});
-
-describe("[B9] 'only me' switched off makes the own private row read-only", () => {
-  it("the owner still sees her private note but cannot edit it until it is moved", () => {
-    const row = { id: "n1", ownerUserId: ANNA, visibility: "PRIVATE" as const, collectionId: null };
-    const anna = person({ personalAllowed: false });
-    expect(canSee(anna, "note", row)).toBe(true);
-    expect(canEdit(anna, "note", row)).toBe(false);
-  });
 });
 
 describe("[B12] the machine path never caches 'could not check' as 'the owner has no access'", () => {

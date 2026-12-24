@@ -236,10 +236,9 @@ export async function getApiKeyAccessContext(input: MachineKey): Promise<Machine
 
 /**
  * A COLLECTION AGENT behind an on-behalf token: no person, exactly one
- * collection. With `userId ""`, `personalAllowed false` and
- * `membersMayShareOrg false` the rules of `src/lib/access-rules.ts` give it
- * organisation rows plus the rows of its collection, editing what it sees and
- * creating in its collection only. Nothing private, no individual grants.
+ * collection, no individual grants and no right to share. On the access lists
+ * it carries the team and the organisation (`src/lib/api-auth.ts` builds the
+ * caller), so it reaches nothing private.
  */
 export function agentAccessContext(organisationId: string, collectionId: string): AccessContext {
   return {
