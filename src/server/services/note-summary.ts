@@ -45,7 +45,7 @@ export async function summariseNote(actor: Actor, noteId: string): Promise<{ id:
         }),
       },
     ],
-    maxTokens: 600,
+    maxTokens: 1024,
     ...(actor.personUserId ? { userId: actor.personUserId } : {}),
   });
   if (answer.ok && answer.text.trim() !== "") return { id: note.id, summary: answer.text.trim() };
