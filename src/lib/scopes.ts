@@ -50,8 +50,12 @@ export { BASE_SCOPES, FULL_ACCESS, type GrantedScopes };
  */
 export const LAB_SCOPES = {
   "notes:delete": {
-    de: "Notizen endgültig löschen",
-    en: "Delete notes permanently",
+    de: "Notizen in den Papierkorb legen",
+    en: "Move notes to the trash",
+  },
+  "notes:summarise": {
+    de: "Notizen mit KI zusammenfassen",
+    en: "Summarise notes with AI",
   },
 } as const;
 
@@ -72,6 +76,8 @@ export const LAB_SCOPE_FLAGS: Record<
   { dangerous: boolean; grantable: boolean }
 > = {
   "notes:delete": { dangerous: true, grantable: true },
+  // Every call spends credits.
+  "notes:summarise": { dangerous: true, grantable: true },
 };
 
 /** Every extra scope with its texts and flags, for the function catalogue. */

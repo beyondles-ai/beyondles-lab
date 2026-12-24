@@ -17,6 +17,8 @@ export type LabErrorStatus = 400 | 403 | 409 | 422 | 503;
 export const LAB_ERROR_CODES = {
   /** Summarising a note asks the platform's AI door, and this server has none. */
   ai_not_configured: 503,
+  /** The AI door is busy, away, or the package is used up. The door's own words go to nobody. */
+  ai_unavailable: 503,
 } satisfies Record<string, LabErrorStatus>;
 
 export type LabErrorCode = keyof typeof LAB_ERROR_CODES & string;

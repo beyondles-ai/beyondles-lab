@@ -7,41 +7,11 @@ import { z } from "zod";
  * import here, so the manifest and the OpenAPI builder can load it anywhere.
  */
 
-const visibilityRequest = z
-  .enum(["private", "organisation"])
-  .describe(
-    "Who sees the note. Left out: private to the acting person; a credential without a person must name 'organisation'.",
-  );
-
-export const noteInputSchema = z.object({
-  title: z.string().trim().min(1).max(200),
-  body: z.string().max(20_000).default(""),
-  visibility: visibilityRequest.optional(),
-});
-export type NoteInput = z.infer<typeof noteInputSchema>;
-
-export const noteUpdateSchema = z
-  .object({
-    title: z.string().trim().min(1).max(200).optional(),
-    body: z.string().max(20_000).optional(),
-    visibility: visibilityRequest.optional(),
-  })
-  .refine(
-    (v) =>
-      v.title !== undefined ||
-      v.body !== undefined ||
-      v.visibility !== undefined,
-    {
-      message: "Name at least one of title, body, visibility.",
-    },
-  );
-export type NoteUpdate = z.infer<typeof noteUpdateSchema>;
-
 /**
- * The inputs once the services work with the access lists (Dev #453). The two
- * old container fields are still read, so that a program may send back what it
- * was given: the service accepts a value that equals the current one and
- * refuses every other with 400, because sharing is changed in the share dialog.
+ * Who sees a note is no input (Dev #453). The two old container fields are
+ * still read, so that a program may send back what it was given: the service
+ * accepts a value that equals the current one and refuses every other with
+ * 400, because sharing is changed in the share dialog.
  */
 const echoedContainer = {
   visibility: z
@@ -96,7 +66,6 @@ export const noteSchema = z.object({
   collectionId: z.string().nullable(),
   access: z
     .object({ level: z.enum(["see", "use", "change", "owner"]) })
-    .optional()
     .describe("What the caller may do with the note."),
   createdAt: z.string().describe("ISO 8601"),
   updatedAt: z.string().describe("ISO 8601"),
@@ -106,6 +75,9 @@ export const noteEnvelope = z.object({ data: noteSchema });
 export const noteListEnvelope = z.object({ data: z.array(noteSchema) });
 export const deletedEnvelope = z.object({
   data: z.object({ id: z.string(), deleted: z.literal(true) }),
+});
+export const summaryEnvelope = z.object({
+  data: z.object({ id: z.string(), summary: z.string().describe("Plain text. Stored nowhere.") }),
 });
 export const expiredEnvelope = z.object({
   data: z.object({ deleted: z.number().int(), expired: z.number().int(), dryRun: z.boolean() }),

@@ -68,11 +68,16 @@ export const MEMORY_SOURCE = LAB_KEY;
  * A Lab with more objects adds one helper and one prefix per object type.
  */
 export function noteSourceRef(noteId: string): string {
-  return `note:${noteId}`;
+  return sourceRefOf("note", noteId);
+}
+
+/** The same for a thing of any type of the access registry: `<type>:<id>`. */
+export function sourceRefOf(type: string, id: string): string {
+  return `${type}:${id}`;
 }
 
 /** Every prefix this Lab writes under: the tenant deletion forgets each one. */
-export const MEMORY_REF_PREFIXES: readonly string[] = ["note:"];
+export const MEMORY_REF_PREFIXES: readonly string[] = ["note:", "note_section:"];
 
 export type LabEnvironment = "staging" | "production" | "unknown";
 

@@ -15,6 +15,7 @@ vi.mock("server-only", () => ({}));
 const noteCount = vi.fn<(args?: unknown) => Promise<number>>(async () => 0);
 vi.mock("@/lib/db", () => ({ db: { note: { count: (args?: unknown) => noteCount(args) } } }));
 
+import { accessRegistry } from "@/lib/access/registry";
 import { prismaRetentionStore } from "@/server/jobs/jobs";
 import { SCHEDULED_JOBS } from "@/server/jobs/heartbeat";
 import { RETENTION_REGISTRY } from "@/server/retention/registry";
@@ -47,12 +48,16 @@ describe("example: expire-notes worker route", () => {
 });
 
 describe("example: notes delete paths", () => {
-  it("the notes service deletes rows and forgets them in The Brain", () => {
+  it("no service of the example deletes a row itself, and The Brain follows every list", () => {
     const dir = path.join(root, "src", "server", "services");
-    expect(readdirSync(dir)).toContain("notes.ts");
-    const code = readFileSync(path.join(dir, "notes.ts"), "utf8");
-    expect(code).toMatch(/\.delete(Many)?\(/);
-    expect(code).toMatch(/\bforget\w*\(/);
+    const files = readdirSync(dir).filter((name) => /^notes?[.-]/.test(name));
+    expect(files.sort()).toEqual(["note-public.ts", "note-sections.ts", "note-summary.ts", "notes.ts"]);
+    // Trash and erasure go through the access lists, whose hooks forget in The Brain
+    // (src/lib/access/hooks.ts, proven in tests/db/memory-follows.db.test.ts).
+    for (const file of files) expect(readFileSync(path.join(dir, file), "utf8"), file).not.toMatch(/\.delete(Many)?\(/);
+    for (const type of Object.values(accessRegistry.types)) {
+      expect(Object.keys(type.hooks ?? {}).sort(), type.name).toEqual(["onAccessChanged", "onHidden", "onNarrowed", "onPurge"]);
+    }
   });
 
   it("the person deletion plan covers notes.ownerUserId", () => {

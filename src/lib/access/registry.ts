@@ -1,3 +1,4 @@
+import { memoryHooks } from "@/lib/access/hooks";
 import { ADMIN_LIKE_GROUPS } from "@/lib/access/lab-principals";
 import { LAB_KEY } from "@/lib/lab";
 import {
@@ -37,6 +38,7 @@ export const accessRegistry = defineAccessRegistry({
       // Notes are kept for a period (src/server/retention/registry.ts), also private ones.
       retention: { expires: true },
       offboardingFacts: plainFacts,
+      hooks: memoryHooks,
     },
     /** The example of a thing INSIDE another one: it follows the list of its note until it gets its own. */
     note_section: {
@@ -50,6 +52,7 @@ export const accessRegistry = defineAccessRegistry({
       labels: { en: "Section", de: "Abschnitt" },
       retention: { expires: true },
       offboardingFacts: plainFacts,
+      hooks: memoryHooks,
     },
   },
   companyKeys: {

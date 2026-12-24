@@ -11,7 +11,7 @@ import type {
   ScreenHelpers,
 } from "@/lib/doors/manifest";
 import type { AreaId } from "@/lib/areas";
-import { TOOL_PREFIX } from "@/lib/lab";
+import { LAB_KEY, TOOL_PREFIX } from "@/lib/lab";
 import type { Scope } from "@/lib/scopes";
 import {
   deletedEnvelope,
@@ -19,10 +19,17 @@ import {
   expiredEnvelope,
   listNotesQuerySchema,
   noteEnvelope,
-  noteInputSchema,
+  noteCreateSchema,
   noteListEnvelope,
-  noteUpdateSchema,
+  notePatchSchema,
+  summaryEnvelope,
 } from "@/server/schemas/notes";
+import {
+  sectionEnvelope,
+  sectionInputSchema,
+  sectionListEnvelope,
+  sectionUpdateSchema,
+} from "@/server/schemas/note-sections";
 
 /**
  * THE FUNCTIONS MANIFEST — every function of this Lab, and where each door
@@ -42,7 +49,9 @@ import {
  * a test fails when it is stale.
  *
  * Key = the service export's name. `scopes` = what a MACHINE credential needs
- * (the screen is limited by the container rules instead). `area` = the
+ * (the screen is limited by the access lists instead). `access` = what the
+ * caller needs ON THE THING (Dev #453): the type and the level on its access
+ * list. Both count, one never replaces the other. `area` = the
  * product area the function belongs to (`src/lib/areas.ts`, card #495):
  * REQUIRED on every entry, also screen-only and worker ones. A Beyondles key
  * with `<area>:read` passes where an entry of that area requires `read`, and
@@ -99,15 +108,6 @@ const NOTES_ARE_RAW_MATERIAL: MemoryDoor = {
   excluded:
     "Example notes are raw material, not results; The Brain takes results only.",
 };
-/**
- * The note sections and the public page exist as signatures only (Dev #453,
- * `src/server/services/note-sections.ts` and `note-public.ts`): each of them
- * throws. No door may lead to a function that cannot answer, so every door is
- * excluded with that reason until the services on the access lists are in. The
- * form actions exist already, so they are named.
- */
-const NOT_BUILT_YET =
-  "Not available yet: only the signature exists (Dev #453). The door opens together with the service on the access lists.";
 const KEYS_ARE_NOT_KNOWLEDGE: MemoryDoor = {
   excluded: "Credentials are never knowledge.",
 };
@@ -117,6 +117,7 @@ export const FUNCTIONS = {
     service: "notes",
     area: "notes",
     scopes: ["read"],
+    access: { kind: "list", type: "note", level: "see" },
     screen: { page: "/notes" },
     rest: {
       method: "GET",
@@ -132,6 +133,7 @@ export const FUNCTIONS = {
     service: "notes",
     area: "notes",
     scopes: ["read"],
+    access: { kind: "thing", type: "note", level: "see", idParam: "noteId" },
     screen: { page: "/notes/[noteId]" },
     rest: {
       method: "GET",
@@ -146,12 +148,13 @@ export const FUNCTIONS = {
     service: "notes",
     area: "notes",
     scopes: ["write"],
+    access: { kind: "create", type: "note" },
     screen: { action: "createNoteAction" },
     rest: {
       method: "POST",
       path: "/api/v1/notes",
       summary: "Create a note",
-      body: noteInputSchema,
+      body: noteCreateSchema,
       response: noteEnvelope,
       status: 201,
     },
@@ -162,12 +165,13 @@ export const FUNCTIONS = {
     service: "notes",
     area: "notes",
     scopes: ["write"],
+    access: { kind: "thing", type: "note", level: "change", idParam: "noteId" },
     screen: { action: "updateNoteAction" },
     rest: {
       method: "PATCH",
       path: "/api/v1/notes/{noteId}",
-      summary: "Change a note's title, text or container",
-      body: noteUpdateSchema,
+      summary: "Change a note's title or text",
+      body: notePatchSchema,
       response: noteEnvelope,
     },
     mcp: { tool: `${TOOL_PREFIX}update_note` },
@@ -177,20 +181,38 @@ export const FUNCTIONS = {
     service: "notes",
     area: "notes",
     scopes: ["write", "notes:delete"],
+    access: { kind: "thing", type: "note", level: "change", idParam: "noteId" },
     screen: { action: "deleteNoteAction" },
     rest: {
       method: "DELETE",
       path: "/api/v1/notes/{noteId}",
-      summary: "Delete a note permanently",
+      summary: "Move a note to the trash",
       response: deletedEnvelope,
     },
     mcp: { tool: `${TOOL_PREFIX}delete_note` },
+    memory: NOTES_ARE_RAW_MATERIAL,
+  },
+  summariseNote: {
+    service: "note-summary",
+    area: "notes",
+    scopes: ["read", "notes:summarise"],
+    access: { kind: "thing", type: "note", level: "use", idParam: "noteId" },
+    effects: ["cost"],
+    screen: { action: "summariseNoteAction" },
+    rest: {
+      method: "POST",
+      path: "/api/v1/notes/{noteId}/summarise",
+      summary: "Summarise a note with AI (spends credits)",
+      response: summaryEnvelope,
+    },
+    mcp: { tool: `${TOOL_PREFIX}summarise_note` },
     memory: NOTES_ARE_RAW_MATERIAL,
   },
   countVisibleNotes: {
     service: "notes",
     area: "notes",
     scopes: ["read"],
+    access: { kind: "list", type: "note", level: "see" },
     screen: { page: "/" },
     rest: {
       excluded:
@@ -203,18 +225,19 @@ export const FUNCTIONS = {
     service: "notes",
     area: "notes",
     scopes: ["write", "notes:delete"],
+    access: { kind: "service", callers: [LAB_KEY] },
     trigger: "worker",
     screen: { excluded: "Scheduled job without a person; nobody clicks it." },
     rest: {
       method: "POST",
       path: "/api/v1/worker/expire-notes",
-      summary: "Worker job: delete organisation notes older than N days",
+      summary: "Worker job: erase notes of the Lab itself older than N days",
       body: expireNotesSchema,
       response: expiredEnvelope,
     },
     mcp: {
       excluded:
-        "Worker-triggered job; an agent deletes single notes with delete_note.",
+        "Worker-triggered job; an agent moves single notes to the trash with delete_note.",
     },
     memory: NOTES_ARE_RAW_MATERIAL,
   },
@@ -222,60 +245,105 @@ export const FUNCTIONS = {
     service: "note-sections",
     area: "notes",
     scopes: ["read"],
-    screen: { excluded: NOT_BUILT_YET },
-    rest: { excluded: NOT_BUILT_YET },
-    mcp: { excluded: NOT_BUILT_YET },
+    access: { kind: "list", type: "note_section", level: "see" },
+    screen: { page: "/notes/[noteId]" },
+    rest: {
+      method: "GET",
+      path: "/api/v1/notes/{noteId}/sections",
+      summary: "List the sections of a note the caller sees",
+      response: sectionListEnvelope,
+    },
+    mcp: { tool: `${TOOL_PREFIX}list_note_sections` },
     memory: NOTES_ARE_RAW_MATERIAL,
   },
   getNoteSection: {
     service: "note-sections",
     area: "notes",
     scopes: ["read"],
-    screen: { excluded: NOT_BUILT_YET },
-    rest: { excluded: NOT_BUILT_YET },
-    mcp: { excluded: NOT_BUILT_YET },
+    access: { kind: "thing", type: "note_section", level: "see", idParam: "sectionId" },
+    screen: { page: "/notes/sections/[sectionId]" },
+    rest: {
+      method: "GET",
+      path: "/api/v1/notes/{noteId}/sections/{sectionId}",
+      summary: "Read one section of a note",
+      response: sectionEnvelope,
+    },
+    mcp: { tool: `${TOOL_PREFIX}get_note_section` },
     memory: NOTES_ARE_RAW_MATERIAL,
   },
   createNoteSection: {
     service: "note-sections",
     area: "notes",
     scopes: ["write"],
+    access: {
+      kind: "create",
+      type: "note_section",
+      inside: { type: "note", level: "change", idParam: "noteId" },
+    },
     screen: { action: "createNoteSectionAction" },
-    rest: { excluded: NOT_BUILT_YET },
-    mcp: { excluded: NOT_BUILT_YET },
+    rest: {
+      method: "POST",
+      path: "/api/v1/notes/{noteId}/sections",
+      summary: "Add a section to a note",
+      body: sectionInputSchema,
+      response: sectionEnvelope,
+      status: 201,
+    },
+    mcp: { tool: `${TOOL_PREFIX}create_note_section` },
     memory: NOTES_ARE_RAW_MATERIAL,
   },
   updateNoteSection: {
     service: "note-sections",
     area: "notes",
     scopes: ["write"],
+    access: { kind: "thing", type: "note_section", level: "change", idParam: "sectionId" },
     screen: { action: "updateNoteSectionAction" },
-    rest: { excluded: NOT_BUILT_YET },
-    mcp: { excluded: NOT_BUILT_YET },
+    rest: {
+      method: "PATCH",
+      path: "/api/v1/notes/{noteId}/sections/{sectionId}",
+      summary: "Change a section's title or text",
+      body: sectionUpdateSchema,
+      response: sectionEnvelope,
+    },
+    mcp: { tool: `${TOOL_PREFIX}update_note_section` },
     memory: NOTES_ARE_RAW_MATERIAL,
   },
   deleteNoteSection: {
     service: "note-sections",
     area: "notes",
     scopes: ["write", "notes:delete"],
+    access: { kind: "thing", type: "note_section", level: "change", idParam: "sectionId" },
     screen: { action: "deleteNoteSectionAction" },
-    rest: { excluded: NOT_BUILT_YET },
-    mcp: { excluded: NOT_BUILT_YET },
+    rest: {
+      method: "DELETE",
+      path: "/api/v1/notes/{noteId}/sections/{sectionId}",
+      summary: "Move a section to the trash",
+      response: deletedEnvelope,
+    },
+    mcp: { tool: `${TOOL_PREFIX}delete_note_section` },
     memory: NOTES_ARE_RAW_MATERIAL,
   },
   getPublicNote: {
     service: "note-public",
     area: "notes",
     scopes: ["read"],
-    screen: { excluded: NOT_BUILT_YET },
-    rest: { excluded: NOT_BUILT_YET },
-    mcp: { excluded: NOT_BUILT_YET },
+    access: { kind: "public", type: "note", level: "see" },
+    screen: { page: "/p/[id]" },
+    rest: {
+      excluded:
+        "The page for people without a sign-in; a program reads the note with GET /api/v1/notes/{noteId}.",
+    },
+    mcp: {
+      excluded:
+        "The page for people without a sign-in; agents use get_note.",
+    },
     memory: NOTES_ARE_RAW_MATERIAL,
   },
   listApiKeys: {
     service: "api-keys",
     area: "keys",
     scopes: ["read"],
+    access: { kind: "role", needs: "product-admin" },
     screen: { page: "/settings" },
     rest: { excluded: KEYS_ARE_FOR_PEOPLE },
     mcp: { excluded: KEYS_ARE_FOR_PEOPLE },
@@ -285,6 +353,7 @@ export const FUNCTIONS = {
     service: "api-keys",
     area: "keys",
     scopes: ["write"],
+    access: { kind: "role", needs: "product-admin" },
     screen: { action: "createApiKeyAction" },
     rest: { excluded: KEYS_ARE_FOR_PEOPLE },
     mcp: { excluded: KEYS_ARE_FOR_PEOPLE },
@@ -294,6 +363,7 @@ export const FUNCTIONS = {
     service: "api-keys",
     area: "keys",
     scopes: ["write"],
+    access: { kind: "role", needs: "product-admin" },
     screen: { action: "revokeApiKeyAction" },
     rest: { excluded: KEYS_ARE_FOR_PEOPLE },
     mcp: { excluded: KEYS_ARE_FOR_PEOPLE },
