@@ -51,14 +51,42 @@ function everShared(type: AccessType, at = "t"): string {
   ].join(" OR ")})`;
 }
 
-/** The things of a person that nobody else ever saw, with nothing inside that concerns somebody else. */
+/**
+ * SQL: the same question for a thing on its own, so also about what it lies
+ * in. A section that follows its note is seen by whoever sees the note, and its
+ * own row says nothing about that: `firstSharedAt` stays empty when the note is
+ * shared later. A list of its own ends that, `inherits` is false then.
+ */
+function seenByOthers(type: AccessType, at = "t"): string {
+  return `(${everShared(type, at)} OR ${seenThroughParent(type, at)})`;
+}
+
+function seenThroughParent(type: AccessType, at: string): string {
+  const { columns, parent } = accessRegistry.types[type];
+  if (parent === undefined) return "false";
+  const name = parent.type as AccessType;
+  const around = accessRegistry.types[name];
+  const above = `${at}a`;
+  const before = SHARED_BEFORE_THE_LISTS[name];
+  // Not what else lies in the parent: a section somebody reads does not open the one beside it.
+  const seen = [
+    `${above}."${around.columns.firstSharedAt}" IS NOT NULL`,
+    ...(before === undefined ? [] : [`${above}.${before}`]),
+    `lower(${above}."${around.columns.ownerUserId}") IS DISTINCT FROM $2`,
+    seenThroughParent(name, above),
+  ].join(" OR ");
+  return `(${at}."${columns.inherits}" AND EXISTS (SELECT 1 FROM "${around.table}" ${above}
+      WHERE ${above}.id = ${at}."${parent.column}" AND (${seen})))`;
+}
+
+/** The things of a person that nobody else ever saw, with nothing in or around it that concerns somebody else. */
 export async function neverShared(
   sql: SqlExecutor,
   { organisationId, type, userId }: Whose,
 ): Promise<string[]> {
   const rows = await sql.query<{ id: string }>(
     `SELECT t.id FROM "${accessRegistry.types[type].table}" t
-      WHERE lower(t."organisationId") = $1 AND lower(t."ownerUserId") = $2 AND NOT ${everShared(type)} ORDER BY t.id`,
+      WHERE lower(t."organisationId") = $1 AND lower(t."ownerUserId") = $2 AND NOT ${seenByOthers(type)} ORDER BY t.id`,
     [organisationId.toLowerCase(), userId.toLowerCase()],
   );
   return rows.map((row) => row.id);
@@ -140,7 +168,7 @@ export async function handOver(
   );
   const things = await sql.query<{ id: string }>(
     `SELECT t.id FROM "${table}" t
-      WHERE lower(t."organisationId") = $1 AND t."ownerUserId" = $2 ${input.everSharedOnly ? `AND ${everShared(type)}` : ""} ORDER BY t.id`,
+      WHERE lower(t."organisationId") = $1 AND t."ownerUserId" = $2 ${input.everSharedOnly ? `AND ${seenByOthers(type)}` : ""} ORDER BY t.id`,
     [organisationId, from],
   );
   if (things.length === 0) return 0;

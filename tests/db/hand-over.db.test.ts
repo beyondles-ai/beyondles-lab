@@ -222,9 +222,48 @@ describe.skipIf(!url)("handing things over", () => {
     expect(await row("note_sections", secret)).toBeUndefined();
   });
 
+  it("asks who sees the note around a section that follows it", async () => {
+    const mine = { ownerUserId: leaver, inherits: true };
+    const ofColleague = await seedThing(client, org, {
+      ownerUserId: colleague,
+    });
+    const ofPlace = await seedThing(client, org, { managedBy: org.place });
+    const seen = [
+      await seedThing(client, org, { ...mine, noteId: ofColleague }),
+      await seedThing(client, org, { ...mine, noteId: ofPlace }),
+    ];
+    // This note stays for the section somebody else reads. Nobody but the person ever saw the other two.
+    const own = await seedThing(client, org, { ownerUserId: leaver });
+    const read = await seedThing(client, org, {
+      ownerUserId: leaver,
+      noteId: own,
+      entries: [[`user:${colleague}`, "see"]],
+    });
+    const unseen = [
+      await seedThing(client, org, { ...mine, noteId: own }),
+      await seedThing(client, org, {
+        ownerUserId: leaver,
+        noteId: ofColleague,
+      }),
+    ];
+
+    expect(
+      (await deletePerson(org.id, leaver, successor, randomUUID())).failures,
+    ).toEqual([]);
+
+    for (const id of [...seen, read])
+      expect((await row("note_sections", id))?.owner).toBe(successor);
+    expect((await row("notes", own))?.owner).toBe(successor);
+    for (const id of unseen)
+      expect(await row("note_sections", id)).toBeUndefined();
+  });
+
   it("erases what nobody else ever saw together with everything the lists hold about it", async () => {
     const id = await seedThing(client, org, { ownerUserId: leaver });
-    const part = await seedThing(client, org, { ownerUserId: leaver, noteId: id });
+    const part = await seedThing(client, org, {
+      ownerUserId: leaver,
+      noteId: id,
+    });
     const follows = await seedThing(client, org, { noteId: id });
     for (const [type, thing] of [
       ["note", id],

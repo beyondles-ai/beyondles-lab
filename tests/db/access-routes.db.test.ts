@@ -66,6 +66,8 @@ const { __clearIntrospectionCacheForTests } = await import("@/lib/auth");
 const { __resetOboDoorForTests } = await import("@/lib/tool-door/obo-door");
 const { accessOutboxInput, startAccessOutbox } =
   await import("@/server/access/outbox");
+const { deletePerson } =
+  await import("@/server/services/platform-delete-member");
 const access = await import("@/app/api/access/[...path]/route");
 const service = await import("@/app/api/platform/access/[...path]/route");
 const offboarding =
@@ -1229,6 +1231,42 @@ describe.skipIf(!url)("the access routes", () => {
         (await db.note.findUniqueOrThrow({ where: { id } })).ownerUserId,
       ).toBe(leaver);
     }, 60_000);
+  });
+
+  it("keeps a section that followed a shared note when its owner is erased, also after a list of its own", async () => {
+    const id = await note();
+    const part = await seedThing(client, org, { noteId: id });
+    for (const [path, patch] of [
+      [`note_section/${part}`, { expectedVersion: 1, inherits: false }],
+      [`note_section/${part}`, { expectedVersion: 2, inherits: true }],
+      [
+        `note/${id}`,
+        {
+          expectedVersion: 1,
+          set: [{ principal: `user:${ben}`, level: "see" }],
+        },
+      ],
+    ] as const) {
+      const { status, text } = await as(anna)("PUT", path, patch);
+      expect(status, text).toBe(200);
+    }
+    // Its own row does not say that anybody saw it: Ben reads it through the note.
+    expect(
+      await db.noteSection.findUniqueOrThrow({ where: { id: part } }),
+    ).toMatchObject({ ownerUserId: anna, inherits: true, firstSharedAt: null });
+    expect((await as(ben)("GET", `note_section/${part}`)).status).toBe(200);
+
+    expect(
+      (await deletePerson(org.id, anna, cem, randomUUID())).failures,
+    ).toEqual([]);
+
+    expect(await db.note.findUnique({ where: { id } })).toMatchObject({
+      ownerUserId: cem,
+    });
+    expect(
+      await db.noteSection.findUnique({ where: { id: part } }),
+    ).toMatchObject({ ownerUserId: cem });
+    expect((await as(ben)("GET", `note_section/${part}`)).status).toBe(200);
   });
 
   it("asks the platform at its own address only", () => {

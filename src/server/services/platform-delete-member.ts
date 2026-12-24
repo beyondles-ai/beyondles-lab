@@ -38,9 +38,10 @@ import { brainDeletionItem, type DeletionItem } from "@/server/services/platform
  * filter can be undefined (the route validates both as uuids, and this
  * service refuses an empty value). What nobody but the person ever saw is
  * deleted (`eraseNeverShared`); what was ever shared is reassigned (`handOver`).
- * Both ask the same question, `everShared` in src/lib/access/hand-over.ts. It
+ * Both ask the same question, `seenByOthers` in src/lib/access/hand-over.ts. It
  * looks inside a thing too: a note only its owner sees may hold a section the
  * whole organisation reads, and deleting the note would delete that section.
+ * And it looks around it: whoever reads a note reads the sections that follow it.
  *
  * The access lists (contract 18.5): entries, waiting entries and blocked marks
  * of the person go, the person leaves every circle, and whoever granted, asked
@@ -68,6 +69,44 @@ export interface PersonPlanEntry {
 }
 
 export const PERSON_PLAN: readonly PersonPlanEntry[] = [
+  // The sections before the notes: whether anybody saw a section that follows its note
+  // is asked of the note, and the note has to be still the person's for that.
+  {
+    id: "note_sections_private",
+    table: "note_sections",
+    column: "ownerUserId",
+    treatment: "delete_rows",
+    scope: "never shared, nor the note it follows (visible to nobody else)",
+  },
+  {
+    id: "note_sections_shared",
+    table: "note_sections",
+    column: "ownerUserId",
+    treatment: "reassign",
+    scope: "ever shared, itself or through the note it follows, owner set to the successor",
+  },
+  {
+    id: "note_sections_created_by",
+    table: "note_sections",
+    column: "createdBy",
+    treatment: "anonymise",
+    scope: "creator set to NULL",
+  },
+  {
+    id: "note_sections_deleted_by",
+    table: "note_sections",
+    column: "deletedBy",
+    treatment: "anonymise",
+    scope: "who trashed it set to NULL",
+  },
+  {
+    id: "note_sections_managed_by",
+    table: "note_sections",
+    column: "managedBy",
+    treatment: "not_personal",
+    scope: "none",
+    reason: "Names a group or a place that manages the section, never one person (a check of migration 0004).",
+  },
   {
     id: "notes_private",
     table: "notes",
@@ -103,42 +142,6 @@ export const PERSON_PLAN: readonly PersonPlanEntry[] = [
     treatment: "not_personal",
     scope: "none",
     reason: "Names a group or a place that manages the note, never one person (a check of migration 0004).",
-  },
-  {
-    id: "note_sections_private",
-    table: "note_sections",
-    column: "ownerUserId",
-    treatment: "delete_rows",
-    scope: "own list and never shared (visible to nobody else)",
-  },
-  {
-    id: "note_sections_shared",
-    table: "note_sections",
-    column: "ownerUserId",
-    treatment: "reassign",
-    scope: "ever shared, owner set to the successor",
-  },
-  {
-    id: "note_sections_created_by",
-    table: "note_sections",
-    column: "createdBy",
-    treatment: "anonymise",
-    scope: "creator set to NULL",
-  },
-  {
-    id: "note_sections_deleted_by",
-    table: "note_sections",
-    column: "deletedBy",
-    treatment: "anonymise",
-    scope: "who trashed it set to NULL",
-  },
-  {
-    id: "note_sections_managed_by",
-    table: "note_sections",
-    column: "managedBy",
-    treatment: "not_personal",
-    scope: "none",
-    reason: "Names a group or a place that manages the section, never one person (a check of migration 0004).",
   },
   {
     id: "access_blocked_principal",
