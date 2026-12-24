@@ -59,6 +59,7 @@ server — see `src/lib/jwt-guard.ts`.
 | `src/lib/platform/access.ts` | level 2: product access, teams and roles (platform) |
 | `src/lib/access/` | level 3: the access list of every thing. `registry.ts` (which things carry a list), `lab-principals.ts` (groups only this Lab knows), `labels.ts` and `hooks.ts` are the Lab's; the rest is frame (docs/FRAME.md section 3) |
 | `docs/ACCESS-LISTS.md` | how a Lab with the old columns moves to the access lists |
+| `docs/ACCESS-PERFORMANCE.md` | how fast the access lists are, measured, and how to measure again |
 | `src/lib/platform/llm.ts`, `mail.ts` | AI and mail through the platform door (`aiRefusalCode` for the package stop, docs/FRAME.md 4.1; `aiBusyCode` for a busy door, 4.2) |
 | `src/lib/platform/customer-mail.ts` | optional: mail to the customer's own customers from their own sender address, never `strictFrom` (docs/FRAME.md 9.3) |
 | `src/lib/subject-erasure.ts` | optional: who may erase a data subject's records, and the counts-only audit line (docs/FRAME.md 9.4) |
