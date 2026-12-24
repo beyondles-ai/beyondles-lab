@@ -2636,7 +2636,7 @@ test; only the rest is review.
   turns a 404 into a 200. Enforced by: check block 13.
 - **14 Memory door.** The shared Brain client and the wrapper exist, every
   manifest entry declares `memory`, and once a function writes, every delete
-  path forgets (section 4a). Why: a deleted record must not live on as
+  path forgets, the hooks of the access registry included (section 4a). Why: a deleted record must not live on as
   knowledge. Enforced by: check block 14.
 - **15 Customer surfaces.** No token count and no cost, euro or cents name
   tied to usage, AI, model, credit, door or platform on the three doors and

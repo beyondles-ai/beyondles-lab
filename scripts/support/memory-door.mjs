@@ -17,7 +17,9 @@
  *     deletion, the person deletion, and every service file of a writing
  *     function that deletes rows. The person deletion alone may instead
  *     export `PERSON_DELETION_FORGETS_NOTHING` with a written reason (at
- *     least 60 characters) when no Brain entry holds a person.
+ *     least 60 characters) when no Brain entry holds a person. A thing with an
+ *     access list leaves through the shared package (trash, lock, purge) and
+ *     changes its circle there, so its registry carries hooks that forget.
  *
  * `FUNCTIONS` may be built from spreads (`...CORE_FUNCTIONS`) of constant
  * objects in other files; each is read, and one that cannot be read fails.
@@ -35,6 +37,8 @@ const MANIFEST = "src/server/functions.manifest.ts";
 const WRAPPER = "src/lib/platform/memory.ts";
 const CLIENT_DEST = "src/lib/brain-client";
 const PERSON_DELETE_PATH = "src/server/services/platform-delete-member.ts";
+const REGISTRY = "src/lib/access/registry.ts";
+const HOOKS = "src/lib/access/hooks.ts";
 const DELETE_PATHS = ["src/server/services/platform-delete.ts", PERSON_DELETE_PATH];
 
 /**
@@ -441,6 +445,12 @@ export function memoryDoorFindings(io) {
       const text = code(io.read(rel));
       if (DELETE_STATEMENT.test(text) && !FORGET_CALL.test(text))
         fail(`${rel} writes to The Brain and deletes rows, but never forgets (call forgetDeletedObjects after the delete)`);
+    }
+    if (io.exists(REGISTRY)) {
+      const registry = code(io.read(REGISTRY));
+      const hooks = io.exists(HOOKS) ? code(io.read(HOOKS)) : "";
+      if (!/\bhooks\b\s*[:,}]/.test(registry) || !FORGET_CALL.test(`${registry}\n${hooks}`))
+        fail(`${REGISTRY}: the Lab writes to The Brain, but no type has hooks that forget when a thing is trashed, purged or shared with fewer people (see ${HOOKS})`);
     }
   }
   return findings;

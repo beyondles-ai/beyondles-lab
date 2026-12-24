@@ -35,7 +35,15 @@ function repoWith(overrides: Record<string, string | null>) {
 
 const MANIFEST = "src/server/functions.manifest.ts";
 const manifest = real.read(MANIFEST);
-const notes = real.read("src/server/services/notes.ts");
+const REGISTRY = "src/lib/access/registry.ts";
+const HOOKS = "src/lib/access/hooks.ts";
+/** A service that deletes rows itself, past the access lists. */
+const OWN_DELETE = `import { forgetDeletedObjects } from "@/lib/platform/memory";
+export async function drop(id: string) {
+  await db.note.deleteMany({ where: { id } });
+  await forgetDeletedObjects("org", [id]);
+}
+`;
 
 /** The manifest with `listNotes` declaring a write instead of the exclusion. */
 const listNotesWrites = manifest.replace(
@@ -101,7 +109,7 @@ describe("memory door rule (check:frame block 14)", () => {
         [MANIFEST]: listNotesWrites,
         "src/server/services/platform-delete.ts": stripForget(real.read("src/server/services/platform-delete.ts")),
         "src/server/services/platform-delete-member.ts": stripForget(real.read("src/server/services/platform-delete-member.ts")),
-        "src/server/services/notes.ts": stripForget(notes),
+        "src/server/services/notes.ts": stripForget(OWN_DELETE),
       }),
     );
     expect(findings).toEqual([
@@ -112,9 +120,24 @@ describe("memory door rule (check:frame block 14)", () => {
   });
 
   it("does not count a forget that only sits in a comment", () => {
-    const commented = notes.replace(/await forgetDeletedObjects\(/g, "// forgetDeletedObjects(\n  void (");
+    const commented = OWN_DELETE.replace(/await forgetDeletedObjects\(/g, "// forgetDeletedObjects(\n  void (");
     const findings = memoryDoorFindings(repoWith({ [MANIFEST]: listNotesWrites, "src/server/services/notes.ts": commented }));
     expect(findings.join("\n")).toMatch(/notes\.ts writes to The Brain and deletes rows, but never forgets/);
+  });
+
+  it("fails a writing Lab whose things leave the lists without a forget", () => {
+    const writing = { [MANIFEST]: listNotesWrites };
+    const wanted = /src\/lib\/access\/registry\.ts: .*forget/;
+    const noCall = real.read(HOOKS).replace(/forgetDeletedObjects\(/g, "noop(");
+    expect(memoryDoorFindings(repoWith({ ...writing, [HOOKS]: noCall })).join("\n")).toMatch(wanted);
+    const inComment = real.read(HOOKS).replace(/await forgetDeletedObjects\(/g, "// forgetDeletedObjects(\n void (");
+    expect(memoryDoorFindings(repoWith({ ...writing, [HOOKS]: inComment })).join("\n")).toMatch(wanted);
+    const noHooks = real.read(REGISTRY).replace(/hooks: memoryHooks,/g, "");
+    expect(noHooks).not.toBe(real.read(REGISTRY));
+    expect(memoryDoorFindings(repoWith({ ...writing, [REGISTRY]: noHooks })).join("\n")).toMatch(wanted);
+    // A Lab that writes nothing owes nothing, and one without lists yet is judged by its services.
+    expect(memoryDoorFindings(repoWith({ [REGISTRY]: noHooks }))).toEqual([]);
+    expect(memoryDoorFindings(repoWith({ ...writing, [REGISTRY]: null, [HOOKS]: null }))).toEqual([]);
   });
 
   it("a storage or map delete is no row delete; every row delete still counts", () => {
