@@ -14,6 +14,7 @@ import {
   seedSection,
   type SeededOrg,
 } from "./seed";
+import { actorOf, seedThing } from "./actors";
 
 /**
  * Ownership goes to a successor through the shared package only: the derived
@@ -27,6 +28,7 @@ const { db } = await import("@/lib/db");
 const { reassignOwner } = await import("@/server/services/platform-reassign");
 const { deletePerson } =
   await import("@/server/services/platform-delete-member");
+const { getNoteSection } = await import("@/server/services/note-sections");
 
 describe.skipIf(!url)("handing things over", () => {
   const client = new Client({ connectionString: url });
@@ -164,5 +166,87 @@ describe.skipIf(!url)("handing things over", () => {
     }
     // The protocol keeps the change without the person.
     expect(JSON.stringify(await events(id))).not.toContain(leaver);
+  });
+
+  /** Every row the lists hold about one thing. */
+  const listRows = async (id: string) => {
+    const found: string[] = [];
+    for (const table of [
+      "access_entries",
+      "access_pending_entries",
+      "access_blocked",
+      "access_consents",
+    ]) {
+      const { rows } = await client.query(
+        `SELECT 1 FROM ${table} WHERE organisation_id = $1 AND object_id = $2`,
+        [org.id, id],
+      );
+      found.push(...rows.map(() => table));
+    }
+    return found;
+  };
+
+  it("keeps a note nobody else ever saw when a section inside it was shared, or belongs to somebody else", async () => {
+    const mine = { ownerUserId: leaver };
+    const ofCompany = await seedThing(client, org, mine);
+    const forAll = await seedThing(client, org, {
+      ...mine,
+      noteId: ofCompany,
+      entries: [[`org:${org.id}`, "see"]],
+    });
+    const secret = await seedThing(client, org, { ...mine, noteId: ofCompany });
+    const ofColleague = await seedThing(client, org, mine);
+    const theirs = await seedThing(client, org, {
+      noteId: ofColleague,
+      ownerUserId: colleague,
+    });
+    const ofPlace = await seedThing(client, org, mine);
+    const managed = await seedThing(client, org, {
+      noteId: ofPlace,
+      managedBy: org.place,
+    });
+
+    expect(
+      (await deletePerson(org.id, leaver, successor, randomUUID())).failures,
+    ).toEqual([]);
+
+    for (const id of [ofCompany, ofColleague, ofPlace])
+      expect((await row("notes", id))?.owner).toBe(successor);
+    expect((await row("note_sections", forAll))?.owner).toBe(successor);
+    expect((await row("note_sections", theirs))?.owner).toBe(colleague);
+    expect(await row("note_sections", managed)).toBeDefined();
+    // Whoever could read the shared section still can.
+    const reader = await actorOf(org.id, { userId: colleague });
+    expect((await getNoteSection(reader, forAll)).id).toBe(forAll);
+    // The section nobody else ever saw goes with the person, also out of a note that stays.
+    expect(await row("note_sections", secret)).toBeUndefined();
+  });
+
+  it("erases what nobody else ever saw together with everything the lists hold about it", async () => {
+    const id = await seedThing(client, org, { ownerUserId: leaver });
+    const part = await seedThing(client, org, { ownerUserId: leaver, noteId: id });
+    const follows = await seedThing(client, org, { noteId: id });
+    for (const [type, thing] of [
+      ["note", id],
+      ["note_section", part],
+      ["note_section", follows],
+    ]) {
+      await client.query(
+        `INSERT INTO access_pending_entries (organisation_id, object_type, object_id, principal, level, asked_by)
+         VALUES ($1, $2, $3, 'user:' || $4, 'see', $5)`,
+        [org.id, type, thing, colleague, leaver],
+      );
+      await client.query(
+        `INSERT INTO access_blocked (organisation_id, object_type, object_id, principal, blocked_by)
+         VALUES ($1, $2, $3, 'user:' || $4, $5)`,
+        [org.id, type, thing, colleague, leaver],
+      );
+    }
+    expect(
+      (await deletePerson(org.id, leaver, successor, randomUUID())).failures,
+    ).toEqual([]);
+    expect(await row("notes", id)).toBeUndefined();
+    for (const thing of [id, part, follows])
+      expect(await listRows(thing), thing).toEqual([]);
   });
 });

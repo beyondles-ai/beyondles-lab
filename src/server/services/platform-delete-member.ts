@@ -2,7 +2,7 @@ import "server-only";
 
 import type { Prisma } from "@prisma/client";
 
-import { handOver } from "@/lib/access/hand-over";
+import { eraseNeverShared, handOver, neverShared } from "@/lib/access/hand-over";
 import { writesClosed } from "@/lib/access/maintenance";
 import { accessRegistry } from "@/lib/access/registry";
 import { db } from "@/lib/db";
@@ -36,12 +36,11 @@ import { brainDeletionItem, type DeletionItem } from "@/server/services/platform
  *
  * Every statement is scoped to the organisation AND the person; neither
  * filter can be undefined (the route validates both as uuids, and this
- * service refuses an empty value). The template's `Note` rows are owned by
- * the person with a visibility: PRIVATE ones that were never shared were
- * visible to nobody else and are deleted; COLLECTION and ORGANISATION ones, and
- * whatever a list ever showed to somebody else (`firstSharedAt`), are
- * reassigned. Without the second half a note shared by a list would be erased,
- * because its old column still says PRIVATE.
+ * service refuses an empty value). What nobody but the person ever saw is
+ * deleted (`eraseNeverShared`); what was ever shared is reassigned (`handOver`).
+ * Both ask the same question, `everShared` in src/lib/access/hand-over.ts. It
+ * looks inside a thing too: a note only its owner sees may hold a section the
+ * whole organisation reads, and deleting the note would delete that section.
  *
  * The access lists (contract 18.5): entries, waiting entries and blocked marks
  * of the person go, the person leaves every circle, and whoever granted, asked
@@ -74,14 +73,14 @@ export const PERSON_PLAN: readonly PersonPlanEntry[] = [
     table: "notes",
     column: "ownerUserId",
     treatment: "delete_rows",
-    scope: "visibility PRIVATE and never shared (visible to nobody else)",
+    scope: "never shared, nor anything inside (visible to nobody else), with its rows on the lists",
   },
   {
     id: "notes_shared",
     table: "notes",
     column: "ownerUserId",
     treatment: "reassign",
-    scope: "visibility COLLECTION or ORGANISATION, or ever shared by a list, owner set to the successor",
+    scope: "ever shared, or with a section inside that was shared or is somebody else's, owner set to the successor",
   },
   {
     id: "notes_created_by",
@@ -317,9 +316,6 @@ const ci = (userId: string) => ({
 /** Where the database wants a person and there is none any more. The shared package writes the same value. */
 const NOBODY = "00000000-0000-0000-0000-000000000000";
 
-/** "Only me", and no list ever showed it to anybody else. */
-const NEVER_SHARED = { visibility: "PRIVATE" as const, firstSharedAt: null };
-
 /** The access tables hold both ids in lower case (checks of migration 0004), so they compare exactly. */
 const listScope = ({ organisationId, userId }: PersonScope) => {
   const person = userId.toLowerCase();
@@ -362,24 +358,16 @@ async function eraseFromLists(tx: Prisma.TransactionClient, scope: PersonScope):
  * organisation AND the person.
  */
 export const PERSON_EXECUTORS: Record<string, PersonExecutor> = {
-  notes_private: async (tx, { organisationId, userId }) =>
-    (
-      await tx.note.deleteMany({
-        where: {
-          organisationId,
-          ownerUserId: ci(userId),
-          ...NEVER_SHARED,
-        },
-      })
-    ).count,
+  notes_private: (tx, { organisationId, userId }) =>
+    eraseNeverShared(fromPrisma(tx), { organisationId, type: "note", userId }),
   notes_shared: (tx, { organisationId, userId, toUserId }) =>
     handOver(fromPrisma(tx), { organisationId, type: "note", fromUserId: userId, toUserId, everSharedOnly: true }),
   notes_created_by: async (tx, { organisationId, userId }) =>
     (await tx.note.updateMany({ where: { organisationId, createdBy: ci(userId) }, data: { createdBy: null } })).count,
   notes_deleted_by: async (tx, { organisationId, userId }) =>
     (await tx.note.updateMany({ where: { organisationId, deletedBy: ci(userId) }, data: { deletedBy: null } })).count,
-  note_sections_private: async (tx, { organisationId, userId }) =>
-    (await tx.noteSection.deleteMany({ where: { organisationId, ownerUserId: ci(userId), firstSharedAt: null } })).count,
+  note_sections_private: (tx, { organisationId, userId }) =>
+    eraseNeverShared(fromPrisma(tx), { organisationId, type: "note_section", userId }),
   note_sections_shared: (tx, { organisationId, userId, toUserId }) =>
     handOver(fromPrisma(tx), { organisationId, type: "note_section", fromUserId: userId, toUserId, everSharedOnly: true }),
   note_sections_created_by: async (tx, { organisationId, userId }) =>
@@ -474,18 +462,15 @@ const UNKNOWN = "organisation or user unknown to this Lab";
  * `notes_private` deletes). Shared notes stay, and so do their entries.
  */
 async function erasePersonalFiles(scope: PersonScope): Promise<DeletionItem[]> {
-  const privateNotes = await db.note.findMany({
-    where: {
-      organisationId: scope.organisationId,
-      ownerUserId: ci(scope.userId),
-      ...NEVER_SHARED,
-    },
-    select: { id: true },
+  const privateNotes = await neverShared(fromPrisma(db), {
+    organisationId: scope.organisationId,
+    type: "note",
+    userId: scope.userId,
   });
   if (privateNotes.length === 0) return [];
   const outcome = await forgetMemoryMany(
     scope.organisationId,
-    privateNotes.map((note) => noteSourceRef(note.id)),
+    privateNotes.map(noteSourceRef),
   );
   const target = "memory note:* (private notes)";
   if (outcome.failed.length > 0) {

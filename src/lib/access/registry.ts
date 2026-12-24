@@ -81,3 +81,13 @@ export const accessRegistry = defineAccessRegistry({
 
 /** The names a caller may use for a type of this Lab. */
 export type AccessType = "note" | "note_section";
+
+/**
+ * SQL on a row: was it shared by the old column, before it ever had a list?
+ * Read in one place only, when a person is erased or hands over
+ * (`src/lib/access/hand-over.ts`). A type that was never shared any other way
+ * than by a list has no line.
+ */
+export const SHARED_BEFORE_THE_LISTS: Partial<Record<AccessType, string>> = {
+  note: `visibility <> 'PRIVATE'`,
+};

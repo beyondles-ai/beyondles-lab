@@ -9,7 +9,7 @@ const TO = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 const RUN = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
 const h = vi.hoisted(() => {
-  const note = { deleteMany: vi.fn(), updateMany: vi.fn(), findMany: vi.fn() };
+  const note = { updateMany: vi.fn() };
   const apiKey = { deleteMany: vi.fn(), updateMany: vi.fn() };
   const organisationFindFirst = vi.fn();
   const dbMock: Record<string, unknown> = {
@@ -33,12 +33,14 @@ const h = vi.hoisted(() => {
   (dbMock.accessOffboardingItem as Record<string, unknown>).count = vi.fn(async () => 0);
   // Ownership moves through the shared package: tests/db/hand-over.db.test.ts proves it on real rows.
   const handOver = vi.fn(async (_sql: unknown, move: { type: string }) => (move.type === "note" ? 3 : 0));
-  return { note, apiKey, organisationFindFirst, dbMock, transaction, handOver };
+  const erase = vi.fn(async (_sql: unknown, whose: { type: string }) => (whose.type === "note" ? 2 : 0));
+  const neverShared = vi.fn(async (): Promise<string[]> => []);
+  return { note, apiKey, organisationFindFirst, dbMock, transaction, handOver, erase, neverShared };
 });
-const { note, apiKey, organisationFindFirst, transaction, handOver } = h;
+const { note, apiKey, organisationFindFirst, transaction, handOver, erase, neverShared } = h;
 
 vi.mock("@/lib/db", () => ({ db: h.dbMock }));
-vi.mock("@/lib/access/hand-over", () => ({ handOver: h.handOver }));
+vi.mock("@/lib/access/hand-over", () => ({ handOver: h.handOver, eraseNeverShared: h.erase, neverShared: h.neverShared }));
 
 import { DELETE } from "@/app/api/platform/member/route";
 import { resetBrainClientForTests } from "@/lib/platform/memory";
@@ -65,9 +67,9 @@ function req(query: string, key?: string, body?: string): NextRequest {
 beforeEach(() => {
   vi.clearAllMocks();
   organisationFindFirst.mockResolvedValue({ id: STORED_ORG });
-  note.deleteMany.mockResolvedValue({ count: 2 });
+  erase.mockImplementation(async (_sql, whose) => (whose.type === "note" ? 2 : 0));
   note.updateMany.mockResolvedValue({ count: 3 });
-  note.findMany.mockResolvedValue([]);
+  neverShared.mockResolvedValue([]);
   handOver.mockImplementation(async (_sql, move) => (move.type === "note" ? 3 : 0));
   apiKey.deleteMany.mockResolvedValue({ count: 1 });
   apiKey.updateMany.mockResolvedValue({ count: 1 });
@@ -86,15 +88,8 @@ describe("deletePerson", () => {
       where: { id: { equals: ORG, mode: "insensitive" } },
       select: { id: true },
     });
-    expect(note.deleteMany).toHaveBeenCalledTimes(1);
-    expect(note.deleteMany).toHaveBeenCalledWith({
-      where: {
-        organisationId: STORED_ORG,
-        ownerUserId: CI_USER,
-        visibility: "PRIVATE",
-        firstSharedAt: null,
-      },
-    });
+    const whose = { organisationId: STORED_ORG, userId: USER };
+    expect(erase.mock.calls.map(([, input]) => input)).toEqual([{ ...whose, type: "note" }, { ...whose, type: "note_section" }]);
     expect(note.updateMany).toHaveBeenCalledTimes(2);
     for (const column of ["createdBy", "deletedBy"])
       expect(note.updateMany).toHaveBeenCalledWith({
@@ -139,7 +134,7 @@ describe("deletePerson", () => {
   it("never lets an undefined or empty value into a filter", async () => {
     await deletePerson(ORG, USER, TO, RUN);
     const wheres = [
-      note.deleteMany.mock.calls[0][0].where,
+      erase.mock.calls[0][1] as unknown as Record<string, unknown>,
       note.updateMany.mock.calls[0][0].where,
       apiKey.deleteMany.mock.calls[0][0].where,
       apiKey.updateMany.mock.calls[0][0].where,
@@ -160,7 +155,7 @@ describe("deletePerson", () => {
     await expect(
       deletePerson(ORG, USER, USER.toUpperCase(), RUN),
     ).rejects.toThrow();
-    expect(note.deleteMany).not.toHaveBeenCalled();
+    expect(erase).not.toHaveBeenCalled();
   });
 
   it("answers an unknown organisation with every item skipped and ok true", async () => {
@@ -176,7 +171,6 @@ describe("deletePerson", () => {
 
   it("answers an unknown person (nothing touched) with every item skipped and ok true", async () => {
     for (const m of [
-      note.deleteMany,
       note.updateMany,
       apiKey.deleteMany,
       apiKey.updateMany,
@@ -184,6 +178,7 @@ describe("deletePerson", () => {
       m.mockResolvedValue({ count: 0 });
     }
     handOver.mockResolvedValue(0);
+    erase.mockResolvedValue(0);
     const out = await deletePerson(ORG, USER, TO, RUN);
     expect(out.ok).toBe(true);
     expect(
@@ -216,10 +211,11 @@ describe("deletePerson", () => {
   it("a second run after a full run answers ok with zero counts", async () => {
     expect((await deletePerson(ORG, USER, TO, RUN)).ok).toBe(true);
     // The full run left nothing of the person: every statement now matches no row.
-    for (const m of [note.deleteMany, note.updateMany, apiKey.deleteMany, apiKey.updateMany]) {
+    for (const m of [note.updateMany, apiKey.deleteMany, apiKey.updateMany]) {
       m.mockResolvedValue({ count: 0 });
     }
     handOver.mockResolvedValue(0);
+    erase.mockResolvedValue(0);
     const second = await deletePerson(ORG, USER, TO, RUN);
     expect(second.ok).toBe(true);
     expect(second.items.every((i) => i.itemCount === 0 && i.outcome === "skipped")).toBe(true);
@@ -231,7 +227,7 @@ describe("deletePerson", () => {
     const retry = await deletePerson(ORG, USER, TO, RUN);
     expect(retry.ok).toBe(true);
     expect(retry.items.every((i) => i.outcome === "success")).toBe(true);
-    expect(note.deleteMany).toHaveBeenCalledTimes(1);
+    expect(erase).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -272,17 +268,14 @@ describe("deletePerson and the memory door", () => {
   beforeEach(() => {
     resetBrainClientForTests();
     for (const [name, value] of Object.entries(BRAIN_ENV)) vi.stubEnv(name, value);
-    note.findMany.mockResolvedValue([{ id: "n1" }, { id: "n2" }]);
+    neverShared.mockResolvedValue(["n1", "n2"]);
   });
   afterEach(() => vi.unstubAllGlobals());
 
   it("forgets the person's PRIVATE notes in The Brain BEFORE the transaction, one by one", async () => {
     const forgets = network(() => ok({ deleted: 1 }));
     const out = await deletePerson(ORG, USER, TO, RUN);
-    expect(note.findMany).toHaveBeenCalledWith({
-      where: { organisationId: STORED_ORG, ownerUserId: CI_USER, visibility: "PRIVATE", firstSharedAt: null },
-      select: { id: true },
-    });
+    expect(neverShared).toHaveBeenCalledWith(expect.anything(), { organisationId: STORED_ORG, type: "note", userId: USER });
     expect(forgets.map((f) => f.body.sourceRef).sort()).toEqual(["note:n1", "note:n2"]);
     expect(forgets.every((f) => f.body.source === "examplelab" && !f.transactionStarted)).toBe(true);
     expect(out.ok).toBe(true);
@@ -301,7 +294,7 @@ describe("deletePerson and the memory door", () => {
     const out = await deletePerson(ORG, USER, TO, RUN);
     expect(out.ok).toBe(false);
     expect(transaction).not.toHaveBeenCalled();
-    expect(note.deleteMany).not.toHaveBeenCalled();
+    expect(erase).not.toHaveBeenCalled();
     expect(out.items).toEqual([
       expect.objectContaining({ store: "brain", outcome: "failed", detail: "The Brain did not forget (UNREACHABLE)" }),
     ]);
@@ -313,12 +306,12 @@ describe("deletePerson and the memory door", () => {
     const out = await deletePerson(ORG, USER, TO, RUN);
     expect(forgets).toEqual([]);
     expect(out.ok).toBe(true);
-    expect(note.deleteMany).toHaveBeenCalledTimes(1);
+    expect(erase).toHaveBeenCalledTimes(2);
     expect(out.items.at(-1)).toMatchObject({ store: "brain", outcome: "skipped", detail: expect.stringMatching(/BRAIN_API_URL/) });
   });
 
   it("sends nothing to The Brain when the person has no private note", async () => {
-    note.findMany.mockResolvedValue([]);
+    neverShared.mockResolvedValue([]);
     const forgets = network(() => ok({ deleted: 1 }));
     const out = await deletePerson(ORG, USER, TO, RUN);
     expect(forgets).toEqual([]);

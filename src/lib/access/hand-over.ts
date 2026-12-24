@@ -2,7 +2,11 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 
-import { accessRegistry, type AccessType } from "@/lib/access/registry";
+import {
+  accessRegistry,
+  SHARED_BEFORE_THE_LISTS,
+  type AccessType,
+} from "@/lib/access/registry";
 import {
   writeAccess,
   type SqlExecutor,
@@ -17,6 +21,95 @@ export interface HandOver {
   /** Only what was ever shared: what nobody else ever saw is erased with the person, not handed on. */
   everSharedOnly?: boolean;
   now?: Date;
+}
+
+type Whose = { organisationId: string; type: AccessType; userId: string };
+
+const typesInside = (type: AccessType): AccessType[] =>
+  (Object.keys(accessRegistry.types) as AccessType[]).filter(
+    (name) => accessRegistry.types[name].parent?.type === type,
+  );
+
+/**
+ * SQL: did anybody but the person `$2` ever see the row `at` of this type?
+ * What lies inside counts: a section that was shared, or that somebody else
+ * owns or manages, would be erased together with the thing around it.
+ */
+function everShared(type: AccessType, at = "t"): string {
+  const { firstSharedAt } = accessRegistry.types[type].columns;
+  const before = SHARED_BEFORE_THE_LISTS[type];
+  const inside = typesInside(type).map((name) => {
+    const { table, columns, parent } = accessRegistry.types[name];
+    const part = `${at}p`;
+    return `EXISTS (SELECT 1 FROM "${table}" ${part} WHERE ${part}."${parent?.column}" = ${at}.id
+      AND (${part}."${columns.managedBy}" IS NOT NULL OR lower(${part}."${columns.ownerUserId}") <> $2 OR ${everShared(name, part)}))`;
+  });
+  return `(${[
+    `${at}."${firstSharedAt}" IS NOT NULL`,
+    ...(before === undefined ? [] : [`${at}.${before}`]),
+    ...inside,
+  ].join(" OR ")})`;
+}
+
+/** The things of a person that nobody else ever saw, with nothing inside that concerns somebody else. */
+export async function neverShared(
+  sql: SqlExecutor,
+  { organisationId, type, userId }: Whose,
+): Promise<string[]> {
+  const rows = await sql.query<{ id: string }>(
+    `SELECT t.id FROM "${accessRegistry.types[type].table}" t
+      WHERE lower(t."organisationId") = $1 AND lower(t."ownerUserId") = $2 AND NOT ${everShared(type)} ORDER BY t.id`,
+    [organisationId.toLowerCase(), userId.toLowerCase()],
+  );
+  return rows.map((row) => row.id);
+}
+
+/**
+ * Erases exactly those, with everything the lists still hold about them and
+ * about what lies inside (a waiting entry, a blocked mark). Answers how many.
+ */
+export async function eraseNeverShared(
+  sql: SqlExecutor,
+  whose: Whose,
+): Promise<number> {
+  const ids = await neverShared(sql, whose);
+  if (ids.length > 0) await erase(sql, whose, ids);
+  return ids.length;
+}
+
+async function erase(
+  sql: SqlExecutor,
+  whose: Whose,
+  ids: readonly string[],
+): Promise<void> {
+  const { table } = accessRegistry.types[whose.type];
+  for (const name of typesInside(whose.type)) {
+    const part = accessRegistry.types[name];
+    const rows = await sql.query<{ id: string }>(
+      `SELECT id FROM "${part.table}" WHERE "${part.parent?.column}" = ANY($1::text[])`,
+      [ids],
+    );
+    if (rows.length > 0)
+      await erase(
+        sql,
+        { ...whose, type: name },
+        rows.map((row) => row.id),
+      );
+  }
+  for (const list of [
+    "access_entries",
+    "access_pending_entries",
+    "access_blocked",
+    "access_consents",
+  ])
+    await sql.query(
+      `DELETE FROM ${list} WHERE organisation_id = $1 AND object_type = $2 AND object_id = ANY($3::text[]) RETURNING 1`,
+      [whose.organisationId.toLowerCase(), whose.type, ids],
+    );
+  await sql.query(
+    `DELETE FROM "${table}" WHERE id = ANY($1::text[]) RETURNING 1`,
+    [ids],
+  );
 }
 
 /**
@@ -45,13 +138,9 @@ export async function handOver(
       WHERE lower("organisationId") = $1 AND lower("ownerUserId") = $2 AND "ownerUserId" <> $2 RETURNING 1`,
     [organisationId, from],
   );
-  const everShared =
-    type === "note"
-      ? `("firstSharedAt" IS NOT NULL OR visibility <> 'PRIVATE')`
-      : `"firstSharedAt" IS NOT NULL`;
-  const things = await sql.query<{ id: string; org: string }>(
-    `SELECT id, "organisationId" AS org FROM "${table}"
-      WHERE lower("organisationId") = $1 AND "ownerUserId" = $2 ${input.everSharedOnly ? `AND ${everShared}` : ""} ORDER BY id`,
+  const things = await sql.query<{ id: string }>(
+    `SELECT t.id FROM "${table}" t
+      WHERE lower(t."organisationId") = $1 AND t."ownerUserId" = $2 ${input.everSharedOnly ? `AND ${everShared(type)}` : ""} ORDER BY t.id`,
     [organisationId, from],
   );
   if (things.length === 0) return 0;
