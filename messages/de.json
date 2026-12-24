@@ -80,7 +80,7 @@
     "sections": {
       "title": "Abschnitte",
       "emptyTitle": "Noch keine Abschnitte",
-      "empty": "Teilen Sie eine längere Notiz in Abschnitte. Ein Abschnitt hat denselben Zugriff wie seine Notiz, bis er einen eigenen bekommt.",
+      "empty": "Teilen Sie eine längere Notiz in Abschnitte. Ein Abschnitt hat denselben Zugriff wie seine Notiz, bis er einen eigenen bekommt. Wer nur den öffentlichen Link hat, sieht Abschnitte nie.",
       "emptyRead": "Für Sie gibt es in dieser Notiz keine Abschnitte zu lesen.",
       "errorTitle": "Die Abschnitte konnten nicht geladen werden",
       "error": "Die Notiz selbst ist davon nicht betroffen. Bitte laden Sie die Seite gleich noch einmal.",

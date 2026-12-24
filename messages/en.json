@@ -80,7 +80,7 @@
     "sections": {
       "title": "Sections",
       "emptyTitle": "No sections yet",
-      "empty": "Split a longer note into sections. A section follows the access of its note until it gets its own.",
+      "empty": "Split a longer note into sections. A section follows the access of its note until it gets its own. People who only have the public link never see sections.",
       "emptyRead": "This note has no sections for you to read.",
       "errorTitle": "The sections could not be loaded",
       "error": "The note itself is not affected. Please reload the page in a moment.",
