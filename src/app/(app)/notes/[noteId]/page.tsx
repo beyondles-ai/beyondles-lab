@@ -8,19 +8,21 @@ import { LockedThing, ThingAccessButton } from "@/components/notes/access-client
 import { linkToCopy, linkToCopyOf, lockedThing, openForPage, type WayHere } from "@/components/notes/access-server";
 import { NoteError } from "@/components/notes/note-error";
 import { NoteSections } from "@/components/notes/note-sections";
+import { SummariseButton } from "@/components/notes/summarise-button";
 import { DANGER_BUTTON, FIELD, LABEL, TEXTAREA } from "@/components/ui/form-classes";
 import { uiActor } from "@/lib/actor";
 import type { Level } from "@/lib/platform-client/core/access-list";
 import { requireAccess } from "@/lib/rbac";
 import { ServiceError } from "@/lib/service-errors";
-import { deleteNoteAction, updateNoteAction } from "@/server/actions/notes";
+import { deleteNoteAction, summariseNoteAction, updateNoteAction } from "@/server/actions/notes";
 import { getNote } from "@/server/services/notes";
 
 /**
  * One note: read (`getNote`), change (`updateNote`), move to the trash
  * (`deleteNote`), the same functions as `GET/PATCH/DELETE /api/v1/notes/:id`
- * and the tools `get_note`, `update_note`, `delete_note`. Who else gets in is
- * changed with the button "Access".
+ * and the tools `get_note`, `update_note`, `delete_note`. A summary by AI
+ * (`summariseNote`) costs money, so it takes the level "use". Who else gets in
+ * is changed with the button "Access".
  *
  * A person who does not see the note gets the ordinary "not found". Only when
  * the address proves how he came here (a copied link, or a thing that leads
@@ -75,6 +77,11 @@ export default async function NotePage({
       />
       <NoteError code={error} />
       <NoteContent note={note} level={opened.level} />
+      {opened.level === "see" ? null : (
+        <Panel title={t("summary.title")}>
+          <SummariseButton noteId={note.id} action={summariseNoteAction} />
+        </Panel>
+      )}
       <Suspense fallback={<PageState variant="loading" rows={3} />}>
         <NoteSections
           actor={actor}

@@ -70,6 +70,7 @@ vi.mock("@/server/actions/notes", () => ({
   createNoteAction: async () => undefined,
   updateNoteAction: async () => undefined,
   deleteNoteAction: async () => undefined,
+  summariseNoteAction: async () => null,
 }));
 vi.mock("@/server/actions/note-sections", () => ({
   createNoteSectionAction: async () => undefined,
@@ -179,6 +180,21 @@ describe("a note that went away while the list was built", () => {
 });
 
 describe("the page of a note", () => {
+  it.each(["en", "de"] as TestLocale[])("lets nobody spend money who may only read (%s)", async (locale) => {
+    current.locale = locale;
+    const { summary } = MESSAGES[locale].notes;
+    open("note", NOTE, "see");
+    const reader = await notePage();
+    expect(reader).not.toContain(inHtml(summary.button));
+    expect(reader).not.toContain(inHtml(summary.hint));
+    for (const level of ["use", "change", "owner"]) {
+      open("note", NOTE, level);
+      const html = await notePage();
+      expect(html, level).toContain(inHtml(summary.button));
+      expect(html, level).toContain(inHtml(summary.hint));
+    }
+  });
+
   it("offers a reader neither change nor trash", async () => {
     open("note", NOTE, "see");
     const html = await notePage();
