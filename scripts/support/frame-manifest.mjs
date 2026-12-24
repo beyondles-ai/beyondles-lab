@@ -12,7 +12,12 @@
  *
  * Deliberately NOT listed (each with its reason):
  *   src/lib/scopes.ts                          LAB_SCOPES: the Lab's own scopes
- *   src/lib/access-rules.ts                    typed on the Lab's own Prisma model
+ *   src/lib/access/registry.ts                 the Lab's own things that carry an access list (block 31)
+ *   src/lib/access/lab-principals.ts           the groups only this Lab knows (block 31)
+ *   src/lib/access/hooks.ts                    what this Lab does when a list changes (forget or rewrite in The Brain)
+ *   src/lib/access/labels.ts                   how far each thing of a list reaches, typed on the Lab's own model
+ *   src/server/access-exclusions.ts            the Lab's functions without a level, each with its reason
+ *   src/server/access-unfiltered.ts            the Lab's queries without the access filter, each with its reason
  *   src/lib/audit.ts                           the Lab's default object type
  *   src/lib/platform/access.ts                 OBJECT_TYPES: the Lab's own object types
  *   src/lib/platform/memory.ts                 the Lab's memory reference prefixes
@@ -25,7 +30,6 @@
  *   src/lib/health-extra.ts                    the Lab's own health fields (block 35, check 35d)
  *   src/lib/lab-error-codes.ts                 the Lab's own stable error codes (block 35, check 35k)
  *   src/lib/describe-extra.ts                  the Lab's own extra rights for describe (block 35, check 35l)
- *   src/lib/access-extra.ts                    the Lab's own see-only rules (block 31)
  *   src/lib/public-paths.ts                    the Lab's own public paths (block 35, check 35c)
  *   src/lib/retired-tables.ts                  the Lab's retired notification tables (block 33)
  *   src/server/services/platform-export-files.ts   the Lab's own export files (block 35, check 35b)
@@ -79,6 +83,16 @@ export const FRAME_FILES = [
   "src/components/frame/CustomerColour.tsx",
   "src/components/frame/ConfirmForm.tsx",
   "src/lib/public-paths-rules.ts",
+  "src/lib/access/after-commit.ts",
+  "src/lib/access/container.ts",
+  "src/lib/access/executor.ts",
+  "src/lib/access/hand-over.ts",
+  "src/lib/access/load.ts",
+  "src/lib/access/loop.ts",
+  "src/lib/access/maintenance.ts",
+  "src/lib/access/ownership.ts",
+  "src/lib/access/platform.ts",
+  "src/lib/access/write.ts",
   "src/lib/embed-framing.ts",
   "src/lib/mcp/legacy-tools.ts",
   "src/lib/zip-stream.ts",
@@ -119,6 +133,11 @@ export const FRAME_FILES = [
   "src/server/jobs/deletion-guard.ts",
   "src/server/jobs/contract-edges.ts",
   "scripts/simulate.ts",
+  "src/app/api/access/[...path]/route.ts",
+  "src/app/api/platform/access/[...path]/route.ts",
+  "src/app/api/platform/offboarding/inventory/route.ts",
+  "src/app/api/platform/offboarding/execute/route.ts",
+  "src/app/api/platform/offboarding/reinstate/route.ts",
   "src/app/api/platform/brain-status/route.ts",
   "src/app/api/platform/export/route.ts",
   "src/app/api/platform/member/route.ts",
@@ -228,13 +247,21 @@ export const EXAMPLE_FILES = [
   "src/server/services/notes.ts",
   "src/server/schemas/notes.ts",
   "src/server/actions/notes.ts",
+  "src/server/services/note-sections.ts",
+  "src/server/services/note-public.ts",
+  "src/server/services/note-summary.ts",
+  "src/server/schemas/note-sections.ts",
+  "src/server/actions/note-sections.ts",
   "src/app/(app)/notes/page.tsx",
   "src/app/(app)/notes/[noteId]/page.tsx",
+  "src/app/(app)/notes/sections/[sectionId]/page.tsx",
+  "src/app/p/[id]/page.tsx",
   "src/app/api/v1/notes/route.ts",
   "src/app/api/v1/notes/[noteId]/route.ts",
   "src/app/api/v1/worker/expire-notes/route.ts",
   "src/components/notes/note-error.tsx",
-  "src/components/notes/note-visibility-field.tsx",
+  "src/components/notes/note-sections.tsx",
+  "src/components/notes/summarise-button.tsx",
 ];
 
 const TEMPLATE = {

@@ -122,6 +122,11 @@ describe("the committed manifest", () => {
       "src/lib/platform/access.ts",
       "src/lib/platform/memory.ts",
       "src/lib/lab.ts",
+      "src/lib/access/registry.ts",
+      "src/lib/access/lab-principals.ts",
+      "src/lib/access/labels.ts",
+      "src/lib/access/hooks.ts",
+      "src/server/access-unfiltered.ts",
     ])
       expect(FRAME_FILES).not.toContain(rel);
   });

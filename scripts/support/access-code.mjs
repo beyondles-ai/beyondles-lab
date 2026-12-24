@@ -112,12 +112,12 @@ function requiredFindings(ctx) {
 /** One finding per file: a Lab works through them file by file. */
 function oldRuleFindings(rel, text) {
   const used = new Map();
-  const use = (what, line) => used.set(what, Math.min(line, used.get(what) ?? line));
-  for (const { spec, line } of importsOf(text)) if (spec !== null && OLD_MODULES.test(spec)) use(spec, line);
+  const note = (what, line) => used.set(what, Math.min(line, used.get(what) ?? line));
+  for (const { spec, line } of importsOf(text)) if (spec !== null && OLD_MODULES.test(spec)) note(spec, line);
   const code = codeOnly(text);
   for (const m of code.matchAll(SHARE_IMPORT))
     for (const name of OLD_SHARE_BLOCKS)
-      if (new RegExp(`\\b${name}\\b`).test(m[1])) use(`${name} of @/components/share`, lineAt(code, m.index));
+      if (new RegExp(`\\b${name}\\b`).test(m[1])) note(`${name} of @/components/share`, lineAt(code, m.index));
   if (used.size === 0) return [];
   return [
     `${rel}:${Math.min(...used.values())}: still uses the old container rule (${[...used.keys()].join(", ")}); ask the access lists instead: openThing or requireThing (src/lib/access/load.ts) for one thing, whereAccess or listPlan (${RULE}) for a list, @/components/share/access on a page`,
