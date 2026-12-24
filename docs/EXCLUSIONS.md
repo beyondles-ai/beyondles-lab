@@ -12,6 +12,21 @@ Every function of this Lab is reachable through the screen, REST `/api/v1` and t
 | `countVisibleNotes` | MCP tool | A dashboard figure; agents use list_notes. |
 | `expireNotes` | screen | Scheduled job without a person; nobody clicks it. |
 | `expireNotes` | MCP tool | Worker-triggered job; an agent deletes single notes with delete_note. |
+| `listNoteSections` | screen | Not available yet: only the signature exists (Dev #453). The door opens together with the service on the access lists. |
+| `listNoteSections` | REST /api/v1 | Not available yet: only the signature exists (Dev #453). The door opens together with the service on the access lists. |
+| `listNoteSections` | MCP tool | Not available yet: only the signature exists (Dev #453). The door opens together with the service on the access lists. |
+| `getNoteSection` | screen | Not available yet: only the signature exists (Dev #453). The door opens together with the service on the access lists. |
+| `getNoteSection` | REST /api/v1 | Not available yet: only the signature exists (Dev #453). The door opens together with the service on the access lists. |
+| `getNoteSection` | MCP tool | Not available yet: only the signature exists (Dev #453). The door opens together with the service on the access lists. |
+| `createNoteSection` | REST /api/v1 | Not available yet: only the signature exists (Dev #453). The door opens together with the service on the access lists. |
+| `createNoteSection` | MCP tool | Not available yet: only the signature exists (Dev #453). The door opens together with the service on the access lists. |
+| `updateNoteSection` | REST /api/v1 | Not available yet: only the signature exists (Dev #453). The door opens together with the service on the access lists. |
+| `updateNoteSection` | MCP tool | Not available yet: only the signature exists (Dev #453). The door opens together with the service on the access lists. |
+| `deleteNoteSection` | REST /api/v1 | Not available yet: only the signature exists (Dev #453). The door opens together with the service on the access lists. |
+| `deleteNoteSection` | MCP tool | Not available yet: only the signature exists (Dev #453). The door opens together with the service on the access lists. |
+| `getPublicNote` | screen | Not available yet: only the signature exists (Dev #453). The door opens together with the service on the access lists. |
+| `getPublicNote` | REST /api/v1 | Not available yet: only the signature exists (Dev #453). The door opens together with the service on the access lists. |
+| `getPublicNote` | MCP tool | Not available yet: only the signature exists (Dev #453). The door opens together with the service on the access lists. |
 | `listApiKeys` | REST /api/v1 | Worker keys are managed by product admins in the screen only: a credential never mints or revokes credentials. Keys for a person's programs are created in the Beyondles Suite. |
 | `listApiKeys` | MCP tool | Worker keys are managed by product admins in the screen only: a credential never mints or revokes credentials. Keys for a person's programs are created in the Beyondles Suite. |
 | `createApiKey` | REST /api/v1 | Worker keys are managed by product admins in the screen only: a credential never mints or revokes credentials. Keys for a person's programs are created in the Beyondles Suite. |

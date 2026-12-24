@@ -99,6 +99,15 @@ const NOTES_ARE_RAW_MATERIAL: MemoryDoor = {
   excluded:
     "Example notes are raw material, not results; The Brain takes results only.",
 };
+/**
+ * The note sections and the public page exist as signatures only (Dev #453,
+ * `src/server/services/note-sections.ts` and `note-public.ts`): each of them
+ * throws. No door may lead to a function that cannot answer, so every door is
+ * excluded with that reason until the services on the access lists are in. The
+ * form actions exist already, so they are named.
+ */
+const NOT_BUILT_YET =
+  "Not available yet: only the signature exists (Dev #453). The door opens together with the service on the access lists.";
 const KEYS_ARE_NOT_KNOWLEDGE: MemoryDoor = {
   excluded: "Credentials are never knowledge.",
 };
@@ -207,6 +216,60 @@ export const FUNCTIONS = {
       excluded:
         "Worker-triggered job; an agent deletes single notes with delete_note.",
     },
+    memory: NOTES_ARE_RAW_MATERIAL,
+  },
+  listNoteSections: {
+    service: "note-sections",
+    area: "notes",
+    scopes: ["read"],
+    screen: { excluded: NOT_BUILT_YET },
+    rest: { excluded: NOT_BUILT_YET },
+    mcp: { excluded: NOT_BUILT_YET },
+    memory: NOTES_ARE_RAW_MATERIAL,
+  },
+  getNoteSection: {
+    service: "note-sections",
+    area: "notes",
+    scopes: ["read"],
+    screen: { excluded: NOT_BUILT_YET },
+    rest: { excluded: NOT_BUILT_YET },
+    mcp: { excluded: NOT_BUILT_YET },
+    memory: NOTES_ARE_RAW_MATERIAL,
+  },
+  createNoteSection: {
+    service: "note-sections",
+    area: "notes",
+    scopes: ["write"],
+    screen: { action: "createNoteSectionAction" },
+    rest: { excluded: NOT_BUILT_YET },
+    mcp: { excluded: NOT_BUILT_YET },
+    memory: NOTES_ARE_RAW_MATERIAL,
+  },
+  updateNoteSection: {
+    service: "note-sections",
+    area: "notes",
+    scopes: ["write"],
+    screen: { action: "updateNoteSectionAction" },
+    rest: { excluded: NOT_BUILT_YET },
+    mcp: { excluded: NOT_BUILT_YET },
+    memory: NOTES_ARE_RAW_MATERIAL,
+  },
+  deleteNoteSection: {
+    service: "note-sections",
+    area: "notes",
+    scopes: ["write", "notes:delete"],
+    screen: { action: "deleteNoteSectionAction" },
+    rest: { excluded: NOT_BUILT_YET },
+    mcp: { excluded: NOT_BUILT_YET },
+    memory: NOTES_ARE_RAW_MATERIAL,
+  },
+  getPublicNote: {
+    service: "note-public",
+    area: "notes",
+    scopes: ["read"],
+    screen: { excluded: NOT_BUILT_YET },
+    rest: { excluded: NOT_BUILT_YET },
+    mcp: { excluded: NOT_BUILT_YET },
     memory: NOTES_ARE_RAW_MATERIAL,
   },
   listApiKeys: {
