@@ -88,7 +88,13 @@ describe.skipIf(!url)("note sections on the access lists", () => {
     const given = await add({ noteId, ownerUserId: anna, entries: [[`user:${ben}`, "see"]] });
     await expect(sections.listNoteSections(await person(ben), noteId)).rejects.toMatchObject(missing);
     await expect(sections.listNoteSections(await person(ben), randomUUID())).rejects.toMatchObject(missing);
-    expect(await sections.getNoteSection(await person(ben), given)).toMatchObject({ id: given, access: { level: "see", own: true } });
+    expect(await sections.getNoteSection(await person(ben), given)).toMatchObject({
+      id: given, noteId: null, access: { level: "see", own: true },
+    });
+    expect((await sections.getNoteSection(await person(anna), given)).noteId).toBe(noteId);
+    // The address of the HTTP door names the note as well: the section lies in that one or is not there.
+    expect((await sections.getNoteSection(await person(ben), given, noteId)).noteId).toBeNull();
+    await expect(sections.getNoteSection(await person(ben), given, randomUUID())).rejects.toMatchObject(missing);
     const foreign = await actorOf(other.id, { userId: ben });
     await expect(sections.getNoteSection(foreign, given)).rejects.toMatchObject(missing);
     await expect(sections.listNoteSections(foreign, noteId)).rejects.toMatchObject(missing);

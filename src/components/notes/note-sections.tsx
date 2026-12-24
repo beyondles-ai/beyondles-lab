@@ -112,7 +112,7 @@ export async function NoteSection({ section, linkUrl }: { section: NoteSectionVi
 function SectionIds({ section }: { section: NoteSectionView }) {
   return (
     <>
-      <input type="hidden" name="noteId" value={section.noteId} />
+      {section.noteId === null ? null : <input type="hidden" name="noteId" value={section.noteId} />}
       <input type="hidden" name="sectionId" value={section.id} />
     </>
   );

@@ -1,6 +1,5 @@
 import type { Actor } from "@/lib/actor";
 import { apiJson, readJson, withErrorEnvelope, zodToApiError } from "@/lib/api-errors";
-import { ServiceError } from "@/lib/service-errors";
 import { openMachineDoor } from "@/server/machine-door";
 import { sectionUpdateSchema } from "@/server/schemas/note-sections";
 import {
@@ -23,9 +22,7 @@ type Context = { params: Promise<{ noteId: string; sectionId: string }> };
 /** The section of this address. One of another note does not exist here. */
 async function sectionAt(actor: Actor, context: Context): Promise<NoteSectionView> {
   const { noteId, sectionId } = await context.params;
-  const section = await getNoteSection(actor, sectionId);
-  if (section.noteId !== noteId) throw new ServiceError("not_found", "Not found.");
-  return section;
+  return getNoteSection(actor, sectionId, noteId);
 }
 
 export async function GET(request: Request, context: Context): Promise<Response> {

@@ -25,7 +25,7 @@ export type SectionUpdate = z.infer<typeof sectionUpdateSchema>;
 /** The section as every door returns it. */
 export const sectionSchema = z.object({
   id: z.string(),
-  noteId: z.string(),
+  noteId: z.string().nullable().describe("Null when the caller sees this section but not the note around it."),
   title: z.string(),
   body: z.string(),
   access: z.object({

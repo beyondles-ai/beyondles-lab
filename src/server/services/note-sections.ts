@@ -30,7 +30,8 @@ import type { SectionInput, SectionUpdate } from "@/server/schemas/note-sections
  */
 export interface NoteSectionView {
   id: string;
-  noteId: string;
+  /** `null` for somebody who sees this section and not the note around it: the id alone would tell him of the note. */
+  noteId: string | null;
   title: string;
   body: string;
   access: { level: Level; own: boolean };
@@ -50,7 +51,7 @@ function viewOf(caller: Caller, row: SectionRow): NoteSectionView | null {
   if (level === null) return null;
   return {
     id: row.id,
-    noteId: row.noteId,
+    noteId: levelOf(note, organisationId, caller) === null ? null : row.noteId,
     title: row.title,
     body: row.body,
     access: { level, own: !section.inherits },
@@ -73,9 +74,9 @@ export async function listNoteSections(actor: Actor, noteId: string): Promise<No
   return rows.flatMap((row) => viewOf(caller, row) ?? []);
 }
 
-async function findSection(caller: Caller, sectionId: string): Promise<{ row: SectionRow; view: NoteSectionView }> {
+async function findSection(caller: Caller, sectionId: string, noteId?: string): Promise<{ row: SectionRow; view: NoteSectionView }> {
   const row = await db.noteSection.findFirst({
-    where: { AND: [{ id: sectionId }, whereAccess(caller.organisationId, caller, "see", INSIDE_NOTE)] },
+    where: { AND: [{ id: sectionId, ...(noteId === undefined ? {} : { noteId }) }, whereAccess(caller.organisationId, caller, "see", INSIDE_NOTE)] },
     include: { note: true },
   });
   const view = row === null ? null : viewOf(caller, row);
@@ -83,9 +84,12 @@ async function findSection(caller: Caller, sectionId: string): Promise<{ row: Se
   return { row, view };
 }
 
-/** Also for somebody who was given this section alone and does not see the note. */
-export async function getNoteSection(actor: Actor, sectionId: string): Promise<NoteSectionView> {
-  return (await findSection(actor.caller, sectionId)).view;
+/**
+ * Also for somebody who was given this section alone and does not see the note.
+ * With `noteId` (the address of the HTTP door): only when it lies in that note.
+ */
+export async function getNoteSection(actor: Actor, sectionId: string, noteId?: string): Promise<NoteSectionView> {
+  return (await findSection(actor.caller, sectionId, noteId)).view;
 }
 
 /** Needs `change` on the note. The section belongs to nobody of its own and follows the list of its note. */
