@@ -2,12 +2,18 @@ import "server-only";
 
 import { db } from "@/lib/db";
 import { LAB_KEY } from "@/lib/lab";
-import { omitAccessFields } from "@/lib/platform-client/core/access-list";
+import { omitAccessFields, whereAccess } from "@/lib/platform-client/core/access-list";
+import { callerOfPerson, companyKeyCaller } from "@/lib/platform/access";
 
 /**
- * The tenant export: ALL rows this Lab stores for one organisation, every
- * table, nothing filtered, nothing paginated. An organisation this Lab never
- * saw yields `entities: {}` — not an error.
+ * The tenant export: every table, nothing paginated, and of the things that
+ * have an access list exactly those of the ORGANISATION: what belongs to no
+ * person, and what everybody in the organisation sees. An admin who exports
+ * must not read a colleague's private note that way, so neither it nor any row
+ * that says it exists leaves the Lab. When the platform names the person who
+ * exports, what this one person sees by the lists is added (contract 24d.6).
+ * `scope` in the answer says which of the two it is. An organisation this Lab
+ * never saw yields `entities: {}`, not an error.
  *
  * TENANT_TABLES is the list the coverage test checks against the Prisma
  * schema: every model with an `organisationId` column must be here. A new
@@ -36,6 +42,8 @@ export interface TenantExport {
   source: string;
   organisationId: string;
   exportedAt: string;
+  /** Whose things are in it. Private things of other people never are. */
+  scope: "organisation" | "organisation-and-exporter";
   entities: Record<string, unknown[]>;
 }
 
@@ -48,6 +56,8 @@ export interface ExportOptions {
    * nothing.
    */
   filesInArchive: boolean;
+  /** The admin who exports, as the platform named him (`X-Exported-By`). */
+  exportedBy?: string;
 }
 
 export async function exportOrganisation(
@@ -63,24 +73,45 @@ export async function exportOrganisation(
     where: { id: { equals: organisationId, mode: "insensitive" } },
   });
   if (!organisation) {
-    return { source: LAB_KEY, organisationId, exportedAt: new Date().toISOString(), entities: {} };
+    return { source: LAB_KEY, organisationId, exportedAt: new Date().toISOString(), scope: "organisation", entities: {} };
   }
   const storedId = organisation.id;
 
   // The access tables hold the id in lower case (a check of migration 0004).
   const ofLists = { where: { organisationId: storedId.toLowerCase() } };
 
-  const [notes, sections, apiKeys, entries, events, consents, blocked, pending, offboarding, migration] = await Promise.all([
+  // Throws AccessUnavailableError when nobody can tell who exports: no smaller file that looks whole.
+  const exporter = options.exportedBy === undefined ? null : await callerOfPerson(storedId, options.exportedBy);
+  const callers = [
+    companyKeyCaller({ id: "tenant-export", organisationId: storedId, scopes: [] }),
+    ...(exporter === null ? [] : [exporter]),
+  ];
+  // Of the organisation itself, also in the trash: no person owns it. A section
+  // without a list of its own belongs where its note belongs.
+  const [notes, sections] = await Promise.all([
     db.note.findMany({
-      where: { organisationId: storedId },
+      where: {
+        organisationId: storedId,
+        OR: [{ ownerUserId: null }, ...callers.map((caller) => whereAccess(storedId, caller, "see"))],
+      },
       orderBy: { createdAt: "asc" },
       omit: omitAccessFields.camel,
     }),
     db.noteSection.findMany({
-      where: { organisationId: storedId },
+      where: {
+        organisationId: storedId,
+        OR: [
+          { ownerUserId: null, inherits: false },
+          { inherits: true, note: { ownerUserId: null } },
+          ...callers.map((caller) => whereAccess(storedId, caller, "see", { parent: { relation: "note", required: true } })),
+        ],
+      },
       orderBy: { createdAt: "asc" },
       omit: omitAccessFields.camel,
     }),
+  ]);
+
+  const [apiKeys, entries, events, consents, blocked, pending, offboarding, migration] = await Promise.all([
     // Keys are exported WITHOUT the hash: it is not the customer's data, it
     // is our lock.
     db.apiKey.findMany({
@@ -94,22 +125,29 @@ export async function exportOrganisation(
     db.accessBlocked.findMany({ ...ofLists, orderBy: { blockedAt: "asc" } }),
     db.accessPendingEntry.findMany({ ...ofLists, orderBy: { askedAt: "asc" } }),
     db.accessOffboardingItem.findMany({ ...ofLists, orderBy: { createdAt: "asc" } }),
-    db.accessMigration.findMany(ofLists),
+    // Its report names things and people one by one.
+    db.accessMigration.findMany({ ...ofLists, omit: { report: true } }),
   ]);
+
+  /** A row about a thing travels with the thing. Alone it would tell that a private one exists, and whose it is. */
+  const things = new Set([...notes.map(({ id }) => `note:${id}`), ...sections.map(({ id }) => `note_section:${id}`)]);
+  const withThing = <Row extends { objectType: string; objectId: string }>(rows: Row[]) =>
+    rows.filter((row) => things.has(`${row.objectType}:${row.objectId}`));
 
   const entities: Record<(typeof TENANT_TABLES)[number], unknown[]> = {
     organisations: [organisation],
     notes,
     note_sections: sections,
     api_keys: apiKeys,
-    access_entries: entries,
-    access_events: events,
-    access_consents: consents,
-    access_blocked: blocked,
-    access_pending_entries: pending,
-    access_offboarding_items: offboarding,
+    access_entries: withThing(entries),
+    access_events: withThing(events),
+    access_consents: withThing(consents),
+    access_blocked: withThing(blocked),
+    access_pending_entries: withThing(pending),
+    access_offboarding_items: withThing(offboarding),
     access_migration: migration,
   };
 
-  return { source: LAB_KEY, organisationId, exportedAt: new Date().toISOString(), entities };
+  const scope = exporter === null ? "organisation" : "organisation-and-exporter";
+  return { source: LAB_KEY, organisationId, exportedAt: new Date().toISOString(), scope, entities };
 }

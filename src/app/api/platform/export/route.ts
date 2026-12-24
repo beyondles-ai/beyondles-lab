@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 
+import { AccessUnavailableError } from "@/lib/platform-client/core/access-list";
 import { checkExportKey } from "@/lib/platform-export-auth";
 import { safeZipPath, zipStream, type ZipEntry } from "@/lib/zip-stream";
 import { exportOrganisation, type TenantExport } from "@/server/services/platform-export";
@@ -16,6 +17,9 @@ import { EXPORT_FILES, type ExportFile } from "@/server/services/platform-export
  *  - `organisationId` validated as a well-formed uuid and no more;
  *  - the requested `organisationId` is echoed back unchanged;
  *  - an organisation this Lab never saw is NOT an error: `200` + `entities: {}`;
+ *  - `X-Exported-By` names the admin who exports; it counts only with the key.
+ *    What this person sees by the lists is added. Missing, malformed or no
+ *    member: the organisation's things only. Nobody can tell: `503`;
  *  - `Cache-Control: no-store` on EVERY answer, errors included;
  *  - answer within 120 s.
  *  - files (docs/FRAME.md 7c, item 4): when the Lab sets EXPORT_FILES the
@@ -64,9 +68,11 @@ export async function GET(request: NextRequest): Promise<Response> {
 
   try {
     const zip = EXPORT_FILES !== null && !wantsJsonOnly(request.headers.get("accept"));
-    const data = await exportOrganisation(parsed.data.organisationId, { filesInArchive: zip });
+    const by = request.headers.get("x-exported-by")?.trim() ?? "";
+    const exportedBy = UUID.test(by) ? by.toLowerCase() : undefined;
+    const data = await exportOrganisation(parsed.data.organisationId, { filesInArchive: zip, exportedBy });
     if (EXPORT_FILES && zip) {
-      const files = EXPORT_FILES(parsed.data.organisationId);
+      const files = EXPORT_FILES(parsed.data.organisationId, data);
       return new Response(zipStream(zipEntries(data, files, parsed.data.organisationId)), {
         headers: {
           "Content-Type": "application/zip",
@@ -79,6 +85,7 @@ export async function GET(request: NextRequest): Promise<Response> {
     const files = EXPORT_FILES ? { files: { included: false, reason: NOT_INCLUDED } } : {};
     return NextResponse.json({ success: true, data, ...files }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
+    if (error instanceof AccessUnavailableError) return fail(503, "ACCESS_UNAVAILABLE", "Who exports cannot be checked right now.");
     console.error("[platform/export] export failed:", error);
     return fail(500, "INTERNAL", "Export failed.");
   }

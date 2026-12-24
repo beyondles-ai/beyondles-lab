@@ -1,5 +1,7 @@
 import "server-only";
 
+import type { TenantExport } from "@/server/services/platform-export";
+
 /**
  * Lab-owned files of the tenant export (docs/FRAME.md 7c, check 35b).
  *
@@ -14,7 +16,9 @@ import "server-only";
  * `organisationId` in the `where` of every query (no `not`, `OR` or raw SQL);
  * every yielded file names its `organisationId` and the route drops any file
  * of another organisation; it reads through the Lab's own storage service, never
- * `fs` or `fetch` directly in this file. Example:
+ * `fs` or `fetch` directly in this file. A file of a thing with an access list
+ * is yielded only when its row is in `exported.entities`: the rows there are
+ * already without other people's private things. Example:
  *
  *   export const EXPORT_FILES: ExportFiles = async function* (organisationId) {
  *     const rows = await db.upload.findMany({ where: { organisationId } });
@@ -29,6 +33,6 @@ export interface ExportFile {
   read: () => AsyncIterable<Uint8Array> | Promise<Uint8Array>;
 }
 
-export type ExportFiles = ((organisationId: string) => AsyncIterable<ExportFile>) | null;
+export type ExportFiles = ((organisationId: string, exported: TenantExport) => AsyncIterable<ExportFile>) | null;
 
 export const EXPORT_FILES: ExportFiles = null;

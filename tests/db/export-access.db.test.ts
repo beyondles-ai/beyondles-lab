@@ -53,7 +53,8 @@ describe.skipIf(!url)("the access lists in export and deletion", () => {
       ownerUserId: person, visibility: "ORGANISATION", createdBy: person, firstSharedAt: new Date(),
       accessKeys: [`org:${org.id}=see`, `user:${person}=own`],
     });
-    await seedSection(client, org, noteId, { ownerUserId: person, accessKeys: [`user:${person}=own`] });
+    await seedSection(client, org, noteId);
+    const onlyMine = await seedSection(client, org, noteId, { ownerUserId: person, accessKeys: [`user:${person}=own`] });
     await seedPersonEverywhere(client, org, person, noteId);
     await client.query(`INSERT INTO access_migration (organisation_id, export_checksum) VALUES ($1, 'abc')`, [org.id]);
     const foreign = await seedNote(client, other, { ownerUserId: person });
@@ -76,6 +77,8 @@ describe.skipIf(!url)("the access lists in export and deletion", () => {
     // Another organisation's rows never travel along, also not those of the same person.
     expect(text).not.toContain(other.id);
     expect(text).not.toContain(foreign);
+    // The person's own part inside the shared note stays out (tests/db/export-visible.db.test.ts).
+    expect(text).not.toContain(onlyMine);
   });
 
   it("takes a person out of every table, and leaves the same person in another organisation alone", async () => {
