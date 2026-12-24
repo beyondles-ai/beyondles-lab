@@ -65,7 +65,7 @@ export function AccessMore({
             ? t('access.usedInUnavailable')
             : state.usedIn.count === 0
               ? t('access.usedNowhere')
-              : t('access.usedIn', { n: state.usedIn.count, m: state.usedIn.people })}
+              : t(state.usedIn.morePeople ? 'access.usedInMore' : 'access.usedIn', { n: state.usedIn.count, m: state.usedIn.people })}
         </p>
       </Part>
     );

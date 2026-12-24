@@ -22,6 +22,7 @@ import { checkConsents, type ItemOwner } from "./consent-service";
 import { isUuid, loadEntries, loadThing, loadThings, loadWaiting, type LoadedThing } from "./executor";
 import { quoteIdentifier, sqlAccess } from "./filters";
 import { canPurge, canRestore, decodeEntry, inTrashView, levelOf, levelOfOwn } from "./levels";
+import { countPeople, each, logCutList, membersReader, type PeopleCount } from "./members";
 import { checkRefusal, gainedThroughParent, holdsBack, planAccessChange, unconfirmed, warningName } from "./patch";
 import { recheckPendingEntries } from "./pending";
 import { P, parsePrincipal } from "./principals";
@@ -49,6 +50,7 @@ import {
   type LevelVia,
   type LockedDetails,
   type Log,
+  type MembersOf,
   type MyRequest,
   type OwnerLabelsAnswer,
   type OwnerView,
@@ -85,10 +87,10 @@ export interface AccessViewSources {
   /** The other products (12.2, 13.7). Without it nothing of them can be used in a shared thing. */
   products?: AccessProductClient | null;
   /**
-   * The active members of a team, a group or the company, as user ids. For "can still use this
-   * through Sales", for the deciders at a place and for the number of people. Throws when unknown.
+   * The members of the product's own groups. For "can still use this through Sales", for the
+   * deciders at a place and for the number of people. For the rest the platform is asked.
    */
-  membersOf?(organisationId: string, principal: string): Promise<readonly string[]>;
+  membersOf?: MembersOf;
   /** The names of the product's own groups (`group:<product>:…`). */
   labGroupLabels?(organisationId: string, principals: readonly string[]): Promise<ReadonlyMap<string, string>>;
   /** The product's own answer about its groups, before one gets a new or higher entry. Without it: unknown. */
@@ -128,28 +130,12 @@ const refuse = (status: number, code: string, details?: Record<string, unknown>)
 });
 
 const RANK: Readonly<Record<Level, number>> = { see: 1, use: 2, change: 3, owner: 4 };
-const AT_ONCE = 8;
 const CHECK_MAX = 100;
 
 const knows = (registry: AccessRegistry, type: string): boolean =>
   Object.prototype.hasOwnProperty.call(registry.types, type);
 const refKey = (ref: Pick<Ref, "type" | "id">): string => `${ref.type}/${ref.id}`;
 const unique = (values: Iterable<string>): string[] => [...new Set(values)];
-
-/** Runs `work` for every item, a few at a time. The first failure is the failure of all. */
-async function each<T, R>(items: readonly T[], work: (item: T) => Promise<R>): Promise<R[]> {
-  const results: R[] = [];
-  let next = 0;
-  const worker = async (): Promise<void> => {
-    while (next < items.length) {
-      const at = next;
-      next += 1;
-      results[at] = await work(items[at] as T);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(AT_ONCE, items.length) }, worker));
-  return results;
-}
 
 /* -------------------------------------------------------------------------------- names */
 
@@ -354,24 +340,6 @@ async function loadUsing(
   return found;
 }
 
-/** How many persons these principals are. Groups count when the product can open them. */
-async function countPeople(sources: AccessViewSources, organisationId: string, principals: readonly string[]): Promise<number> {
-  const people = new Set<string>();
-  const groups: string[] = [];
-  for (const principal of principals) {
-    const parsed = parsePrincipal(principal);
-    if (parsed?.kind === "user" && parsed.id !== null) people.add(parsed.id);
-    else if (parsed !== null && ["team", "org", "platform_group", "lab_group"].includes(parsed.kind)) groups.push(principal);
-  }
-  const { membersOf } = sources;
-  if (membersOf !== undefined) {
-    for (const members of await each(unique(groups), (group) => membersOf(organisationId, group))) {
-      for (const userId of members) people.add(userId);
-    }
-  }
-  return people.size;
-}
-
 /** Kinds that say nothing about people (18.1). Everything else means that others are in. */
 const NO_PEOPLE: readonly string[] = ["svc", "key", "runs", "thing"];
 
@@ -393,11 +361,12 @@ export async function summarizeThings(
     language: input.language,
     principals: [...using.values()].map(({ owner }) => principalOf(owner)),
   });
+  const members = membersReader(sources, organisationId);
   const items = await each([...using], async ([usedBy, one]) => ({
     usedBy,
     label: one.title,
     ownerName: names.ownerOf(one.owner),
-    people: await countPeople(sources, organisationId, one.principals),
+    ...(await countPeople(members, one.principals)),
     ...(body.soleUserId === undefined ? {} : { othersCanUse: othersIn(one.principals, body.soleUserId) }),
   }));
   return { items };
@@ -804,13 +773,15 @@ async function teamsAbove(
     if (group.principal !== P.org(organisationId)) continue;
     for (const row of rows) if (/^(user|team):/.test(row.principal)) raise(row.principal, group);
   }
-  const { membersOf } = sources;
-  if (membersOf === undefined) return best;
+  const read = membersReader(sources, organisationId);
   const names = new Set(people.map((row) => row.principal));
   const teams = above.filter((row) => row.principal.startsWith("team:"));
   try {
     await each(teams, async (team) => {
-      for (const userId of await membersOf(organisationId, team.principal)) {
+      const members = await read(team.principal);
+      if (members === null) return;
+      logCutList(sources.log, team.principal, members, "The dialog may not show who can do more through it.");
+      for (const userId of members.userIds) {
         if (names.has(`user:${userId}`)) raise(`user:${userId}`, team);
       }
     });
@@ -867,7 +838,7 @@ async function usersOf(
   caller: Caller,
   language: AccessLanguage,
 ): Promise<{
-  usedIn: { count: number; people: number } | { unavailable: true } | null;
+  usedIn: { count: number; people: number; morePeople?: true } | { unavailable: true } | null;
   items: Map<string, { label: string | null; ownerName: string | null }>;
 }> {
   const { registry, products } = sources;
@@ -885,14 +856,17 @@ async function usersOf(
   });
   let count = 0;
   let people = 0;
+  let more = false;
   let silent = false;
-  const add = (name: string, label: string | null, ownerName: string | null, some: number): void => {
+  const add = (name: string, label: string | null, ownerName: string | null, some: PeopleCount): void => {
     items.set(name, { label, ownerName });
     count += 1;
-    people += some;
+    people += some.people;
+    more ||= some.morePeople === true;
   };
+  const members = membersReader(sources, org);
   try {
-    for (const [name, one] of own) add(name, one.title, names.ownerOf(one.owner), await countPeople(sources, org, one.principals));
+    for (const [name, one] of own) add(name, one.title, names.ownerOf(one.owner), await countPeople(members, one.principals));
   } catch {
     silent = true;
   }
@@ -900,11 +874,11 @@ async function usersOf(
   await each(others, async (product) => {
     const asked = usedBy.filter((name) => productOf(name) === product);
     const answer = await (products?.thingsSummary(product, org, { userId: personOf(caller), usedBy: asked }) ?? Promise.reject(new Error())).catch(() => null);
-    for (const item of answer?.items ?? []) if (asked.includes(item.usedBy)) add(item.usedBy, item.label, item.ownerName, item.people);
+    for (const item of answer?.items ?? []) if (asked.includes(item.usedBy)) add(item.usedBy, item.label, item.ownerName, item);
     // An answer with a hole is no number either.
     if (asked.some((name) => !items.has(name))) silent = true;
   });
-  return { usedIn: silent ? { unavailable: true } : { count, people }, items };
+  return { usedIn: silent ? { unavailable: true } : { count, people, ...(more ? { morePeople: true as const } : {}) }, items };
 }
 
 /** What this thing works with. */
@@ -1062,8 +1036,8 @@ const DECIDERS_MAX = 50;
 export async function decidersOf(sources: AccessViewSources, facts: LockedFacts, without: string): Promise<string[]> {
   const { owner, ref } = facts;
   let first: readonly string[] = owner.ownerUserId === null ? [] : [owner.ownerUserId];
-  if (owner.ownerUserId === null && owner.managedBy !== null && sources.membersOf !== undefined) {
-    first = await sources.membersOf(ref.organisationId, owner.managedBy);
+  if (owner.ownerUserId === null && owner.managedBy !== null) {
+    first = (await membersReader(sources, ref.organisationId)(owner.managedBy))?.userIds ?? [];
   }
   return unique([...first, ...facts.changers]).filter((userId) => userId !== without).slice(0, DECIDERS_MAX);
 }

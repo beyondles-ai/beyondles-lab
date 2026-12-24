@@ -849,15 +849,21 @@ export interface ParentMirror {
   send(transaction: RunInTransaction, ref: ThingRef, eventId: string): Promise<"done" | "retry">;
 }
 
+/**
+ * The active members behind a principal as user ids, from the product. `null` = not mine to know:
+ * then the platform is asked. It throws when it cannot tell, which is never read as "nobody".
+ */
+export type MembersOf = (organisationId: string, principal: string) => Promise<readonly string[] | null>;
+
 /** What only the product knows about the persons behind its messages (18.3). All may ask the network. */
 export interface AccessNoticeSources {
   /** As people read it: "LeadLab", "Beyondles HorAIzon". */
   productName: string;
   /**
-   * The active members of a team or of a place (`team:…`, `group:…`), as user ids. It throws when
-   * it cannot tell; then the message waits.
+   * The product's own groups (`group:<product>:…`), and whatever else it knows better. For the rest
+   * the platform is asked. When it throws, the message waits.
    */
-  membersOf(organisationId: string, principal: string): Promise<readonly string[]>;
+  membersOf?: MembersOf;
   /**
    * A person as the rule sees him now, `null` for somebody who is gone or has no access to the
    * product. Asked for every recipient: an entry on the list says who was meant, not who gets in.
@@ -1103,6 +1109,8 @@ export interface ThingsSummaryAnswer {
     label: string | null;
     ownerName: string | null;
     people: number;
+    /** Addition: a list was cut, there are more than `people`. */
+    morePeople?: true;
     othersCanUse?: boolean;
   }>;
 }
@@ -1221,7 +1229,8 @@ export interface GetAccessBodyFull {
   childrenWithOwnAccess: number;
   levelsOffered: StoredLevel[];
   orgSharingAllowed: boolean;
-  usedIn: { count: number; people: number } | Unavailable | null;
+  /** `morePeople`: a group is larger than the platform tells, there are more than `people`. */
+  usedIn: { count: number; people: number; morePeople?: true } | Unavailable | null;
   usedThings: UsedThingView[] | Unavailable | null;
   /** Filled only for the owner or a manager. */
   consents: ConsentView[];
@@ -1379,6 +1388,19 @@ export interface AccessNotice {
   link: string | null;
 }
 
+/** One hit of the platform's search for people. */
+export interface FoundPerson {
+  userId: string;
+  name: string;
+  /** May he open the calling product? */
+  hasProduct: boolean;
+}
+export interface PrincipalMembers {
+  userIds: readonly string[];
+  /** There are more than are listed. The platform lists 500. */
+  truncated: boolean;
+}
+
 /**
  * Everything the access lists ask the platform. A method THROWS `AccessUnavailableError` when
  * the platform gives no usable answer. A refusal that means something to the person is a value.
@@ -1388,6 +1410,22 @@ export interface AccessPlatformClient {
   checkPrincipals(input: PrincipalsCheckInput): Promise<CheckedPrincipals>;
   /** 16.3. `null` = the capability is unknown. Cached 60 s per capability. */
   capabilityCircle(organisationId: string, capabilityId: string): Promise<CapabilityCircle | null>;
+  /**
+   * 13.4: active members whose name holds `q`, at most 20, for the person whose token this is. Never
+   * an e-mail address. A refusal is about that person.
+   */
+  searchPeople(
+    organisationId: string,
+    q: string,
+    userToken: string,
+  ): Promise<{ ok: true; people: FoundPerson[] } | PlatformRefusal>;
+  /** 13.4: the teams this person may know. All live ones for an organisation admin, else his own. */
+  teams(organisationId: string, userToken: string): Promise<Array<{ id: string; name: string }>>;
+  /**
+   * Who carries this principal: active members who may use the calling product, and nobody else.
+   * `null` = the platform has no such principal here. Asked with the service key alone.
+   */
+  principalMembers(organisationId: string, principal: string): Promise<PrincipalMembers | null>;
   /** 16.4. At most 100 events, all of one organisation. */
   sendEvents(
     organisationId: string,
@@ -1487,7 +1525,7 @@ export interface OffboardingInventoryAnswer {
   personHadAccess: boolean;
   counts: Record<OffboardingGroup, number> & { companyKeysFrozen: number };
   /** At most 500 rows. A title only if the admin may see the thing. */
-  shared: Array<{ ref: Ref; title: string | null; people: number }>;
+  shared: Array<{ ref: Ref; title: string | null; people: number; morePeople?: true }>;
   stops: Array<{ kind: string; count: number }>;
   /** Addition: types without a declared `retention`; nothing of them is purged. */
   notDeclared?: string[];
@@ -1525,7 +1563,7 @@ export interface PurgeDueResult {
   skipped: Array<{ ref: ThingRef; code: "MUST_KEEP" | "CONTAINS_OTHER_OWNERS" }>;
 }
 export interface OwnedSharedAnswer {
-  items: Array<{ ref: Ref; title: string | null; people: number; version: number }>;
+  items: Array<{ ref: Ref; title: string | null; people: number; morePeople?: true; version: number }>;
 }
 export interface HandoverBody {
   successorUserId: string;

@@ -10,6 +10,7 @@
  * Never call this inside a transaction.
  */
 import type { FetchLike } from "../types";
+import { isUuid } from "./executor";
 import { parsePrincipal } from "./principals";
 import {
   AccessUnavailableError,
@@ -21,6 +22,7 @@ import {
   type ConsentsCheckAnswer,
   type ConsentsRegisterAnswer,
   type EntryInput,
+  type FoundPerson,
   type MyRequest,
   type PlatformRefusal,
   type PrincipalCheckCode,
@@ -63,6 +65,8 @@ const REQUEST_CODES: readonly string[] = [
   "NOT_FOUND",
   "USER_TOKEN_INVALID",
 ];
+/** 13.4: what the search says about the person who searches. */
+const SEARCH_CODES: readonly string[] = ["USER_NOT_MEMBER", "ORGANISATION_INACTIVE", "ORGANISATION_UNKNOWN", "USER_TOKEN_INVALID"];
 const REGISTER_CODES: readonly string[] = [
   "NOT_FOUND",
   "FORBIDDEN",
@@ -244,6 +248,11 @@ export function createAccessPlatformClient(options: AccessPlatformClientOptions)
   const org = (organisationId: string, path: string): string =>
     `/api/access/orgs/${encodeURIComponent(organisationId)}${path}`;
 
+  const needsToken = (token: string): void => {
+    if (isText(token) && token.trim() !== "") return;
+    throw new AccessUsageError("OPERATION_NOT_ALLOWED", "This call needs the token of the person who acts.");
+  };
+
   /** What a person does about a request (16.6). `read` turns the data into the answer, or into nothing. */
   async function personal<T>(
     token: string,
@@ -251,9 +260,7 @@ export function createAccessPlatformClient(options: AccessPlatformClientOptions)
     body: Json,
     read: (data: Json) => T | null,
   ): Promise<T | PlatformRefusal> {
-    if (!isText(token) || token.trim() === "") {
-      throw new AccessUsageError("OPERATION_NOT_ALLOWED", "This call needs the token of the person who acts.");
-    }
+    needsToken(token);
     const answer = await ask("POST", path, body, token);
     if (answer.kind === "refused" && REQUEST_CODES.includes(answer.code)) return refusal(answer);
     const result = answer.kind === "data" ? read(answer.data) : null;
@@ -312,6 +319,41 @@ export function createAccessPlatformClient(options: AccessPlatformClientOptions)
       if (circles.size >= CIRCLES_MAX) circles.clear();
       circles.set(key, { until: now() + CIRCLE_MS, circle });
       return circle;
+    },
+
+    async searchPeople(organisationId, q, userToken) {
+      needsToken(userToken);
+      const answer = await ask("GET", org(organisationId, `/people?q=${encodeURIComponent(q)}`), undefined, userToken);
+      if (answer.kind === "refused" && SEARCH_CODES.includes(answer.code)) return refusal(answer);
+      if (answer.kind !== "data" || !Array.isArray(answer.data.people)) throw unavailable(WHAT, answer);
+      const people = (answer.data.people as unknown[]).map((row): FoundPerson => {
+        const { userId, name, hasProduct } = isRecord(row) ? row : {};
+        if (!isUuid(userId) || typeof name !== "string" || typeof hasProduct !== "boolean") throw unavailable(WHAT, answer);
+        return { userId, name, hasProduct };
+      });
+      return { ok: true, people };
+    },
+
+    async teams(organisationId, userToken) {
+      needsToken(userToken);
+      const answer = await ask("GET", org(organisationId, "/collections"), undefined, userToken);
+      if (answer.kind !== "data" || !Array.isArray(answer.data.collections)) throw unavailable(WHAT, answer);
+      return (answer.data.collections as unknown[]).map((row) => {
+        const { id, name } = isRecord(row) ? row : {};
+        if (!isUuid(id) || !isText(name)) throw unavailable(WHAT, answer);
+        return { id, name };
+      });
+    },
+
+    async principalMembers(organisationId, principal) {
+      const path = `/principals/members?principal=${encodeURIComponent(principal)}`;
+      const answer = await ask("GET", org(organisationId, path));
+      if (answer.kind === "refused" && answer.status === 404 && answer.code === "NOT_FOUND") return null;
+      const { principal: about, userIds, truncated } = answer.kind === "data" ? answer.data : ({} as Json);
+      if (about !== principal || !Array.isArray(userIds) || !userIds.every(isUuid) || typeof truncated !== "boolean") {
+        throw unavailable(WHAT, answer);
+      }
+      return { userIds, truncated };
     },
 
     async sendEvents(organisationId, events) {
@@ -403,9 +445,7 @@ export function createAccessPlatformClient(options: AccessPlatformClientOptions)
     },
 
     async myRequests(organisationId, userToken) {
-      if (!isText(userToken) || userToken.trim() === "") {
-        throw new AccessUsageError("OPERATION_NOT_ALLOWED", "This call needs the token of the person who acts.");
-      }
+      needsToken(userToken);
       const answer = await ask("GET", org(organisationId, "/requests/mine"), undefined, userToken);
       if (answer.kind !== "data" || !Array.isArray(answer.data.requests)) throw unavailable(WHAT, answer);
       const mine: Array<MyRequest & { type: string; objectId: string }> = [];
@@ -509,12 +549,14 @@ function registerItem(row: unknown): ConsentsRegisterAnswer["items"][number] | n
 function summaryItem(row: unknown): ThingsSummaryAnswer["items"][number] | null {
   if (!isRecord(row) || !isText(row.usedBy) || !isTextOrNull(row.label) || !isTextOrNull(row.ownerName)) return null;
   if (typeof row.people !== "number") return null;
+  if (row.morePeople !== undefined && typeof row.morePeople !== "boolean") return null;
   if (row.othersCanUse !== undefined && typeof row.othersCanUse !== "boolean") return null;
   return {
     usedBy: row.usedBy,
     label: row.label,
     ownerName: row.ownerName,
     people: row.people,
+    ...(row.morePeople === true ? { morePeople: true as const } : {}),
     ...(row.othersCanUse === undefined ? {} : { othersCanUse: row.othersCanUse }),
   };
 }

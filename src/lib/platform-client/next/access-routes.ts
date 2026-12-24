@@ -113,7 +113,7 @@ export interface AccessRoutesConfig extends Omit<AccessViewSources, "log"> {
   /** Starts the deliverer: `() => loop.kick()`. */
   onChanged?(): void;
 
-  /** The person's own Suite token, from the same cookie as the session. Without it: no requests. */
+  /** The person's own Suite token, from the same cookie as the session. Without it: no requests, no search. */
   userToken?(request: Request): Promise<string | null>;
   /**
    * 13.3: `emergencyCaller(context, session)`, past the gate of the product. Default: the context
@@ -121,8 +121,10 @@ export interface AccessRoutesConfig extends Omit<AccessViewSources, "log"> {
    */
   emergency?(request: Request): Promise<Caller | null>;
   /**
-   * 13.4: persons, teams and the capabilities the person sees in Beyondles HorAIzon, for `q`. The
-   * route adds the whole company, drops teams he may not know, sorts and cuts.
+   * 13.4: a source of its own INSTEAD of the platform's: persons, teams and the capabilities the
+   * person sees in Beyondles HorAIzon, for `q`. No product needs one. Without it the platform is
+   * asked for persons and teams, with `userToken`. The route adds the whole company, drops teams he
+   * may not know, sorts and cuts.
    */
   people?(question: { caller: Caller; q: string; limit: number }): Promise<readonly PeopleHit[]>;
   /** The language of kinds and places in the answers. Default: `Accept-Language`, else English. */
@@ -156,6 +158,7 @@ export type AccessRoutes = Record<AccessRouteGroup | "all", RouteHandlers>;
 /** First segments below the base that are no types. */
 const RESERVED = ["trash", "consents", "people", "labels"];
 const PEOPLE_MAX = 20;
+const PEOPLE_TEXT_MAX = 100;
 const LABELS_MAX = 100;
 const REASON_MAX = 500;
 const RANK: Readonly<Record<string, number>> = { see: 1, use: 2, change: 3, owner: 4 };
@@ -719,16 +722,33 @@ export function createAccessRoutes(config: AccessRoutesConfig): AccessRoutes {
 
   /* ----------------------------------------------------------------- people and labels */
 
+  /** Persons and teams from the platform, in the name of the person who searches (24f.1). */
+  const fromPlatform = async (request: Request, caller: Caller, q: string): Promise<Step<PeopleHit[]>> => {
+    const token = await personal(request);
+    if (token instanceof Response) return token;
+    const found = await platform.searchPeople(caller.organisationId, q, token);
+    if (!found.ok) return asPlatform(found);
+    // An admin is not in every team he may share with. Everybody else brings his own along.
+    const all = caller.principals.includes(P.orgAdmins(caller.organisationId));
+    const teams = all ? await platform.teams(caller.organisationId, token) : (caller.context?.collections ?? []);
+    const folded = (text: string): string => text.normalize("NFC").toLowerCase();
+    return [
+      ...found.people.map(({ userId, name, hasProduct }) => ({ principal: P.user(userId), label: name, hasProduct })),
+      ...teams.filter(({ name }) => folded(name).includes(folded(q))).map(({ id, name }) => ({ principal: P.team(id), label: name })),
+    ];
+  };
+
   const people = async ({ request }: RouteCall): Promise<Response> => {
     const caller = await present(request, false);
     if (caller instanceof Response) return caller;
     const stopped = await limit("people", caller, 60);
     if (stopped !== null) return stopped;
-    const q = (new URL(request.url).searchParams.get("q") ?? "").trim().slice(0, 100);
+    // By whole characters: half an emoji cannot be sent on.
+    const q = [...(new URL(request.url).searchParams.get("q") ?? "").trim()].slice(0, PEOPLE_TEXT_MAX).join("");
     if (q === "" || caller.principals.length === 0) return good({ results: [] });
-    if (config.people === undefined) return problem(503, "ACCESS_UNAVAILABLE");
     const language = await languageOf(request);
-    const hits = await config.people({ caller, q, limit: PEOPLE_MAX });
+    const hits = config.people === undefined ? await fromPlatform(request, caller, q) : await config.people({ caller, q, limit: PEOPLE_MAX });
+    if (hits instanceof Response) return hits;
     const results: PersonResult[] = [];
     for (const hit of hits) {
       const parsed = parsePrincipal(hit.principal);

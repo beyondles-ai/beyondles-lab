@@ -111,7 +111,8 @@ export interface AccessConsentView {
   teams?: string[];
 }
 
-export type AccessUsedIn = { count: number; people: number } | { unavailable: true };
+/** `morePeople`: a team is larger than the platform tells, there are more than `people` */
+export type AccessUsedIn = { count: number; people: number; morePeople?: true } | { unavailable: true };
 
 export interface AccessUsedThing {
   ref: Ref;

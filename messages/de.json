@@ -348,6 +348,7 @@
       "publicStop": "Nicht mehr öffentlich",
       "whereUsed": "Wo wird das benutzt",
       "usedIn": "Auch in {n, plural, one {# Capability} other {# Capabilities}} benutzt. {m, plural, one {# Person kann sie starten.} other {# Personen können sie starten.}}",
+      "usedInMore": "Auch in {n, plural, one {# Capability} other {# Capabilities}} benutzt. Mehr als {m, number} Personen können sie starten.",
       "usedNowhere": "Wird sonst nirgends benutzt.",
       "usedInUnavailable": "Wir können das gerade nicht prüfen.",
       "worksWith": "Womit das arbeitet",

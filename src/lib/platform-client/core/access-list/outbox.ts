@@ -220,7 +220,7 @@ export async function deliverAccessEvents(input: DeliverAccessEventsInput): Prom
         else if (notices !== null) {
           const facts = await transaction((tx) => loadNoticeFacts(tx, registry, event));
           let refused: string | null = null;
-          for (const notice of facts === null ? [] : await noticesFor(registry, notices, facts)) {
+          for (const notice of facts === null ? [] : await noticesFor(registry, notices, facts, { platform, log })) {
             // A slow door must not take the lease with it. What was sent stays sent.
             if (!inTime()) throw new AccessUnavailableError("The time for this round is over.");
             const answer = await platform.notify(notice);

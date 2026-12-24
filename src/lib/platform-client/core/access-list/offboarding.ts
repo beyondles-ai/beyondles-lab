@@ -13,6 +13,7 @@ import { ENTRY_CONSENT, endConsents, listedPrincipals, loadConsents, needsEntryC
 import { idParam, isThingId, isUuid, loadThing, loadThings, lockThing, type LoadedThing } from "./executor";
 import { quoteIdentifier } from "./filters";
 import { levelOf } from "./levels";
+import { countPeople, membersReader, type MembersSource } from "./members";
 import { P, parsePrincipal } from "./principals";
 import {
   AccessUsageError,
@@ -366,24 +367,6 @@ async function ownedPage(
   return rows.map((row) => row.id);
 }
 
-/** What the lists alone say about the number of people. Teams count when the product can open them. */
-async function peopleOf(
-  principals: readonly string[],
-  person: Pick<CaseBody, "organisationId" | "userId">,
-  membersOf: OffboardingInventoryInput["membersOf"],
-): Promise<number> {
-  const people = new Set<string>();
-  for (const principal of new Set(principals)) {
-    const parsed = parsePrincipal(principal);
-    if (parsed?.kind === "user" && parsed.id !== null) people.add(parsed.id);
-    else if (membersOf !== undefined && meansOthers(principal, person.userId) && principal !== P.public) {
-      for (const userId of await membersOf(person.organisationId, principal)) people.add(userId);
-    }
-  }
-  people.delete(person.userId);
-  return people.size;
-}
-
 /* ------------------------------------------------------------------------------ inventory */
 
 export interface OffboardingInventoryInput {
@@ -394,8 +377,10 @@ export interface OffboardingInventoryInput {
   admin: Caller | null;
   /** To ask who else can use the things that use his. `null` = everything used by another product counts as shared. */
   products: AccessProductClient | null;
-  /** For the number of people behind a team. Without it only single persons are counted. */
-  membersOf?(organisationId: string, principal: string): Promise<readonly string[]>;
+  /** For the number of people behind a team. Without it, and without `membersOf`, only single persons are counted. */
+  platform?: MembersSource["platform"];
+  /** The members of the product's own groups. */
+  membersOf?: MembersSource["membersOf"];
   /**
    * Did the person have access to the product at the freeze? Say it if the product knows. The
    * default is what the tables show: he owns something, or an entry names him.
@@ -569,8 +554,9 @@ export async function offboardingInventory(
     };
   }).then(async (result) => {
     if (!result.ok) return result;
+    const members = membersReader(input, organisationId);
     for (const row of result.answer.shared) {
-      row.people = await peopleOf(people.get(`${row.ref.type}/${row.ref.id}`) ?? [], body, input.membersOf);
+      Object.assign(row, await countPeople(members, people.get(`${row.ref.type}/${row.ref.id}`) ?? [], userId));
     }
     return result;
   });
@@ -986,13 +972,16 @@ export async function ownedSharedThings(input: {
   organisationId: string;
   userId: string;
   products: AccessProductClient | null;
-  membersOf?: OffboardingInventoryInput["membersOf"];
+  /** As in the inventory. */
+  platform?: MembersSource["platform"];
+  membersOf?: MembersSource["membersOf"];
   log: Log;
 }): Promise<OwnedSharedAnswer> {
   const { transaction, registry, organisationId, userId } = input;
   if (!isUuid(organisationId) || !isUuid(userId)) return { items: [] };
   const person = { organisationId, userId };
   const users = new Users(registry, person, userId, input.products, input.log);
+  const members = membersReader(input, organisationId);
   const sharedInside = new Set<string>();
   const items: OwnedSharedAnswer["items"] = [];
   for (const type of typesInOrder(registry)) {
@@ -1018,7 +1007,7 @@ export async function ownedSharedThings(input: {
         items.push({
           ref: { product: registry.productKey, type: type.name, id },
           title: shown.found.title,
-          people: await peopleOf(shown.names, person, input.membersOf),
+          ...(await countPeople(members, shown.names, userId)),
           version: shown.found.thing.accessVersion,
         });
       }
@@ -1147,6 +1136,36 @@ export interface PersonDeletionResult {
   stillOwned: number;
 }
 
+/** What stands where an erased person was. It is no valid principal, so nobody is ever told or let in by it. */
+const ERASED = "user:erased";
+
+/**
+ * Takes the id out of what is kept as a whole: the events, what a consent covers, the report of the
+ * migration. The rows stay. An event that nobody has sent yet is treated the same way: erasing a
+ * person must not wait for another service, and nothing is sent inside a transaction.
+ */
+async function eraseInside(tx: SqlExecutor, userId: string, organisationId: string | null): Promise<void> {
+  const params = [userId, ...(organisationId === null ? [] : [organisationId])];
+  for (const [table, documents, ids] of [
+    ["access_events", ["via", "before", "after"], ["object_id", "key_id"]],
+    ["access_consents", ["scope"], []],
+    ["access_migration", ["report"], []],
+  ] as const) {
+    const set = [
+      // `user:<id>` and the bare id, also in the spelling of an old column.
+      ...documents.map((name) => `${name} = regexp_replace(${name}::text, '(user:)?' || $1::text, '${ERASED}', 'gi')::jsonb`),
+      // The platform takes no colon in the id of a thing or a key.
+      ...ids.map((name) => `${name} = regexp_replace(${name}, $1::text, 'erased', 'gi')`),
+    ];
+    const holds = [...documents, ...ids].map((name) => `strpos(lower(${name}::text), lower($1::text)) > 0`);
+    await tx.query(
+      `UPDATE ${table} SET ${set.join(", ")}
+        WHERE (${holds.join(" OR ")})${organisationId === null ? "" : " AND organisation_id = $2"} RETURNING 1`,
+      params,
+    );
+  }
+}
+
 /** Takes a person out of the tables of the lists (18.5). Running it twice changes nothing. */
 export async function personDeletion(input: {
   transaction: RunInTransaction;
@@ -1174,11 +1193,12 @@ export async function personDeletion(input: {
       [P.user(userId), ...params.slice(1)],
     );
     // A consent a person asked for must name somebody (6.2), and so must a waiting entry.
+    // Two statements with a bare literal each: it takes the type of the column, text or uuid.
     await tx.query(
-      `UPDATE access_consents SET requested_by = CASE WHEN origin = 'person' THEN '${NOBODY}' ELSE NULL END
-        WHERE requested_by = $1${only} RETURNING 1`,
+      `UPDATE access_consents SET requested_by = '${NOBODY}' WHERE requested_by = $1 AND origin = 'person'${only} RETURNING 1`,
       params,
     );
+    await tx.query(`UPDATE access_consents SET requested_by = NULL WHERE requested_by = $1${only} RETURNING 1`, params);
     await tx.query(`UPDATE access_pending_entries SET asked_by = '${NOBODY}' WHERE asked_by = $1${only} RETURNING 1`, params);
     for (const [table, column] of [
       ["access_entries", "granted_by"],
@@ -1188,6 +1208,20 @@ export async function personDeletion(input: {
       ["access_blocked", "blocked_by"],
     ] as const) {
       await tx.query(`UPDATE ${table} SET ${column} = NULL WHERE ${column} = $1${only} RETURNING 1`, params);
+    }
+    await eraseInside(tx, userId, organisationId);
+    // Who made a thing and who put it in the trash. Where the person still owns it, offboarding comes first.
+    for (const { columns, table } of Object.values(registry.types)) {
+      const [owner, made, trashed] = [columns.ownerUserId, columns.createdBy, columns.deletedBy].map(quoteIdentifier);
+      const its = columns.organisationId !== null && organisationId !== null;
+      await tx.query(
+        `UPDATE ${quoteIdentifier(table)}
+            SET ${made} = CASE WHEN ${made} = $1 THEN NULL ELSE ${made} END,
+                ${trashed} = CASE WHEN ${trashed} = $1 THEN NULL ELSE ${trashed} END
+          WHERE (${made} = $1 OR ${trashed} = $1) AND ${owner} IS DISTINCT FROM $1
+            ${its ? `AND ${quoteIdentifier(columns.organisationId as string)} = $2` : ""} RETURNING 1`,
+        its ? params : [userId],
+      );
     }
   });
   return transaction(async (tx) => {
@@ -1201,6 +1235,21 @@ export async function personDeletion(input: {
       );
       stillOwned += rows[0]?.n ?? 0;
     }
+    // What is gone waits for nothing: the product erased it itself, or its type is not declared any more.
+    const known = Object.values(registry.types);
+    for (const { name, table, columns } of known) {
+      await tx.query(
+        `DELETE FROM access_offboarding_items AS i WHERE i.user_id = $1${organisationId === null ? "" : " AND i.organisation_id = $2"}
+            AND i.object_type = $${params.length + 1}
+            AND NOT EXISTS (SELECT 1 FROM ${quoteIdentifier(table)} AS t WHERE t.${quoteIdentifier(columns.id)}::text = i.object_id) RETURNING 1`,
+        [...params, name],
+      );
+    }
+    await tx.query(
+      `DELETE FROM access_offboarding_items WHERE user_id = $1${only} AND ${THINGS_ONLY}
+          AND NOT (object_type = ANY($${params.length + 1}::text[])) RETURNING 1`,
+      [...params, known.map(({ name }) => name)],
+    );
     const locked = await tx.query(
       `SELECT 1 FROM access_offboarding_items WHERE user_id = $1${only} AND state = 'locked' AND ${THINGS_ONLY} LIMIT 1`,
       params,

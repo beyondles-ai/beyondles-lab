@@ -291,7 +291,8 @@
           "team",
           "organisation",
           "grant:view",
-          "grant:edit"
+          "grant:edit",
+          "parent-owner"
         ],
         "before": [
           "edit"

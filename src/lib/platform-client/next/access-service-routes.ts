@@ -473,6 +473,7 @@ export function serviceRoutes(input: ServiceRoutesInput): { service: Route[]; of
       transaction, registry, organisationId, log,
       userId: personUserId as string,
       products: sources.products ?? null,
+      platform: sources.platform,
       ...(sources.membersOf === undefined ? {} : { membersOf: sources.membersOf }),
     });
     // platform-api takes a text only. A type without titles sends an empty one.
@@ -573,6 +574,7 @@ export function serviceRoutes(input: ServiceRoutesInput): { service: Route[]; of
     return offboardingInventory({
       transaction, registry, body, admin, now, log,
       products: sources.products ?? null,
+      platform: sources.platform,
       ...(sources.membersOf === undefined ? {} : { membersOf: sources.membersOf }),
       ...(hadAccess === undefined ? {} : { personHadAccess: hadAccess }),
     });

@@ -11,6 +11,7 @@
 import { asLive, loadConsent } from "./consents";
 import { isPersonId, isUuid, loadThing, type LoadedThing } from "./executor";
 import { decodeEntry, levelOf } from "./levels";
+import { logCutList, membersReader } from "./members";
 import { entriesOfEvent } from "./patch";
 import { parsePrincipal } from "./principals";
 import type {
@@ -18,9 +19,11 @@ import type {
   AccessEventAction,
   AccessNotice,
   AccessNoticeSources,
+  AccessPlatformClient,
   AccessRegistry,
   AccessThing,
   EventVia,
+  Log,
   SqlExecutor,
   StoredLevel,
   ThingRef,
@@ -576,18 +579,36 @@ export async function noticesFor(
   registry: AccessRegistry,
   sources: AccessNoticeSources,
   facts: NoticeFacts,
+  { platform, log }: { platform: Pick<AccessPlatformClient, "principalMembers">; log: Log },
 ): Promise<AccessNotice[]> {
   const { event, loaded } = facts;
   const { ref } = event;
   const organisationId = ref.organisationId;
   const after = event.after ?? {};
+  const read = membersReader({ registry, platform, ...(sources.membersOf === undefined ? {} : { membersOf: sources.membersOf }) }, organisationId);
   const members = new Map<string, readonly string[]>();
   const membersOf = async (principal: string): Promise<readonly string[]> => {
     const parsed = parsePrincipal(principal);
-    if (parsed?.kind === "user") return parsed.id === null ? [] : [parsed.id];
-    const known = members.get(principal) ?? (await sources.membersOf(organisationId, principal));
-    members.set(principal, known);
-    return known;
+    // No principal: `user:erased` stands where a person was.
+    if (parsed === null) return [];
+    if (parsed.kind === "user") return parsed.id === null ? [] : [parsed.id];
+    const known = members.get(principal);
+    if (known !== undefined) return known;
+    const answer = await read(principal);
+    if (answer === null) {
+      // Waiting would not help: nobody will ever know. The product has to name its own groups.
+      log({
+        level: "warn",
+        code: "ACCESS_MEMBERS_UNKNOWN",
+        message: "Nobody knows who is in a group. Nobody in it is told about an access change.",
+        detail: { kind: parsed.kind, eventId: event.id },
+      });
+    } else {
+      logCutList(log, principal, answer, "Only who is on it is told about an access change.");
+    }
+    const userIds = answer?.userIds ?? [];
+    members.set(principal, userIds);
+    return userIds;
   };
   const owners = async (): Promise<string[]> => {
     const { ownerUserId, managedBy } = deciding(loaded);
