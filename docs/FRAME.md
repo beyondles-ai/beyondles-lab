@@ -1013,6 +1013,11 @@ unknown organisation = `200` with `entities: {}`; echoes the requested id;
   exports, counted only together with the key) it also holds what that person
   sees. When nobody can say who that is, the answer is
   `503 ACCESS_UNAVAILABLE` and never a shorter export.
+- **No trace of what stays out.** A row of the access tables leaves only with
+  its thing, and not when it names another thing of this Lab that is not
+  exported (`rowsOfExported`, `src/lib/access/export-rows.ts`). The same holds
+  for a plain column that points at one: leave it empty, as the template does
+  with the `noteId` of a section whose note stays out.
 - **Files follow their rows.** `EXPORT_FILES` (section 7c) gets the exported
   rows as its second argument and yields a file only when its row is among
   them.
