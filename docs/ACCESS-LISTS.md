@@ -124,8 +124,11 @@ Lab's own: `tests/access-migration/migration-map.ts` and `config.ts` beside it.
    the writes of the organisation, takes a fresh export and computes
    everything again, because the old code went on changing things since the
    rehearsal.
-5. It passes: switch the code (release 2), then open the writes. It stops:
-   `restore-owners` brings the old owners back and opens the writes, and the old
+   The code switches for all organisations at once, so every one of them needs
+   a completed final run before step 5.
+5. It passes: switch the code (release 2), then `open-writes`. Until then every
+   write of the organisation answers `503 maintenance`; the command refuses
+   while no final run has completed. It stops: `restore-owners` brings the old owners back and opens the writes, and the old
    code goes on as if nothing had happened.
 6. `record --as after`, then `compare`: the same ids as before, apart from the
    accepted differences.

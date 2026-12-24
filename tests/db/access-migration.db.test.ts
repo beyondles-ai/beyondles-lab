@@ -16,6 +16,7 @@ import {
 
 import type { AccessKitConfig, PlatformExport } from "../access-kit";
 import { testDatabaseUrl } from "./database-url";
+import { actorOf } from "./actors";
 import { dropOrg, seedOrg, type SeededOrg } from "./seed";
 
 vi.mock("server-only", () => ({}));
@@ -28,7 +29,7 @@ vi.mock("server-only", () => ({}));
 const url = testDatabaseUrl();
 if (url) process.env.DATABASE_URL = url;
 
-const { runAccessKit } = await import("../access-kit");
+const { runWithOpening } = await import("../access-migration/open-writes");
 const { accessKitConfig, fetchExport, workFolder } =
   await import("../access-migration/config");
 const { readAskers, recordWorld } =
@@ -36,6 +37,7 @@ const { readAskers, recordWorld } =
 const { closeWrites, forgetMaintenance, openWrites, writesClosed } =
   await import("@/lib/access/maintenance");
 const { db } = await import("@/lib/db");
+const { createNote } = await import("@/server/services/notes");
 
 const lab = path.resolve(__dirname, "..", "..");
 
@@ -166,7 +168,9 @@ describe.skipIf(!url)("moving an organisation to the access lists", () => {
       ),
     );
   const kit = (...argv: string[]) =>
-    runAccessKit([...argv, "--org", org.id], config, (line) => said.push(line));
+    runWithOpening([...argv, "--org", org.id], config, (line) =>
+      said.push(line),
+    );
 
   beforeAll(async () => {
     await client.connect();
@@ -226,6 +230,37 @@ describe.skipIf(!url)("moving an organisation to the access lists", () => {
     expect(await writesClosed(org.id)).toBe(true);
     expect(await kit("migrate", "--final")).toBe(1);
     expect(said.at(-1)).toContain("ALREADY_COMPLETE");
+  });
+
+  it("open-writes ends the pause after a run that passed, and refuses before", async () => {
+    await note(anna, "PRIVATE");
+    expect(await kit("open-writes")).toBe(1);
+    expect(await kit("migrate")).toBe(0);
+    expect(await kit("open-writes")).toBe(1);
+    await closeWrites(org.id, { wait: async () => undefined });
+    expect(await kit("open-writes")).toBe(1);
+    expect(await writesClosed(org.id)).toBe(true);
+
+    expect(await kit("migrate", "--final"), said.join("\n")).toBe(0);
+    expect(said.at(-1)).toContain(`open-writes --org ${org.id}`);
+    expect(await writesClosed(org.id)).toBe(true);
+    await expect(
+      createNote(await actorOf(org.id, { userId: anna }), {
+        title: "Too early",
+        body: "",
+      }),
+    ).rejects.toMatchObject({ code: "maintenance" });
+    expect(await kit("open-writes"), said.join("\n")).toBe(0);
+    expect(await writesClosed(org.id)).toBe(false);
+    const actor = await actorOf(org.id, { userId: anna });
+    expect(
+      (await createNote(actor, { title: "New", body: "" })).access.level,
+    ).toBe("owner");
+    // It opens the writes and nothing else: the run stays completed.
+    expect(await kit("migrate", "--final")).toBe(1);
+    expect(said.at(-1)).toContain("ALREADY_COMPLETE");
+    expect(await writesClosed(org.id)).toBe(false);
+    expect(await kit("open-writes", "--force")).toBe(2);
   });
 
   it("a dry run writes nothing, a rehearsal leaves the old columns and the writes alone", async () => {

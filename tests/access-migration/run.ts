@@ -9,15 +9,15 @@ import { Pool } from "pg";
 
 import { db } from "@/lib/db";
 
-import { runAccessKit } from "../access-kit";
 import { accessKitConfig } from "./config";
+import { runWithOpening } from "./open-writes";
 
 async function main(): Promise<number> {
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) throw new Error("DATABASE_URL is not set.");
   const pool = new Pool({ connectionString, max: 25 });
   try {
-    return await runAccessKit(
+    return await runWithOpening(
       process.argv.slice(2),
       accessKitConfig(process.env, pool),
     );
