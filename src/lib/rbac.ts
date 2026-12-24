@@ -4,6 +4,7 @@ import { cache } from "react";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
+import { AccessRefusedError, AccessUnavailableError, type Caller, type PrincipalsMode } from "@/lib/platform-client/core/access-list";
 import { resolvePersonAccess } from "@/lib/platform-client/core/decide";
 import type { AccessDenyReason, DoorState } from "@/lib/platform-client/core/types";
 import {
@@ -24,6 +25,7 @@ import {
   accessClient,
   hasProductAccess,
   isProductAdmin,
+  personCaller,
   type AccessContext,
 } from "@/lib/platform/access";
 
@@ -61,6 +63,8 @@ export interface OrgContext {
 
 export interface AccessGrantedContext extends OrgContext {
   access: AccessContext;
+  /** Who asks, for the access lists (Dev #453). */
+  caller: Caller;
   isAdmin: boolean;
 }
 
@@ -133,7 +137,10 @@ export async function requireSession(): Promise<PlatformSession> {
  * token the platform already refuses (HOST-CONTRACT section 4).
  */
 async function loadOrg(fresh: boolean): Promise<OrgContext> {
-  const session = await requireSession();
+  return loadOrgOf(await requireSession(), fresh);
+}
+
+async function loadOrgOf(session: PlatformSession, fresh: boolean): Promise<OrgContext> {
   const token = (await getAuthToken())?.trim() || null;
   const state = door();
 
@@ -188,6 +195,68 @@ function granted(ctx: OrgContext): ctx is OrgContext & { access: AccessContext }
   return ctx.gate.allowed && ctx.access !== null && hasProductAccess(ctx.access);
 }
 
+/** What proves a caller besides the cookie. A request that carries one is no session (contract 8.1). */
+const OTHER_PROOFS = ["authorization", "x-user-token", "x-api-key"];
+
+function modeOf(head: Pick<Headers, "get">): PrincipalsMode {
+  return OTHER_PROOFS.some((name) => head.get(name)) ? "token" : "session";
+}
+
+/** The person of a page or an action. Without readable headers nobody counts as present. */
+async function sessionCaller(access: AccessContext): Promise<Caller> {
+  let mode: PrincipalsMode = "token";
+  try {
+    mode = modeOf(await headers());
+  } catch {
+    // Outside a request: the person's rights, but not the person at the screen.
+  }
+  return personCaller(access, { mode });
+}
+
+async function enter(ctx: OrgContext & { access: AccessContext }): Promise<AccessGrantedContext> {
+  await ensureOrganisation(ctx.session);
+  return { ...ctx, caller: await sessionCaller(ctx.access), isAdmin: isProductAdmin(ctx.access) };
+}
+
+/** Does this write come from a page of this Lab? Only the browser's own word or our configured address counts. */
+function fromThisSite(request: Request): boolean {
+  const site = request.headers.get("sec-fetch-site");
+  if (site !== null) return site === "same-origin";
+  const origin = request.headers.get("origin");
+  const own = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  if (!origin || !own) return false;
+  try {
+    return new URL(own).origin === origin;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The caller behind the Suite cookie, for `/api/access` (Dev #453): the same
+ * session, gate and platform answer as every page, without a redirect.
+ *
+ *  - `null`: nobody is signed in.
+ *  - `AccessRefusedError` (403): no access to this Lab, or a write that does not
+ *    come from a page of this Lab.
+ *  - `AccessUnavailableError` (503): the Suite or the platform could not be
+ *    asked. Never an empty caller.
+ */
+export async function requireSessionCaller(request: Request): Promise<Caller | null> {
+  if (!["GET", "HEAD", "OPTIONS"].includes(request.method.toUpperCase()) && !fromThisSite(request)) {
+    throw new AccessRefusedError("HUMAN_ONLY", "Changes are accepted from the pages of this Lab only.");
+  }
+  const found = await getSessionState();
+  if (found.state === "unavailable") throw new AccessUnavailableError();
+  if (found.state !== "ok") return null;
+
+  const ctx = await loadOrgOf(found.session, false);
+  if (granted(ctx)) return personCaller(ctx.access, { mode: modeOf(request.headers) });
+  if (ctx.denied === "unauthenticated") return null;
+  if (ctx.denied === "unavailable" || ctx.gate.reason === "unreachable") throw new AccessUnavailableError();
+  throw new AccessRefusedError("FORBIDDEN");
+}
+
 /**
  * The entry for every page and action of the signed-in area: redirects
  * without a session, sends people without access to the notice page, and
@@ -196,16 +265,13 @@ function granted(ctx: OrgContext): ctx is OrgContext & { access: AccessContext }
 export async function requireAccess(): Promise<AccessGrantedContext> {
   const ctx = await requireOrg();
   if (!granted(ctx)) redirect("/kein-zugriff");
-  await ensureOrganisation(ctx.session);
-  return { ...ctx, access: ctx.access, isAdmin: isProductAdmin(ctx.access) };
+  return enter(ctx);
 }
 
 /** Like requireAccess, but `null` instead of a redirect (for actions). */
 export async function requireAccessOrNull(): Promise<AccessGrantedContext | null> {
   const ctx = await requireOrg();
-  if (!granted(ctx)) return null;
-  await ensureOrganisation(ctx.session);
-  return { ...ctx, access: ctx.access, isAdmin: isProductAdmin(ctx.access) };
+  return granted(ctx) ? enter(ctx) : null;
 }
 
 /**
@@ -214,9 +280,7 @@ export async function requireAccessOrNull(): Promise<AccessGrantedContext | null
  */
 export async function requireFreshAccessOrNull(): Promise<AccessGrantedContext | null> {
   const ctx = await loadOrg(true);
-  if (!granted(ctx)) return null;
-  await ensureOrganisation(ctx.session);
-  return { ...ctx, access: ctx.access, isAdmin: isProductAdmin(ctx.access) };
+  return granted(ctx) ? enter(ctx) : null;
 }
 
 /**

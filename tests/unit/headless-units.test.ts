@@ -10,6 +10,8 @@ import { auditActorOf } from "@/lib/audit";
 import {
   agentAccessContext,
   apiKeyAccessContext,
+  companyKeyCaller,
+  personCaller,
   workerAccessContext,
 } from "@/lib/platform/access";
 import { ALL_SCOPES } from "@/lib/scopes";
@@ -28,6 +30,7 @@ const person = apiKeyAccessContext({
   createdByUserId: USER,
 });
 const worker = workerAccessContext(ORG);
+const caller = await personCaller(person, { mode: "session" });
 
 function key(over: Partial<ApiKeyContext>): ApiKeyContext {
   return {
@@ -37,6 +40,7 @@ function key(over: Partial<ApiKeyContext>): ApiKeyContext {
     createdByUserId: USER,
     kind: "user",
     access: person,
+    caller,
     via: "api-key",
     onBehalf: null,
     scopes: ["read"],
@@ -86,6 +90,7 @@ describe("the actor and its audit form", () => {
   it("screen: the person's token; all scopes", () => {
     const actor = uiActor({
       access: person,
+      caller,
       organisationId: ORG,
       token: "tok",
     });
@@ -97,7 +102,7 @@ describe("the actor and its audit form", () => {
   it("screen without a token (local mode): the person by id", () => {
     expect(
       auditActorOf(
-        uiActor({ access: person, organisationId: ORG, token: null }),
+        uiActor({ access: person, caller, organisationId: ORG, token: null }),
       ),
     ).toEqual({ actorUserId: USER });
   });
@@ -109,10 +114,12 @@ describe("the actor and its audit form", () => {
   });
 
   it("WORKER key: nobody, so System", () => {
+    const own = companyKeyCaller({ id: "k-1", organisationId: ORG, scopes: ["read"] });
     const actor = machineActor(
-      key({ kind: "worker", createdByUserId: null, access: worker }),
+      key({ kind: "worker", createdByUserId: null, access: worker, caller: own }),
     );
     expect(actor).toMatchObject({ door: "worker", personUserId: null });
+    expect(actor.caller).toBe(own);
     expect(auditActorOf(actor)).toEqual({ system: true });
   });
 

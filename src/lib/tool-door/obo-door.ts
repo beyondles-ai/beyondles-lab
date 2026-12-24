@@ -1,16 +1,16 @@
 import {
   createOboDoor,
   oboDoorState as sharedOboDoorState,
-  type OboCheck,
+  type OboCheck as SharedOboCheck,
   type OboDoorState,
 } from "@/lib/doors/tool-door/obo-door";
+import type { OnBehalfClaimsAny } from "@/lib/doors/on-behalf";
 import { DOOR_HOST } from "@/lib/tool-door/host";
 
 export {
   OBO_REQUESTS_PER_MINUTE,
   onBehalfBearer,
   onBehalfRateSubject,
-  type OboCheck,
   type OboDoorState,
 } from "@/lib/doors/tool-door/obo-door";
 
@@ -21,7 +21,10 @@ export {
  * Node runtime only (never `middleware.ts`, never a client component).
  */
 
-const door = createOboDoor(DOOR_HOST);
+// All six token types (Dev #453): `src/lib/platform/access.ts` gives each of them its view.
+const door = createOboDoor(DOOR_HOST, { accept: "all" });
+
+export type OboCheck = SharedOboCheck<OnBehalfClaimsAny>;
 
 type Env = Record<string, string | undefined>;
 

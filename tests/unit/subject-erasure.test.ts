@@ -2,84 +2,118 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import type { Actor } from "@/lib/actor";
-import { localAccessContext, workerAccessContext, type AccessContext } from "@/lib/platform/access";
-import { ALL_SCOPES } from "@/lib/scopes";
+import { machineActor, uiActor, type Actor } from "@/lib/actor";
+import type { ApiKeyContext } from "@/lib/api-auth";
+import { callerFromClaims, type AccessThing } from "@/lib/platform-client/core/access-list";
+import {
+  companyKeyCaller,
+  localAccessContext,
+  personCaller,
+  workerAccessContext,
+  type AccessContext,
+} from "@/lib/platform/access";
 import { erasureAuditDetails, erasureRefusal, mayEraseSubjectData } from "@/lib/subject-erasure";
 
 /**
  * Erasure by the customer (docs/FRAME.md 9.4): who may erase a data
- * subject's records, and an audit line with counts only.
+ * subject's records, and an audit line with counts only. The access list of
+ * the thing decides who sees it.
  */
 
 const ORG = "11111111-1111-4111-8111-111111111111";
+const OWNER = "22222222-2222-4222-8222-222222222221";
+const ADMIN = "22222222-2222-4222-8222-222222222222";
+const MEMBER = "22222222-2222-4222-8222-222222222223";
 
-function access(userId: string, overrides: Partial<AccessContext> = {}): AccessContext {
+function access(userId: string, productRole: "user" | "product_admin" = "user"): AccessContext {
   return {
-    ...localAccessContext({ userId, email: `${userId}@example.test`, organisationId: ORG, role: "member" }),
+    ...localAccessContext({ userId, email: "p@example.test", organisationId: ORG, role: "member" }),
     source: "platform",
     governed: true,
-    productRole: "user",
-    ...overrides,
+    productRole,
   };
 }
 
-function actor(overrides: Partial<Actor> & { access: AccessContext }): Actor {
+async function inScreen(userId: string, role?: "product_admin"): Promise<Actor> {
+  const context = access(userId, role);
+  return uiActor({ access: context, caller: await personCaller(context, { mode: "session" }), organisationId: ORG, token: null });
+}
+
+function byKey(over: Partial<ApiKeyContext> & Pick<ApiKeyContext, "access" | "caller">): Actor {
+  return machineActor({
+    organisationId: ORG, keyId: "k-1", keyName: "k", createdByUserId: over.caller.personUserId, kind: "user", via: "api-key",
+    onBehalf: null, scopes: ["*"], beyondlesKeyId: null, ...over,
+  });
+}
+
+function thing(accessKeys: string[], over: Partial<AccessThing> = {}): AccessThing {
   return {
-    door: "ui",
-    organisationId: ORG,
-    personUserId: overrides.access.userId || null,
-    sessionToken: null,
-    scopes: [...ALL_SCOPES],
-    credentialId: "test",
-    callingProduct: null,
-    agentLevel: null,
-    ...overrides,
+    organisationId: ORG, type: "note", id: "a1", ownerUserId: OWNER, managedBy: null, inherits: false, parentId: null,
+    accessVersion: 1, accessKeys: [...accessKeys, `user:${OWNER}=own`], deletedAt: null, deletedBy: null, lockedAt: null,
+    purgeAfter: null, ...over,
   };
 }
 
-const ownPrivate = { id: "a1", ownerUserId: "u-owner", visibility: "PRIVATE" as const, collectionId: null };
-const orgWide = { id: "a2", ownerUserId: "u-owner", visibility: "ORGANISATION" as const, collectionId: null };
+const ownPrivate = thing([]);
+const orgWide = thing([`org:${ORG}=change`]);
 
 describe("mayEraseSubjectData", () => {
-  it("allows the owner of the container", () => {
-    expect(mayEraseSubjectData(actor({ access: access("u-owner") }), "note", ownPrivate)).toBe(true);
+  it("allows the owner of the thing", async () => {
+    expect(mayEraseSubjectData(await inScreen(OWNER), ownPrivate)).toBe(true);
   });
 
-  it("allows a product admin who sees the container", () => {
-    const admin = actor({ access: access("u-admin", { productRole: "product_admin" }) });
-    expect(mayEraseSubjectData(admin, "note", orgWide)).toBe(true);
+  it("allows a product admin who sees the thing", async () => {
+    expect(mayEraseSubjectData(await inScreen(ADMIN, "product_admin"), orgWide)).toBe(true);
   });
 
-  it("refuses a product admin who does not see the container (no superset)", () => {
-    const admin = actor({ access: access("u-admin", { productRole: "product_admin" }) });
-    expect(erasureRefusal(admin, "note", ownPrivate)).toBe("not_visible");
+  it("refuses a product admin who does not see the thing (no superset)", async () => {
+    expect(erasureRefusal(await inScreen(ADMIN, "product_admin"), ownPrivate)).toBe("not_visible");
   });
 
-  it("refuses a person with an edit right only", () => {
-    expect(erasureRefusal(actor({ access: access("u-member") }), "note", orgWide)).toBe("not_owner_or_admin");
+  it("refuses everybody for a thing of another organisation, also its owner", async () => {
+    const foreign = thing([], { organisationId: "99999999-1111-4111-8111-111111111111" });
+    expect(erasureRefusal(await inScreen(OWNER), foreign)).toBe("not_visible");
   });
 
-  it("refuses a worker key and a credential without a person", () => {
-    const worker = actor({ door: "worker", access: workerAccessContext(ORG), personUserId: null });
-    expect(erasureRefusal(worker, "note", orgWide)).toBe("no_person");
-    const orgAgent = actor({ door: "on-behalf", access: workerAccessContext(ORG), personUserId: null, agentLevel: "organisation" });
-    expect(erasureRefusal(orgAgent, "note", orgWide)).toBe("no_person");
+  it("refuses a person who may only change it", async () => {
+    expect(erasureRefusal(await inScreen(MEMBER), orgWide)).toBe("not_owner_or_admin");
   });
 
-  it("refuses every agent, also a private agent acting in its owner's view", () => {
-    const privateAgent = actor({ door: "on-behalf", access: access("u-owner"), agentLevel: "private" });
-    expect(erasureRefusal(privateAgent, "note", ownPrivate)).toBe("agent");
-    const adminAgent = actor({
-      door: "on-behalf",
-      access: access("u-admin", { productRole: "product_admin" }),
-      agentLevel: "collection",
-    });
-    expect(mayEraseSubjectData(adminAgent, "note", orgWide)).toBe(false);
+  it("asks for the thing it lies in, and follows that one's trash", async () => {
+    const inside = thing([], { type: "note_section", id: "s1", parentId: "a1" });
+    const owner = await inScreen(OWNER);
+    expect(() => erasureRefusal(owner, inside)).toThrow();
+    expect(erasureRefusal(owner, inside, ownPrivate)).toBeNull();
+    expect(erasureRefusal(owner, inside, thing([], { deletedAt: new Date() }))).toBe("not_visible");
   });
 
-  it("allows the owner's own user key (a person stands behind it)", () => {
-    expect(mayEraseSubjectData(actor({ door: "api-key", access: access("u-owner") }), "note", ownPrivate)).toBe(true);
+  it("refuses a company key", () => {
+    const caller = companyKeyCaller({ id: "k-1", organisationId: ORG, scopes: ["*"] });
+    expect(erasureRefusal(byKey({ kind: "worker", access: workerAccessContext(ORG), caller }), orgWide)).toBe("no_person");
+  });
+
+  it("refuses every chat and every agent, also in the view of the owner", async () => {
+    const fetch = {
+      person: async (_org: string, userId: string) => ({ ...access(userId, "product_admin"), source: "api-key" }) as never,
+      organisationHasProduct: async () => true,
+    };
+    const claims = { cp: "horaizon", org: ORG, iat: 1, scp: ["examplelab:read"] };
+    const agt = { id: "a", level: "private" as const, owner: OWNER };
+    const via = { kind: "agent" as const, id: "a" };
+    for (const token of [
+      { ...claims, typ: "beyondles-obo+jwt", agt },
+      { ...claims, typ: "beyondles-obo+jwt", agt: { id: "a", level: "organisation" as const } },
+      { ...claims, typ: "beyondles-obo-via+jwt", sub: OWNER, via },
+    ]) {
+      const caller = await callerFromClaims(token, fetch, { productKey: "examplelab" });
+      expect(erasureRefusal(byKey({ via: "on-behalf", access: access(OWNER), caller }), orgWide)).toBe("agent");
+    }
+  });
+
+  it("allows the owner's own key (a person stands behind it)", async () => {
+    const context = access(OWNER);
+    const caller = await personCaller(context, { mode: "key", keyId: "k-1", scopes: ["*"] });
+    expect(mayEraseSubjectData(byKey({ access: context, caller }), ownPrivate)).toBe(true);
   });
 });
 

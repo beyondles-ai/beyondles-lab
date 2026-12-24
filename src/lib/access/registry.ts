@@ -1,0 +1,64 @@
+import { ADMIN_LIKE_GROUPS } from "@/lib/access/lab-principals";
+import { LAB_KEY } from "@/lib/lab";
+import {
+  defineAccessRegistry,
+  type OffboardingFacts,
+  type SqlExecutor,
+} from "@/lib/platform-client/core/access-list";
+
+/**
+ * The things of this Lab that carry an access list (Dev #453). Lab-owned: a
+ * Lab replaces the two example types by its own.
+ *
+ * Every table named here has the access fields of migration 0004, and only the
+ * shared package writes them (`writeAccess`, `reconcileAccess`). A mistake in
+ * this file throws when the module loads.
+ */
+
+/** Nothing of an outsider and nothing scheduled hangs on a note or a section. */
+async function plainFacts(_tx: SqlExecutor, ids: readonly string[]): Promise<ReadonlyMap<string, OffboardingFacts>> {
+  return new Map(ids.map((id) => [id, { holdsOutsiderData: false, hasScheduled: false }]));
+}
+
+export const accessRegistry = defineAccessRegistry({
+  productKey: LAB_KEY,
+  adminLikeGroups: ADMIN_LIKE_GROUPS,
+  types: {
+    note: {
+      table: "notes",
+      columns: "camel",
+      titleColumn: "title",
+      // Summarising a note spends money: that is `use`, not `see`.
+      usable: true,
+      parts: ["note_section"],
+      allowed: { user: "change", team: "change", org: "change", cap: "change", public: "see" },
+      link: (id) => `/notes/${encodeURIComponent(id)}`,
+      labels: { en: "Note", de: "Notiz" },
+      // Notes are kept for a period (src/server/retention/registry.ts), also private ones.
+      retention: { expires: true },
+      offboardingFacts: plainFacts,
+    },
+    /** The example of a thing INSIDE another one: it follows the list of its note until it gets its own. */
+    note_section: {
+      table: "note_sections",
+      columns: "camel",
+      titleColumn: "title",
+      usable: false,
+      parent: { type: "note", column: "noteId", relation: "note", required: true },
+      allowed: { user: "change", team: "change", org: "change", cap: "change" },
+      link: (id) => `/notes/sections/${encodeURIComponent(id)}`,
+      labels: { en: "Section", de: "Abschnitt" },
+      retention: { expires: true },
+      offboardingFacts: plainFacts,
+    },
+  },
+  companyKeys: {
+    table: "api_keys",
+    organisationColumn: "organisationId",
+    creatorColumn: "createdByUserId",
+    frozenAtColumn: "frozenAt",
+  },
+});
+
+/** The names a caller may use for a type of this Lab. */
+export type AccessType = "note" | "note_section";

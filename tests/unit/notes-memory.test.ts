@@ -24,6 +24,7 @@ vi.mock("@/lib/db", () => ({ db: h.dbMock }));
 
 import { __setAuditWriterForTests } from "@/lib/audit";
 import type { Actor } from "@/lib/actor";
+import { keyPrincipals, principalsOf, type Caller } from "@/lib/platform-client/core/access-list";
 import { apiKeyAccessContext } from "@/lib/platform/access";
 import { resetBrainClientForTests } from "@/lib/platform/memory";
 import { ALL_SCOPES } from "@/lib/scopes";
@@ -39,11 +40,20 @@ const BRAIN_ENV = {
   PLATFORM_API_KEY: "lab-service-key",
 };
 
+const CALLERS: Record<"person" | "worker", Caller> = {
+  person: await principalsOf(apiKeyAccessContext({ organisationId: ORG, createdByUserId: USER }) as never, {
+    productKey: "examplelab",
+    mode: "key",
+  }),
+  worker: keyPrincipals({ id: "test", organisationId: ORG, scopes: [] }),
+};
+
 function actor(door: Actor["door"]): Actor {
   return {
     door,
     organisationId: ORG,
     access: apiKeyAccessContext({ organisationId: ORG, createdByUserId: door === "worker" ? null : USER }),
+    caller: CALLERS[door === "worker" ? "worker" : "person"],
     personUserId: door === "worker" ? null : USER,
     sessionToken: null,
     scopes: [...ALL_SCOPES],

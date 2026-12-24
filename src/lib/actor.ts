@@ -1,4 +1,5 @@
 import type { ApiKeyContext } from "@/lib/api-auth";
+import type { Caller } from "@/lib/platform-client/core/access-list";
 import type { AccessContext } from "@/lib/platform/access";
 import { ALL_SCOPES, type GrantedScopes } from "@/lib/scopes";
 
@@ -22,7 +23,10 @@ export type Door = "ui" | "api-key" | "on-behalf" | "worker";
 export interface Actor {
   door: Door;
   organisationId: string;
+  /** The context of the container rule. Services on the access lists use `caller`. */
   access: AccessContext;
+  /** Who asks, for the access lists (Dev #453): built by the door, never put together by hand. */
+  caller: Caller;
   /** The person on whose behalf this happens, or `null` = nobody. */
   personUserId: string | null;
   /** The person's Suite token (screen only): the strongest audit form. */
@@ -44,6 +48,7 @@ export interface Actor {
 
 export function uiActor(ctx: {
   access: AccessContext;
+  caller: Caller;
   organisationId: string;
   token: string | null;
 }): Actor {
@@ -51,6 +56,7 @@ export function uiActor(ctx: {
     door: "ui",
     organisationId: ctx.organisationId,
     access: ctx.access,
+    caller: ctx.caller,
     personUserId: ctx.access.userId || null,
     sessionToken: ctx.token,
     scopes: [...ALL_SCOPES],
@@ -71,6 +77,7 @@ export function machineActor(key: ApiKeyContext): Actor {
     door,
     organisationId: key.organisationId,
     access: key.access,
+    caller: key.caller,
     personUserId:
       door === "worker"
         ? null

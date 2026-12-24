@@ -45,6 +45,8 @@ export type ApiErrorCode =
   | "key_check_unavailable"
   /** Dev #496: `MCP_ENABLED=false` closed the MCP door and its describe route. */
   | "mcp_disabled"
+  /** Dev #453: the key's creator left; it rests until an admin decides or the person returns. */
+  | "key_frozen"
   /** Dev #453: writes are closed for minutes while the organisation moves to the access lists. */
   | "maintenance"
   | "internal_error"

@@ -1,16 +1,21 @@
 import "server-only";
 
+import { withAccessTx } from "@/lib/access/executor";
+import { accessRegistry } from "@/lib/access/registry";
 import { db } from "@/lib/db";
 import { hashApiKey, hashEquals } from "@/lib/api-keys";
-import { ApiError } from "@/lib/api-errors";
+import { ApiError, type ApiErrorCode } from "@/lib/api-errors";
 import { readCredential } from "@/lib/credential";
+import { AccessUnavailableError, coveredCapability, type Caller } from "@/lib/platform-client/core/access-list";
 import { MACHINE_DENY_STATUS } from "@/lib/platform-client/core/types";
 import { API_KEY_PREFIX, LAB_KEY } from "@/lib/lab";
 import { ensureOrganisationById } from "@/lib/rbac";
 import {
+  companyKeyCaller,
   getApiKeyAccessContext,
-  getOnBehalfAccessContext,
+  getTokenAccess,
   localFallbackAllowed,
+  personCaller,
   type AccessContext,
   type MachineDenyReason,
 } from "@/lib/platform/access";
@@ -48,6 +53,8 @@ import { areaScope, isAreaId } from "@/lib/doors/areas";
  *                Access) — exchanged at the platform for a key token
  *                (`src/lib/tool-door/key-exchange.ts`), which then takes the
  *                token path below: its owner's view, its `scp` are the scopes.
+ *     A key whose creator left can be FROZEN (Dev #453): `401 key_frozen` until
+ *     an admin decides or the person returns.
  *     Every key also passes the RELEASE GATE: it works only for organisations
  *     the Lab is released for in the Suite (src/lib/tool-door/release-gate.ts).
  *
@@ -62,6 +69,9 @@ import { areaScope, isAreaId } from "@/lib/doors/areas";
  *     - key token (`typ: beyondles-obo-key+jwt`): a Beyondles key the client
  *       had exchanged. A key in every respect: release gate, rate limit per
  *       key, exactly the scopes of its `scp`.
+ *     - the four types of the access lists (Dev #453): a chat for a person
+ *       (`via`), a run of a capability (`cap`), a thing that acts itself
+ *       (`thing`), a company key (`orgkey`). Scopes: exactly `scp`.
  *     Every named person is checked at the platform (floor, membership,
  *     product access).
  *
@@ -103,6 +113,8 @@ export interface ApiKeyContext {
    */
   kind: "user" | "worker";
   access: AccessContext;
+  /** Who asks, for the access lists (Dev #453). */
+  caller: Caller;
   /** `bearer`: a token of a registered verifier (`src/lib/bearer-verifiers.ts`), acting as a USER key of its person. */
   via: "api-key" | "on-behalf" | "bearer";
   onBehalf: OnBehalfCaller | null;
@@ -197,6 +209,19 @@ const DENIALS: Record<MachineDenyReason, string> = {
     "The access of this key could not be checked right now. Unchecked is not served — try again later.",
 };
 
+const KEY_FROZEN =
+  "This key is frozen because the person who created it left. It works again when the person returns; otherwise create a new one.";
+
+/** The Lab's own groups could not be read: "we could not ask" is a 503, never a caller without groups. */
+async function orUnavailable<T>(build: () => Promise<T>, code: ApiErrorCode, message: string): Promise<T> {
+  try {
+    return await build();
+  } catch (error) {
+    if (error instanceof AccessUnavailableError) throw new ApiError(503, code, message);
+    throw error;
+  }
+}
+
 const INVALID_TOKEN_CHALLENGE = { "WWW-Authenticate": 'Bearer error="invalid_token"' } as const;
 const REFUSED_TOKEN_MESSAGE = "The on-behalf token is not valid for this service.";
 
@@ -268,6 +293,7 @@ export async function requireApiKey(request: Request): Promise<ApiKeyContext> {
       kind: true,
       createdAt: true,
       revokedAt: true,
+      frozenAt: true,
       lastUsedAt: true,
       scopes: true,
     },
@@ -276,6 +302,8 @@ export async function requireApiKey(request: Request): Promise<ApiKeyContext> {
   if (!row || row.revokedAt || !hashEquals(row.keyHash, hash)) {
     throw new ApiError(401, "unauthorized", "API key invalid.");
   }
+  // Only whoever holds the right key reads this.
+  if (row.frozenAt) throw new ApiError(401, "key_frozen", KEY_FROZEN);
 
   // Door contract, section 2: release gate first, then the rate limit, so a key of an
   // organisation the Lab is not released for always gets 403 and never spends its window.
@@ -300,6 +328,15 @@ export async function requireApiKey(request: Request): Promise<ApiKeyContext> {
     throw new ApiError(MACHINE_DENY_STATUS[access.reason], access.reason, DENIALS[access.reason]);
   }
 
+  const caller = await orUnavailable(
+    async () =>
+      kind === "worker"
+        ? companyKeyCaller({ id: row.id, organisationId: row.organisationId, scopes: row.scopes })
+        : personCaller(access.context, { mode: "key", keyId: row.id, scopes: row.scopes }),
+    "KEY_CHECK_UNAVAILABLE",
+    DENIALS.KEY_CHECK_UNAVAILABLE,
+  );
+
   await rememberUse(row.id, row.lastUsedAt);
 
   return {
@@ -309,6 +346,7 @@ export async function requireApiKey(request: Request): Promise<ApiKeyContext> {
     createdByUserId: row.createdByUserId,
     kind,
     access: access.context,
+    caller,
     via: "api-key",
     onBehalf: null,
     scopes: row.scopes,
@@ -374,7 +412,7 @@ async function requireOnBehalf(
   }
 
   const { claims } = check;
-  const keyId = claims.key ?? null;
+  const keyId = "key" in claims ? claims.key ?? null : null;
   if (fromKey && keyId === null) {
     // A classic token would get the fallback scopes: never for a key.
     console.error("[api-auth] the platform exchanged a Beyondles key for a token without a key claim.");
@@ -390,13 +428,11 @@ async function requireOnBehalf(
   const rate = onBehalfRateSubject(claims);
   enforceRateLimit(request, rate.credential, rate.subject);
 
-  const agent = claims.agt ?? null;
   const issuedAt = new Date(claims.iat * 1000);
-  const access = await getOnBehalfAccessContext({
-    organisationId: claims.org,
-    personUserId: claims.sub ?? null,
-    issuedAt,
-    agent,
+  const access = await getTokenAccess(claims, {
+    // Never cached: a consent that ended works at the next request.
+    coveredCapability: (organisationId, capabilityId, starter) =>
+      withAccessTx((sql) => coveredCapability(sql, accessRegistry, organisationId, capabilityId, starter)),
   });
   if (!access.ok) {
     // A Beyondles key sent as x-api-key answers like this Lab's own keys.
@@ -436,21 +472,31 @@ async function requireOnBehalf(
     createdByUserId: person,
     kind: person ? "user" : "worker",
     access: access.context,
+    caller: access.caller,
     via: fromKey ? "api-key" : "on-behalf",
     onBehalf: fromKey
       ? null
       : {
           callingProduct: claims.cp,
-          userId: claims.sub ?? null,
-          role: claims.role ?? null,
-          agent,
+          userId: "sub" in claims ? claims.sub ?? null : null,
+          role: "role" in claims ? claims.role ?? null : null,
+          agent: access.agent,
           tokenId: claims.jti,
           issuedAt,
         },
-    // A key token: exactly its `scp` for this Lab, prefix stripped. A classic token: the fallback rule.
-    scopes: scopesFromClaims(claims, { personUserId: person }),
+    // A key token and the newer types: exactly their `scp` for this Lab, prefix stripped. A classic
+    // token: the fallback rule.
+    scopes: scopesFromClaims(
+      isClassic(claims.typ) ? claims : { aud: claims.aud, scp: claims.scp ?? [] },
+      { personUserId: person },
+    ),
     beyondlesKeyId: keyId,
   };
+}
+
+/** The one type of token that may come without `scp` (17.5): only there the fallback rule applies. */
+function isClassic(typ: string | undefined): boolean {
+  return typ === undefined || typ === "beyondles-obo+jwt";
 }
 
 const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -526,6 +572,13 @@ async function requireRegisteredBearer(
     }
   }
 
+  const scopes = verifier.scopes.filter((s) => (ALL_SCOPES as readonly string[]).includes(s));
+  const caller = await orUnavailable(
+    () => personCaller(access.context, { mode: "token", scopes }),
+    "token_check_unavailable",
+    "The person of this token could not be checked right now; try again later.",
+  );
+
   // Created on a write, named from the verified check; a read only fills in
   // the name of a row that holds the id as a placeholder.
   if (isWrite(request) || organisationName) {
@@ -539,11 +592,12 @@ async function requireRegisteredBearer(
     createdByUserId: userId,
     kind: "user",
     access: access.context,
+    caller,
     via: "bearer",
     onBehalf: null,
     bearer: { verifier: verifier.name, tokenId, clientId },
     // Only scopes of this Lab's model; anything else in the list is dropped.
-    scopes: verifier.scopes.filter((s) => (ALL_SCOPES as readonly string[]).includes(s)),
+    scopes,
     beyondlesKeyId: null,
   };
 }

@@ -37,6 +37,38 @@ export const noteUpdateSchema = z
   );
 export type NoteUpdate = z.infer<typeof noteUpdateSchema>;
 
+/**
+ * The inputs once the services work with the access lists (Dev #453). The two
+ * old container fields are still read, so that a program may send back what it
+ * was given: the service accepts a value that equals the current one and
+ * refuses every other with 400, because sharing is changed in the share dialog.
+ */
+const echoedContainer = {
+  visibility: z
+    .enum(["private", "collection", "organisation", "custom", "PRIVATE", "COLLECTION", "ORGANISATION", "CUSTOM"])
+    .optional()
+    .describe("Read only, kept for older programs: only the current value is accepted. Who sees a note is changed in the share dialog."),
+  collectionId: z.string().max(64).nullable().optional().describe("Read only, like visibility."),
+};
+
+export const noteCreateSchema = z.strictObject({
+  title: z.string().trim().min(1).max(200),
+  body: z.string().max(20_000).default(""),
+  ...echoedContainer,
+});
+export type NoteCreate = z.infer<typeof noteCreateSchema>;
+
+export const notePatchSchema = z
+  .strictObject({
+    title: z.string().trim().min(1).max(200).optional(),
+    body: z.string().max(20_000).optional(),
+    ...echoedContainer,
+  })
+  .refine((v) => Object.values(v).some((value) => value !== undefined), {
+    message: "Name at least one of title, body.",
+  });
+export type NotePatch = z.infer<typeof notePatchSchema>;
+
 export const listNotesQuerySchema = z.object({
   search: z.string().trim().max(200).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
@@ -57,9 +89,15 @@ export const noteSchema = z.object({
   id: z.string(),
   title: z.string(),
   body: z.string(),
-  visibility: z.enum(["PRIVATE", "COLLECTION", "ORGANISATION"]),
-  ownerUserId: z.string(),
+  visibility: z
+    .enum(["PRIVATE", "COLLECTION", "ORGANISATION", "CUSTOM"])
+    .describe("Derived from who may see the note. CUSTOM: shared in a way the three old values cannot say."),
+  ownerUserId: z.string().nullable().describe("Null or empty for a note without a person as owner."),
   collectionId: z.string().nullable(),
+  access: z
+    .object({ level: z.enum(["see", "use", "change", "owner"]) })
+    .optional()
+    .describe("What the caller may do with the note."),
   createdAt: z.string().describe("ISO 8601"),
   updatedAt: z.string().describe("ISO 8601"),
 });
