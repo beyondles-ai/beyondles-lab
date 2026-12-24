@@ -95,11 +95,11 @@ jobs:
             DATABASE_URL=postgresql://build:build@localhost:5432/build
             JWT_SECRET=build-only-placeholder
             ALLOW_LOCAL_JWT=true
-      # Dev #453: the shared code is synced from a reviewed commit of 1.19.0 that
-      # has no release tag yet, so this step and block 5e of check:frame are red.
-      # Raise the version below to the tag v1.19.0 as soon as it exists.
+      # Dev #453: the shared code is synced from a reviewed commit of 1.19.0. This
+      # step resolves only once beyondles-shared has the release tag v1.19.0, so
+      # that tag comes before the first push of this branch.
       - name: Shared code is unchanged
-        uses: beyondles-ai/beyondles-shared/check@v1.18.0
+        uses: beyondles-ai/beyondles-shared/check@v1.19.0
 
   # Inside beyondles-ai only (external builders have no cards): the PR title
   # names its type and the card, e.g. "feat(#123): ..." or "fix(notes #123): ...".
