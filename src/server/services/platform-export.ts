@@ -1,5 +1,6 @@
 import "server-only";
 
+import { rowsOfExported } from "@/lib/access/export-rows";
 import { db } from "@/lib/db";
 import { LAB_KEY } from "@/lib/lab";
 import { omitAccessFields, whereAccess } from "@/lib/platform-client/core/access-list";
@@ -129,15 +130,15 @@ export async function exportOrganisation(
     db.accessMigration.findMany({ ...ofLists, omit: { report: true } }),
   ]);
 
-  /** A row about a thing travels with the thing. Alone it would tell that a private one exists, and whose it is. */
   const things = new Set([...notes.map(({ id }) => `note:${id}`), ...sections.map(({ id }) => `note_section:${id}`)]);
   const withThing = <Row extends { objectType: string; objectId: string }>(rows: Row[]) =>
-    rows.filter((row) => things.has(`${row.objectType}:${row.objectId}`));
+    rowsOfExported(things, rows);
 
   const entities: Record<(typeof TENANT_TABLES)[number], unknown[]> = {
     organisations: [organisation],
     notes,
-    note_sections: sections,
+    // As in `note-sections.ts`: the id alone would tell of a note that is not exported.
+    note_sections: sections.map((section) => (things.has(`note:${section.noteId}`) ? section : { ...section, noteId: null })),
     api_keys: apiKeys,
     access_entries: withThing(entries),
     access_events: withThing(events),

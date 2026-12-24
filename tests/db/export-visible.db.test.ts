@@ -71,6 +71,26 @@ describe.skipIf(!url)("the tenant export and the lists", () => {
     await note("partOfAll", { noteId: ids.forAll });
     await note("ownPartInAll", { noteId: ids.forAll, ownerUserId: anna });
     await note("ownPartInLab", { noteId: ids.ofTheLab, ownerUserId: anna });
+    await note("sharedPartOfPrivate", {
+      noteId: ids.private,
+      ownerUserId: anna,
+      entries: [[`org:${org.id}`, "see"]],
+    });
+    // Rows about a note everybody sees. The last two name one that is not exported.
+    const consent = (usedBy: string) =>
+      client.query(
+        `INSERT INTO access_consents (id, organisation_id, object_type, object_id, used_by, slot_or_kind, circle, requested_by)
+         VALUES (gen_random_uuid(), $1, 'note', $2, $3, 'entry', '{}', $4)`,
+        [org.id, ids.forAll, usedBy, anna],
+      );
+    await consent(`thing:examplelab/note/${ids.ofTheLab}`);
+    await consent(`thing:leadlab/lead/${randomUUID()}`);
+    await consent(`thing:examplelab/note/${ids.private}`);
+    await client.query(
+      `INSERT INTO access_events (id, organisation_id, object_type, object_id, action, actor_user_id, after)
+       VALUES (gen_random_uuid(), $1, 'note', $2, 'access.consent_given', $3, $4)`,
+      [org.id, ids.forAll, anna, { usedBy: `thing:examplelab/note/${ids.private}` }],
+    );
     for (const id of [ids.private, ids.forAll]) {
       await client.query(
         `INSERT INTO access_events (id, organisation_id, object_type, object_id, action, actor_user_id) VALUES ($1, $2, 'note', $3, 'access.changed', $4)`,
@@ -128,6 +148,7 @@ describe.skipIf(!url)("the tenant export and the lists", () => {
     "forAll",
     "ofTheLab",
     "partOfAll",
+    "sharedPartOfPrivate",
     "trashedOfTheLab",
   ];
 
@@ -149,10 +170,18 @@ describe.skipIf(!url)("the tenant export and the lists", () => {
     expect(
       [
         data.entities.access_entries,
+        data.entities.access_consents,
         data.entities.access_events,
         data.entities.access_pending_entries,
       ].map((rows) => rows?.length),
-    ).toEqual([1, 1, 1]);
+    ).toEqual([2, 2, 1, 1]);
+    // Everybody reads this section, nobody else knows of the note around it.
+    expect(data.entities.note_sections).toContainEqual(
+      expect.objectContaining({ id: ids.sharedPartOfPrivate, noteId: null }),
+    );
+    expect(data.entities.note_sections).toContainEqual(
+      expect.objectContaining({ id: ids.partOfAll, noteId: ids.forAll }),
+    );
   });
 
   it("adds what the exporting person sees, and nothing of others", async () => {

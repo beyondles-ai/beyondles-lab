@@ -86,6 +86,7 @@ export const FRAME_FILES = [
   "src/lib/access/after-commit.ts",
   "src/lib/access/container.ts",
   "src/lib/access/executor.ts",
+  "src/lib/access/export-rows.ts",
   "src/lib/access/hand-over.ts",
   "src/lib/access/load.ts",
   "src/lib/access/loop.ts",
