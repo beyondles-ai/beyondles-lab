@@ -91,7 +91,7 @@ describe.skipIf(!url)("notes without an owner", () => {
   it("is exported, and stays where it is when a person leaves", async () => {
     const { entities } = await exportOrganisation(org.id);
     expect(entities.notes).toEqual(expect.arrayContaining([expect.objectContaining({ id: privateNote, ownerUserId: null })]));
-    expect((await reassignOwner(org.id, person, successor)).reassigned).toEqual({ note: 0 });
+    expect((await reassignOwner(org.id, person, successor)).reassigned).toEqual({ note: 0, note_section: 0 });
     expect((await deletePerson(org.id, person, successor, randomUUID())).ok).toBe(true);
     const { rows } = await client.query(`SELECT "ownerUserId" AS owner FROM notes WHERE id = ANY($1)`, [[companyNote, privateNote]]);
     expect(rows).toEqual([{ owner: null }, { owner: null }]);

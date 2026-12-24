@@ -30,11 +30,15 @@ const h = vi.hoisted(() => {
     },
   );
   dbMock.$transaction = transaction;
-  return { note, apiKey, organisationFindFirst, dbMock, transaction };
+  (dbMock.accessOffboardingItem as Record<string, unknown>).count = vi.fn(async () => 0);
+  // Ownership moves through the shared package: tests/db/hand-over.db.test.ts proves it on real rows.
+  const handOver = vi.fn(async (_sql: unknown, move: { type: string }) => (move.type === "note" ? 3 : 0));
+  return { note, apiKey, organisationFindFirst, dbMock, transaction, handOver };
 });
-const { note, apiKey, organisationFindFirst, transaction } = h;
+const { note, apiKey, organisationFindFirst, transaction, handOver } = h;
 
 vi.mock("@/lib/db", () => ({ db: h.dbMock }));
+vi.mock("@/lib/access/hand-over", () => ({ handOver: h.handOver }));
 
 import { DELETE } from "@/app/api/platform/member/route";
 import { resetBrainClientForTests } from "@/lib/platform/memory";
@@ -64,6 +68,7 @@ beforeEach(() => {
   note.deleteMany.mockResolvedValue({ count: 2 });
   note.updateMany.mockResolvedValue({ count: 3 });
   note.findMany.mockResolvedValue([]);
+  handOver.mockImplementation(async (_sql, move) => (move.type === "note" ? 3 : 0));
   apiKey.deleteMany.mockResolvedValue({ count: 1 });
   apiKey.updateMany.mockResolvedValue({ count: 1 });
   vi.spyOn(console, "info").mockImplementation(() => {});
@@ -90,20 +95,14 @@ describe("deletePerson", () => {
         firstSharedAt: null,
       },
     });
-    expect(note.updateMany).toHaveBeenCalledTimes(3);
+    expect(note.updateMany).toHaveBeenCalledTimes(2);
     for (const column of ["createdBy", "deletedBy"])
       expect(note.updateMany).toHaveBeenCalledWith({
         where: { organisationId: STORED_ORG, [column]: CI_USER },
         data: { [column]: null },
       });
-    expect(note.updateMany).toHaveBeenCalledWith({
-      where: {
-        organisationId: STORED_ORG,
-        ownerUserId: CI_USER,
-        OR: [{ visibility: { not: "PRIVATE" } }, { firstSharedAt: { not: null } }],
-      },
-      data: { ownerUserId: TO },
-    });
+    const move = { organisationId: STORED_ORG, fromUserId: USER, toUserId: TO, everSharedOnly: true };
+    expect(handOver.mock.calls.map(([, input]) => input)).toEqual([{ ...move, type: "note" }, { ...move, type: "note_section" }]);
     expect(apiKey.deleteMany).toHaveBeenCalledTimes(1);
     expect(apiKey.deleteMany).toHaveBeenCalledWith({
       where: {
@@ -135,11 +134,6 @@ describe("deletePerson", () => {
       ["api_keys.createdByUserId", "anonymise_rows", 1, "success"],
     ]);
     expect(out.items).toHaveLength(CHANGING.length);
-  });
-
-  it("hands shared notes to the successor's id written lowercase, whatever spelling the platform sent", async () => {
-    await deletePerson(ORG, USER, TO.toUpperCase(), RUN);
-    expect(note.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { ownerUserId: TO } }));
   });
 
   it("never lets an undefined or empty value into a filter", async () => {
@@ -189,6 +183,7 @@ describe("deletePerson", () => {
     ]) {
       m.mockResolvedValue({ count: 0 });
     }
+    handOver.mockResolvedValue(0);
     const out = await deletePerson(ORG, USER, TO, RUN);
     expect(out.ok).toBe(true);
     expect(
@@ -224,6 +219,7 @@ describe("deletePerson", () => {
     for (const m of [note.deleteMany, note.updateMany, apiKey.deleteMany, apiKey.updateMany]) {
       m.mockResolvedValue({ count: 0 });
     }
+    handOver.mockResolvedValue(0);
     const second = await deletePerson(ORG, USER, TO, RUN);
     expect(second.ok).toBe(true);
     expect(second.items.every((i) => i.itemCount === 0 && i.outcome === "skipped")).toBe(true);

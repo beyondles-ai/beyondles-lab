@@ -136,12 +136,13 @@ describe.skipIf(!url)("the access lists in export and deletion", () => {
   });
 
   it("keeps the offboarding items while something of the person waits for its purge", async () => {
+    const handedOn = await seedNote(client, org, { ownerUserId: successor });
     const itemsLeft = async (state: string, noteId: string) => {
       await client.query(`DELETE FROM access_offboarding_items WHERE organisation_id = $1`, [org.id]);
       await client.query(
         `INSERT INTO access_offboarding_items (case_id, organisation_id, user_id, object_type, object_id, item_group, access_version, state)
-         VALUES (gen_random_uuid(), $1, $2, 'note', $4, 'private', 1, $3), (gen_random_uuid(), $1, $2, 'note', 'n-2', 'shared', 1, 'transferred')`,
-        [org.id, person, state, noteId],
+         VALUES (gen_random_uuid(), $1, $2, 'note', $4, 'private', 1, $3), (gen_random_uuid(), $1, $2, 'note', $5, 'shared', 1, 'transferred')`,
+        [org.id, person, state, noteId, handedOn],
       );
       expect((await deletePerson(org.id, person, successor, randomUUID())).failures).toEqual([]);
       return count("access_offboarding_items", "organisation_id", org.id);

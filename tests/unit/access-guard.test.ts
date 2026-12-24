@@ -14,6 +14,7 @@ const PACKAGE = "lib/platform-client/";
 
 /** Files that may name an access table or field in a write, each with its reason. */
 const ALLOWED: Record<string, string> = {
+  "lib/access/hand-over.ts": "lists what a leaver owns for one transaction, so that the package may transfer it",
   "lib/access/maintenance.ts": "closes the writes of an organisation in access_migration, a table without rights",
   "server/services/platform-delete.ts": "erases a whole organisation, rows and lists together",
   "server/services/platform-delete-member.ts": "erases a person: what the shared personDeletion leaves to the Lab",

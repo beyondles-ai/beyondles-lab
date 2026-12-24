@@ -1,0 +1,96 @@
+import { randomUUID } from "node:crypto";
+
+import { Client } from "pg";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+
+import { testDatabaseUrl } from "./database-url";
+import { dropOrg, seedEntry, seedNote, seedOrg, seedSection, type SeededOrg } from "./seed";
+
+/**
+ * Ownership goes to a successor through the shared package only: the derived
+ * keys follow in the same transaction, so the person who left sees nothing any
+ * more and the successor sees it at once.
+ */
+const url = testDatabaseUrl();
+if (url) process.env.DATABASE_URL = url;
+
+const { db } = await import("@/lib/db");
+const { reassignOwner } = await import("@/server/services/platform-reassign");
+const { deletePerson } = await import("@/server/services/platform-delete-member");
+
+describe.skipIf(!url)("handing things over", () => {
+  const client = new Client({ connectionString: url });
+  const [leaver, successor, colleague] = [randomUUID(), randomUUID(), randomUUID()];
+  let org: SeededOrg;
+  let other: SeededOrg;
+
+  beforeAll(async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    await client.connect();
+    org = await seedOrg(client);
+    other = await seedOrg(client);
+  });
+  afterAll(async () => {
+    await dropOrg(client, org);
+    await dropOrg(client, other);
+    await client.end();
+    await db.$disconnect();
+  });
+
+  const row = async (table: string, id: string) =>
+    (await client.query(`SELECT "ownerUserId" AS owner, "accessKeys" AS keys FROM ${table} WHERE id = $1`, [id])).rows[0];
+  const sharedNote = async () => {
+    const id = await seedNote(client, org, {
+      ownerUserId: leaver, firstSharedAt: new Date(),
+      accessKeys: [`user:${leaver}=own`, `user:${successor}=see`, `user:${colleague}=use`],
+    });
+    await seedEntry(client, org, "note", id, `user:${successor}`, "see");
+    await seedEntry(client, org, "note", id, `user:${colleague}`, "use");
+    return id;
+  };
+  const events = async (id: string) =>
+    (await client.query(`SELECT action, after FROM access_events WHERE object_id = $1 ORDER BY action`, [id])).rows;
+
+  it("reassigns notes and sections, rebuilds their keys and says so in the protocol", async () => {
+    const id = await sharedNote();
+    const part = await seedSection(client, org, id, { ownerUserId: leaver, accessKeys: [`user:${leaver}=own`] });
+    const foreign = await seedNote(client, other, { ownerUserId: leaver, accessKeys: [`user:${leaver}=own`] });
+
+    const out = await reassignOwner(org.id.toUpperCase(), leaver.toUpperCase(), successor.toUpperCase());
+    expect(out.reassigned).toEqual({ note: 1, note_section: 1 });
+
+    expect(await row("notes", id)).toEqual({ owner: successor, keys: expect.arrayContaining([`user:${successor}=own`, `user:${colleague}=use`]) });
+    expect((await row("notes", id)).keys).toHaveLength(2);
+    expect(await row("note_sections", part)).toEqual({ owner: successor, keys: [`user:${successor}=own`] });
+    expect(await row("notes", foreign)).toEqual({ owner: leaver, keys: [`user:${leaver}=own`] });
+    expect((await events(id)).map((event) => event.action)).toContain("access.owner_changed");
+    // The case it needed for that is not left behind as an offboarding of the platform.
+    expect((await client.query(`SELECT 1 FROM access_offboarding_items WHERE organisation_id = $1`, [org.id])).rows).toEqual([]);
+
+    expect((await reassignOwner(org.id, leaver, successor)).reassigned).toEqual({ note: 0, note_section: 0 });
+  });
+
+  it("finds a note whose owner still stands in the old spelling", async () => {
+    const id = await seedNote(client, org, { ownerUserId: leaver.toUpperCase(), visibility: "ORGANISATION" });
+    expect((await reassignOwner(org.id, leaver, successor)).reassigned.note).toBe(1);
+    expect((await row("notes", id)).owner).toBe(successor);
+  });
+
+  it("does the same when the person is erased, and leaves no key of him anywhere", async () => {
+    const id = await sharedNote();
+    const part = await seedSection(client, org, id, {
+      ownerUserId: leaver, firstSharedAt: new Date(), accessKeys: [`user:${leaver}=own`],
+    });
+    expect((await deletePerson(org.id, leaver, successor, randomUUID())).failures).toEqual([]);
+    for (const [table, thing] of [["notes", id], ["note_sections", part]]) {
+      const now = await row(table, thing);
+      expect(now.owner, table).toBe(successor);
+      expect(now.keys, table).toContain(`user:${successor}=own`);
+      expect(JSON.stringify(now.keys), table).not.toContain(leaver);
+    }
+    // The protocol keeps the change without the person.
+    expect(JSON.stringify(await events(id))).not.toContain(leaver);
+  });
+});

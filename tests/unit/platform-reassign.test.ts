@@ -26,13 +26,15 @@ const h = vi.hoisted(() => {
     return filter.mode === "insensitive" ? value.toLowerCase() === filter.equals.toLowerCase() : value === filter.equals;
   };
 
-  const note = {
-    updateMany: vi.fn(async ({ where, data }: { where: { organisationId: IdFilter; ownerUserId: IdFilter }; data: { ownerUserId: string } }) => {
-      const hits = state.notes.filter((n) => matches(n.organisationId, where.organisationId) && matches(n.ownerUserId, where.ownerUserId));
-      for (const n of hits) n.ownerUserId = data.ownerUserId;
-      return { count: hits.length };
-    }),
-  };
+  // The hand-over itself writes through the shared package: tests/db/hand-over.db.test.ts proves it on real rows.
+  type Move = { type: string; organisationId: string; fromUserId: string; toUserId: string };
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const handOver = vi.fn(async (_sql: unknown, move: Move) => {
+    if (move.type !== "note") return 0;
+    const hits = state.notes.filter((n) => same(n.organisationId, move.organisationId) && same(n.ownerUserId, move.fromUserId));
+    for (const n of hits) n.ownerUserId = move.toUserId.toLowerCase();
+    return hits.length;
+  });
   const apiKey = {
     updateMany: vi.fn(
       async ({
@@ -50,12 +52,14 @@ const h = vi.hoisted(() => {
       },
     ),
   };
-  const transaction = vi.fn(async (operations: Promise<unknown>[]) => Promise.all(operations));
+  const transaction = vi.fn(async (work: (tx: unknown) => Promise<unknown>) => work(dbMock));
   const migrationRow = vi.fn(async (): Promise<{ report: unknown } | null> => null);
   const accessMigration = { findUnique: migrationRow };
-  return { state, note, apiKey, transaction, migrationRow, dbMock: { note, apiKey, accessMigration, $transaction: transaction } };
+  const dbMock: Record<string, unknown> = { apiKey, accessMigration, $transaction: transaction, $queryRawUnsafe: vi.fn(async () => []) };
+  return { state, handOver, apiKey, transaction, migrationRow, dbMock };
 });
 vi.mock("@/lib/db", () => ({ db: h.dbMock }));
+vi.mock("@/lib/access/hand-over", () => ({ handOver: h.handOver }));
 
 import { POST } from "@/app/api/platform/reassign-owner/route";
 import { forgetMaintenance } from "@/lib/access/maintenance";
@@ -95,14 +99,12 @@ afterEach(() => {
 });
 
 describe("reassignOwner", () => {
-  it("issues exactly the two statements, each scoped to organisation and person, in one transaction", async () => {
+  it("hands over every type and revokes the keys, each scoped to organisation and person, in one transaction", async () => {
     const now = new Date("2026-10-03T12:00:00Z");
     await reassignOwner(ORG, FROM, TO, now);
     expect(h.transaction).toHaveBeenCalledTimes(1);
-    expect(h.note.updateMany).toHaveBeenCalledWith({
-      where: { organisationId: ci(ORG), ownerUserId: ci(FROM) },
-      data: { ownerUserId: TO },
-    });
+    const move = { organisationId: ORG, fromUserId: FROM, toUserId: TO, now };
+    expect(h.handOver.mock.calls.map(([, input]) => input)).toEqual([{ ...move, type: "note" }, { ...move, type: "note_section" }]);
     expect(h.apiKey.updateMany).toHaveBeenCalledWith({
       where: { organisationId: ci(ORG), createdByUserId: ci(FROM), revokedAt: null },
       data: { revokedAt: now },
@@ -117,21 +119,21 @@ describe("reassignOwner", () => {
 
   it("matches organisation and person without regard to case, like the platform", async () => {
     const out = await reassignOwner(ORG.toUpperCase(), "CcCcCcCc-cccc-4CCC-8ccc-CCCCCCCCCCCC", TO);
-    expect(out).toEqual({ reassigned: { note: 2 }, revokedApiKeys: 1 });
+    expect(out).toEqual({ reassigned: { note: 2, note_section: 0 }, revokedApiKeys: 1 });
     expect(h.state.notes.filter((n) => n.ownerUserId === TO).map((n) => n.id)).toEqual(["n1", "n2"]);
     expect(h.state.keys.filter((k) => k.revokedAt === null).map((k) => k.id)).toEqual(["k3", "k4"]);
   });
 
   it("writes the successor's id lowercase (the token's spelling), so the successor's session owns the notes", async () => {
     const out = await reassignOwner(ORG, FROM, TO.toUpperCase());
-    expect(out).toEqual({ reassigned: { note: 2 }, revokedApiKeys: 1 });
+    expect(out).toEqual({ reassigned: { note: 2, note_section: 0 }, revokedApiKeys: 1 });
     expect(h.state.notes.filter((n) => n.ownerUserId === TO).map((n) => n.id)).toEqual(["n1", "n2"]);
     expect(h.state.notes.some((n) => n.ownerUserId === TO.toUpperCase())).toBe(false);
   });
 
   it("touches one organisation only, keeps visibility and collection, leaves WORKER keys", async () => {
     const out = await reassignOwner(ORG, FROM, TO);
-    expect(out).toEqual({ reassigned: { note: 2 }, revokedApiKeys: 1 });
+    expect(out).toEqual({ reassigned: { note: 2, note_section: 0 }, revokedApiKeys: 1 });
     expect(h.state.notes.map((n) => [n.id, n.ownerUserId, n.visibility, n.collectionId])).toEqual([
       ["n1", TO, "PRIVATE", null],
       ["n2", TO, "COLLECTION", "c1"],
@@ -143,7 +145,7 @@ describe("reassignOwner", () => {
 
   it("a second run counts zeros", async () => {
     await reassignOwner(ORG, FROM, TO);
-    expect(await reassignOwner(ORG, FROM, TO)).toEqual({ reassigned: { note: 0 }, revokedApiKeys: 0 });
+    expect(await reassignOwner(ORG, FROM, TO)).toEqual({ reassigned: { note: 0, note_section: 0 }, revokedApiKeys: 0 });
   });
 });
 
@@ -207,14 +209,14 @@ describe("POST /api/platform/reassign-owner", () => {
     expect(first.headers.get("cache-control")).toBe("no-store");
     expect(await first.json()).toEqual({
       success: true,
-      data: { source: "examplelab", organisationId: ORG, reassigned: { note: 2 }, revokedApiKeys: 1 },
+      data: { source: "examplelab", organisationId: ORG, reassigned: { note: 2, note_section: 0 }, revokedApiKeys: 1 },
     });
 
     const again = await POST(req(body, "right"));
     expect(((await again.json()) as { data: unknown }).data).toEqual({
       source: "examplelab",
       organisationId: ORG,
-      reassigned: { note: 0 },
+      reassigned: { note: 0, note_section: 0 },
       revokedApiKeys: 0,
     });
 
@@ -223,7 +225,7 @@ describe("POST /api/platform/reassign-owner", () => {
     expect(((await none.json()) as { data: unknown }).data).toEqual({
       source: "examplelab",
       organisationId: unknown,
-      reassigned: { note: 0 },
+      reassigned: { note: 0, note_section: 0 },
       revokedApiKeys: 0,
     });
   });
@@ -234,7 +236,7 @@ describe("POST /api/platform/reassign-owner", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       success: true,
-      data: { source: "examplelab", organisationId: ORG.toUpperCase(), reassigned: { note: 2 }, revokedApiKeys: 1 },
+      data: { source: "examplelab", organisationId: ORG.toUpperCase(), reassigned: { note: 2, note_section: 0 }, revokedApiKeys: 1 },
     });
     expect(h.state.notes.filter((n) => n.ownerUserId === TO).map((n) => n.id)).toEqual(["n1", "n2"]);
     expect(h.state.keys.find((k) => k.id === "k1")?.revokedAt).toBeInstanceOf(Date);
@@ -249,7 +251,7 @@ describe("POST /api/platform/reassign-owner", () => {
       expect(await res.json()).toEqual({
         success: true,
         // The service's own zero shape (UNCHANGED_REASSIGNED): callers read the same names.
-        data: { source: "examplelab", organisationId: ORG, reassigned: { note: 0 }, revokedApiKeys: 0, unchanged: true },
+        data: { source: "examplelab", organisationId: ORG, reassigned: { note: 0, note_section: 0 }, revokedApiKeys: 0, unchanged: true },
       });
     }
     expect(h.transaction).not.toHaveBeenCalled();
@@ -276,6 +278,15 @@ describe("POST /api/platform/reassign-owner", () => {
     expect(bad.data).not.toHaveProperty("details");
     vi.doUnmock("@/server/services/platform-reassign");
     vi.resetModules();
+  });
+
+  it("answers 503 while the organisation moves to the access lists, so that the platform asks again", async () => {
+    vi.stubEnv("PLATFORM_REASSIGN_KEY", "right");
+    h.migrationRow.mockResolvedValueOnce({ report: { finalRun: { startedAt: "2026-12-24T08:00:00Z" } } });
+    const res = await POST(req(body, "right"));
+    expect(res.status).toBe(503);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe("MAINTENANCE");
+    expect(h.transaction).not.toHaveBeenCalled();
   });
 
   it("answers 500 when the transaction fails", async () => {

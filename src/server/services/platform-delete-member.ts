@@ -2,6 +2,7 @@ import "server-only";
 
 import type { Prisma } from "@prisma/client";
 
+import { handOver } from "@/lib/access/hand-over";
 import { writesClosed } from "@/lib/access/maintenance";
 import { accessRegistry } from "@/lib/access/registry";
 import { db } from "@/lib/db";
@@ -218,20 +219,20 @@ export const PERSON_PLAN: readonly PersonPlanEntry[] = [
     scope: "none",
     reason: "Names the thing or capability that uses the note, never a person.",
   },
-  {
-    id: "access_offboarding_user",
-    table: "access_offboarding_items",
-    column: "userId",
-    treatment: "delete_rows",
-    scope: "what an offboarding case listed for the person, unless a thing still waits for its purge",
-  },
-  // After the entries above: the shared deletion clears their columns too, and would leave them nothing to count.
+  // These two after the entries above: the shared deletion clears their columns too, and would leave them nothing to count.
   {
     id: "access_entries_principal",
     table: "access_entries",
     column: "principal",
     treatment: "delete_rows",
     scope: "entries of the person",
+  },
+  {
+    id: "access_offboarding_user",
+    table: "access_offboarding_items",
+    column: "userId",
+    treatment: "delete_rows",
+    scope: "what an offboarding case listed for the person, unless a thing still waits for its purge",
   },
   {
     id: "api_keys_user",
@@ -318,13 +319,43 @@ const NOBODY = "00000000-0000-0000-0000-000000000000";
 
 /** "Only me", and no list ever showed it to anybody else. */
 const NEVER_SHARED = { visibility: "PRIVATE" as const, firstSharedAt: null };
-const EVER_SHARED = { OR: [{ visibility: { not: "PRIVATE" as const } }, { firstSharedAt: { not: null } }] };
 
 /** The access tables hold both ids in lower case (checks of migration 0004), so they compare exactly. */
 const listScope = ({ organisationId, userId }: PersonScope) => {
   const person = userId.toLowerCase();
   return { org: { organisationId: organisationId.toLowerCase() }, person, principal: `user:${person}` };
 };
+
+/** What the shared deletion took away, by transaction: two lines of the plan report on one run of it. */
+const listDeletions = new WeakMap<object, Promise<{ entries: number; items: number }>>();
+
+/**
+ * The shared person deletion, once per transaction. It takes the entries, rebuilds
+ * the keys of every thing, and drops the rows of offboarding cases unless a thing
+ * of the person still waits for its purge.
+ */
+function listDeletion(tx: Prisma.TransactionClient, scope: PersonScope): Promise<{ entries: number; items: number }> {
+  const running = listDeletions.get(tx) ?? eraseFromLists(tx, scope);
+  listDeletions.set(tx, running);
+  return running;
+}
+
+async function eraseFromLists(tx: Prisma.TransactionClient, scope: PersonScope): Promise<{ entries: number; items: number }> {
+  const { org, person } = listScope(scope);
+  // The lists know people and organisations of the Suite only; both are uuids.
+  if (!isUuid(person) || !isUuid(org.organisationId)) return { entries: 0, items: 0 };
+  const items = () => tx.accessOffboardingItem.count({ where: { ...org, userId: person } });
+  const before = await items();
+  const sql = fromPrisma(tx);
+  const { entriesRemoved } = await personDeletion({
+    // One transaction for the whole deletion: all of it happens, or nothing.
+    transaction: (work) => work(sql),
+    registry: accessRegistry,
+    userId: person,
+    ...org,
+  });
+  return { entries: entriesRemoved, items: before - (await items()) };
+}
 
 /**
  * One executor per plan entry that changes rows. Every `where` carries the
@@ -341,31 +372,16 @@ export const PERSON_EXECUTORS: Record<string, PersonExecutor> = {
         },
       })
     ).count,
-  notes_shared: async (tx, { organisationId, userId, toUserId }) =>
-    (
-      await tx.note.updateMany({
-        where: {
-          organisationId,
-          ownerUserId: ci(userId),
-          ...EVER_SHARED,
-        },
-        // Written lowercase (the token's spelling), as reassignOwner does: ownership is an exact compare.
-        data: { ownerUserId: toUserId.toLowerCase() },
-      })
-    ).count,
+  notes_shared: (tx, { organisationId, userId, toUserId }) =>
+    handOver(fromPrisma(tx), { organisationId, type: "note", fromUserId: userId, toUserId, everSharedOnly: true }),
   notes_created_by: async (tx, { organisationId, userId }) =>
     (await tx.note.updateMany({ where: { organisationId, createdBy: ci(userId) }, data: { createdBy: null } })).count,
   notes_deleted_by: async (tx, { organisationId, userId }) =>
     (await tx.note.updateMany({ where: { organisationId, deletedBy: ci(userId) }, data: { deletedBy: null } })).count,
   note_sections_private: async (tx, { organisationId, userId }) =>
     (await tx.noteSection.deleteMany({ where: { organisationId, ownerUserId: ci(userId), firstSharedAt: null } })).count,
-  note_sections_shared: async (tx, { organisationId, userId, toUserId }) =>
-    (
-      await tx.noteSection.updateMany({
-        where: { organisationId, ownerUserId: ci(userId), firstSharedAt: { not: null } },
-        data: { ownerUserId: toUserId.toLowerCase() },
-      })
-    ).count,
+  note_sections_shared: (tx, { organisationId, userId, toUserId }) =>
+    handOver(fromPrisma(tx), { organisationId, type: "note_section", fromUserId: userId, toUserId, everSharedOnly: true }),
   note_sections_created_by: async (tx, { organisationId, userId }) =>
     (await tx.noteSection.updateMany({ where: { organisationId, createdBy: ci(userId) }, data: { createdBy: null } })).count,
   note_sections_deleted_by: async (tx, { organisationId, userId }) =>
@@ -386,20 +402,7 @@ export const PERSON_EXECUTORS: Record<string, PersonExecutor> = {
     const { org, person } = listScope(scope);
     return (await tx.accessPendingEntry.updateMany({ where: { ...org, askedBy: person }, data: { askedBy: NOBODY } })).count;
   },
-  access_entries_principal: async (tx, scope) => {
-    const { org, person } = listScope(scope);
-    // The lists know people and organisations of the Suite only; both are uuids.
-    if (!isUuid(person) || !isUuid(org.organisationId)) return 0;
-    const sql = fromPrisma(tx);
-    const { entriesRemoved } = await personDeletion({
-      // One transaction for the whole deletion: all of it happens, or nothing.
-      transaction: (work) => work(sql),
-      registry: accessRegistry,
-      userId: person,
-      ...org,
-    });
-    return entriesRemoved;
-  },
+  access_entries_principal: async (tx, scope) => (await listDeletion(tx, scope)).entries,
   access_entries_granted_by: async (tx, scope) => {
     const { org, person } = listScope(scope);
     return (await tx.accessEntry.updateMany({ where: { ...org, grantedBy: person }, data: { grantedBy: null } })).count;
@@ -426,22 +429,7 @@ export const PERSON_EXECUTORS: Record<string, PersonExecutor> = {
     const { org, person } = listScope(scope);
     return (await tx.accessConsent.updateMany({ where: { ...org, endedBy: person }, data: { endedBy: null } })).count;
   },
-  access_offboarding_user: async (tx, scope) => {
-    const { org, person } = listScope(scope);
-    const mine = { ...org, userId: person };
-    const waiting: string[] = [];
-    for (const { name, table } of Object.values(accessRegistry.types)) {
-      const rows = await fromPrisma(tx).query<{ id: string }>(
-        `SELECT item.object_id AS id FROM access_offboarding_items item JOIN "${table}" thing ON thing.id = item.object_id
-          WHERE item.organisation_id = $1 AND item.user_id = $2 AND item.object_type = $3 AND item.state = 'locked'`,
-        [org.organisationId, person, name],
-      );
-      waiting.push(...rows.map((row) => row.id));
-    }
-    // A locked thing this deletion just erased waits for nothing any more.
-    const over = waiting.length > 0 ? { state: "locked", objectId: { notIn: waiting } } : {};
-    return (await tx.accessOffboardingItem.deleteMany({ where: { ...mine, ...over } })).count;
-  },
+  access_offboarding_user: async (tx, scope) => (await listDeletion(tx, scope)).items,
   api_keys_user: async (tx, { organisationId, userId }) =>
     (
       await tx.apiKey.deleteMany({
