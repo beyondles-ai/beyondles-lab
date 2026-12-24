@@ -86,11 +86,11 @@ describe.skipIf(!url)("one function, three doors", () => {
     const found = /^\/api\/v1\/notes(?:\/([^/]+))?(?:\/(sections|summarise)(?:\/([^/]+))?)?$/.exec(pathname);
     if (!found) throw new Error(`unexpected call ${req.method} ${pathname}`);
     const [, noteId, part, sectionId] = found;
-    const module = (part === "summarise" ? summariseRoute : sectionId ? sectionRoute : part ? sectionsRoute : noteId ? noteRoute : notesRoute) as Record<
+    const handlers = (part === "summarise" ? summariseRoute : sectionId ? sectionRoute : part ? sectionsRoute : noteId ? noteRoute : notesRoute) as unknown as Record<
       string,
       (request: Request, context: unknown) => Promise<Response>
     >;
-    return module[req.method](req, { params: Promise.resolve({ noteId, sectionId }) });
+    return handlers[req.method](req, { params: Promise.resolve({ noteId, sectionId }) });
   }
   const call = async (address: string, key: Key, method = "GET", body?: unknown) => {
     const res = await route(request(address, key, method, body));
