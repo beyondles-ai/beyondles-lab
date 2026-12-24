@@ -22,6 +22,18 @@ export type Credential =
   | { kind: "registered-bearer"; token: string; verifier: BearerVerifier }
   | { kind: "none" };
 
+/** What proves a caller besides the Suite cookie, valid or not. */
+const OTHER_PROOFS = ["authorization", "x-user-token", "x-api-key"];
+
+/**
+ * Does the request carry any proof besides the Suite cookie? Then it is not a
+ * person at the screen (Dev #453, contract 8.1), whatever the proof is worth:
+ * reading it is `readCredential`, this only asks whether it is there.
+ */
+export function carriesOtherProof(headers: Pick<Headers, "get">): boolean {
+  return OTHER_PROOFS.some((name) => headers.get(name) !== null);
+}
+
 const AMBIGUOUS = "Send either an on-behalf token or an x-api-key, never both.";
 
 function bearerValue(request: Request): string | null {

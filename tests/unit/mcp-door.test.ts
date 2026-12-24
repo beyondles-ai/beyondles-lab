@@ -344,6 +344,7 @@ describe("requireApiKey: configuration and the key path", () => {
             id: "k-1",
             name: "nightly",
             organisationId: ORG,
+            scopes: ["read"],
             keyHash: hashApiKey(WORKER_KEY),
             createdByUserId: null,
             kind: "WORKER",

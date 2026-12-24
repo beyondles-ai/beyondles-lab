@@ -4,6 +4,7 @@ import { cache } from "react";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
+import { carriesOtherProof } from "@/lib/credential";
 import { AccessRefusedError, AccessUnavailableError, type Caller, type PrincipalsMode } from "@/lib/platform-client/core/access-list";
 import { resolvePersonAccess } from "@/lib/platform-client/core/decide";
 import type { AccessDenyReason, DoorState } from "@/lib/platform-client/core/types";
@@ -195,11 +196,9 @@ function granted(ctx: OrgContext): ctx is OrgContext & { access: AccessContext }
   return ctx.gate.allowed && ctx.access !== null && hasProductAccess(ctx.access);
 }
 
-/** What proves a caller besides the cookie. A request that carries one is no session (contract 8.1). */
-const OTHER_PROOFS = ["authorization", "x-user-token", "x-api-key"];
-
+/** The cookie AND another proof count as a token: nobody is present (contract 8.1). */
 function modeOf(head: Pick<Headers, "get">): PrincipalsMode {
-  return OTHER_PROOFS.some((name) => head.get(name)) ? "token" : "session";
+  return carriesOtherProof(head) ? "token" : "session";
 }
 
 /** The person of a page or an action. Without readable headers nobody counts as present. */
