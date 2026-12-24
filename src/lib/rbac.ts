@@ -5,7 +5,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { carriesOtherProof } from "@/lib/credential";
-import { AccessRefusedError, AccessUnavailableError, type Caller, type PrincipalsMode } from "@/lib/platform-client/core/access-list";
+import { AccessRefusedError, AccessUnavailableError, emergencyCaller, type Caller, type PrincipalsMode } from "@/lib/platform-client/core/access-list";
 import { resolvePersonAccess } from "@/lib/platform-client/core/decide";
 import type { AccessDenyReason, DoorState } from "@/lib/platform-client/core/types";
 import {
@@ -26,6 +26,7 @@ import {
   accessClient,
   hasProductAccess,
   isProductAdmin,
+  localAccessContext,
   personCaller,
   type AccessContext,
 } from "@/lib/platform/access";
@@ -254,6 +255,33 @@ export async function requireSessionCaller(request: Request): Promise<Caller | n
   if (ctx.denied === "unauthenticated") return null;
   if (ctx.denied === "unavailable" || ctx.gate.reason === "unreachable") throw new AccessUnavailableError();
   throw new AccessRefusedError("FORBIDDEN");
+}
+
+/**
+ * The organisation admin of the emergency route (Dev #453, contract 13.3): he
+ * may end what everybody in the company can see also WITHOUT access to this
+ * Lab, so the gate and the product role are not asked. The platform is asked
+ * now, not from its cache.
+ *
+ * Answers as `requireSessionCaller`; everybody who is no organisation admin is
+ * refused.
+ */
+export async function requireEmergencyCaller(request: Request): Promise<Caller | null> {
+  if (!fromThisSite(request) || carriesOtherProof(request.headers)) {
+    throw new AccessRefusedError("HUMAN_ONLY", "Changes are accepted from the pages of this Lab only.");
+  }
+  const found = await getSessionState();
+  if (found.state === "unavailable") throw new AccessUnavailableError();
+  if (found.state !== "ok") return null;
+  const { session } = found;
+
+  if (door().state === "local") return emergencyCaller({ ...localAccessContext(session), source: "local" }, session);
+  const answer = await accessClient.me((await getAuthToken())?.trim() || null, { fresh: true });
+  if (answer.status === "unauthenticated") return null;
+  if (answer.status === "denied") throw new AccessRefusedError("FORBIDDEN");
+  if (answer.status !== "ok") throw new AccessUnavailableError();
+  if (answer.context.organisationId.toLowerCase() !== session.organisationId.toLowerCase()) throw new AccessUnavailableError();
+  return emergencyCaller(answer.context, session);
 }
 
 /**

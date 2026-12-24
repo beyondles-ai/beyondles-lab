@@ -344,6 +344,32 @@ export function companyKeyCaller(key: { id: string; organisationId: string; scop
   return keyPrincipals(key);
 }
 
+/**
+ * A person as the lists see him NOW, asked by his id alone: for a message to
+ * him, for an entry that waits on him, and for a service that asks in his name
+ * (HOST-CONTRACT 9.4). Mode `token`: nobody is at a screen.
+ *
+ * `null`: no active member, or no access to this Lab. Throws
+ * `AccessUnavailableError` when nobody could tell.
+ */
+export async function callerOfPerson(
+  organisationId: string,
+  userId: string,
+  /** When the proof that names him was issued; his token floor counts against it. */
+  issuedAt: Date = new Date(),
+): Promise<Caller | null> {
+  const verdict = await getApiKeyAccessContext({
+    keyId: "",
+    kind: "user",
+    organisationId,
+    createdByUserId: userId,
+    mintedAt: issuedAt,
+  });
+  if (verdict.ok) return personCaller(verdict.context, { mode: "token" });
+  if (verdict.reason === "KEY_CHECK_UNAVAILABLE") throw new AccessUnavailableError();
+  return null;
+}
+
 /** The two questions behind a token, both remembered for 60 s. Throws on doubt, never guesses. */
 const PERSON_AND_PRODUCT: PersonAndProduct = {
   async person(organisationId, userId, issuedAt) {
