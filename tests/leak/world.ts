@@ -146,13 +146,13 @@ export function labWorld(url: string, machines: "rest" | "mcp"): LabWorld {
     if (signIn.kind !== "token") return {};
     tokens += 1;
     if (tokens % FORGET_AFTER === 0) __resetOboDoorForTests();
-    const { typ, cp, org, sub, role, agt, scp, via, cap, owner, reach, thing } = signIn.claims;
+    const { typ, cp, org, sub, agt, scp, via, cap, owner, reach, thing } = signIn.claims;
     // Who starts a chat or a run always says which one it is.
     const run = via === undefined && cap === undefined ? undefined : "leak-run";
     const extra = Object.fromEntries(Object.entries({ via, cap, owner, reach, thing, run }).filter(([, value]) => value !== undefined));
     return {
       authorization: `Bearer ${signToken({
-        aud: LAB_KEY, typ, cp, org, sub, role: role as "member" | undefined, agt: agt as never, extra,
+        aud: LAB_KEY, typ, cp, org, sub, agt: agt as never, extra,
         // The platform writes a scope with its product in front.
         scp: scp?.map((scope) => `${LAB_KEY}:${scope}`),
       })}`,
@@ -292,7 +292,7 @@ export function labWorld(url: string, machines: "rest" | "mcp"): LabWorld {
       return { id, marker };
     },
 
-    params(fn, ref) {
+    params(fn, ref): Record<string, string> {
       const { access } = fn;
       const ids: Record<string, string> = {};
       if (ref.type === "note") ids.noteId = ref.id;

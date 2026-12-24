@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 
-import { RECORD_ROLES, type LeakFunction, type RecordWorld, type RunInTransaction, type ThingRef } from "../access-kit";
+import type { RunInTransaction } from "@/lib/platform-client/core/access-list";
+
+import { RECORD_ROLES, type LeakFunction, type RecordWorld, type ThingRef } from "../access-kit";
 
 /**
  * `record`: asks the running Lab over HTTP what its reading routes say, before
@@ -54,9 +56,10 @@ export function recordWorld(input: {
     params: (fn: LeakFunction, ref: ThingRef): Record<string, string> =>
       fn.access?.kind === "thing" ? { noteId: noteOf.get(ref.id) ?? "none", [fn.access.idParam]: ref.id } : {},
     async call(fn, asker, params) {
-      if (!("method" in fn.rest)) throw new Error(`${fn.id} has no route.`);
-      const path = fn.rest.path.replace(/\{(\w+)\}/g, (_, name: string) => encodeURIComponent(params[name] ?? "none"));
-      const send = () => ask(`${base}${path}`, { method: fn.rest.method, headers: { "x-api-key": String(asker) }, redirect: "manual" });
+      const rest = fn.rest as { method?: string; path?: string } | undefined;
+      if (rest?.method === undefined || rest.path === undefined) throw new Error(`${fn.id} has no route.`);
+      const path = rest.path.replace(/\{(\w+)\}/g, (_, name: string) => encodeURIComponent(params[name] ?? "none"));
+      const send = () => ask(`${base}${path}`, { method: rest.method, headers: { "x-api-key": String(asker) }, redirect: "manual" });
       let answer = await send();
       for (let turn = 0; answer.status === 429 && turn < 5; turn += 1) {
         await wait(1_000 * Math.min(60, Number(answer.headers.get("retry-after")) || 60));

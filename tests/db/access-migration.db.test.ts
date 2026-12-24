@@ -41,7 +41,7 @@ describe("the settings of the access kit", () => {
     vi.stubEnv("PLATFORM_API_URL", "https://platform.test/");
     vi.stubEnv("PLATFORM_API_KEY", "service-key-of-this-test");
     const org = randomUUID();
-    const asked = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ success: true, data: { schemaVersion: 1 } }));
+    const asked = vi.fn<(address: string, init?: RequestInit) => Promise<Response>>(async () => Response.json({ success: true, data: { schemaVersion: 1 } }));
     expect(await fetchExport(org, asked as never)).toEqual({ schemaVersion: 1 });
     expect(asked.mock.calls[0][0]).toBe(`https://platform.test/api/access/orgs/${org}/export-for-migration`);
     expect(new Headers(asked.mock.calls[0][1]?.headers).get("x-api-key")).toBe("service-key-of-this-test");
