@@ -30,7 +30,17 @@ const person = apiKeyAccessContext({
   createdByUserId: USER,
 });
 const worker = workerAccessContext(ORG);
-const caller = await personCaller(person, { mode: "session" });
+// A context from the machine route is never a session (contract 8.2): the key
+// and the person in front of the screen are two callers.
+const caller = await personCaller(person, {
+  mode: "key",
+  keyId: "k-1",
+  scopes: ["read"],
+});
+const screenCaller = await personCaller(
+  { ...person, source: "platform" },
+  { mode: "session" },
+);
 
 function key(over: Partial<ApiKeyContext>): ApiKeyContext {
   return {
@@ -90,7 +100,7 @@ describe("the actor and its audit form", () => {
   it("screen: the person's token; all scopes", () => {
     const actor = uiActor({
       access: person,
-      caller,
+      caller: screenCaller,
       organisationId: ORG,
       token: "tok",
     });
@@ -102,7 +112,12 @@ describe("the actor and its audit form", () => {
   it("screen without a token (local mode): the person by id", () => {
     expect(
       auditActorOf(
-        uiActor({ access: person, caller, organisationId: ORG, token: null }),
+        uiActor({
+          access: person,
+          caller: screenCaller,
+          organisationId: ORG,
+          token: null,
+        }),
       ),
     ).toEqual({ actorUserId: USER });
   });
@@ -114,9 +129,18 @@ describe("the actor and its audit form", () => {
   });
 
   it("WORKER key: nobody, so System", () => {
-    const own = companyKeyCaller({ id: "k-1", organisationId: ORG, scopes: ["read"] });
+    const own = companyKeyCaller({
+      id: "k-1",
+      organisationId: ORG,
+      scopes: ["read"],
+    });
     const actor = machineActor(
-      key({ kind: "worker", createdByUserId: null, access: worker, caller: own }),
+      key({
+        kind: "worker",
+        createdByUserId: null,
+        access: worker,
+        caller: own,
+      }),
     );
     expect(actor).toMatchObject({ door: "worker", personUserId: null });
     expect(actor.caller).toBe(own);
@@ -181,9 +205,7 @@ describe("the one error mapping", () => {
       }),
     );
     expect(direct).toEqual(viaHttp);
-    expect(direct.content[0].text).toBe(
-      "not_found (HTTP 404): Not found.",
-    );
+    expect(direct.content[0].text).toBe("not_found (HTTP 404): Not found.");
   });
 
   it("invalid input: the tool text carries the field list, the same on both wirings", () => {
@@ -192,7 +214,11 @@ describe("the one error mapping", () => {
       { path: "tags.0", message: "Too long" },
     ];
     const direct = toToolResult(
-      new ServiceError("invalid_request", "Invalid input. See `fields`.", fields),
+      new ServiceError(
+        "invalid_request",
+        "Invalid input. See `fields`.",
+        fields,
+      ),
     );
     const viaHttp = toolErrorFromHttp(
       400,
@@ -210,7 +236,12 @@ describe("the one error mapping", () => {
     );
     expect(
       toToolResult(
-        new ApiError(400, "invalid_request", "Invalid input. See `fields`.", fields),
+        new ApiError(
+          400,
+          "invalid_request",
+          "Invalid input. See `fields`.",
+          fields,
+        ),
       ),
     ).toEqual(direct);
   });
