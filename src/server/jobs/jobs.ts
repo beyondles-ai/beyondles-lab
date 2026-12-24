@@ -16,15 +16,24 @@ import { runRetention, type RetentionStore } from "@/server/retention/retention-
 export const prismaRetentionStore: RetentionStore = {
   async countLive(table) {
     if (table === "notes") return db.note.count({ where: { redactedAt: null } });
+    if (table === "note_sections") return db.noteSection.count({ where: { redactedAt: null } });
     throw new Error(`no retention store for table ${table}`);
   },
   async countExpired(table, cutoff) {
     if (table === "notes") return db.note.count({ where: { createdAt: { lt: cutoff }, redactedAt: null } });
+    if (table === "note_sections") return db.noteSection.count({ where: { createdAt: { lt: cutoff }, redactedAt: null } });
     throw new Error(`no retention store for table ${table}`);
   },
   async redactExpired(entry, cutoff, at) {
     if (entry.table === "notes") {
       const result = await db.note.updateMany({
+        where: { createdAt: { lt: cutoff }, redactedAt: null },
+        data: { ...redactedValues(entry.personalColumns), redactedAt: at },
+      });
+      return result.count;
+    }
+    if (entry.table === "note_sections") {
+      const result = await db.noteSection.updateMany({
         where: { createdAt: { lt: cutoff }, redactedAt: null },
         data: { ...redactedValues(entry.personalColumns), redactedAt: at },
       });

@@ -1,5 +1,6 @@
 import "server-only";
 
+import { assertWritesOpen } from "@/lib/access/maintenance";
 import { db } from "@/lib/db";
 
 /**
@@ -20,6 +21,9 @@ import { db } from "@/lib/db";
  * the new owner is written lowercase, the token's spelling (the Suite's user
  * ids are Postgres uuids): ownership is an exact compare, and an uppercase
  * `toUserId` written as given would belong to no session.
+ *
+ * While the organisation moves to the access lists it throws `maintenance` and
+ * changes nothing (src/lib/access/maintenance.ts); the platform asks again.
  *
  * Idempotent: a second run, and an organisation this Lab never saw, count 0.
  * Every object table with an owner column belongs in here (match ids with
@@ -47,6 +51,7 @@ export async function reassignOwner(
   toUserId: string,
   now: Date = new Date(),
 ): Promise<ReassignResult> {
+  await assertWritesOpen(organisationId);
   const [notes, keys] = await db.$transaction([
     db.note.updateMany({
       where: { organisationId: ci(organisationId), ownerUserId: ci(fromUserId) },

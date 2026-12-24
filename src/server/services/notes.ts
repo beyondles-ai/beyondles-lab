@@ -2,6 +2,7 @@ import "server-only";
 
 import type { Actor } from "@/lib/actor";
 import { canEdit, canManage, chooseContainer, visibleWhere } from "@/lib/access-rules";
+import { assertWritesOpen } from "@/lib/access/maintenance";
 import { recordAudit } from "@/lib/audit";
 import { LAB_KEY } from "@/lib/lab";
 import { forgetDeletedObjects, noteSourceRef } from "@/lib/platform/memory";
@@ -16,6 +17,8 @@ import { assertNotRedacted } from "@/server/retention/redaction";
  * identical across the screen, `/api/v1` and MCP:
  *   permission (container rules; delete = owner only), container choice (`chooseContainer`, one
  *   default), the write, and the audit line (`recordAudit`).
+ * A function that writes asks `assertWritesOpen` before it looks at the note, so
+ * a 503 during the move to the access lists says nothing about the note.
  * Doors only parse input, build the `Actor`, call here and map errors
  * (`src/lib/service-errors.ts`). Scopes are the door's part
  * (`src/server/machine-door.ts`); every export is listed in
@@ -35,9 +38,18 @@ const select = {
 
 const NOT_FOUND = "Note not found.";
 
+/**
+ * A note may have no owner (migration 0004). The container rules and every
+ * door know "nobody" as the empty string, the value a machine's note always
+ * carried; it equals no person, so nobody becomes the owner by it.
+ */
+function known<R extends { ownerUserId: string | null }>(row: R): Omit<R, "ownerUserId"> & { ownerUserId: string } {
+  return { ...row, ownerUserId: row.ownerUserId ?? "" };
+}
+
 export async function listNotes(actor: Actor, query: Partial<ListNotesQuery> = {}) {
   const search = query.search?.trim();
-  return db.note.findMany({
+  const rows = await db.note.findMany({
     where: {
       AND: [
         visibleWhere(actor.access, "note"),
@@ -50,6 +62,7 @@ export async function listNotes(actor: Actor, query: Partial<ListNotesQuery> = {
     take: Math.min(Math.max(query.limit ?? 50, 1), 100),
     select,
   });
+  return rows.map(known);
 }
 
 export async function countVisibleNotes(actor: Actor): Promise<number> {
@@ -60,10 +73,11 @@ export async function countVisibleNotes(actor: Actor): Promise<number> {
 export async function getNote(actor: Actor, noteId: string) {
   const note = await db.note.findFirst({ where: { AND: [{ id: noteId }, visibleWhere(actor.access, "note")] }, select });
   if (!note) throw new ServiceError("not_found", NOT_FOUND);
-  return note;
+  return known(note);
 }
 
 export async function createNote(actor: Actor, input: NoteInput) {
+  await assertWritesOpen(actor.organisationId);
   const container = chooseContainer(actor.access, input.visibility);
   const note = await db.note.create({
     data: {
@@ -82,10 +96,11 @@ export async function createNote(actor: Actor, input: NoteInput) {
     objectTitle: note.title,
     details: { visibility: note.visibility.toLowerCase() },
   });
-  return note;
+  return known(note);
 }
 
 export async function updateNote(actor: Actor, noteId: string, patch: NoteUpdate) {
+  await assertWritesOpen(actor.organisationId);
   const current = await getNote(actor, noteId);
   // Content and container are separate rights. Changing the content needs
   // `canEdit`; moving needs only `canManage` (the owner), so the owner still
@@ -128,10 +143,11 @@ export async function updateNote(actor: Actor, noteId: string, patch: NoteUpdate
       details: { from: current.visibility.toLowerCase(), to: visibility.toLowerCase() },
     });
   }
-  return note;
+  return known(note);
 }
 
 export async function deleteNote(actor: Actor, noteId: string): Promise<{ id: string; deleted: true }> {
+  await assertWritesOpen(actor.organisationId);
   const current = await getNote(actor, noteId);
   // Delete is the owner's alone (shared rule `canManage`): an edit right is not
   // enough, and a worker key owns nothing. Not gated by `canEdit`: the owner
@@ -158,6 +174,7 @@ export async function expireNotes(
   input: ExpireNotesInput,
 ): Promise<{ deleted: number; expired: number; dryRun: boolean }> {
   if (actor.door !== "worker") throw new ServiceError("forbidden", "Only a worker key runs this job.");
+  await assertWritesOpen(actor.organisationId);
   const cutoff = new Date(Date.now() - input.olderThanDays * 86_400_000);
   const scope = [visibleWhere(actor.access, "note"), { visibility: "ORGANISATION" as const }];
   // Deletion guard (lab learnings, rule 4): count first; more than the

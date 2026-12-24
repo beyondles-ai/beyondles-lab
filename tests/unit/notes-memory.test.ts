@@ -18,7 +18,7 @@ const h = vi.hoisted(() => {
     deleteMany: vi.fn(),
     count: vi.fn(),
   };
-  return { note, dbMock: { note } };
+  return { note, dbMock: { note, accessMigration: { findUnique: vi.fn(async () => null) } } };
 });
 vi.mock("@/lib/db", () => ({ db: h.dbMock }));
 

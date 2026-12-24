@@ -9,15 +9,24 @@ decision: until the customer signs them off they stay in docs/OFFEN.md.
 ## Privacy-note lines
 
 - Notes (title, body): kept 365 days after creation, then the personal content is erased for good.
+- Note sections (title, body): kept 365 days after creation, then the personal content is erased for good.
 
 ## Settings
 
 - `RETENTION_NOTES_DAYS` (days, default 365) for `notes`
+- `RETENTION_NOTES_DAYS` (days, default 365) for `note_sections`
 
 ## Tenant tables without personal data
 
 - `organisations`: Mirror of the Suite organisation: id, slug, name of a company.
 - `api_keys`: Key hash, scopes and the Suite user id of the creator; deleted with the person (platform-delete-member).
+- `access_entries`: Who may see or change a thing, by id; entries of a person go with the person (platform-delete-member).
+- `access_events`: What happened to a list, by id, never a title; the actor is anonymised with the person (platform-delete-member).
+- `access_consents`: Agreements between owners, by id; anonymised with the person (platform-delete-member).
+- `access_blocked`: Marks that an entry may not come back, by id; removed with the person (platform-delete-member).
+- `access_pending_entries`: Entries that wait for a consent, by id; removed with the person (platform-delete-member).
+- `access_offboarding_items`: What an offboarding case listed, by id; removed with the person (platform-delete-member).
+- `access_migration`: One row per organisation about its move to the access lists: counts, ids and times.
 
 ## Backups
 

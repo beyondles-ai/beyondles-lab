@@ -8,7 +8,10 @@ const RUN = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
 const h = vi.hoisted(() => {
   const calls: string[] = [];
-  const MODELS = ["note", "apiKey", "organisation"] as const;
+  const MODELS = [
+    "accessEntry", "accessEvent", "accessConsent", "accessBlocked", "accessPendingEntry", "accessOffboardingItem", "accessMigration",
+    "noteSection", "note", "apiKey", "organisation",
+  ] as const;
   const deleteManyMocks: Record<string, ReturnType<typeof vi.fn>> = {};
   const dbMock: Record<string, Record<string, unknown> | unknown> = {};
   for (const model of MODELS) {
@@ -92,7 +95,7 @@ describe("deleteOrganisation", () => {
       }),
     ]);
     expect(out.items.find((i) => i.target === "notes")?.itemCount).toBe(4);
-    expect(calls).toEqual(["note", "apiKey", "organisation"]);
+    expect(calls).toEqual([...MODELS]);
   });
 
   it("scopes EVERY executor to the stored organisation id (looked up without case)", async () => {
@@ -169,7 +172,7 @@ describe("deleteOrganisation", () => {
     const retry = await deleteOrganisation(ORG, RUN);
     expect(retry.ok).toBe(true);
     expect(retry.items.filter((i) => i.store === "postgres").every((i) => i.outcome === "success")).toBe(true);
-    expect(calls).toEqual(["note", "apiKey", "organisation"]);
+    expect(calls).toEqual([...MODELS]);
   });
 });
 
@@ -216,7 +219,7 @@ describe("deleteOrganisation and the memory door", () => {
     expect(forgets).toEqual([
       {
         body: { source: "examplelab", sourceRefPrefix: "note:" },
-        order: ["note", "apiKey", "organisation"],
+        order: [...MODELS],
       },
     ]);
     expect(out.items.at(-1)).toEqual({

@@ -45,6 +45,14 @@ export interface PlanEntry {
 }
 
 export const DELETION_PLAN = [
+  { table: "access_entries", treatment: "delete" },
+  { table: "access_events", treatment: "delete" },
+  { table: "access_consents", treatment: "delete" },
+  { table: "access_blocked", treatment: "delete" },
+  { table: "access_pending_entries", treatment: "delete" },
+  { table: "access_offboarding_items", treatment: "delete" },
+  { table: "access_migration", treatment: "delete" },
+  { table: "note_sections", treatment: "delete" },
   { table: "notes", treatment: "delete" },
   { table: "api_keys", treatment: "delete" },
   { table: "organisations", treatment: "delete" },
@@ -72,6 +80,23 @@ const EXECUTORS: Record<
   PlanTable,
   (tx: Prisma.TransactionClient, organisationId: string) => Promise<number>
 > = {
+  // The access tables hold the id in lower case (a check of migration 0004).
+  access_entries: async (tx, organisationId) =>
+    (await tx.accessEntry.deleteMany({ where: { organisationId: organisationId.toLowerCase() } })).count,
+  access_events: async (tx, organisationId) =>
+    (await tx.accessEvent.deleteMany({ where: { organisationId: organisationId.toLowerCase() } })).count,
+  access_consents: async (tx, organisationId) =>
+    (await tx.accessConsent.deleteMany({ where: { organisationId: organisationId.toLowerCase() } })).count,
+  access_blocked: async (tx, organisationId) =>
+    (await tx.accessBlocked.deleteMany({ where: { organisationId: organisationId.toLowerCase() } })).count,
+  access_pending_entries: async (tx, organisationId) =>
+    (await tx.accessPendingEntry.deleteMany({ where: { organisationId: organisationId.toLowerCase() } })).count,
+  access_offboarding_items: async (tx, organisationId) =>
+    (await tx.accessOffboardingItem.deleteMany({ where: { organisationId: organisationId.toLowerCase() } })).count,
+  access_migration: async (tx, organisationId) =>
+    (await tx.accessMigration.deleteMany({ where: { organisationId: organisationId.toLowerCase() } })).count,
+  note_sections: async (tx, organisationId) =>
+    (await tx.noteSection.deleteMany({ where: { organisationId } })).count,
   notes: async (tx, organisationId) =>
     (await tx.note.deleteMany({ where: { organisationId } })).count,
   api_keys: async (tx, organisationId) =>

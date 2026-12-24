@@ -187,6 +187,8 @@ describe("what the Lab sends", () => {
     const own = walk(path.join(root, "src"))
       .filter((file) => /\.(ts|tsx)$/.test(file))
       .filter((file) => !file.startsWith(path.join(root, "src", "lib", "notifications") + path.sep))
+      // Synced from beyondles-shared: the access lists send their own requests through the same door.
+      .filter((file) => !file.startsWith(path.join(root, "src", "lib", "platform-client") + path.sep))
       .filter((file) => /\/api\/v1\/notify\b/.test(readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1")));
     expect(own.map((file) => path.relative(root, file))).toEqual([]);
   });

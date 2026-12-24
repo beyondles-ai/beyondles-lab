@@ -51,11 +51,14 @@ const h = vi.hoisted(() => {
     ),
   };
   const transaction = vi.fn(async (operations: Promise<unknown>[]) => Promise.all(operations));
-  return { state, note, apiKey, transaction, dbMock: { note, apiKey, $transaction: transaction } };
+  const migrationRow = vi.fn(async (): Promise<{ report: unknown } | null> => null);
+  const accessMigration = { findUnique: migrationRow };
+  return { state, note, apiKey, transaction, migrationRow, dbMock: { note, apiKey, accessMigration, $transaction: transaction } };
 });
 vi.mock("@/lib/db", () => ({ db: h.dbMock }));
 
 import { POST } from "@/app/api/platform/reassign-owner/route";
+import { forgetMaintenance } from "@/lib/access/maintenance";
 import { reassignOwner } from "@/server/services/platform-reassign";
 
 const ci = (id: string) => ({ equals: id, mode: "insensitive" });
@@ -70,6 +73,7 @@ function req(body: unknown, key?: string): NextRequest {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  forgetMaintenance();
   h.state.notes = [
     { id: "n1", organisationId: ORG, ownerUserId: FROM, visibility: "PRIVATE", collectionId: null },
     { id: "n2", organisationId: ORG, ownerUserId: FROM, visibility: "COLLECTION", collectionId: "c1" },
@@ -103,6 +107,12 @@ describe("reassignOwner", () => {
       where: { organisationId: ci(ORG), createdByUserId: ci(FROM), revokedAt: null },
       data: { revokedAt: now },
     });
+  });
+
+  it("changes nothing while the organisation moves to the access lists", async () => {
+    h.migrationRow.mockResolvedValueOnce({ report: { finalRun: { startedAt: "2026-12-24T08:00:00Z" } } });
+    await expect(reassignOwner(ORG, FROM, TO)).rejects.toMatchObject({ code: "maintenance" });
+    expect(h.transaction).not.toHaveBeenCalled();
   });
 
   it("matches organisation and person without regard to case, like the platform", async () => {

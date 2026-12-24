@@ -16,7 +16,12 @@ const h = vi.hoisted(() => {
     note,
     apiKey,
     organisation: { findFirst: organisationFindFirst },
+    accessMigration: { findUnique: vi.fn(async () => null) },
+    // The person stands in none of the lists here; tests/db/export-access.db.test.ts proves them on real rows.
+    $executeRaw: vi.fn(async () => 0),
   };
+  for (const model of ["noteSection", "accessEntry", "accessEvent", "accessConsent", "accessBlocked", "accessPendingEntry", "accessOffboardingItem"])
+    dbMock[model] = { deleteMany: vi.fn(async () => ({ count: 0 })), updateMany: vi.fn(async () => ({ count: 0 })) };
   const transaction = vi.fn(
     async (fn: (tx: unknown) => Promise<unknown>, ...options: unknown[]) => {
       void options;
@@ -41,6 +46,7 @@ import {
 } from "@/server/services/platform-delete-member";
 
 const STORED_ORG = ORG.toLowerCase();
+const CHANGING = PERSON_PLAN.filter((entry) => entry.treatment !== "not_personal");
 const CI_USER = { equals: USER, mode: "insensitive" };
 
 function req(query: string, key?: string, body?: string): NextRequest {
@@ -80,14 +86,20 @@ describe("deletePerson", () => {
         organisationId: STORED_ORG,
         ownerUserId: CI_USER,
         visibility: "PRIVATE",
+        firstSharedAt: null,
       },
     });
-    expect(note.updateMany).toHaveBeenCalledTimes(1);
+    expect(note.updateMany).toHaveBeenCalledTimes(3);
+    for (const column of ["createdBy", "deletedBy"])
+      expect(note.updateMany).toHaveBeenCalledWith({
+        where: { organisationId: STORED_ORG, [column]: CI_USER },
+        data: { [column]: null },
+      });
     expect(note.updateMany).toHaveBeenCalledWith({
       where: {
         organisationId: STORED_ORG,
         ownerUserId: CI_USER,
-        visibility: { not: "PRIVATE" },
+        OR: [{ visibility: { not: "PRIVATE" } }, { firstSharedAt: { not: null } }],
       },
       data: { ownerUserId: TO },
     });
@@ -112,13 +124,16 @@ describe("deletePerson", () => {
     expect(out.userId).toBe(USER);
     expect(out.organisationId).toBe(ORG);
     expect(
-      out.items.map((i) => [i.target, i.action, i.itemCount, i.outcome]),
+      out.items.filter((i) => i.itemCount !== 0).map((i) => [i.target, i.action, i.itemCount, i.outcome]),
     ).toEqual([
       ["notes.ownerUserId", "delete_rows", 2, "success"],
       ["notes.ownerUserId", "reassign_rows", 3, "success"],
+      ["notes.createdBy", "anonymise_rows", 3, "success"],
+      ["notes.deletedBy", "anonymise_rows", 3, "success"],
       ["api_keys.createdByUserId", "delete_rows", 1, "success"],
       ["api_keys.createdByUserId", "anonymise_rows", 1, "success"],
     ]);
+    expect(out.items).toHaveLength(CHANGING.length);
   });
 
   it("hands shared notes to the successor's id written lowercase, whatever spelling the platform sent", async () => {
@@ -157,7 +172,7 @@ describe("deletePerson", () => {
     organisationFindFirst.mockResolvedValue(null);
     const out = await deletePerson(ORG, USER, TO, RUN);
     expect(out.ok).toBe(true);
-    expect(out.items).toHaveLength(PERSON_PLAN.length);
+    expect(out.items).toHaveLength(CHANGING.length);
     expect(
       out.items.every((i) => i.outcome === "skipped" && i.itemCount === 0),
     ).toBe(true);
@@ -268,7 +283,7 @@ describe("deletePerson and the memory door", () => {
     const forgets = network(() => ok({ deleted: 1 }));
     const out = await deletePerson(ORG, USER, TO, RUN);
     expect(note.findMany).toHaveBeenCalledWith({
-      where: { organisationId: STORED_ORG, ownerUserId: CI_USER, visibility: "PRIVATE" },
+      where: { organisationId: STORED_ORG, ownerUserId: CI_USER, visibility: "PRIVATE", firstSharedAt: null },
       select: { id: true },
     });
     expect(forgets.map((f) => f.body.sourceRef).sort()).toEqual(["note:n1", "note:n2"]);

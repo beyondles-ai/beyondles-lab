@@ -36,6 +36,14 @@ export const RETENTION_REGISTRY: readonly RetentionEntry[] = [
     periodSetting: "RETENTION_NOTES_DAYS",
     defaultDays: 365,
   },
+  // The same period as the note it belongs to: a part never outlives the promise made for the whole.
+  {
+    table: "note_sections",
+    label: "Note sections",
+    personalColumns: ["title", "body"],
+    periodSetting: "RETENTION_NOTES_DAYS",
+    defaultDays: 365,
+  },
 ];
 
 /**
@@ -122,6 +130,13 @@ export function lifecycleProblems(
 export const NO_PERSONAL_DATA: Readonly<Record<string, string>> = {
   organisations: "Mirror of the Suite organisation: id, slug, name of a company.",
   api_keys: "Key hash, scopes and the Suite user id of the creator; deleted with the person (platform-delete-member).",
+  access_entries: "Who may see or change a thing, by id; entries of a person go with the person (platform-delete-member).",
+  access_events: "What happened to a list, by id, never a title; the actor is anonymised with the person (platform-delete-member).",
+  access_consents: "Agreements between owners, by id; anonymised with the person (platform-delete-member).",
+  access_blocked: "Marks that an entry may not come back, by id; removed with the person (platform-delete-member).",
+  access_pending_entries: "Entries that wait for a consent, by id; removed with the person (platform-delete-member).",
+  access_offboarding_items: "What an offboarding case listed, by id; removed with the person (platform-delete-member).",
+  access_migration: "One row per organisation about its move to the access lists: counts, ids and times.",
 };
 
 /**

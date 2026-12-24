@@ -2,6 +2,7 @@ import "server-only";
 
 import type { Prisma } from "@prisma/client";
 
+import { writesClosed } from "@/lib/access/maintenance";
 import { db } from "@/lib/db";
 import { LAB_KEY } from "@/lib/lab";
 import { forgetMemoryMany, noteSourceRef } from "@/lib/platform/memory";
@@ -33,10 +34,15 @@ import { brainDeletionItem, type DeletionItem } from "@/server/services/platform
  * Every statement is scoped to the organisation AND the person; neither
  * filter can be undefined (the route validates both as uuids, and this
  * service refuses an empty value). The template's `Note` rows are owned by
- * the person with a visibility: PRIVATE ones were visible to nobody else and
- * are deleted, COLLECTION and ORGANISATION ones were shared and are
- * reassigned. This is also what `POST /api/platform/reassign-owner` would do
- * for the shared rows; the template has no such route yet (`docs/OFFEN.md`).
+ * the person with a visibility: PRIVATE ones that were never shared were
+ * visible to nobody else and are deleted; COLLECTION and ORGANISATION ones, and
+ * whatever a list ever showed to somebody else (`firstSharedAt`), are
+ * reassigned. Without the second half a note shared by a list would be erased,
+ * because its old column still says PRIVATE.
+ *
+ * The access lists (contract 18.5): entries, waiting entries and blocked marks
+ * of the person go, the person leaves every circle, and whoever granted, asked
+ * or decided becomes nobody.
  *
  * People who are not Suite users (guests, signers, visitors) are data
  * subjects of the customer and out of scope of this door.
@@ -62,14 +68,164 @@ export const PERSON_PLAN: readonly PersonPlanEntry[] = [
     table: "notes",
     column: "ownerUserId",
     treatment: "delete_rows",
-    scope: "visibility PRIVATE (visible to nobody else)",
+    scope: "visibility PRIVATE and never shared (visible to nobody else)",
   },
   {
     id: "notes_shared",
     table: "notes",
     column: "ownerUserId",
     treatment: "reassign",
-    scope: "visibility COLLECTION or ORGANISATION, owner set to the successor",
+    scope: "visibility COLLECTION or ORGANISATION, or ever shared by a list, owner set to the successor",
+  },
+  {
+    id: "notes_created_by",
+    table: "notes",
+    column: "createdBy",
+    treatment: "anonymise",
+    scope: "creator set to NULL",
+  },
+  {
+    id: "notes_deleted_by",
+    table: "notes",
+    column: "deletedBy",
+    treatment: "anonymise",
+    scope: "who trashed it set to NULL",
+  },
+  {
+    id: "notes_managed_by",
+    table: "notes",
+    column: "managedBy",
+    treatment: "not_personal",
+    scope: "none",
+    reason: "Names a group or a place that manages the note, never one person (a check of migration 0004).",
+  },
+  {
+    id: "note_sections_private",
+    table: "note_sections",
+    column: "ownerUserId",
+    treatment: "delete_rows",
+    scope: "own list and never shared (visible to nobody else)",
+  },
+  {
+    id: "note_sections_shared",
+    table: "note_sections",
+    column: "ownerUserId",
+    treatment: "reassign",
+    scope: "ever shared, owner set to the successor",
+  },
+  {
+    id: "note_sections_created_by",
+    table: "note_sections",
+    column: "createdBy",
+    treatment: "anonymise",
+    scope: "creator set to NULL",
+  },
+  {
+    id: "note_sections_deleted_by",
+    table: "note_sections",
+    column: "deletedBy",
+    treatment: "anonymise",
+    scope: "who trashed it set to NULL",
+  },
+  {
+    id: "note_sections_managed_by",
+    table: "note_sections",
+    column: "managedBy",
+    treatment: "not_personal",
+    scope: "none",
+    reason: "Names a group or a place that manages the section, never one person (a check of migration 0004).",
+  },
+  {
+    id: "access_blocked_principal",
+    table: "access_blocked",
+    column: "principal",
+    treatment: "delete_rows",
+    scope: "marks about the person",
+  },
+  {
+    id: "access_blocked_by",
+    table: "access_blocked",
+    column: "blockedBy",
+    treatment: "anonymise",
+    scope: "who set the mark set to NULL",
+  },
+  {
+    id: "access_pending_principal",
+    table: "access_pending_entries",
+    column: "principal",
+    treatment: "delete_rows",
+    scope: "waiting entries for the person",
+  },
+  {
+    id: "access_pending_asked_by",
+    table: "access_pending_entries",
+    column: "askedBy",
+    treatment: "anonymise",
+    scope: "who asked set to nobody (the column may not be empty)",
+  },
+  {
+    id: "access_entries_principal",
+    table: "access_entries",
+    column: "principal",
+    treatment: "delete_rows",
+    scope: "entries of the person",
+  },
+  {
+    id: "access_entries_granted_by",
+    table: "access_entries",
+    column: "grantedBy",
+    treatment: "anonymise",
+    scope: "who granted set to NULL",
+  },
+  {
+    id: "access_events_actor",
+    table: "access_events",
+    column: "actorUserId",
+    treatment: "anonymise",
+    scope: "who did it set to NULL",
+  },
+  {
+    id: "access_consents_circle",
+    table: "access_consents",
+    column: "circle",
+    treatment: "anonymise",
+    scope: "the person leaves the circle",
+  },
+  {
+    id: "access_consents_requested_by",
+    table: "access_consents",
+    column: "requestedBy",
+    treatment: "anonymise",
+    scope: "who asked set to nobody",
+  },
+  {
+    id: "access_consents_given_by",
+    table: "access_consents",
+    column: "givenBy",
+    treatment: "anonymise",
+    scope: "who agreed set to NULL",
+  },
+  {
+    id: "access_consents_ended_by",
+    table: "access_consents",
+    column: "endedBy",
+    treatment: "anonymise",
+    scope: "who ended it set to NULL",
+  },
+  {
+    id: "access_consents_used_by",
+    table: "access_consents",
+    column: "usedBy",
+    treatment: "not_personal",
+    scope: "none",
+    reason: "Names the thing or capability that uses the note, never a person.",
+  },
+  {
+    id: "access_offboarding_user",
+    table: "access_offboarding_items",
+    column: "userId",
+    treatment: "delete_rows",
+    scope: "what an offboarding case listed for the person",
   },
   {
     id: "api_keys_user",
@@ -151,6 +307,19 @@ const ci = (userId: string) => ({
   mode: "insensitive" as const,
 });
 
+/** Where the database wants a person and there is none any more. The shared package writes the same value. */
+const NOBODY = "00000000-0000-0000-0000-000000000000";
+
+/** "Only me", and no list ever showed it to anybody else. */
+const NEVER_SHARED = { visibility: "PRIVATE" as const, firstSharedAt: null };
+const EVER_SHARED = { OR: [{ visibility: { not: "PRIVATE" as const } }, { firstSharedAt: { not: null } }] };
+
+/** The access tables hold both ids in lower case (checks of migration 0004), so they compare exactly. */
+const listScope = ({ organisationId, userId }: PersonScope) => {
+  const person = userId.toLowerCase();
+  return { org: { organisationId: organisationId.toLowerCase() }, person, principal: `user:${person}` };
+};
+
 /**
  * One executor per plan entry that changes rows. Every `where` carries the
  * organisation AND the person.
@@ -162,7 +331,7 @@ export const PERSON_EXECUTORS: Record<string, PersonExecutor> = {
         where: {
           organisationId,
           ownerUserId: ci(userId),
-          visibility: "PRIVATE",
+          ...NEVER_SHARED,
         },
       })
     ).count,
@@ -172,12 +341,79 @@ export const PERSON_EXECUTORS: Record<string, PersonExecutor> = {
         where: {
           organisationId,
           ownerUserId: ci(userId),
-          visibility: { not: "PRIVATE" },
+          ...EVER_SHARED,
         },
         // Written lowercase (the token's spelling), as reassignOwner does: ownership is an exact compare.
         data: { ownerUserId: toUserId.toLowerCase() },
       })
     ).count,
+  notes_created_by: async (tx, { organisationId, userId }) =>
+    (await tx.note.updateMany({ where: { organisationId, createdBy: ci(userId) }, data: { createdBy: null } })).count,
+  notes_deleted_by: async (tx, { organisationId, userId }) =>
+    (await tx.note.updateMany({ where: { organisationId, deletedBy: ci(userId) }, data: { deletedBy: null } })).count,
+  note_sections_private: async (tx, { organisationId, userId }) =>
+    (await tx.noteSection.deleteMany({ where: { organisationId, ownerUserId: ci(userId), firstSharedAt: null } })).count,
+  note_sections_shared: async (tx, { organisationId, userId, toUserId }) =>
+    (
+      await tx.noteSection.updateMany({
+        where: { organisationId, ownerUserId: ci(userId), firstSharedAt: { not: null } },
+        data: { ownerUserId: toUserId.toLowerCase() },
+      })
+    ).count,
+  note_sections_created_by: async (tx, { organisationId, userId }) =>
+    (await tx.noteSection.updateMany({ where: { organisationId, createdBy: ci(userId) }, data: { createdBy: null } })).count,
+  note_sections_deleted_by: async (tx, { organisationId, userId }) =>
+    (await tx.noteSection.updateMany({ where: { organisationId, deletedBy: ci(userId) }, data: { deletedBy: null } })).count,
+  access_blocked_principal: async (tx, scope) => {
+    const { org, principal } = listScope(scope);
+    return (await tx.accessBlocked.deleteMany({ where: { ...org, principal } })).count;
+  },
+  access_blocked_by: async (tx, scope) => {
+    const { org, person } = listScope(scope);
+    return (await tx.accessBlocked.updateMany({ where: { ...org, blockedBy: person }, data: { blockedBy: null } })).count;
+  },
+  access_pending_principal: async (tx, scope) => {
+    const { org, principal } = listScope(scope);
+    return (await tx.accessPendingEntry.deleteMany({ where: { ...org, principal } })).count;
+  },
+  access_pending_asked_by: async (tx, scope) => {
+    const { org, person } = listScope(scope);
+    return (await tx.accessPendingEntry.updateMany({ where: { ...org, askedBy: person }, data: { askedBy: NOBODY } })).count;
+  },
+  access_entries_principal: async (tx, scope) => {
+    const { org, principal } = listScope(scope);
+    return (await tx.accessEntry.deleteMany({ where: { ...org, principal } })).count;
+  },
+  access_entries_granted_by: async (tx, scope) => {
+    const { org, person } = listScope(scope);
+    return (await tx.accessEntry.updateMany({ where: { ...org, grantedBy: person }, data: { grantedBy: null } })).count;
+  },
+  access_events_actor: async (tx, scope) => {
+    const { org, person } = listScope(scope);
+    return (await tx.accessEvent.updateMany({ where: { ...org, actorUserId: person }, data: { actorUserId: null } })).count;
+  },
+  access_consents_circle: async (tx, scope) => {
+    const { org, principal } = listScope(scope);
+    return tx.$executeRaw`
+      UPDATE access_consents SET circle = array_remove(circle, ${principal})
+       WHERE organisation_id = ${org.organisationId} AND ${principal} = ANY(circle)`;
+  },
+  access_consents_requested_by: async (tx, scope) => {
+    const { org, person } = listScope(scope);
+    return (await tx.accessConsent.updateMany({ where: { ...org, requestedBy: person }, data: { requestedBy: NOBODY } })).count;
+  },
+  access_consents_given_by: async (tx, scope) => {
+    const { org, person } = listScope(scope);
+    return (await tx.accessConsent.updateMany({ where: { ...org, givenBy: person }, data: { givenBy: null } })).count;
+  },
+  access_consents_ended_by: async (tx, scope) => {
+    const { org, person } = listScope(scope);
+    return (await tx.accessConsent.updateMany({ where: { ...org, endedBy: person }, data: { endedBy: null } })).count;
+  },
+  access_offboarding_user: async (tx, scope) => {
+    const { org, person } = listScope(scope);
+    return (await tx.accessOffboardingItem.deleteMany({ where: { ...org, userId: person } })).count;
+  },
   api_keys_user: async (tx, { organisationId, userId }) =>
     (
       await tx.apiKey.deleteMany({
@@ -226,7 +462,7 @@ async function erasePersonalFiles(scope: PersonScope): Promise<DeletionItem[]> {
     where: {
       organisationId: scope.organisationId,
       ownerUserId: ci(scope.userId),
-      visibility: "PRIVATE",
+      ...NEVER_SHARED,
     },
     select: { id: true },
   });
@@ -309,6 +545,21 @@ export async function deletePerson(
     userId,
     toUserId,
   };
+
+  // While the organisation moves to the lists nothing may change under the run
+  // (src/lib/access/maintenance.ts). A failed item: the platform asks again.
+  if (await writesClosed(scope.organisationId)) {
+    return result([
+      {
+        store: "postgres",
+        target: "all person columns",
+        action: "delete_rows",
+        itemCount: null,
+        outcome: "failed",
+        detail: "changes are paused while the organisation moves to the access lists, nothing was erased",
+      },
+    ]);
+  }
 
   const files = await erasePersonalFiles(scope);
   if (files.some((item) => item.outcome === "failed")) return result(files);

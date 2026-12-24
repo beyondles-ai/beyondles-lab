@@ -33,7 +33,7 @@ const h = vi.hoisted(() => {
     note,
     organisation,
     jobRun,
-    dbMock: { apiKey, note, organisation, jobRun },
+    dbMock: { apiKey, note, organisation, jobRun, accessMigration: { findUnique: vi.fn(async () => null) } },
     session: { current: null as unknown },
     // Merged into a key's access context, as if the platform's person answer
     // said so (e.g. `personalAllowed: false` = "only me" switched off).

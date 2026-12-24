@@ -17,7 +17,7 @@ const h = vi.hoisted(() => {
   const apiKey = { findUnique: vi.fn(), update: vi.fn() };
   const note = { create: vi.fn(), findMany: vi.fn(), findFirst: vi.fn() };
   const organisation = { upsert: vi.fn() };
-  return { apiKey, note, organisation, dbMock: { apiKey, note, organisation } };
+  return { apiKey, note, organisation, dbMock: { apiKey, note, organisation, accessMigration: { findUnique: vi.fn(async () => null) } } };
 });
 vi.mock("@/lib/db", () => ({ db: h.dbMock }));
 
