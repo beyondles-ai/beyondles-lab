@@ -22,11 +22,11 @@ export const metadata: Metadata = {
  * A note somebody opened to everyone with the link (`public` on its list,
  * level "see"). The only page of this Lab without a sign-in
  * (src/lib/public-paths.ts), so it asks one function that knows nothing but
- * public notes, and prints title, text and public sections, nothing else.
+ * public notes, and prints title and text, nothing else.
  *
  * Unknown, not public, in the trash and locked are one answer: `notFound()`,
- * decided before anything is rendered. Never say here whose note it is, that
- * sections are missing, or that signing in could help.
+ * decided before anything is rendered. Never say here whose note it is, that it
+ * has sections (being public is not inherited), or that signing in could help.
  */
 export default async function PublicNotePage({
   params,
@@ -56,16 +56,6 @@ export default async function PublicNotePage({
               {note.body}
             </p>
           ) : null}
-          {note.sections.map((section) => (
-            <section key={section.id} className="space-y-2">
-              <h2 className="font-heading text-xl font-semibold break-words text-heading">
-                {section.title}
-              </h2>
-              <p className="text-base break-words whitespace-pre-wrap text-body">
-                {section.body}
-              </p>
-            </section>
-          ))}
         </article>
         <p className="mt-12 border-t border-line pt-4 text-sm text-muted">
           {t("readOnly")}

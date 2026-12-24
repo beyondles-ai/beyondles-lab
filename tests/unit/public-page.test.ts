@@ -46,7 +46,6 @@ const NOTE = {
   id: ID,
   title: "Opening hours",
   body: "Open <b>daily</b>.",
-  sections: [{ id: "s1", title: "Summer", body: "Longer." }],
 };
 
 async function render(id = ID): Promise<string> {
@@ -63,19 +62,18 @@ beforeEach(() => {
 
 describe("the public page of a note", () => {
   it.each(["en", "de"] as const)(
-    "shows the note and its public sections (%s)",
+    "shows title and text of the note (%s)",
     async (locale) => {
       state.locale = locale;
       getPublicNote.mockResolvedValue(NOTE);
       const html = await render();
       expect(html).toContain("Opening hours");
-      expect(html).toContain("Summer");
       expect(html).toContain(MESSAGES[locale].publicNote.kicker);
       expect(html).toContain("Open &lt;b&gt;daily&lt;/b&gt;.");
     },
   );
 
-  it("carries nothing about the owner or about access, even if the service handed it over by mistake", async () => {
+  it("carries nothing about the owner, about access or about sections, even if the service handed it over by mistake", async () => {
     getPublicNote.mockResolvedValue({
       ...NOTE,
       ownerUserId: "user-anna",
@@ -83,14 +81,19 @@ describe("the public page of a note", () => {
       organisationId: "org-1",
       accessKeys: ["public", "team:t1"],
       visibility: "CUSTOM",
-      sections: [{ ...NOTE.sections[0], ownerName: "Ben Hidden", noteId: ID }],
+      sections: [
+        { id: "s1", title: "Summer", body: "Longer.", ownerName: "Ben Hidden" },
+      ],
       hiddenSections: 3,
     });
     const html = await render();
     expect(html).not.toMatch(
-      /anna|ben hidden|org-1|team:|accessKeys|CUSTOM|owner/i,
+      /anna|ben hidden|org-1|team:|accessKeys|CUSTOM|owner|summer|longer|section/i,
     );
     expect(html).not.toContain(ID);
+    // Byte for byte the page of a note that has no sections: no count, no gap.
+    getPublicNote.mockResolvedValue(NOTE);
+    expect(await render()).toBe(html);
   });
 
   it("is not found for a note that is not public, in the trash, locked or unknown: the service says null to all", async () => {

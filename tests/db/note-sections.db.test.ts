@@ -341,13 +341,15 @@ describe.skipIf(!url)("note sections on the access lists", () => {
   });
 
   describe("the public page", () => {
-    it("shows a public note with the sections that follow it, and nothing else about it", async () => {
-      const noteId = await add({
+    it("shows a public note alone: no section, however it is shared, and no sign that there are any", async () => {
+      const seed = {
         ownerUserId: anna,
         title: "Open",
-        entries: [["public", "see"]],
-      });
-      const follows = await add({ noteId, title: "Follows" });
+        entries: [["public", "see"]] as [string, "see"][],
+      };
+      const bare = await add(seed);
+      const noteId = await add(seed);
+      await add({ noteId, title: "Follows" });
       await add({
         noteId,
         title: "Own list",
@@ -356,12 +358,9 @@ describe.skipIf(!url)("note sections on the access lists", () => {
       });
       await add({ noteId, title: "Trashed", deletedAt: new Date() });
       await add({ noteId, title: "Locked", lockedAt: new Date() });
-      expect(await getPublicNote(noteId)).toEqual({
-        id: noteId,
-        title: "Open",
-        body: "A body",
-        sections: [{ id: follows, title: "Follows", body: "A body" }],
-      });
+      const shown = { title: "Open", body: "A body" };
+      expect(await getPublicNote(noteId)).toEqual({ id: noteId, ...shown });
+      expect(await getPublicNote(bare)).toEqual({ id: bare, ...shown });
     });
 
     it("answers null alike for unknown, not public, trash and lock", async () => {

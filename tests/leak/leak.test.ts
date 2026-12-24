@@ -107,18 +107,6 @@ const refusedByScope = ({ fn, message }: Leak): boolean =>
   ) &&
   message.endsWith("got 403.");
 
-/**
- * The page of a public note shows the parts that follow the note: whoever opens
- * a note to everybody opens its text, and those parts are its text. The kit
- * looks at a part by itself, and by itself no part is public. Parts with a list
- * of their own, and every id, still count as leaks.
- */
-const partOfPublicNote = ({ fn, message }: Leak): boolean =>
-  fn === "getPublicNote" &&
-  message.includes(
-    'gets the content of a note_section "inherits; parent: public"',
-  );
-
 const words = [
   ...new Set(
     Object.values(FUNCTIONS).flatMap(
@@ -185,10 +173,7 @@ describe.skipIf(!url)("nobody learns of a thing he may not see", () => {
 
     const none = (mine: (leak: Leak) => boolean) => {
       const found = leaks
-        .filter(
-          (leak) =>
-            mine(leak) && !refusedByScope(leak) && !partOfPublicNote(leak),
-        )
+        .filter((leak) => mine(leak) && !refusedByScope(leak))
         .map((leak) => leak.message);
       expect(found.slice(0, 20), `${found.length} leak(s)`).toEqual([]);
     };
