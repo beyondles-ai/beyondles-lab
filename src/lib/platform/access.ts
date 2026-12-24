@@ -3,6 +3,7 @@ import type { OnBehalfClaimsAny } from "@/lib/doors/on-behalf";
 import {
   AccessRefusedError,
   AccessUnavailableError,
+  AccessUsageError,
   callerFromClaims,
   keyPrincipals,
   principalsOf,
@@ -336,7 +337,19 @@ export async function personCaller(
   credential: { mode: PrincipalsMode; keyId?: string; scopes?: readonly string[] | null },
 ): Promise<Caller> {
   // A collection agent has the source `agent`: the package refuses it, it is no person.
-  return principalsOf(context as SharedAccessContext<ObjectType>, { ...CALLER_OPTIONS, ...credential });
+  const person = context as SharedAccessContext<ObjectType>;
+  const { keyId, scopes } = credential;
+  // The mode is written out at every call: the check "access 8" reads it there.
+  switch (credential.mode) {
+    case "session":
+      return principalsOf(person, { ...CALLER_OPTIONS, mode: "session" });
+    case "key":
+      return principalsOf(person, { ...CALLER_OPTIONS, mode: "key", keyId, scopes });
+    case "token":
+      return principalsOf(person, { ...CALLER_OPTIONS, mode: "token", scopes });
+    default:
+      throw new AccessUsageError("MODE_MISSING", "personCaller needs the mode of its credential. There is no default.");
+  }
 }
 
 /** A WORKER key: the key itself and the company, never the view of who made it. */

@@ -5,12 +5,28 @@ import { describe, expect, it } from "vitest";
 
 import { AREAS } from "@/lib/areas";
 import {
+  accessEffectProblems,
+  accessRouteProblems,
+  accessWriteProblems,
+  principalsModeProblems,
+  readAccessRoutes,
+  unfilteredAccessProblems,
+  whereAccessSpreadProblems,
+  writingFunctionsOpenTo,
+  type AccessFunctions,
+  type OutwardDoor,
+} from "@/lib/doors/access-checks";
+import {
   buildFunctionCatalogue,
   manifestProblems,
 } from "@/lib/doors/catalogue";
 import { assertNoManifestProblems } from "@/lib/doors/parity";
+import { nodeSourceFiles } from "@/lib/doors/readers/node-fs";
+import { accessRegistry } from "@/lib/access/registry";
 import { TOOL_DEFINITIONS } from "@/lib/mcp/catalog";
 import { legacyToolProblems } from "@/lib/mcp/legacy-tools";
+import { ACCESS_EXCLUSIONS } from "@/server/access-exclusions";
+import { ACCESS_UNFILTERED } from "@/server/access-unfiltered";
 import { renderExclusions } from "@/server/exclusions";
 import { catalogueInput } from "@/server/function-catalogue";
 import {
@@ -48,7 +64,12 @@ const real: ParityManifest = {
 
 describe("the template", () => {
   it("has parity between services, actions, routes and tools", () => {
-    expect(parityProblems(real, readParitySources())).toEqual([]);
+    expect(
+      parityProblems(real, readParitySources(), {
+        requireAccess: true,
+        registryTypes: Object.keys(accessRegistry.types),
+      }),
+    ).toEqual([]);
   });
 
   it("legacy tools kept as their own entries (legacyOf) follow their tool's function (check 35e)", () => {
@@ -69,14 +90,77 @@ describe("the template", () => {
       .sort();
     expect(routes).toEqual([
       "DELETE /api/v1/notes/{noteId} deleteNote",
+      "DELETE /api/v1/notes/{noteId}/sections/{sectionId} deleteNoteSection",
       "GET /api/v1/functions.json null",
       "GET /api/v1/notes listNotes",
       "GET /api/v1/notes/{noteId} getNote",
+      "GET /api/v1/notes/{noteId}/sections listNoteSections",
+      "GET /api/v1/notes/{noteId}/sections/{sectionId} getNoteSection",
       "GET /api/v1/openapi.json null",
       "PATCH /api/v1/notes/{noteId} updateNote",
+      "PATCH /api/v1/notes/{noteId}/sections/{sectionId} updateNoteSection",
       "POST /api/v1/notes createNote",
+      "POST /api/v1/notes/{noteId}/sections createNoteSection",
+      "POST /api/v1/notes/{noteId}/summarise summariseNote",
       "POST /api/v1/worker/expire-notes expireNotes",
     ]);
+  });
+});
+
+/** The access lists (Dev #453): what `src/lib/doors/door-contract.md` checks, on this Lab. */
+describe("the access checks", () => {
+  const files = nodeSourceFiles(path.resolve(__dirname, "..", ".."));
+  const doors: OutwardDoor[] = [
+    { name: "the AI door", effect: "cost", modules: ["src/lib/platform/llm", "src/lib/platform/media", "src/lib/platform/embeddings"], harmless: ["purposeFor", "safeNumber"] },
+    { name: "the mail door", effect: "outward", modules: ["src/lib/platform/mail", "src/lib/platform/customer-mail"] },
+    { name: "the notification door", effect: "outward", modules: ["src/lib/notifications/core"] },
+  ];
+  const tables = Object.entries(accessRegistry.types).map(([type, { table }]) => ({
+    type,
+    table,
+    model: { notes: "note", note_sections: "noteSection" }[table] ?? null,
+  }));
+  const withoutLine = (problem: string) => problem.replace(/:\d+:/, ":");
+
+  it("every handler belongs to a function or is excluded with a reason", () => {
+    expect(accessRouteProblems({ functions: FUNCTIONS, routes: readAccessRoutes({ files }), exclusions: ACCESS_EXCLUSIONS })).toEqual([]);
+  });
+
+  it("a function that costs money or acts outside says so", () => {
+    expect(accessEffectProblems(FUNCTIONS, { files, doors })).toEqual([]);
+    const silent: AccessFunctions = { ...FUNCTIONS, summariseNote: { ...FUNCTIONS.summariseNote, effects: undefined } };
+    expect(accessEffectProblems(silent, { files, doors })).toEqual([expect.stringContaining("summariseNote")]);
+  });
+
+  it("only the caller helper builds a person at a screen", () => {
+    expect(principalsModeProblems({ files, sessionHelpers: ["src/lib/platform/access.ts"] })).toEqual([]);
+    const users = files.list("src").filter((file) => /\.tsx?$/.test(file) && /\bpersonCaller\(/.test(files.read(`src/${file}`)));
+    expect(users.map((file) => file.replaceAll("\\", "/")).sort()).toEqual([
+      "lib/api-auth.ts", "lib/platform/access.ts", "lib/rbac.ts", "server/access/service.ts",
+    ]);
+  });
+
+  it("only the platform's two deletions touch the lists beside the shared code", () => {
+    const only = "only writeAccess and reconcileAccess of the shared code do that";
+    expect([...new Set(accessWriteProblems({ files }).map(withoutLine))].sort()).toEqual([
+      `(guard write) src/server/services/platform-delete-member.ts: writes accessBlocked; ${only}`,
+      `(guard write) src/server/services/platform-delete-member.ts: writes accessEntry; ${only}`,
+      `(guard write) src/server/services/platform-delete.ts: writes accessBlocked; ${only}`,
+      `(guard write) src/server/services/platform-delete.ts: writes accessEntry; ${only}`,
+    ]);
+  });
+
+  it("no query on a thing goes without the rule, and the rule is never spread", () => {
+    expect(tables.map(({ model }) => model)).not.toContain(null);
+    expect(whereAccessSpreadProblems({ files })).toEqual([]);
+    expect(unfilteredAccessProblems({ files, tables, allowed: ACCESS_UNFILTERED })).toEqual([]);
+    const { "src/server/services/platform-export.ts#exportOrganisation": dropped, ...rest } = ACCESS_UNFILTERED;
+    expect(dropped).toBeTruthy();
+    expect(unfilteredAccessProblems({ files, tables, allowed: rest })).toContainEqual(expect.stringContaining("exportOrganisation"));
+  });
+
+  it("a key that may only read opens no writing function", () => {
+    expect(writingFunctionsOpenTo(FUNCTIONS, ["read"])).toEqual([]);
   });
 });
 
@@ -112,8 +196,17 @@ describe("areas and the function catalogue (#495)", () => {
       {
         name: "notes:delete",
         title: {
-          en: "Delete notes permanently",
-          de: "Notizen endgültig löschen",
+          en: "Move notes to the trash",
+          de: "Notizen in den Papierkorb legen",
+        },
+        dangerous: true,
+        grantable: true,
+      },
+      {
+        name: "notes:summarise",
+        title: {
+          en: "Summarise notes with AI",
+          de: "Notizen mit KI zusammenfassen",
         },
         dangerous: true,
         grantable: true,
@@ -123,10 +216,16 @@ describe("areas and the function catalogue (#495)", () => {
       catalogue.functions.map((fn) => [fn.id, fn.area, fn.scopes.join(" ")]),
     ).toEqual([
       ["createNote", "notes", "write"],
+      ["createNoteSection", "notes", "write"],
       ["deleteNote", "notes", "write notes:delete"],
+      ["deleteNoteSection", "notes", "write notes:delete"],
       ["getNote", "notes", "read"],
+      ["getNoteSection", "notes", "read"],
+      ["listNoteSections", "notes", "read"],
       ["listNotes", "notes", "read"],
+      ["summariseNote", "notes", "read notes:summarise"],
       ["updateNote", "notes", "write"],
+      ["updateNoteSection", "notes", "write"],
     ]);
     expect(catalogue.functions.find((fn) => fn.id === "listNotes")).toEqual({
       id: "listNotes",
