@@ -1,0 +1,146 @@
+# How a Lab moves to the access lists
+
+Checked on: 2026-12-24
+
+For a Lab that still decides with `visibility`, `ownerUserId` and
+`collectionId`. A Lab built from this template today starts with the lists and
+needs only `docs/FRAME.md`, section 3.
+
+The template made this move first. Its commits carry `(#453)` and are named
+below by their subject, so that `git log --grep "#453"` shows each step as real
+code.
+
+## What changes for people
+
+- Every thing has one owner, or the managers of a place, and a list: a person,
+  a team, the whole organisation or everybody with the link, each with see, use
+  or change.
+- The share dialog is the only place where a list changes.
+- Deleting moves to the trash, 30 days.
+- Nothing becomes wider by the move. Whoever loses or gains something stands
+  in the list of accepted differences (`tests/access-kit/accepted-differences.json`),
+  with a reason and who decided it.
+
+## The order of the commits
+
+Two releases. **Release 1** is the old behaviour on the new tables and is safe
+to run alone for weeks. **Release 2** switches the code to the lists. Between
+them the data is moved. Do not mix a step of release 2 into release 1.
+
+### Release 1: the old rule on the new schema
+
+1. **Sync the shared package** (1.19.0 or later) with the modules `share`,
+   `platform-client` and `access-kit`. Generated files only, nothing by hand.
+   *chore: sync beyondles-shared 1.19.0 with the access lists and the access kit*
+2. **The guard that closes writes.** `src/lib/access/maintenance.ts`, the
+   error code `maintenance` (503), and `assertWritesOpen(organisationId)` as
+   the first line of every function that writes, jobs included. Without it a
+   write during the final run is lost or opens something.
+   *feat: add the maintenance guard for the move to the access lists*
+3. **The tables and fields.** Copy migration `0004_access_lists` with the names
+   of your own tables. It only adds. The owner column becomes nullable, because
+   a thing of a place has no person as its owner. Old columns stay.
+   *feat: add the tables and fields of the access lists*
+4. **Export, deletion, retention, hand-over** know the new tables, and the old
+   code reads, lists, exports and deletes a row whose owner is `NULL`. Access
+   fields never leave the Lab in an answer; the export carries the entries, not
+   the derived keys.
+   *feat: carry the access lists through export, deletion and retention* and
+   *feat: delete a person from the lists through the shared package*
+
+Release 1 ends here. Block 31 is red in the new frame check: it lists every
+file that still imports the old rule. That list is the plan for release 2.
+
+### Release 2: the code asks the lists
+
+5. **Name the things and the callers.** `src/lib/access/registry.ts` (every
+   type with table, link, parent, who may stand on the list),
+   `lab-principals.ts` (roles this Lab keeps in its own tables), and
+   `actor.caller` for every door: screen, personal key, worker key, the tokens
+   of the other products. One test per kind of caller.
+   *feat: name the caller of every door for the access lists*
+6. **A guard against writing past the package.** The test that finds every
+   write to an access field or table outside the shared package.
+   *test: refuse writes to the access lists outside the shared package*
+7. **The services.** One object after the other: `requireThing` for one thing,
+   `whereAccess` inside `AND: [...]` for lists, searches, counts and exports,
+   `ownershipOfNew` and `writeThing` for a new one, the trash instead of a
+   delete. `/api/access/[...path]` and the routes for the platform
+   (`/api/platform/access`, `/api/platform/offboarding`) come with it.
+8. **The screens.** Badge in the list, share button on the page, trash, the
+   locked page. The fields for visibility and team disappear from every form.
+   *feat: show the notes screens by access list, with sections, trash and a
+   locked page*, and for a Lab with public pages *feat: public page of a note
+   without a sign-in*
+9. **The old rule goes out of the code.** Block 31 is green when no file
+   imports it.
+   *feat: hold every file to the access lists in block 31 of the frame check*
+10. **The leak suite** runs every function against every kind of caller and
+    every state of a thing. It is the proof of the move; do not switch without
+    it.
+
+## The mapping
+
+Written down in the Lab's own `migration-map.ts`, one comparison test per
+exception. The general rule:
+
+| Today | On the list |
+|---|---|
+| private | the owner, no entry |
+| a team | the owner, the team with change |
+| the whole organisation | the owner, the organisation with change |
+| a single share: view, use, edit | that person with see, use, change |
+| the owner is no person (empty, `system`, a key), for a team or everybody | the managers of the team, or the product admins of the Lab |
+| the owner is no person, private | nobody: the row stays invisible and stands in the report |
+| public today | everybody with the link: see for a page to read, use for one to work with |
+| a thing inside another one, same circle | follows its parent, no own list |
+| a thing inside another one, other circle or owner | its own owner and list |
+
+For everything the Lab decides itself: a person gets the lowest level with
+which they keep what they can do today, and never more.
+
+## Moving the data
+
+Per organisation, with the access kit (`npm run access:kit -- <command>`).
+Every command takes `--org <organisation id>`. The work folder with export and
+report lies outside the repository: it holds the ids of people.
+
+1. `record --as before`: what every reading route says to everybody today.
+2. `migrate --dry-run`, then `migrate`: the rehearsal. The old code goes on
+   working and does not read the lists. Repeat it as often as you like.
+3. Read the report. Every difference is either a mistake in the map or a line
+   for the accepted list, and that line is somebody's decision, not the
+   builder's.
+4. **The final run**, minutes before the switch: `migrate --final`. It closes
+   the writes of the organisation, takes a fresh export and computes
+   everything again, because the old code went on changing things since the
+   rehearsal.
+5. It passes: switch the code (release 2), then open the writes. It stops:
+   `restore-owners` brings the old owners back and opens the writes, and the old
+   code goes on as if nothing had happened.
+6. `record --as after`, then `compare`: the same ids as before, apart from the
+   accepted differences.
+
+After a completed final run the script refuses to run again for that
+organisation. The way back is then the backup, so take one before step 4.
+
+## Mistakes the template already made for you
+
+- `where: { ...whereAccess(...), OR: [...] }` shows everything the search
+  finds: the later `OR` replaces the one of the filter. Always `AND: [...]`.
+- A 403 for a thing somebody does not see says that it exists. Not visible is
+  404, on every door, with the same words as an unknown id.
+- A `loading.tsx` above a page that calls `notFound()` answers 200 for a
+  missing thing.
+- Counting before filtering, a "related" list, a file name in a download and
+  the title of a browser tab all tell something about a thing. So does the
+  sentence "you have no access to *Budget 2027*".
+- The caller comes from the credential, never from a header, a form field or
+  the row.
+
+## The last step
+
+Not part of the move of one Lab: when every product has moved, the old
+columns, `src/lib/access-rules.ts`, `src/lib/access-extra.ts` and the two
+derived fields `visibility` and `collectionId` in the answers go away
+everywhere at once.

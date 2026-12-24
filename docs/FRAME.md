@@ -1,6 +1,6 @@
 # The frame — what every Beyondles Lab guarantees
 
-Checked on: 2026-12-22
+Checked on: 2026-12-24
 
 This template is the executable form of the Lab frame. A Lab built from it
 passes `/lab-pipeline check` for everything that lives in the repo. The
@@ -137,17 +137,52 @@ shared number (section 7, block 24).
 2. **Product access (platform):** `GET <PLATFORM_API_URL>/api/access/me?product=<LAB_KEY>`
    with the Lab's service key and the person's cookie. Fail closed.
    (`src/lib/platform/access.ts`)
-3. **Container on the row:** `visibility`, `ownerUserId`, `collectionId` on
-   every top-level object; `visibleWhere` / `canSee` / `canEdit` in
-   `src/lib/access-rules.ts` are the only filter. The example object uses
-   `visibleWhere` on every read; a Lab that adds updates uses `canEdit`
-   before every write. The local fallback context applies only while the
-   platform door is NOT configured; once it is, the platform's "no" is final.
+3. **The access list of the thing:** every top-level object has an owner (a
+   person, or a place whose managers stand in) and a list of entries: a
+   person, a team, the whole organisation, a machine, or everybody with the
+   link. Each entry has a level: `see`, `use` (does something that costs or
+   goes out) or `change`; the owner stands above. One rule reads the lists,
+   `src/lib/platform-client/core/access-list` (generated from
+   beyondles-shared), and every door asks it with the same `actor.caller`.
+   The local fallback context applies only while the platform door is NOT
+   configured; once it is, the platform's "no" is final.
+
+How the example object uses it, and every Lab after it:
+
+- **Which things carry a list** stands in the Lab-owned
+  `src/lib/access/registry.ts`: table, title column, link, the thing it lies
+  in, who may stand on the list and how high. The groups only this Lab knows
+  (its own roles) stand in the Lab-owned `src/lib/access/lab-principals.ts`.
+- **One thing:** `requireThing(sql, caller, type, id, level)` from
+  `src/lib/access/load.ts`. It loads the thing together with the one it lies
+  in. Not visible answers 404, visible with too low a level 403.
+- **A list, a search, a count, an export:** `whereAccess(...)` inside
+  `AND: [...]`, never spread into the `where` (block 31), and `listPlan` for
+  long lists.
+- **A new thing:** `ownershipOfNew` (`src/lib/access/ownership.ts`) says whose
+  it is, from the caller alone; `writeThing` writes it in the same transaction
+  as the row.
+- **Who sees a thing is changed in the share dialog only**, by a person at the
+  screen, through `/api/access`. No service, key, chat or run changes a list.
+- **A thing inside a thing** (a section of a note) follows the list of its
+  parent until it gets its own. The trash and a lock of the parent hide it in
+  both cases.
+- **Deleting is the trash.** `change` moves a thing there; its owner restores
+  it, erases it at once (`/trash`), or the nightly job does after 30 days.
+- **The locked page** says that a thing exists only to somebody whose way
+  there proves it: a signed link or a thing he may see. Everybody else gets
+  the not-found page, the same as for an unknown address. Title, owner and
+  counts of a thing a person may not see never leave the server.
+- **A public page** (`/p/<id>`) shows a thing whose list says "everybody with
+  the link". No entry, trash, lock and an unknown id answer the same 404, and
+  the page names neither the owner nor the list.
+
+How a Lab with the three old columns gets there: `docs/ACCESS-LISTS.md`.
 
 - **A member row is not product access** (rule R11). The Lab's own member
   mirror is for display only; who may use the Lab is the platform's answer of
   level 2, asked per request.
-- **Visibility is filtered first** (rule R12): before any limit, page or
+- **The list is filtered first** (rule R12): before any limit, page or
   sort, and in every search, related-items list, count and export too. A
   count or a "related" list that sees hidden rows leaks them.
 - **Two organisations in every service test** (rule R57). Every service
@@ -157,14 +192,16 @@ shared number (section 7, block 24).
   The template's example is the block "two organisations" in
   `tests/unit/headless-notes.test.ts`; copy it for every object.
 
-The three files are thin layers over the shared access code in
-`src/lib/platform-client/` (generated from `beyondles-ai/beyondles-shared`,
-checked in CI, never edited here). A Lab never defines its own `canSee`,
-`canEdit`, `canManage`, `visibleWhere`, `chooseContainer`,
-`allowedVisibilities` or `resolvePersonAccess` outside these frame wrappers
-(block 31): copied access code was the source of most access bugs. Imports
-and calls pass, and so does a variable that holds the answer of one call
-(`const canEdit = canAdmin(...)`); every other own definition fails.
+The wrappers (`src/lib/access/`, `src/lib/rbac.ts`,
+`src/lib/platform-access.ts`, `src/lib/platform/access.ts`) are thin layers
+over the shared access code in `src/lib/platform-client/` (generated from
+`beyondles-ai/beyondles-shared`, checked in CI, never edited here). A Lab
+never defines a name of that rule itself (`levelOf`, `whereAccess`,
+`writeAccess`, and the old `canSee`, `canEdit`, `chooseContainer`), and never
+imports the old rule (block 31): copied access code was the source of most
+access bugs. Imports and calls pass, and so does a variable that holds a
+status or the answer of the rule
+(`const canEdit = can(thing, organisationId, caller, "change")`).
 `/api/health` reports the door in the one vocabulary of every product: `ok`,
 `local`, `unconfigured`, `off`.
 
@@ -494,9 +531,11 @@ contact lists, drafts or e-mail addresses.
   `{ excluded: "<reason>" }`. The template's notes are raw material and say
   so. Write with `brain()?.remember(ctx, { sourceRef, kind, title, content,
   object })`: `sourceRef` is stable (`note:<id>`, `noteSourceRef`), `object`
-  carries the record's visibility, owner and collection, and The Brain picks
-  the brain of that level. Write from a job, not from the request: the
-  client's `enqueueRemember` builds the payload for the Lab's own queue,
+  carries `visibility`, owner and collection as `containerOfThing`
+  (`src/lib/access/container.ts`) reads them out of the record's list, and The
+  Brain picks the brain of that level. A list these three cannot say (`CUSTOM`)
+  is written for the owner only, never wider. Write from a job, not from the
+  request: the client's `enqueueRemember` builds the payload for the Lab's own queue,
   `retryAdvice` says what to do with each error (402 park with a notice,
   429 back off, 401/404 mark the edge broken). Read with `recall`, which
   never throws (an empty list and a `failure` for a notice).
@@ -508,13 +547,14 @@ contact lists, drafts or e-mail addresses.
 - **Recall never widens, narrowing follows** (rule R21). What a Lab shows
   from `recall` is limited to what the acting person may see in the Lab
   itself; a recall result never lets a person see more than the Lab's own
-  container rules allow. When a record's visibility narrows (organisation to
-  private, a collection removed), the Lab writes the entry again under the
-  same `sourceRef` with the new `object`, or forgets it, in the same job
-  queue, so The Brain does not keep serving it at the old level.
+  access lists allow. When the list, the owner or the trash changes, the entry
+  is forgotten after the commit, and a Lab that writes results writes them
+  again under the same `sourceRef` for the new circle, so The Brain does not
+  keep serving it to the old one. The hooks of the registry do it for every
+  type and every way a list changes (Lab-owned `src/lib/access/hooks.ts`).
 - **Deleting an object forgets it.** Every delete path calls the wrapper's
-  forget: `deleteNote` and `expireNotes` (`forgetDeletedObjects`, after the
-  delete and its audit row, never failing it, waiting at most the client's
+  forget: the trash, a lock and the final delete through the hooks of the
+  registry (`forgetDeletedObjects`, after the commit, never failing it, waiting at most the client's
   10 s, failures logged with ids and codes), the tenant
   deletion (one forget per prefix in `MEMORY_REF_PREFIXES`, after the commit
   and again on a repeated run, reported as a `brain` item) and the person
@@ -568,36 +608,42 @@ the parity test fails the build when it is not.
 - **One service function per operation** (`src/server/services/<object>.ts`).
   It takes an `Actor` (`src/lib/actor.ts`: who acts and through which door,
   `ui` | `api-key` | `on-behalf` | `worker`) and does everything that must be
-  identical across doors: the permission check (container rules,
-  `src/lib/access-rules.ts`), the container choice for new rows
-  (`chooseContainer`), the write, and the audit line (`recordAudit`,
+  identical across doors: the permission check (the access list, section 3),
+  whose a new row is (`ownershipOfNew`), the write, and the audit line
+  (`recordAudit`,
   `src/lib/audit.ts`). "No person behind it" (worker key, organisation or
   collection agent) is decided once, in `Actor.personUserId`.
 - **Doors are thin adapters**: parse with the shared zod schema
   (`src/server/schemas/<object>.ts`), build the actor (`uiActor` in a server
   action or page, `openMachineDoor` in a route), call the service, map errors.
-  A server action or route that writes an audit line or chooses a container
-  itself is a review finding.
+  A server action or route that writes an audit line or decides who
+  sees a thing itself is a review finding.
 - **One error mapping** (`src/lib/service-errors.ts`): a service throws
   `ServiceError(code, message)`; `withErrorEnvelope` turns it into the HTTP
   envelope, `actionErrorCode` into `?error=<code>` for the screen, and a tool
   sees `<code> (HTTP <status>): <message>` (`toolErrorFromHttp` over HTTP,
   `toToolResult` when it calls a service directly). Not found and "not yours"
   answer the same.
-- **Container default: private to the acting person.** A wider container is
-  always an explicit choice. A credential without a person (worker key,
-  organisation agent) has no private container and must name `organisation`;
-  without it the answer is `400 invalid_request` (`container_required`), never
-  a silent widening. A collection agent creates in its own collection only.
-  One function, `chooseContainer`; there is no second default in any door.
+- **A new thing is private to the acting person.** Wider is always an explicit
+  step afterwards, in the share dialog. What a credential without a person
+  creates belongs to the managers of a place, and the list says who sees it;
+  `ownershipOfNew` answers for every kind of caller, there is no second default
+  in any door. `visibility` and `collectionId` are no input any more: answers
+  still carry them, read out of the list (`private`, `collection`,
+  `organisation`, `custom`), next to `access: { level }`; sent back unchanged
+  they are accepted, any other value is `400 invalid_request`. They leave with
+  the last step of the move.
+- **Closed writes** (`assertWritesOpen`, `src/lib/access/maintenance.ts`): the
+  first line of every function that writes. While an organisation moves to the
+  lists it answers `503 maintenance`, before it looks at the thing.
 - **Audit**: the line (action, object, title, details) is identical across
   doors. Only the actor form differs, as the platform requires: the screen
   sends the person's Suite token, a key or token with a person sends
   `actorUserId` (the key's creator or the token's person, never anyone taken
   from the data), and a credential without a person sends `system: true` (the
   Suite shows "System"). A protocol line never throws and never blocks the
-  write. Action names: `object.created|updated|visibility_changed|deleted`,
-  otherwise `<LAB_KEY>.<what>`.
+  write. Action names: `object.created|updated|deleted`; what happens to a
+  list (`access.*`) is written by the shared package itself; otherwise `<LAB_KEY>.<what>`.
 - **Who acts is passed, never guessed** (rule R22). A job carries the acting
   person (or `system`) explicitly from the moment it is queued; it never
   takes "the last editor" or the key's creator from the data.
@@ -869,8 +915,8 @@ rights. Every machine check of a function goes through `missingScopesFor` /
   before a `destructive` tool); a token without a person gets `read` and
   `write` only. A Beyondles key's token gets exactly its `scp` entries for
   this Lab, prefix stripped, never the fallback.
-- **People in the screen** are not scoped: their limit is the container rule
-  in the service, which every door shares.
+- **People in the screen** are not scoped: their limit is the access
+  list, asked in the service, which every door shares.
 - `requireScope` (`api-auth.ts`) takes the manifest entry, answers
   `403 insufficient_scope` and names the missing scopes. Every tool declares `scopes` in the catalogue (the
   parity test compares them with the manifest); `/api/mcp/describe` shows
@@ -1003,7 +1049,9 @@ their user id remains except anonymised evidence rows. `PERSON_PLAN` in
 `src/server/services/platform-delete-member.ts` lists every (table, column)
 that can hold a Suite user with `delete_rows`, `reassign`, `anonymise` or
 `not_personal` (reason required). In the template: a `Note` owned by the person
-is deleted when `PRIVATE` and reassigned when `COLLECTION`/`ORGANISATION`; a
+is deleted when nobody else ever saw it (`firstSharedAt` empty, old column
+`PRIVATE`) and handed to the successor otherwise; the person leaves every
+access list and circle through the shared `personDeletion`; a
 `USER` API key they created is deleted, a `WORKER` key keeps working and loses
 its creator. `tests/unit/platform-delete-member-coverage.test.ts` parses the
 schema and fails when a user-looking column (`userId`, `ownerId`, `email`,
@@ -1686,7 +1734,8 @@ not a literal `snake_case: status`, when the status is not 400, 403, 409,
 422 or 503 (503 only for a feature this server is not configured for; 401,
 404, 429 and the other 5xx belong to the frame, so not found stays neutral),
 or when it lists a frame code again; a frame code also wins at run time.
-The frame's `container_required` (status 400) leaves the HTTP door as
+The frame's `container_required` (status 400, for Labs that have not moved to
+the access lists yet) leaves the HTTP door as
 `invalid_request` by default; a Lab whose programs already read
 `container_required` sets `LAB_CONTAINER_REQUIRED_CODE = "container_required"`
 in the same file (check 35k accepts only these two literals). The neutral
@@ -2027,35 +2076,21 @@ owner's list. `tests/unit/customer-domains.test.ts` (kept by every Lab, block
 `tests/unit/middleware-customer-domains.test.ts`,
 `tests/unit/lab-extensions.test.ts`, `tests/unit/check-frame-code.test.ts`.
 
-**See-only rules (block 31).** A Lab whose customers already saw rows
-through a relation of their own (for example: an internal participant of a
-meeting may see that meeting) adds ONE rule per object type to
-`SEE_ONLY_RULES` in the Lab-owned `src/lib/access-extra.ts`: `where(person)`
-is one Prisma branch for the list query, `matches(person, row)` the same rule
-on a loaded row (a relation that was not loaded counts as no). The frame's
-`canSee` and `visibleWhere` in `src/lib/access-rules.ts` add the branch;
-`canEdit` and `canManage` never read it, so a see-only rule never yields an
-edit or manage right. The frame binds every rule: only a person (non-empty
-`userId`) with product access gets it, never a worker key or a collection
-agent; the list query keeps `{ organisationId: ctx.organisationId }` around
-the whole OR; in memory a row without the context's `organisationId` is
-refused and a rule that throws grants nothing. Block 31 accepts exactly
-`return sharedCanSee(ctx, type, row) || seeOnlyMatch(ctx, type, row)` in
-`canSee`, with the same plain arguments in both calls (names or property
-reads, never a new or spread object, so no wrapper forges a context);
-canEdit and canManage stay one plain shared call with plain arguments. The
-frame helpers `seeOnlyFor`, `seeWhere` and `seeOnlyMatch` must keep the
-template's text (white space aside). Block 31 fails
-`src/lib/access-extra.ts` when it loads anything (an import behind a
-comment, a bare `import "x"`, `import(` or `require(` count too) but
-`import type` from `@/lib/platform/access`, and fails any other file that reads
-`SEE_ONLY_RULES` or imports `@/lib/access-extra`.
-`tests/unit/access-see-only.test.ts`, `tests/unit/check-frame-code.test.ts`.
+**Groups only this Lab knows (block 31).** A Lab whose customers see rows
+through a relation of their own does not write a second rule. A role in its
+own tables becomes a principal: `src/lib/access/lab-principals.ts` answers
+`group:<labkey>:...` for the asking person, once per request, and the list of
+the thing carries an entry for that group. A single person who takes part (an
+internal participant of a meeting) becomes an entry `user:<id>` of the thing.
+Both are visible in the share dialog and can be taken away there, which a
+hidden rule never was. The old `SEE_ONLY_RULES` in `src/lib/access-extra.ts`
+belong to the old rule and go with it (`docs/ACCESS-LISTS.md`).
 
 ## 8. What the frame does NOT do
 
-It does not write your product. Replace `Note` with your objects, keep the
-three container columns, add each function to the functions manifest with
+It does not write your product. Replace `Note` with your objects, give each
+of them the access fields of migration 0004 and an entry in
+`src/lib/access/registry.ts`, add each function to the functions manifest with
 its route and tool (or a written exclusion), add every new tenant table to
 the export. `npm run check:frame` and the unit
 tests tell you when you drifted. A real Lab that still carries an unchanged
@@ -2630,8 +2665,11 @@ test; only the rest is review.
   `LICENSE`). Not in the list, each for a reason written in
   `scripts/support/frame-manifest.mjs`: `src/middleware.ts` and
   `src/lib/api-errors.ts` (no extension point yet for public paths and error
-  codes), `src/lib/scopes.ts` (the Lab's scopes), `src/lib/access-rules.ts`
-  (typed on the Lab's own model), `src/lib/audit.ts` (the Lab's default
+  codes), `src/lib/scopes.ts` (the Lab's scopes),
+  `src/lib/access/registry.ts`, `lab-principals.ts`, `labels.ts` and `hooks.ts`
+  (the Lab's things, groups and what follows a change),
+  `src/server/access-exclusions.ts` and `access-unfiltered.ts` (the Lab's
+  exceptions, each with its reason), `src/lib/audit.ts` (the Lab's default
   object type), `src/lib/platform/access.ts` (the Lab's object types),
   `src/lib/platform/memory.ts` (the Lab's memory reference prefixes),
   `src/server/jobs/heartbeat.ts` (the Lab's scheduled jobs), `docker/`,
@@ -2719,19 +2757,18 @@ test; only the rest is review.
   reporting desk and notifications to the notify door, never to a mailbox
   from a Lab. Enforced by: check block 30 (block 33 holds the rest of the
   notification rules).
-- **31 No local access code.** Section 3: no own definition of `canSee`,
-  `canEdit`, `canManage`, `visibleWhere`, `chooseContainer`,
-  `allowedVisibilities` or `resolvePersonAccess` in `src/` outside the four
-  frame wrappers (`src/lib/access-rules.ts`, `src/lib/rbac.ts`,
-  `src/lib/platform-access.ts`, `src/lib/platform/access.ts`), as a
-  function or an arrow; a variable of one of these names fails when its
-  value compares the owner, a role or the organisation. A status or
-  capability flag (`const canEdit = post.status === "DRAFT"`), imports and
-  calls pass. Inside `src/lib/access-rules.ts` (typed on the Lab's own
-  model, so not pinned by block 18) `canSee`, `canEdit` and `canManage` are
-  only `return shared<Name>(...)`, and `visibleWhere` scopes the
-  organisation and calls the shared `visibilityWhere`. Why: copied access
-  code was the source of most access bugs. Enforced by: check block 31.
+- **31 No local access code.** Section 3. `src/lib/access/registry.ts` and
+  `src/lib/access/lab-principals.ts` exist and use the shared package. No file
+  imports the old rule (`src/lib/access-rules.ts`, `src/lib/access-extra.ts`,
+  `core/rules`, `core/share`, the old share blocks); each importing file is
+  reported with its name, so a Lab in the middle of its move reads the block as
+  its list of open files. No own definition of a name of the rule, old or new,
+  as a function or an arrow; a variable of such a name fails when its value
+  compares the owner, a role or the organisation. `...whereAccess(...)` fails,
+  also through a variable: a spread puts the filter next to the query's own
+  `OR`, and the later one wins. A status or capability flag (`const canEdit =
+  post.status === "DRAFT"`), imports and calls pass. Why: copied access code was
+  the source of most access bugs. Enforced by: check block 31.
 - **32 Key areas and the function catalogue.** Section 5.3a: `src/lib/areas.ts`
   declares 1 to 15 areas with English and German titles, every manifest
   entry names one of them and every area has an entry, no area collides
@@ -2820,7 +2857,7 @@ test; only the rest is review.
   change and can be shared. Enforced by: review.
 - **R11 A member row is not product access** (section 3). Why: the platform
   decides access per request. Enforced by: review.
-- **R12 Visibility filtered first** (section 3). Why: counts, search and
+- **R12 The access list filtered first** (section 3). Why: counts, search and
   related lists leak hidden rows. Enforced by: review and tests per object.
 - **R13 Language rules in mails, documents, aria labels** (section 3a). Why:
   block 7b reads only the message files. Enforced by: review.

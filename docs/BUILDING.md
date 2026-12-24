@@ -1,6 +1,6 @@
 # Building a Lab from this template — the guide for people
 
-Checked on: 2026-12-03
+Checked on: 2026-12-24
 
 This is the path from "I want a Lab" to "my Lab is live in the Beyondles
 Suite", for anyone outside Beyondles who builds one. Beyondles developers use
@@ -187,6 +187,10 @@ from tests that were green while the Lab was broken.
   exports, changes and deletes nothing of organisation A, and a write takes
   the organisation from the actor, never from the body (FRAME.md rule R57;
   copy the "two organisations" block of `tests/unit/headless-notes.test.ts`).
+- **The access list decides.** For every function one test one level too low:
+  404 for somebody who does not see the thing, 403 for somebody who sees it.
+  Neither answer, nor a list, a count or a page names a title, a number or an
+  owner of a thing the asker may not see (FRAME.md section 3).
 - **No agent needed.** One test runs the Lab's core action for an
   organisation that has no agent in Beyondles HorAIzon and gets the result
   (a Lab works on its own). Name it in `docs/HANDOVER.md`.
@@ -227,7 +231,12 @@ jobs runner).
 ## 3. Before you submit
 
 - Replace the example object `Note` with your own objects, or delete it
-  (`check:frame` block 8 fails on an unchanged template example file).
+  (`check:frame` block 8 fails on an unchanged template example file). It has
+  five parts: the note, its sections (`note_section`, a thing inside a thing),
+  the trash page, the public page `/p/<id>` with its line in
+  `src/lib/public-paths.ts`, and the two types in `src/lib/access/registry.ts`.
+  A Lab without public pages deletes the page and the line together, and gives
+  no type `public` in `allowed`.
   With the `Note` model gone, delete its scheduled caller
   `ops/cron/expire-notes.sh` too; block 1 requires it only while
   `prisma/schema.prisma` still has the Notes example.

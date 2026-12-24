@@ -1,6 +1,6 @@
 # Open items
 
-Checked on: 2026-12-01
+Checked on: 2026-12-24
 
 What is deliberately not finished. Every entry says WHY, so the next person
 can decide instead of guessing. Remove entries when done.
@@ -53,20 +53,11 @@ can decide instead of guessing. Remove entries when done.
   platform-context parsing with a fake platform. A manual run on a host
   covered them once; a Lab that changes them needs its own tests.
 
-- **Collections in the UI.** The access rules understand `COLLECTION`
-  visibility (platform collections). The example form uses the shared
-  `VisibilityPicker` but passes no collections, because the note input
-  schema stores `private` and `organisation` only, so the "A collection" row
-  is shown as not available. A Lab that shares by collection passes
-  `access.collections` to `NoteVisibilityField` and extends the input schema
-  (with a check that the person is in that collection).
-- **Individual grants (share dialog).** The share blocks
-  (`src/components/share`, generated from `beyondles-ai/beyondles-shared`)
-  include `ShareDialog`, but the example does not use it: there is no
-  `/api/share/<type>/<id>` route. Reading grants works (`grantedLevels` from
-  the platform). Writing them (`PUT/DELETE /api/access/objects/...`) is not
-  in the template; copy LeadLab's `src/lib/platform/protocol.ts` and its
-  share route when a Lab needs the dialog.
+- **The old access rule is still in the template.** `src/lib/access-rules.ts`,
+  `src/lib/access-extra.ts` and the columns `visibility` and `collectionId`
+  stay beside the access lists until the last step of the move removes them
+  everywhere (`docs/ACCESS-LISTS.md`). No file imports the two old files
+  (block 31), and nothing is decided by the two columns.
 - **E2E tests.** Unit tests only: the template has no end-to-end job and no
   click test on staging, and nothing in BUILDING or FRAME promises one. An
   automated click test on staging needs a test sign-in that is still an
