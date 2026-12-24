@@ -71,7 +71,8 @@
       "key_frozen": "This key is paused because the person who created it has left. An administrator can decide what happens to it.",
       "ai_not_configured": "AI features are not set up here yet. Please talk to your administrator.",
       "ai_unavailable": "AI features are not available at the moment. Please try again later.",
-      "rate_limited": "That was a lot in a short time. Please wait a minute and try again."
+      "rate_limited": "That was a lot in a short time. Please wait a minute and try again.",
+      "access_unavailable": "Access cannot be checked right now. Please try again in a moment."
     },
     "newHint": "Only you see a new note. Share it afterwards with the button Access on its page.",
     "colAccess": "Who can see it",

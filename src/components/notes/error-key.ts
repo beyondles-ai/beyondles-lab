@@ -8,6 +8,7 @@ const KNOWN: ReadonlySet<string> = new Set([
   "maintenance",
   "key_frozen",
   "rate_limited",
+  "access_unavailable",
   "ai_not_configured",
   "ai_unavailable",
 ]);

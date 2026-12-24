@@ -71,7 +71,8 @@
       "key_frozen": "Dieser Schlüssel ruht, weil die Person, die ihn erstellt hat, nicht mehr da ist. Eine Administratorin oder ein Administrator kann darüber entscheiden.",
       "ai_not_configured": "Die KI-Funktionen sind hier noch nicht eingerichtet. Bitte wenden Sie sich an Ihre Administratorin oder Ihren Administrator.",
       "ai_unavailable": "Die KI-Funktionen stehen im Moment nicht zur Verfügung. Bitte versuchen Sie es später noch einmal.",
-      "rate_limited": "Das war viel in kurzer Zeit. Bitte warten Sie eine Minute und versuchen Sie es dann noch einmal."
+      "rate_limited": "Das war viel in kurzer Zeit. Bitte warten Sie eine Minute und versuchen Sie es dann noch einmal.",
+      "access_unavailable": "Der Zugriff kann gerade nicht geprüft werden. Bitte versuchen Sie es gleich noch einmal."
     },
     "newHint": "Eine neue Notiz sehen nur Sie. Teilen können Sie sie danach auf ihrer Seite über den Knopf Zugriff.",
     "colAccess": "Wer sie sieht",

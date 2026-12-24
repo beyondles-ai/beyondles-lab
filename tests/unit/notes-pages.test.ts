@@ -242,7 +242,7 @@ describe("the page of a note", () => {
     log.mockRestore();
   });
 
-  it.each(["maintenance", "ai_not_configured", "key_frozen"] as const)("has words for the refusal %s", async (code) => {
+  it.each(["maintenance", "ai_not_configured", "key_frozen", "access_unavailable"] as const)("has words for the refusal %s", async (code) => {
     open("note", NOTE, "owner");
     expect(await notePage({ error: code })).toContain(inHtml(MESSAGES.en.notes.errors[code]));
   });
