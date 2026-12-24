@@ -170,3 +170,6 @@ jobs:
           export DATABASE_URL="${DATABASE_URL}_h1" TEST_DATABASE_URL="${TEST_DATABASE_URL}_h1"
           npx prisma migrate deploy
           npm run test:leak
+          # A Lab that moves data to the lists proves the move (final run, way
+          # back, accepted differences) on the same database.
+          npm run test:migration --if-present
