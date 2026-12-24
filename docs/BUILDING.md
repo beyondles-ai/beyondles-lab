@@ -242,16 +242,34 @@ jobs runner).
   `prisma/schema.prisma` still has the Notes example.
 - Delete the example's own tests together with the example:
   `tests/unit/example-notes.test.ts` (notes table, migration 0003 trigger,
-  `expire-notes` worker route, notes delete path), `tests/unit/headless-notes.test.ts`,
-  `tests/db/doors.db.test.ts`, `tests/db/notes.db.test.ts`,
-  `tests/db/note-sections.db.test.ts`, `tests/db/hidden-commands.db.test.ts`
-  and `tests/db/memory-follows.db.test.ts`. Copy their cases for your own
+  `expire-notes` worker route, notes delete path), `tests/unit/headless-notes.test.ts`
+  (scopes, tool descriptions and OpenAPI of the notes functions),
+  `tests/unit/notes-pages.test.ts` (the screens), `tests/unit/summarise-button.test.ts`,
+  `tests/unit/public-page.test.ts`, `tests/db/doors.db.test.ts` (one function at
+  all three doors, two organisations, the worker route), `tests/db/notes.db.test.ts`
+  (levels, trash, search and counts), `tests/db/note-sections.db.test.ts`,
+  `tests/db/hidden-commands.db.test.ts` and `tests/db/memory-follows.db.test.ts`
+  (The Brain forgets when a list gets narrower). Copy their cases for your own
   objects first. Keep every other test: the frame tests (`retention`,
   `key-areas`, `jobs`, the export and deletion coverage) read your own
   registry, areas, jobs and schema and must pass in your Lab. Frame tests
   that drive a door through an example function (`mcp-door`,
   `beyondles-key-door`, `parity`, `scopes`, `memory-door`) are pointed at one
-  of your own functions, never deleted.
+  of your own functions, never deleted. The same goes for the tests of the
+  access lists (`tests/db/access-*.db.test.ts`, `agents`, `export-access`,
+  `export-visible`, `hand-over` and `null-owner` beside them, and
+  `tests/leak`): they use a note as their thing, point them at your own types.
+- The tenant export holds the organisation's things only: what the whole
+  organisation sees and what belongs to no person. Never add a table so that
+  a colleague's private things travel along. `X-Exported-By` names the admin who
+  exports and adds what that person sees; when nobody can check that person, the
+  answer is `503` and never a shorter export. A Lab with files gets the exported
+  rows as the second argument of `EXPORT_FILES` and yields a file only when its
+  row is among them (FRAME.md sections 6 and 7c).
+- Install both scripts of `ops/cron/` that your Lab keeps on the host.
+  `access-nightly.sh` belongs to every Lab: `access-reconcile` repairs who sees
+  a thing, `access-purge` empties the trash after 30 days (FRAME.md section 7a).
+  Without its cron line the trash never empties by itself.
 - Fill `docs/HANDOVER.md` completely. The **Not tested** section is read
   first by the reviewer; `npm run check:frame -- --release` fails while it
   is still the template's text.

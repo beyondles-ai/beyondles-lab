@@ -175,7 +175,9 @@ How the example object uses it, and every Lab after it:
   counts of a thing a person may not see never leave the server.
 - **A public page** (`/p/<id>`) shows a thing whose list says "everybody with
   the link". No entry, trash, lock and an unknown id answer the same 404, and
-  the page names neither the owner nor the list.
+  the page names neither the owner nor the list. Being public is never
+  inherited: a thing inside a public thing is shown only with a public entry of
+  its own, and otherwise the page does not even say that it exists.
 
 How a Lab with the three old columns gets there: `docs/ACCESS-LISTS.md`.
 

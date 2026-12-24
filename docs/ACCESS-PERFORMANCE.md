@@ -13,7 +13,9 @@ gives other milliseconds.
   of 100,000 takes 16 ms (p95) for a person with 30 principals (himself, his
   company, 28 teams), a list of things that follow their parent 20 ms.
 - **The way to ask is `listPlan` with its cap of 2,000 ids**, the default of the
-  shared package. Every list and every count of this Lab does it.
+  shared package. Every list and every count of this Lab does it. The cap of
+  2,000 is decided (contract 24i.1, 24 December 2026) and holds for every Lab;
+  nobody sets another one without a new measurement and a new decision.
 - **It misses for a person with 200 principals:** 275 ms instead of 150 for a
   list, 962 ms instead of 300 for a count, 471 ms instead of 250 for things that
   follow their parent. Nothing breaks and nothing wrong is shown, it is slow.

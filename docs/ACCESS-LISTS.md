@@ -144,6 +144,14 @@ organisation. The way back is then the backup, so take one before step 4.
 - Counting before filtering, a "related" list, a file name in a download and
   the title of a browser tab all tell something about a thing. So does the
   sentence "you have no access to _Budget 2027_".
+- `public` is never inherited. The public page of a note first showed the
+  sections that follow it, so opening a note to everybody opened texts nobody
+  had opened. A section of the template cannot be public at all: the type
+  `note_section` allows no `public` in `src/lib/access/registry.ts`, so
+  `/p/<id>` shows title and text of the note and never a section, a number of
+  sections or a gap. A Lab that wants public parts gives their type
+  `public: "see"`, asks `isPublic` for every single part with its parent, and
+  shows only those with an entry of their own.
 - The caller comes from the credential, never from a header, a form field or
   the row.
 
