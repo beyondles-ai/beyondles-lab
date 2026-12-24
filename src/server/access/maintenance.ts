@@ -13,6 +13,15 @@ import type { AccessServiceConfig, RouteHandlers } from "@/lib/platform-client/n
  * asked. A request without a proof gets its 401 or 403 as always and learns
  * nothing about the organisation.
  */
+/**
+ * One method of a catch-all route file (`[...path]/route.ts`). Next.js always
+ * hands in the context and its build refuses a handler that calls it optional,
+ * as the shared one does (`next build` checks this, `npm run typecheck` alone
+ * does not).
+ */
+export type PathHandler = (request: Request, context: { params: Promise<{ path: string[] }> }) => Promise<Response>;
+export type PathHandlers = Record<keyof RouteHandlers, PathHandler>;
+
 interface Note {
   writes: boolean;
   closed: boolean;
@@ -83,9 +92,9 @@ export function guarded(
   basePath: string,
   /** For routes whose proof is a key of the platform: does this request carry it? */
   bodyNamesOrganisation?: (request: Request) => boolean | Promise<boolean>,
-): RouteHandlers {
+): PathHandlers {
   const guard =
-    (method: keyof RouteHandlers): RouteHandlers["GET"] =>
+    (method: keyof RouteHandlers): PathHandler =>
     async (request, context) => {
       const path = new URL(request.url).pathname.slice(basePath.length + 1).replace(/\/+$/, "");
       const note: Note = { writes: method !== "GET" && !READING.test(path), closed: false };

@@ -64,7 +64,7 @@ describe.skipIf(!url)("the access routes", () => {
     const body = JSON.parse(text) as { data?: Record<string, unknown>; error?: { code: string } };
     return { status: response.status, text, code: body.error?.code, data: body.data ?? {} };
   };
-  const send = (file: Record<Method, (request: Request, context?: { params?: Promise<{ path: string[] }> }) => Promise<Response>>, base: string) =>
+  const send = (file: Record<Method, (request: Request, context: { params: Promise<{ path: string[] }> }) => Promise<Response>>, base: string) =>
     async (method: Method, path: string, body?: unknown, headers: Record<string, string> = {}) => {
       const request = new Request(`${APP}${base}/${path}`, {
         method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }),

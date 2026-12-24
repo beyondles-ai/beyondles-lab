@@ -6,9 +6,9 @@ import { accessChanged } from "@/lib/access/loop";
 import { accessLinkSecret, accessPlatform } from "@/lib/access/platform";
 import { accessRegistry } from "@/lib/access/registry";
 import { getAuthToken } from "@/lib/auth";
-import { createAccessRoutes, type RouteHandlers } from "@/lib/platform-client/next/access-routes";
+import { createAccessRoutes } from "@/lib/platform-client/next/access-routes";
 import { requireEmergencyCaller, requireSessionCaller } from "@/lib/rbac";
-import { callerMayWrite, guarded, serviceMayWrite } from "@/server/access/maintenance";
+import { callerMayWrite, guarded, serviceMayWrite, type PathHandlers } from "@/server/access/maintenance";
 import { accessService } from "@/server/access/service";
 import { accessLog, pendingSources } from "@/server/access/sources";
 
@@ -35,7 +35,7 @@ const routes = createAccessRoutes({
   log: accessLog,
 });
 
-export const accessRoutes: Record<"all" | "service" | "offboarding", RouteHandlers> = {
+export const accessRoutes: Record<"all" | "service" | "offboarding", PathHandlers> = {
   all: guarded(routes.all, "/api/access"),
   service: guarded(routes.service, "/api/platform/access"),
   offboarding: guarded(routes.offboarding, "/api/platform/offboarding", (request) =>
