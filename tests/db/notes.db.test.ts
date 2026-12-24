@@ -515,6 +515,41 @@ describe.skipIf(!url)("the notes functions on the access lists", () => {
       expect(audit).toEqual([]);
     });
 
+    it.each([
+      ["taken over by a person", `"managedBy" = NULL, "ownerUserId" = $2`],
+      ["locked by an offboarding", `"lockedAt" = now(), body = $2`],
+    ])(
+      "keeps a note that is %s after it was counted and before it is erased",
+      async (_what, change) => {
+        const id = await note({
+          ownerUserId: null,
+          managedBy: org.place,
+          createdAt: old,
+        });
+        // Somebody holds the note: it is counted as he found it, and changed when its turn comes.
+        await client.query("BEGIN");
+        await client.query(`UPDATE notes SET ${change} WHERE id = $1`, [
+          id,
+          anna,
+        ]);
+        const { rows: me } = await client.query("SELECT pg_backend_pid() AS pid");
+        const running = run();
+        const waits = async () =>
+          (
+            await db.$queryRaw<unknown[]>`
+              SELECT 1 FROM pg_stat_activity WHERE ${me[0].pid}::int = ANY(pg_blocking_pids(pid))`
+          ).length > 0;
+        await vi.waitFor(async () => expect(await waits()).toBe(true), 5_000);
+        await client.query("COMMIT");
+        expect(await running).toEqual({
+          deleted: 0,
+          expired: 1,
+          dryRun: false,
+        });
+        expect(await db.note.count({ where: { id } })).toBe(1);
+      },
+    );
+
     it("counts only in a dry run, and stops at the deletion guard", async () => {
       await note({ ownerUserId: null, managedBy: org.place, createdAt: old });
       await note({ ownerUserId: null, managedBy: org.place });
