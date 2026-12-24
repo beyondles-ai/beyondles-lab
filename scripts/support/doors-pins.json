@@ -445,7 +445,7 @@
     {
       "from": "1.19.0",
       "to": null,
-      "source": "beyondles-shared commit 1996e30 (branch feat/453-access-lists), not yet the release tag v1.19.0: generate again from the tag",
+      "source": "beyondles-shared commit 7245c71 (branch feat/453-access-lists), not yet the release tag v1.19.0: generate again from the tag",
       "ts": {
         "access-checks.ts": "3fbb9f289615e22f49fc399683e4b4be1a595da6fde7157435e0597f0ad7f608",
         "areas.ts": "f139ec2d239d29377f2cac17604bdb7653ceabd539b038dde52a17911773ba18",
