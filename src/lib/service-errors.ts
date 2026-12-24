@@ -40,7 +40,9 @@ export type FrameServiceErrorCode =
   | "forbidden"
   | "invalid_request"
   | "conflict"
-  | "container_required";
+  | "container_required"
+  /** Writes are closed while the organisation moves to the access lists (src/lib/access/maintenance.ts). */
+  | "maintenance";
 
 export type ServiceErrorCode = FrameServiceErrorCode | LabErrorCode;
 
@@ -50,6 +52,7 @@ const FRAME_ERROR_STATUS: Record<FrameServiceErrorCode, number> = {
   invalid_request: 400,
   conflict: 409,
   container_required: 400,
+  maintenance: 503,
 };
 
 /** Lab codes first, frame codes last: a Lab entry never changes a frame code. */
