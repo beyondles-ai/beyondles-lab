@@ -298,6 +298,7 @@ describe.skipIf(!url)("the access routes", () => {
     });
 
     it("the two keys of the platform open their own routes only", async () => {
+      await db.jobRun.deleteMany({ where: { name: { startsWith: "access-" } } });
       const health = await serve("GET", "health", undefined, { "x-api-key": KEYS.read });
       expect(health).toMatchObject({ status: 200, data: { keysDrift: 0 } });
       for (const headers of [{}, { "x-api-key": KEYS.reassign }, { "x-api-key": "wrong" }, { "x-api-key": "" }, bearer({})] as Record<string, string>[]) {

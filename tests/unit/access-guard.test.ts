@@ -89,7 +89,8 @@ describe("callers", () => {
 
   it("are a present person in the entry of the pages only", () => {
     const session = files.filter((file) => /mode\s*:\s*["']session["']/.test(read(file)));
-    expect(session).toEqual([]);
+    // The caller helper writes every mode out; who hands it "session" is the entry of the pages.
+    expect(session).toEqual(["lib/platform/access.ts"]);
     expect(read("lib/rbac.ts")).toContain('"token" : "session"');
   });
 });
