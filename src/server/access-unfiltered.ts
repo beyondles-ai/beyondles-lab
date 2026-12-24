@@ -24,8 +24,6 @@ export const ACCESS_UNFILTERED: ReasonList = {
     "The platform erases a whole organisation; every row of it goes, whoever may see it.",
   "src/server/services/platform-delete-member.ts#PERSON_EXECUTORS":
     "The platform erases or detaches one person by his id; answers are counts, never rows.",
-  "src/server/services/platform-delete-member.ts#erasePersonalFiles":
-    "Reads the ids of the person's own private notes, so that The Brain forgets them; no row leaves.",
   "src/server/services/platform-export.ts#exportOrganisation":
     "The organisation's own things have no caller; everybody else's come through whereAccess in the same OR.",
 };
