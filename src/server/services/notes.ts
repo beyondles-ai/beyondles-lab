@@ -152,7 +152,6 @@ export async function createNote(actor: Actor, input: NoteCreate): Promise<NoteV
   await recordAudit(actor, {
     action: "object.created",
     objectId: row.id,
-    objectTitle: row.title,
     details: { visibility: container.visibility.toLowerCase() },
   });
   const [view] = await viewsOf(caller, [row]);
@@ -182,7 +181,7 @@ export async function updateNote(actor: Actor, noteId: string, patch: NotePatch)
   });
   if (count === 0) throw new ServiceError("not_found", "Not found.");
   const changed = await getNote(actor, row.id);
-  await recordAudit(actor, { action: "object.updated", objectId: changed.id, objectTitle: changed.title });
+  await recordAudit(actor, { action: "object.updated", objectId: changed.id });
   return changed;
 }
 
@@ -200,7 +199,7 @@ export async function deleteNote(actor: Actor, noteId: string): Promise<{ id: st
   const ref = { type: "note", id: row.id, organisationId: caller.organisationId };
   const { changed } = await withAccessTx((sql) => writeThing(sql, { ref, caller, op: "trash" }));
   accessChanged();
-  if (changed) await recordAudit(actor, { action: "object.deleted", objectId: row.id, objectTitle: row.title, details: { trash: true } });
+  if (changed) await recordAudit(actor, { action: "object.deleted", objectId: row.id, details: { trash: true } });
   return { id: row.id, deleted: true };
 }
 

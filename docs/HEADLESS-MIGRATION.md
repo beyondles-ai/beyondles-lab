@@ -108,8 +108,8 @@ Per function, in this order:
    routes.
 3. Move the `writePlatformAudit` / `writeBackgroundAudit` call into the
    service as `recordAudit(actor, { ...same fields })`: same action name, same
-   object type, same title, same details. Delete it from the action and the
-   route.
+   object type, same details. Delete it from the action and the route. The
+   title goes: the protocol never names a thing that has an access list.
 4. Switch the pinned test to `__setAuditWriterForTests` and assert the same
    lines. The only allowed difference: a WORKER key (and a token without a
    person) used to write NO line and now writes a `system: true` line. That

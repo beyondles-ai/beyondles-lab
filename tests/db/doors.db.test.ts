@@ -269,9 +269,9 @@ describe.skipIf(!url)("one function, three doors", () => {
       expect(line).toMatchObject({
         organisationId: org.id,
         action: "object.created",
-        objectTitle: "Plan",
         details: { visibility: "private" },
       });
+      expect(JSON.stringify(line)).not.toContain("Plan");
     }
     // Only the actor FORM differs: the screen has the person's token, a key names its creator.
     expect(audit.map(({ actor }) => actor)).toEqual([

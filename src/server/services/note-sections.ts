@@ -168,7 +168,6 @@ export async function createNoteSection(
     action: "object.created",
     objectType: "note_section",
     objectId: id,
-    objectTitle: input.title,
   });
   return getNoteSection(actor, id);
 }
@@ -211,7 +210,6 @@ export async function updateNoteSection(
     action: "object.updated",
     objectType: "note_section",
     objectId: changed.id,
-    objectTitle: changed.title,
   });
   return changed;
 }
@@ -239,7 +237,6 @@ export async function deleteNoteSection(
       action: "object.deleted",
       objectType: "note_section",
       objectId: row.id,
-      objectTitle: row.title,
       details: { trash: true },
     });
   }

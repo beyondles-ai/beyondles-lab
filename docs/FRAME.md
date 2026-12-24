@@ -638,8 +638,10 @@ the parity test fails the build when it is not.
 - **Closed writes** (`assertWritesOpen`, `src/lib/access/maintenance.ts`): the
   first line of every function that writes. While an organisation moves to the
   lists it answers `503 maintenance`, before it looks at the thing.
-- **Audit**: the line (action, object, title, details) is identical across
-  doors. Only the actor form differs, as the platform requires: the screen
+- **Audit**: the line (action, object, details) is identical across
+  doors. It never names the title of a thing that has an access list
+  (`recordAudit` drops it): organisation admins read the protocol, also about
+  things they may not see. Only the actor form differs, as the platform requires: the screen
   sends the person's Suite token, a key or token with a person sends
   `actorUserId` (the key's creator or the token's person, never anyone taken
   from the data), and a credential without a person sends `system: true` (the

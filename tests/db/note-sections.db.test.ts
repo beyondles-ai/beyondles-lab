@@ -33,6 +33,8 @@ const { forgetMaintenance, closeWrites, openWrites } =
   await import("@/lib/access/maintenance");
 const sections = await import("@/server/services/note-sections");
 const { getPublicNote } = await import("@/server/services/note-public");
+const { recordAudit } = await import("@/lib/audit");
+const notes = await import("@/server/services/notes");
 const { summariseNote } = await import("@/server/services/note-summary");
 
 describe.skipIf(!url)("note sections on the access lists", () => {
@@ -46,6 +48,7 @@ describe.skipIf(!url)("note sections on the access lists", () => {
   let org: SeededOrg;
   let other: SeededOrg;
   let audit: string[];
+  let lines: string[];
   let restoreAudit: () => void;
   const missing = { code: "not_found", message: "Not found." };
 
@@ -73,7 +76,9 @@ describe.skipIf(!url)("note sections on the access lists", () => {
   beforeEach(() => {
     forgetMaintenance();
     audit = [];
+    lines = [];
     restoreAudit = __setAuditWriterForTests(async (_actor, line) => {
+      lines.push(JSON.stringify(line));
       audit.push(`${line.action} ${line.objectType} ${line.objectId}`);
       return true;
     });
@@ -503,5 +508,31 @@ describe.skipIf(!url)("note sections on the access lists", () => {
         body: "",
       }),
     ).rejects.toMatchObject(missing);
+  });
+
+  it("names no title in the protocol, which admins read who do not see the thing", async () => {
+    const actor = await person(anna);
+    const secret = "Resignation of Anna";
+    const note = await notes.createNote(actor, { title: secret, body: "" });
+    await notes.updateNote(actor, note.id, { title: `${secret} 2` });
+    const part = await sections.createNoteSection(actor, note.id, {
+      title: secret,
+      body: "",
+    });
+    await sections.updateNoteSection(actor, part.id, { title: `${secret} 2` });
+    await sections.deleteNoteSection(actor, part.id);
+    await notes.deleteNote(actor, note.id);
+    expect(lines).toHaveLength(6);
+    // Also not when a service of a Lab hands one over.
+    await recordAudit(actor, {
+      action: "object.updated",
+      objectType: "note",
+      objectId: note.id,
+      objectTitle: secret,
+    });
+    for (const line of lines) {
+      expect(line).not.toContain(secret);
+      expect(line).not.toContain("objectTitle");
+    }
   });
 });
