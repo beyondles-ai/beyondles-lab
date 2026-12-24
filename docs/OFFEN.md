@@ -53,11 +53,10 @@ can decide instead of guessing. Remove entries when done.
   platform-context parsing with a fake platform. A manual run on a host
   covered them once; a Lab that changes them needs its own tests.
 
-- **The old access rule is still in the template.** `src/lib/access-rules.ts`,
-  `src/lib/access-extra.ts` and the columns `visibility` and `collectionId`
-  stay beside the access lists until the last step of the move removes them
-  everywhere (`docs/ACCESS-LISTS.md`). No file imports the two old files
-  (block 31), and nothing is decided by the two columns.
+- **Two old access columns are still in the template.** `visibility` and
+  `collectionId` stay beside the access lists until the last step of the move
+  removes them everywhere (`docs/ACCESS-LISTS.md`). Nothing is decided by
+  them; the migration of the data reads them.
 - **E2E tests.** Unit tests only: the template has no end-to-end job and no
   click test on staging, and nothing in BUILDING or FRAME promises one. An
   automated click test on staging needs a test sign-in that is still an

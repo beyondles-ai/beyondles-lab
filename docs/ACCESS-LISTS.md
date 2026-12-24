@@ -75,9 +75,10 @@ file that still imports the old rule. That list is the plan for release 2.
 9. **The old rule goes out of the code.** Block 31 is green when no file
    imports it.
    *feat: hold every file to the access lists in block 31 of the frame check*
-10. **The leak suite** runs every function against every kind of caller and
-    every state of a thing. It is the proof of the move; do not switch without
-    it.
+10. **The leak suite** (`npm run test:leak`, `tests/leak`) runs every function
+    against every kind of caller and every state of a thing. It is the proof of
+    the move; do not switch without it. It needs a migrated Postgres whose name
+    contains `_h1` in `TEST_DATABASE_URL` and refuses any other.
 
 ## The mapping
 
@@ -102,8 +103,16 @@ which they keep what they can do today, and never more.
 ## Moving the data
 
 Per organisation, with the access kit (`npm run access:kit -- <command>`).
-Every command takes `--org <organisation id>`. The work folder with export and
-report lies outside the repository: it holds the ids of people.
+Every command takes `--org <organisation id>`. The map and the settings are the
+Lab's own: `tests/access-migration/migration-map.ts` and `config.ts` beside it.
+
+- `DATABASE_URL`, `PLATFORM_API_URL`, `PLATFORM_API_KEY`: as for the Lab.
+- `ACCESS_KIT_FOLDER`: where export, records and report go. Required, and
+  outside the repository: it holds the ids of people.
+- `ACCESS_KIT_LAB_URL` and `ACCESS_KIT_ASKERS`, for `record` only: the address
+  of the running Lab, and a file outside the repository with one read-only API
+  key per role (`tests/access-migration/record-world.ts` shows its form).
+  Revoke these keys afterwards.
 
 1. `record --as before`: what every reading route says to everybody today.
 2. `migrate --dry-run`, then `migrate`: the rehearsal. The old code goes on
@@ -140,7 +149,8 @@ organisation. The way back is then the backup, so take one before step 4.
 
 ## The last step
 
-Not part of the move of one Lab: when every product has moved, the old
-columns, `src/lib/access-rules.ts`, `src/lib/access-extra.ts` and the two
-derived fields `visibility` and `collectionId` in the answers go away
-everywhere at once.
+A Lab deletes `src/lib/access-rules.ts` and `src/lib/access-extra.ts` with
+their tests as soon as block 31 names no file any more; the template has done
+so. Not part of the move of one Lab: when every product has moved, the old
+columns and the two derived fields `visibility` and `collectionId` in the
+answers go away everywhere at once.

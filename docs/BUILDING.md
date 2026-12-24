@@ -186,7 +186,7 @@ from tests that were green while the Lab was broken.
   organisation: a credential of organisation B reads, lists, counts,
   exports, changes and deletes nothing of organisation A, and a write takes
   the organisation from the actor, never from the body (FRAME.md rule R57;
-  copy the "two organisations" block of `tests/unit/headless-notes.test.ts`).
+  copy the "two organisations" test of `tests/db/doors.db.test.ts`).
 - **The access list decides.** For every function one test one level too low:
   404 for somebody who does not see the thing, 403 for somebody who sees it.
   Neither answer, nor a list, a count or a page names a title, a number or an
@@ -242,8 +242,10 @@ jobs runner).
   `prisma/schema.prisma` still has the Notes example.
 - Delete the example's own tests together with the example:
   `tests/unit/example-notes.test.ts` (notes table, migration 0003 trigger,
-  `expire-notes` worker route, notes delete path), `tests/unit/headless-notes.test.ts`
-  and `tests/unit/notes-memory.test.ts`. Copy their cases for your own
+  `expire-notes` worker route, notes delete path), `tests/unit/headless-notes.test.ts`,
+  `tests/db/doors.db.test.ts`, `tests/db/notes.db.test.ts`,
+  `tests/db/note-sections.db.test.ts`, `tests/db/hidden-commands.db.test.ts`
+  and `tests/db/memory-follows.db.test.ts`. Copy their cases for your own
   objects first. Keep every other test: the frame tests (`retention`,
   `key-areas`, `jobs`, the export and deletion coverage) read your own
   registry, areas, jobs and schema and must pass in your Lab. Frame tests

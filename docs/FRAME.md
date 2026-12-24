@@ -189,8 +189,8 @@ How a Lab with the three old columns gets there: `docs/ACCESS-LISTS.md`.
   gets a test with a second organisation: a credential of organisation B
   cannot read, list, count, export, change or delete a row of organisation
   A, and a write takes `organisationId` from the actor, never from the body.
-  The template's example is the block "two organisations" in
-  `tests/unit/headless-notes.test.ts`; copy it for every object.
+  The template's example is the test "two organisations" in
+  `tests/db/doors.db.test.ts`; copy it for every object.
 
 The wrappers (`src/lib/access/`, `src/lib/rbac.ts`,
 `src/lib/platform-access.ts`, `src/lib/platform/access.ts`) are thin layers
@@ -1003,6 +1003,15 @@ unknown organisation = `200` with `entities: {}`; echoes the requested id;
   hash. A column that holds a token stores its hash only.
 - **An export never stops silently** (rule R32). It has no hidden row limit;
   where it pages or caps, it counts and says so in the answer.
+- **The organisation's things only.** The export holds what the whole
+  organisation sees and what belongs to no person. What a person keeps private
+  or shares with a team or with single people stays out. With `X-Exported-By: <userId>` (the admin who
+  exports, counted only together with the key) it also holds what that person
+  sees. When nobody can say who that is, the answer is
+  `503 ACCESS_UNAVAILABLE` and never a shorter export.
+- **Files follow their rows.** `EXPORT_FILES` (section 7c) gets the exported
+  rows as its second argument and yields a file only when its row is among
+  them.
 
 `GET /api/platform/brain-status?organisationId=<uuid>` uses the same key and
 rules. It is read-only and serves the contract check (section 4a).
@@ -1267,6 +1276,11 @@ it true by construction; `npm run check:frame` and the unit tests keep it so.
   window (or has never run once its first window has passed,
   `lastStatus = pending`) as `failing` under the job's own check, next to the
   desk's own dead-man.
+- **Two nightly jobs for the access lists.** `access-reconcile` computes again
+  who sees each thing and repairs a difference; `access-purge` erases what lay
+  in the trash or was locked for 30 days. The host's cron runs both through
+  `ops/cron/access-nightly.sh`, one after the other; a failed first one never
+  keeps the second from running.
 - **Deletion guards.** `src/server/jobs/deletion-guard.ts`: empty input
   stops, more than 10 % of a table in one run stops (`*_MAX_SHARE`; for
   retention, 10 % of the rows not yet redacted), and a
@@ -1282,7 +1296,9 @@ it true by construction; `npm run check:frame` and the unit tests keep it so.
   to `docs/RETENTION.md`.
 - **Migrations run in CI.** Job `Migrations · postgres` applies every
   migration to an empty Postgres, checks schema and migrations agree, and
-  runs `tests/db` (`npm run test:db`). Make it a required check next to `Quality Gates · app`
+  runs `tests/db` (`npm run test:db`) and the leak suite
+  (`npm run test:leak`: every function against every kind of caller, in a
+  database of its own whose name contains `_h1`). Make it a required check next to `Quality Gates · app`
   (a ruleset setting, done by a human). No Windows job: nothing in the
   template is OS-specific; a Lab with a Windows part adds one for it.
 - **Contract test per platform edge.** `npm run contract:check`
@@ -1542,7 +1558,8 @@ dynamic segment needs no pattern: `/unsubscribe` already opens every
 **Tenant export with files (check 35b).** A Lab that stores files sets
 `EXPORT_FILES` in the Lab-owned `src/server/services/platform-export-files.ts`
 to an async generator of `{ organisationId, path, read }` for ONE organisation (default
-`null`). Then `/api/platform/export` answers with a streamed ZIP unless the
+`null`). It is called with the organisation and the exported rows, and yields a
+file only when its row is among them (section 6). Then `/api/platform/export` answers with a streamed ZIP unless the
 caller asks for JSON only (`application/json` named and no `application/zip`,
 `application/*` or `*/*` with a quality above 0); without `EXPORT_FILES` the
 answer is always JSON. The platform's collector sends
@@ -2083,8 +2100,9 @@ own tables becomes a principal: `src/lib/access/lab-principals.ts` answers
 the thing carries an entry for that group. A single person who takes part (an
 internal participant of a meeting) becomes an entry `user:<id>` of the thing.
 Both are visible in the share dialog and can be taken away there, which a
-hidden rule never was. The old `SEE_ONLY_RULES` in `src/lib/access-extra.ts`
-belong to the old rule and go with it (`docs/ACCESS-LISTS.md`).
+hidden rule never was. The old `SEE_ONLY_RULES` of `src/lib/access-extra.ts`
+went with the old rule; a Lab that still has the file moves its rules into
+entries and groups first (`docs/ACCESS-LISTS.md`).
 
 ## 8. What the frame does NOT do
 
@@ -2187,12 +2205,12 @@ Beyondles Suite.
   Lab and on all three doors: ONE record, and EVERYTHING of one person (the
   identifier, for example the e-mail address, goes in the request body,
   never in the URL or query string).
-- Who may: a person who sees the container AND owns it or is a product admin
-  of the Lab. An edit right is not enough. Refused: worker keys, credentials
-  without a person, and every agent (also a private agent acting in its
-  owner's view). The same function hides the button and refuses in the
+- Who may: a person who sees the thing AND owns it or is a product admin
+  of the Lab. The level `change` is not enough. Refused: company keys, jobs,
+  and every chat, agent and run (also one acting for the owner). The same function hides the button and refuses in the
   service: `mayEraseSubjectData` / `erasureRefusal` in
-  `src/lib/subject-erasure.ts` (uses `Actor.agentLevel`). In the service,
+  `src/lib/subject-erasure.ts`, called with the actor, the thing and the thing
+  it lies in (`openThing` returns both). In the service,
   `not_visible` answers `not_found`, the other refusals `forbidden`.
 - One audit line per erasure, after it, with counts only
   (`erasureAuditDetails`, which throws on anything that is not a count):
@@ -2962,7 +2980,7 @@ test; only the rest is review.
 - **R57 Two organisations in every service test** (section 3). Why: a query
   that forgets the organisation shows one customer's data to another, and a
   test with one organisation cannot see it. Enforced by: the example test in
-  `tests/unit/headless-notes.test.ts` for the template's object; for a
+  `tests/db/doors.db.test.ts` for the template's object; for a
   Lab's own objects, review.
 - **R58 Only a product admin mints keys** (section 5.4). Why: a key is a
   standing credential of the organisation; a second way to create one
