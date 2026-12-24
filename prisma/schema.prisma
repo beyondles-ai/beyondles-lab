@@ -52,8 +52,9 @@ model Organisation {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  notes   Note[]
-  apiKeys ApiKey[]
+  notes        Note[]
+  noteSections NoteSection[]
+  apiKeys      ApiKey[]
 
   @@index([slug])
   @@map("organisations")
@@ -66,8 +67,9 @@ model Note {
   organisationId String
   title          String
   body           String     @default("")
-  /// Suite userId of the person who created the row.
-  ownerUserId    String
+  /// Suite userId of the person who owns the note. NULL: no person does (a
+  /// machine made it, or `managedBy` names the place that manages it).
+  ownerUserId    String?
   visibility     Visibility @default(PRIVATE)
   /// Platform collection id when `visibility = COLLECTION`.
   collectionId   String?
@@ -78,11 +80,64 @@ model Note {
   createdAt      DateTime   @default(now())
   updatedAt      DateTime   @updatedAt
 
-  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  /// Access fields (contract 6.3). Written by the shared package only, except
+  /// `createdBy`, and never part of an answer, an export or a tool result.
+  managedBy      String?
+  createdBy      String?
+  inherits       Boolean   @default(false)
+  accessVersion  Int       @default(1)
+  firstSharedAt  DateTime? @db.Timestamptz(6)
+  privateHistory String    @default("known")
+  deletedAt      DateTime? @db.Timestamptz(6)
+  deletedBy      String?
+  lockedAt       DateTime? @db.Timestamptz(6)
+  purgeAfter     DateTime? @db.Timestamptz(6)
+  accessKeys     String[]  @default([])
+
+  organisation Organisation  @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  sections     NoteSection[]
 
   @@index([organisationId, createdAt(sort: Desc)])
   @@index([organisationId, visibility])
+  @@index([accessKeys], type: Gin)
   @@map("notes")
+}
+
+/// Worked example of a CONTAINED thing: it takes the list of its note while
+/// `inherits` is true, and may get a list of its own.
+model NoteSection {
+  id             String    @id @default(uuid())
+  organisationId String
+  noteId         String
+  title          String
+  body           String    @default("")
+  /// As on `Note`: once set, title and body stay blank (trigger, migration 0004).
+  redactedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  /// Only a section with a list of its own has an owner of its own.
+  ownerUserId    String?
+
+  /// Access fields (contract 6.3). Written by the shared package only, except
+  /// `createdBy`, and never part of an answer, an export or a tool result.
+  managedBy      String?
+  createdBy      String?
+  inherits       Boolean   @default(true)
+  accessVersion  Int       @default(1)
+  firstSharedAt  DateTime? @db.Timestamptz(6)
+  privateHistory String    @default("known")
+  deletedAt      DateTime? @db.Timestamptz(6)
+  deletedBy      String?
+  lockedAt       DateTime? @db.Timestamptz(6)
+  purgeAfter     DateTime? @db.Timestamptz(6)
+  accessKeys     String[]  @default([])
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  note         Note         @relation(fields: [noteId], references: [id], onDelete: Cascade)
+
+  @@index([noteId, createdAt])
+  @@index([accessKeys], type: Gin)
+  @@map("note_sections")
 }
 
 model ApiKey {
@@ -102,11 +157,138 @@ model ApiKey {
   createdAt       DateTime   @default(now())
   lastUsedAt      DateTime?
   revokedAt       DateTime?
+  /// Set while the ordinary member who made this key is being offboarded: the
+  /// key answers 401 `key_frozen` and comes back if the person does.
+  frozenAt        DateTime?  @db.Timestamptz(6)
 
   organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
 
   @@index([organisationId, createdAt(sort: Desc)])
   @@map("api_keys")
+}
+
+/// Who may do what with a thing: one row per principal (a person, a team, the
+/// company, a key ...). The access tables are written by the shared package
+/// only (src/lib/platform-client/core/access-list); their checks and partial
+/// indexes live in migration 0004.
+model AccessEntry {
+  organisationId String   @map("organisation_id")
+  objectType     String   @map("object_type")
+  objectId       String   @map("object_id")
+  principal      String
+  level          String
+  grantedBy      String?  @map("granted_by")
+  grantedAt      DateTime @default(now()) @map("granted_at") @db.Timestamptz(6)
+  origin         String   @default("person")
+
+  @@id([organisationId, objectType, objectId, principal])
+  @@index([organisationId, principal], map: "access_entries_principal_idx")
+  @@map("access_entries")
+}
+
+/// What happened to a list, and at once the outbox to the platform.
+model AccessEvent {
+  id             String    @id @db.Uuid
+  organisationId String    @map("organisation_id")
+  objectType     String    @map("object_type")
+  objectId       String    @map("object_id")
+  action         String
+  actorUserId    String?   @map("actor_user_id")
+  via            Json?
+  keyId          String?   @map("key_id")
+  before         Json?
+  after          Json?
+  batchId        String?   @map("batch_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  attempts       Int       @default(0)
+  nextAttemptAt  DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+  lastError      String?   @map("last_error")
+  auditDoneAt    DateTime? @map("audit_done_at") @db.Timestamptz(6)
+  notifyDoneAt   DateTime? @map("notify_done_at") @db.Timestamptz(6)
+  mirrorDoneAt   DateTime? @map("mirror_done_at") @db.Timestamptz(6)
+  deliveredAt    DateTime? @map("delivered_at") @db.Timestamptz(6)
+
+  @@index([organisationId, objectType, objectId, createdAt(sort: Desc)], map: "access_events_object_idx")
+  @@map("access_events")
+}
+
+/// The yes of an owner whose thing is used inside another thing.
+model AccessConsent {
+  id             String    @id @db.Uuid
+  organisationId String    @map("organisation_id")
+  objectType     String    @map("object_type")
+  objectId       String    @map("object_id")
+  usedBy         String    @map("used_by")
+  slotOrKind     String    @map("slot_or_kind")
+  scope          Json      @default("{}")
+  circle         String[]
+  requestedLevel String?   @map("requested_level")
+  requestedBy    String?   @map("requested_by")
+  requestedAt    DateTime  @default(now()) @map("requested_at") @db.Timestamptz(6)
+  givenBy        String?   @map("given_by")
+  givenAt        DateTime? @map("given_at") @db.Timestamptz(6)
+  origin         String    @default("person")
+  endedAt        DateTime? @map("ended_at") @db.Timestamptz(6)
+  endedBy        String?   @map("ended_by")
+  endReason      String?   @map("end_reason")
+
+  @@map("access_consents")
+}
+
+/// An entry a person removed and the product may not bring back.
+model AccessBlocked {
+  organisationId String   @map("organisation_id")
+  objectType     String   @map("object_type")
+  objectId       String   @map("object_id")
+  principal      String
+  blockedBy      String?  @map("blocked_by")
+  blockedAt      DateTime @default(now()) @map("blocked_at") @db.Timestamptz(6)
+
+  @@id([organisationId, objectType, objectId, principal])
+  @@map("access_blocked")
+}
+
+/// An entry that waits for a consent. It gives nothing.
+model AccessPendingEntry {
+  organisationId String   @map("organisation_id")
+  objectType     String   @map("object_type")
+  objectId       String   @map("object_id")
+  principal      String
+  level          String
+  askedBy        String   @map("asked_by")
+  askedAt        DateTime @default(now()) @map("asked_at") @db.Timestamptz(6)
+
+  @@id([organisationId, objectType, objectId, principal])
+  @@map("access_pending_entries")
+}
+
+/// What an offboarding case found for a person who leaves.
+model AccessOffboardingItem {
+  caseId         String   @map("case_id") @db.Uuid
+  organisationId String   @map("organisation_id")
+  userId         String   @map("user_id")
+  objectType     String   @map("object_type")
+  objectId       String   @map("object_id")
+  itemGroup      String   @map("item_group")
+  accessVersion  Int      @map("access_version")
+  state          String   @default("listed")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@id([caseId, objectType, objectId])
+  @@index([organisationId, userId], map: "access_offboarding_person_idx")
+  @@map("access_offboarding_items")
+}
+
+/// One row per organisation that moves, or has moved, to the lists. While
+/// `report.finalRun` stands in it, writes answer 503 (src/lib/access/maintenance.ts).
+model AccessMigration {
+  organisationId String    @id @map("organisation_id")
+  exportChecksum String    @map("export_checksum")
+  startedAt      DateTime  @default(now()) @map("started_at") @db.Timestamptz(6)
+  completedAt    DateTime? @map("completed_at") @db.Timestamptz(6)
+  report         Json      @default("{}")
+
+  @@map("access_migration")
 }
 
 /// One row per scheduled job (`src/server/jobs/schedule.ts`). Written by

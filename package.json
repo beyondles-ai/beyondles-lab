@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:db": "vitest run --config tests/db/vitest.config.ts",
+    "test:leak": "vitest run --config tests/leak/vitest.config.ts",
     "test:watch": "vitest",
     "check:frame": "node scripts/check-frame.mjs",
     "docs:exclusions": "tsx --tsconfig scripts/tsconfig.json scripts/write-exclusions.ts",
