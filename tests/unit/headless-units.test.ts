@@ -7,8 +7,11 @@ import { ApiError } from "@/lib/api-errors";
 import type { ApiKeyContext } from "@/lib/api-auth";
 import { auditActorOf } from "@/lib/audit";
 import {
+  agentAccessContext,
   apiKeyAccessContext,
   companyKeyCaller,
+  emptyGrants,
+  hasProductAccess,
   personCaller,
   workerAccessContext,
 } from "@/lib/platform/access";
@@ -56,6 +59,17 @@ function key(over: Partial<ApiKeyContext>): ApiKeyContext {
     ...over,
   };
 }
+
+describe("agentAccessContext", () => {
+  it("is a context without a person, with one collection, no grants and no right to share", () => {
+    const agent = agentAccessContext(ORG, "c1");
+    expect(agent).toMatchObject({
+      userId: "", source: "agent", collections: [{ id: "c1", name: "c1", isOwner: false }], grantedIds: emptyGrants(),
+      personalAllowed: false, membersMayShareOrg: false, membersMayCreateCollections: false, orgRole: "member", productRole: "user",
+    });
+    expect(hasProductAccess(agent)).toBe(true);
+  });
+});
 
 describe("the actor and its audit form", () => {
   it("screen: the person's token; all scopes", () => {
