@@ -2,13 +2,13 @@ import Link from "next/link";
 import { getFormatter, getTranslations } from "next-intl/server";
 
 import { PageHeader, PageState, Panel } from "@/components/app-shell";
-import { VisibilityBadge, type Visibility } from "@/components/share";
-import { NoteVisibilityField } from "@/components/notes/note-visibility-field";
+import { AccessBadge } from "@/components/share/access";
+import { NoteOwner, NoteOwners } from "@/components/notes/access-client";
 import { NoteError } from "@/components/notes/note-error";
 import { FIELD, LABEL, TEXTAREA } from "@/components/ui/form-classes";
+import { noteBadges } from "@/lib/access/labels";
 import { uiActor } from "@/lib/actor";
 import { requireAccess } from "@/lib/rbac";
-import { allowedVisibilities } from "@/lib/access-rules";
 import { listNotes } from "@/server/services/notes";
 import { createNoteAction } from "@/server/actions/notes";
 
@@ -20,7 +20,7 @@ function initials(title: string): string {
 }
 
 /**
- * Worked example of a tenant object: list + create; each note links to its
+ * Worked example of a thing people share: list + create; each note links to its
  * page (read, change, delete). The page and the form call the SAME service
  * functions as `/api/v1/notes` and the MCP tools (functions manifest).
  */
@@ -30,20 +30,23 @@ export default async function NotesPage({ searchParams }: { searchParams: Promis
   const t = await getTranslations("notes");
   const format = await getFormatter();
   const notes = await listNotes(uiActor(ctx), { limit: 50 });
-  const allowed = allowedVisibilities(access);
+  const badges = await noteBadges(ctx.caller, notes.map((note) => note.id));
   const { error } = await searchParams;
 
-  const rows = notes.map((note) => ({
-    note,
-    created: t("created", { date: format.dateTime(note.createdAt, { dateStyle: "medium" }) }),
-    owner: note.ownerUserId === access.userId ? t("ownerYou") : null,
-    badge: (
-      <VisibilityBadge
-        visibility={note.visibility.toLowerCase() as Visibility}
-        collectionName={access.collections.find((c) => c.id === note.collectionId)?.name}
-      />
-    ),
-  }));
+  const rows = notes.flatMap((note) => {
+    const state = badges.get(note.id);
+    // Between the two questions somebody may have taken the note away from the
+    // person. Without a badge it is not his to see, so it is not in the list.
+    if (state === undefined) return [];
+    return [
+      {
+        note,
+        created: t("created", { date: format.dateTime(note.createdAt, { dateStyle: "medium" }) }),
+        owner: note.ownerUserId === access.userId ? <span className="text-xs text-muted">{t("ownerYou")}</span> : <NoteOwner id={note.id} />,
+        badge: <AccessBadge state={state} />,
+      },
+    ];
+  });
 
   return (
     <div className="space-y-6">
@@ -61,26 +64,23 @@ export default async function NotesPage({ searchParams }: { searchParams: Promis
             <span className={LABEL}>{t("newBody")}</span>
             <textarea name="body" maxLength={20000} rows={3} className={TEXTAREA} />
           </label>
-          <NoteVisibilityField
-            personalAllowed={allowed.includes("PRIVATE")}
-            organisationAllowed={allowed.includes("ORGANISATION")}
-          />
+          <p className="text-sm text-muted">{t("newHint")}</p>
           <button type="submit" className="by-app-btn by-app-btn-primary w-full md:w-auto">
             {t("create")}
           </button>
         </form>
       </Panel>
 
-      <Panel title={t("listTitle")} count={notes.length}>
-        {notes.length === 0 ? (
+      <Panel title={t("listTitle")} count={rows.length}>
+        {rows.length === 0 ? (
           <PageState variant="empty" title={t("emptyTitle")} description={t("empty")} />
         ) : (
-          <>
+          <NoteOwners ids={rows.map(({ note }) => note.id)}>
             <table className="by-app-table by-app-desktop-only">
               <thead>
                 <tr>
                   <th scope="col">{t("colNote")}</th>
-                  <th scope="col">{t("colVisibility")}</th>
+                  <th scope="col">{t("colAccess")}</th>
                   <th scope="col">{t("colCreated")}</th>
                 </tr>
               </thead>
@@ -101,9 +101,9 @@ export default async function NotesPage({ searchParams }: { searchParams: Promis
                       </div>
                     </td>
                     <td>{badge}</td>
-                    <td className="whitespace-nowrap">
-                      {created}
-                      {owner ? ` · ${owner}` : ""}
+                    <td>
+                      <span className="block whitespace-nowrap">{created}</span>
+                      {owner}
                     </td>
                   </tr>
                 ))}
@@ -117,13 +117,12 @@ export default async function NotesPage({ searchParams }: { searchParams: Promis
                   </Link>
                   {badge}
                   <span className="by-app-row-meta">
-                    {created}
-                    {owner ? ` · ${owner}` : ""}
+                    {created} {owner}
                   </span>
                 </div>
               ))}
             </div>
-          </>
+          </NoteOwners>
         )}
       </Panel>
     </div>

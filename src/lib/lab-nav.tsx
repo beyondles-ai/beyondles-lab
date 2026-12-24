@@ -1,3 +1,4 @@
+import { Trash2 } from "lucide-react";
 import { getTranslations } from "next-intl/server";
 
 import { IconCog, IconHome, IconPen, type NavGroup } from "@/components/app-shell";
@@ -17,6 +18,7 @@ export async function labNavGroups(isAdmin: boolean): Promise<NavGroup[]> {
       items: [
         { id: "overview", href: "/", label: t("dashboard"), icon: <IconHome />, match: "exact" },
         { id: "notes", href: "/notes", label: t("notes"), icon: <IconPen /> },
+        { id: "trash", href: "/trash", label: t("trash"), icon: <Trash2 size={18} strokeWidth={1.8} aria-hidden="true" /> },
       ],
     },
   ];
