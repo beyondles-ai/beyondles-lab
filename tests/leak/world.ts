@@ -9,7 +9,10 @@ import { hashApiKey } from "@/lib/api-keys";
 import { withAccessTx } from "@/lib/access/executor";
 import { withErrorEnvelope, apiJson } from "@/lib/api-errors";
 import { API_KEY_PREFIX, LAB_KEY } from "@/lib/lab";
-import { SERVICE_ERROR_STATUS, type ServiceErrorCode } from "@/lib/service-errors";
+import {
+  SERVICE_ERROR_STATUS,
+  type ServiceErrorCode,
+} from "@/lib/service-errors";
 import { __resetOboDoorForTests } from "@/lib/tool-door/obo-door";
 import type { FunctionEntry } from "@/server/functions.manifest";
 import { FUNCTIONS } from "@/server/functions.manifest";
@@ -68,12 +71,30 @@ const FORGET_AFTER = 400;
 
 async function route(request: Request): Promise<Response> {
   const { pathname } = new URL(request.url);
-  if (pathname === "/api/v1/worker/expire-notes") return expireRoute.POST(request);
-  const found = /^\/api\/v1\/notes(?:\/([^/]+))?(?:\/(sections|summarise)(?:\/([^/]+))?)?$/.exec(pathname);
-  if (!found) throw new Error(`the leak suite knows no route ${request.method} ${pathname}`);
+  if (pathname === "/api/v1/worker/expire-notes")
+    return expireRoute.POST(request);
+  const found =
+    /^\/api\/v1\/notes(?:\/([^/]+))?(?:\/(sections|summarise)(?:\/([^/]+))?)?$/.exec(
+      pathname,
+    );
+  if (!found)
+    throw new Error(
+      `the leak suite knows no route ${request.method} ${pathname}`,
+    );
   const [, noteId, part, sectionId] = found;
-  const file = part === "summarise" ? summariseRoute : sectionId ? sectionRoute : part ? sectionsRoute : noteId ? noteRoute : notesRoute;
-  return (file as unknown as Record<string, Handler>)[request.method](request, { params: Promise.resolve({ noteId, sectionId }) });
+  const file =
+    part === "summarise"
+      ? summariseRoute
+      : sectionId
+        ? sectionRoute
+        : part
+          ? sectionsRoute
+          : noteId
+            ? noteRoute
+            : notesRoute;
+  return (file as unknown as Record<string, Handler>)[request.method](request, {
+    params: Promise.resolve({ noteId, sectionId }),
+  });
 }
 
 const parsed = (text: string): unknown => {
@@ -87,14 +108,22 @@ const parsed = (text: string): unknown => {
 /** Where a page or an action sent the person, as a status. The address itself holds the id he asked for. */
 function elsewhere(error: unknown): Reply {
   const digest = String((error as { digest?: unknown } | null)?.digest ?? "");
-  if (digest.startsWith("NEXT_HTTP_ERROR_FALLBACK;404")) return { status: 404, body: "not found" };
+  if (digest.startsWith("NEXT_HTTP_ERROR_FALLBACK;404"))
+    return { status: 404, body: "not found" };
   if (!digest.startsWith("NEXT_REDIRECT")) throw error;
   const to = digest.split(";").slice(2, -2).join(";");
-  if (to.startsWith("/kein-zugriff") || to === "/") return { status: 403, body: "no access" };
+  if (to.startsWith("/kein-zugriff") || to === "/")
+    return { status: 403, body: "no access" };
   if (/^https?:/.test(to)) return { status: 401, body: "sign in" };
   const code = new URL(to, APP).searchParams.get("error");
   if (code === null) return { status: 200, body: { to } };
-  return { status: code === "access_unavailable" ? 503 : (SERVICE_ERROR_STATUS[code as ServiceErrorCode] ?? 500), body: { code } };
+  return {
+    status:
+      code === "access_unavailable"
+        ? 503
+        : (SERVICE_ERROR_STATUS[code as ServiceErrorCode] ?? 500),
+    body: { code },
+  };
 }
 
 async function page(render: () => Promise<React.ReactNode>): Promise<Reply> {
@@ -142,103 +171,218 @@ export function labWorld(url: string, machines: "rest" | "mcp"): LabWorld {
 
   function proof(actor: Actor): Record<string, string> {
     const { signIn } = actor;
-    if (signIn.kind === "personal-key" || signIn.kind === "company-key") return { "x-api-key": plainKey(signIn.keyId) };
+    if (signIn.kind === "personal-key" || signIn.kind === "company-key")
+      return { "x-api-key": plainKey(signIn.keyId) };
     if (signIn.kind !== "token") return {};
     tokens += 1;
     if (tokens % FORGET_AFTER === 0) __resetOboDoorForTests();
-    const { typ, cp, org, sub, agt, scp, via, cap, owner, reach, thing } = signIn.claims;
+    const { typ, cp, org, sub, agt, scp, via, cap, owner, reach, thing } =
+      signIn.claims;
     // Who starts a chat or a run always says which one it is.
     const run = via === undefined && cap === undefined ? undefined : "leak-run";
-    const extra = Object.fromEntries(Object.entries({ via, cap, owner, reach, thing, run }).filter(([, value]) => value !== undefined));
+    const extra = Object.fromEntries(
+      Object.entries({ via, cap, owner, reach, thing, run }).filter(
+        ([, value]) => value !== undefined,
+      ),
+    );
     return {
       authorization: `Bearer ${signToken({
-        aud: LAB_KEY, typ, cp, org, sub, agt: agt as never, extra,
+        aud: LAB_KEY,
+        typ,
+        cp,
+        org,
+        sub,
+        agt: agt as never,
+        extra,
         // The platform writes a scope with its product in front.
         scp: scp?.map((scope) => `${LAB_KEY}:${scope}`),
       })}`,
     };
   }
 
-  const request = (address: string, actor: Actor, method = "GET", body?: unknown) =>
+  const request = (
+    address: string,
+    actor: Actor,
+    method = "GET",
+    body?: unknown,
+  ) =>
     new NextRequest(`${APP}${address}`, {
       method,
-      headers: { ...proof(actor), ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      headers: {
+        ...proof(actor),
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+      },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
 
   /** What a person does in the browser. */
-  function onScreen(fn: string, params: Record<string, string>): Promise<Reply> {
+  function onScreen(
+    fn: string,
+    params: Record<string, string>,
+  ): Promise<Reply> {
     const search = Promise.resolve({});
     const { noteId = "", sectionId = "" } = params;
     switch (fn) {
-      case "countVisibleNotes": return page(DashboardPage);
-      case "listNotes": return page(() => NotesPage({ searchParams: search }));
+      case "countVisibleNotes":
+        return page(DashboardPage);
+      case "listNotes":
+        return page(() => NotesPage({ searchParams: search }));
       case "listNoteSections":
-      case "getNote": return page(() => NotePage({ params: Promise.resolve({ noteId }), searchParams: search }));
-      case "getNoteSection": return section(sectionId);
-      case "listApiKeys": return page(SettingsPage);
-      case "createNote": return send(() => noteActions.createNoteAction(form(params)));
-      case "updateNote": return send(() => noteActions.updateNoteAction(form(params)));
-      case "deleteNote": return send(() => noteActions.deleteNoteAction(form(params)));
-      case "summariseNote": return summary(params);
-      case "createNoteSection": return send(() => sectionActions.createNoteSectionAction(form(params)));
-      case "updateNoteSection": return send(() => sectionActions.updateNoteSectionAction(form(params)));
-      case "deleteNoteSection": return send(() => sectionActions.deleteNoteSectionAction(form(params)));
-      case "createApiKey": return send(() => keyActions.createApiKeyAction(form(params)));
-      case "revokeApiKey": return send(() => keyActions.revokeApiKeyAction(form(params)));
-      default: throw new Error(`the leak suite does not know how a person calls ${fn}`);
+      case "getNote":
+        return page(() =>
+          NotePage({
+            params: Promise.resolve({ noteId }),
+            searchParams: search,
+          }),
+        );
+      case "getNoteSection":
+        return section(sectionId);
+      case "listApiKeys":
+        return page(SettingsPage);
+      case "createNote":
+        return send(() => noteActions.createNoteAction(form(params)));
+      case "updateNote":
+        return send(() => noteActions.updateNoteAction(form(params)));
+      case "deleteNote":
+        return send(() => noteActions.deleteNoteAction(form(params)));
+      case "summariseNote":
+        return summary(params);
+      case "createNoteSection":
+        return send(() => sectionActions.createNoteSectionAction(form(params)));
+      case "updateNoteSection":
+        return send(() => sectionActions.updateNoteSectionAction(form(params)));
+      case "deleteNoteSection":
+        return send(() => sectionActions.deleteNoteSectionAction(form(params)));
+      case "createApiKey":
+        return send(() => keyActions.createApiKeyAction(form(params)));
+      case "revokeApiKey":
+        return send(() => keyActions.revokeApiKeyAction(form(params)));
+      default:
+        throw new Error(
+          `the leak suite does not know how a person calls ${fn}`,
+        );
     }
   }
 
   /** The address of a section leads to its note for everybody who sees that one. The browser follows. */
   async function section(sectionId: string): Promise<Reply> {
-    const first = await page(() => SectionPage({ params: Promise.resolve({ sectionId }), searchParams: Promise.resolve({}) }));
+    const first = await page(() =>
+      SectionPage({
+        params: Promise.resolve({ sectionId }),
+        searchParams: Promise.resolve({}),
+      }),
+    );
     const to = (first.body as { to?: string } | null)?.to;
     if (to === undefined) return first;
-    const noteId = decodeURIComponent(new URL(to, APP).pathname.split("/")[2] ?? "");
-    return page(() => NotePage({ params: Promise.resolve({ noteId }), searchParams: Promise.resolve({}) }));
+    const noteId = decodeURIComponent(
+      new URL(to, APP).pathname.split("/")[2] ?? "",
+    );
+    return page(() =>
+      NotePage({
+        params: Promise.resolve({ noteId }),
+        searchParams: Promise.resolve({}),
+      }),
+    );
   }
 
   async function summary(params: Record<string, string>): Promise<Reply> {
-    const answer = await send(() => noteActions.summariseNoteAction(null, form(params)));
+    const answer = await send(() =>
+      noteActions.summariseNoteAction(null, form(params)),
+    );
     const code = (answer.body as { error?: ServiceErrorCode } | null)?.error;
-    return code === undefined ? answer : { status: SERVICE_ERROR_STATUS[code] ?? 500, body: { code } };
+    return code === undefined
+      ? answer
+      : { status: SERVICE_ERROR_STATUS[code] ?? 500, body: { code } };
   }
 
-  async function byProgram(entry: FunctionEntry, actor: Actor, params: Record<string, string>): Promise<Reply> {
+  async function byProgram(
+    entry: FunctionEntry,
+    actor: Actor,
+    params: Record<string, string>,
+  ): Promise<Reply> {
     const { rest } = entry;
     if ("excluded" in rest) return { status: 404, body: null };
     const { noteId = "", sectionId = "", ...fields } = params;
-    const path = rest.path.replace("{noteId}", noteId).replace("{sectionId}", sectionId);
-    const body = "body" in rest && rest.body !== undefined ? { ...fields, ...("dryRun" in fields ? { olderThanDays: 30, dryRun: true } : {}) } : undefined;
+    const path = rest.path
+      .replace("{noteId}", noteId)
+      .replace("{sectionId}", sectionId);
+    const body =
+      "body" in rest && rest.body !== undefined
+        ? {
+            ...fields,
+            ...("dryRun" in fields ? { olderThanDays: 30, dryRun: true } : {}),
+          }
+        : undefined;
     const response = await route(request(path, actor, rest.method, body));
     return { status: response.status, body: parsed(await response.text()) };
   }
 
-  async function byTool(entry: FunctionEntry, actor: Actor, params: Record<string, string>): Promise<Reply> {
+  async function byTool(
+    entry: FunctionEntry,
+    actor: Actor,
+    params: Record<string, string>,
+  ): Promise<Reply> {
     if ("excluded" in entry.mcp) return { status: 404, body: null };
-    const message = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: entry.mcp.tool, arguments: params } };
-    const response = await mcpRoute(request("/api/mcp", actor, "POST", message));
-    const answer = parsed(await response.text()) as { result?: { isError?: boolean; content: { text: string }[] } };
-    if (answer.result === undefined) return { status: response.status, body: answer };
+    const message = {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: entry.mcp.tool, arguments: params },
+    };
+    const response = await mcpRoute(
+      request("/api/mcp", actor, "POST", message),
+    );
+    const answer = parsed(await response.text()) as {
+      result?: { isError?: boolean; content: { text: string }[] };
+    };
+    if (answer.result === undefined)
+      return { status: response.status, body: answer };
     const text = answer.result.content.map((one) => one.text).join("\n");
-    if (answer.result.isError !== true) return { status: 200, body: parsed(text) };
-    return { status: Number(/\(HTTP (\d{3})\)/.exec(text)?.[1] ?? 500), body: text };
+    if (answer.result.isError !== true)
+      return { status: 200, body: parsed(text) };
+    return {
+      status: Number(/\(HTTP (\d{3})\)/.exec(text)?.[1] ?? 500),
+      body: text,
+    };
   }
 
-  async function answer(id: string, actor: Actor, params: Record<string, string>): Promise<Reply> {
-    const entry = (FUNCTIONS as Record<string, FunctionEntry>)[id] as FunctionEntry;
-    if (id === "getPublicNote") return page(() => PublicNotePage({ params: Promise.resolve({ id: params.noteId ?? "" }) }));
+  async function answer(
+    id: string,
+    actor: Actor,
+    params: Record<string, string>,
+  ): Promise<Reply> {
+    const entry = (FUNCTIONS as Record<string, FunctionEntry>)[
+      id
+    ] as FunctionEntry;
+    if (id === "getPublicNote")
+      return page(() =>
+        PublicNotePage({
+          params: Promise.resolve({ id: params.noteId ?? "" }),
+        }),
+      );
     const { signIn } = actor;
-    if (signIn.kind === "session") return cookie.run(sessionToken(signIn.userId, signIn.organisationId), () => onScreen(id, params));
+    if (signIn.kind === "session")
+      return cookie.run(
+        sessionToken(signIn.userId, signIn.organisationId),
+        () => onScreen(id, params),
+      );
     if (id === "countVisibleNotes") {
       // No machine door leads to this figure. The rule behind it is asked all the same, with the caller the door builds.
       const response = await withErrorEnvelope(async () =>
-        apiJson({ count: await countVisibleNotes(await openMachineDoor(request("/api/v1/notes", actor), "countVisibleNotes")) }),
+        apiJson({
+          count: await countVisibleNotes(
+            await openMachineDoor(
+              request("/api/v1/notes", actor),
+              "countVisibleNotes",
+            ),
+          ),
+        }),
       );
       return { status: response.status, body: await response.json() };
     }
-    return machines === "mcp" ? byTool(entry, actor, params) : byProgram(entry, actor, params);
+    return machines === "mcp"
+      ? byTool(entry, actor, params)
+      : byProgram(entry, actor, params);
   }
 
   return {
@@ -251,14 +395,29 @@ export function labWorld(url: string, machines: "rest" | "mcp"): LabWorld {
     async prepare(cast: Cast) {
       await connected;
       for (const id of cast.organisations) {
-        for (const table of ACCESS_TABLES) await client.query(`DELETE FROM ${table} WHERE organisation_id = $1`, [id]);
+        for (const table of ACCESS_TABLES)
+          await client.query(
+            `DELETE FROM ${table} WHERE organisation_id = $1`,
+            [id],
+          );
         await client.query(`DELETE FROM organisations WHERE id = $1`, [id]);
-        await client.query(`INSERT INTO organisations (id, slug, name, "updatedAt") VALUES ($1, 'leak', 'Leak', now())`, [id]);
+        await client.query(
+          `INSERT INTO organisations (id, slug, name, "updatedAt") VALUES ($1, 'leak', 'Leak', now())`,
+          [id],
+        );
         notes.set(id, []);
       }
       const keys = [
-        ...cast.personalKeys.map((key) => ({ ...key, kind: "USER", by: key.userId as string | null })),
-        ...cast.companyKeys.map((key) => ({ ...key, kind: "WORKER", by: null })),
+        ...cast.personalKeys.map((key) => ({
+          ...key,
+          kind: "USER",
+          by: key.userId as string | null,
+        })),
+        ...cast.companyKeys.map((key) => ({
+          ...key,
+          kind: "WORKER",
+          by: null,
+        })),
       ];
       for (const { id, organisationId, scopes, kind, by } of keys) {
         await client.query(
@@ -297,12 +456,22 @@ export function labWorld(url: string, machines: "rest" | "mcp"): LabWorld {
       const ids: Record<string, string> = {};
       if (ref.type === "note") ids.noteId = ref.id;
       // The address of a section holds its note as well. Nobody's section lies in nobody's note.
-      if (ref.type === "note_section") Object.assign(ids, { sectionId: ref.id, noteId: noteOf.get(ref.id) ?? randomUUID() });
+      if (ref.type === "note_section")
+        Object.assign(ids, {
+          sectionId: ref.id,
+          noteId: noteOf.get(ref.id) ?? randomUUID(),
+        });
       if (fn.id === "expireNotes") return { dryRun: "yes" };
       if (fn.id === "createApiKey") return { name: "a key of the leak suite" };
       if (fn.id === "revokeApiKey") return { keyId: randomUUID() };
-      const writesText = access?.kind === "create" || fn.id.startsWith("update");
-      return { ...ids, ...(writesText ? { title: "written by the leak suite", body: "x" } : {}) };
+      const writesText =
+        access?.kind === "create" || fn.id.startsWith("update");
+      return {
+        ...ids,
+        ...(writesText
+          ? { title: "written by the leak suite", body: "x" }
+          : {}),
+      };
     },
 
     async call(fn, actor, params) {
@@ -313,7 +482,11 @@ export function labWorld(url: string, machines: "rest" | "mcp"): LabWorld {
 
     async close() {
       for (const id of [ORG1, ORG2]) {
-        for (const table of ACCESS_TABLES) await client.query(`DELETE FROM ${table} WHERE organisation_id = $1`, [id]);
+        for (const table of ACCESS_TABLES)
+          await client.query(
+            `DELETE FROM ${table} WHERE organisation_id = $1`,
+            [id],
+          );
         await client.query(`DELETE FROM organisations WHERE id = $1`, [id]);
       }
       await client.end();

@@ -7,11 +7,18 @@ const executeRaw = vi.fn();
 vi.mock("@/lib/db", () => ({
   db: {
     accessMigration: { findUnique: (args: unknown) => findUnique(args) },
-    $executeRaw: (strings: TemplateStringsArray, ...values: unknown[]) => executeRaw(strings.join("?"), values),
+    $executeRaw: (strings: TemplateStringsArray, ...values: unknown[]) =>
+      executeRaw(strings.join("?"), values),
   },
 }));
 
-import { assertWritesOpen, closeWrites, forgetMaintenance, openWrites, writesClosed } from "@/lib/access/maintenance";
+import {
+  assertWritesOpen,
+  closeWrites,
+  forgetMaintenance,
+  openWrites,
+  writesClosed,
+} from "@/lib/access/maintenance";
 import { toApiError, type ServiceError } from "@/lib/service-errors";
 
 /**
@@ -32,14 +39,23 @@ beforeEach(() => {
 describe("assertWritesOpen", () => {
   it("answers 503 maintenance while the final run holds the writes", async () => {
     findUnique.mockResolvedValue(closed);
-    const error = (await assertWritesOpen(ORG, T0).catch((e: unknown) => e)) as ServiceError;
+    const error = (await assertWritesOpen(ORG, T0).catch(
+      (e: unknown) => e,
+    )) as ServiceError;
     expect(error.code).toBe("maintenance");
     expect(toApiError(error).status).toBe(503);
   });
 
   it.each([
     ["no row at all", null],
-    ["a rehearsal", { report: { last: { mode: "rehearsal", startedAt: "2026-12-24T07:59:00Z" } } }],
+    [
+      "a rehearsal",
+      {
+        report: {
+          last: { mode: "rehearsal", startedAt: "2026-12-24T07:59:00Z" },
+        },
+      },
+    ],
     ["a final run that was taken back", { report: {} }],
     ["a report that is no object", { report: null }],
   ])("lets writes through: %s", async (_name, row) => {
@@ -48,7 +64,9 @@ describe("assertWritesOpen", () => {
   });
 
   it("stays closed after a completed run until somebody opens the writes", async () => {
-    findUnique.mockResolvedValue({ report: { ...closed.report, last: { completed: true } } });
+    findUnique.mockResolvedValue({
+      report: { ...closed.report, last: { completed: true } },
+    });
     expect(await writesClosed(ORG, T0)).toBe(true);
   });
 
@@ -61,7 +79,9 @@ describe("assertWritesOpen", () => {
     expect(findUnique).toHaveBeenCalledTimes(2);
 
     findUnique.mockResolvedValue(closed);
-    await expect(assertWritesOpen(ORG, T0 + 5_000)).rejects.toMatchObject({ code: "maintenance" });
+    await expect(assertWritesOpen(ORG, T0 + 5_000)).rejects.toMatchObject({
+      code: "maintenance",
+    });
   });
 
   it("opens again within 5 seconds as well", async () => {
@@ -73,7 +93,9 @@ describe("assertWritesOpen", () => {
 
   it("never takes a database that does not answer for open", async () => {
     findUnique.mockRejectedValue(new Error("connection refused"));
-    await expect(assertWritesOpen(ORG, T0)).rejects.toThrow("connection refused");
+    await expect(assertWritesOpen(ORG, T0)).rejects.toThrow(
+      "connection refused",
+    );
     findUnique.mockResolvedValue(null);
     await expect(assertWritesOpen(ORG, T0 + 1)).resolves.toBeUndefined();
   });
@@ -81,7 +103,9 @@ describe("assertWritesOpen", () => {
   it("looks the organisation up in the spelling the table holds", async () => {
     findUnique.mockResolvedValue(null);
     await assertWritesOpen(ORG.toUpperCase(), T0);
-    expect(findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { organisationId: ORG } }));
+    expect(findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { organisationId: ORG } }),
+    );
   });
 });
 

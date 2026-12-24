@@ -34,11 +34,17 @@ function saysFinalRun(report: unknown): boolean {
 }
 
 /** Are the writes of this organisation closed right now? Throws when the database does not answer. */
-export async function writesClosed(organisationId: string, now: number = Date.now()): Promise<boolean> {
+export async function writesClosed(
+  organisationId: string,
+  now: number = Date.now(),
+): Promise<boolean> {
   const id = organisationId.toLowerCase();
   const known = cache.get(id);
   if (known && now - known.readAt < CACHE_MS) return known.closed;
-  const row = await db.accessMigration.findUnique({ where: { organisationId: id }, select: { report: true } });
+  const row = await db.accessMigration.findUnique({
+    where: { organisationId: id },
+    select: { report: true },
+  });
   const closed = saysFinalRun(row?.report);
   if (cache.size >= CACHE_MAX) cache.clear();
   cache.set(id, { closed, readAt: now });
@@ -46,7 +52,10 @@ export async function writesClosed(organisationId: string, now: number = Date.no
 }
 
 /** The guard in front of every write. */
-export async function assertWritesOpen(organisationId: string, now: number = Date.now()): Promise<void> {
+export async function assertWritesOpen(
+  organisationId: string,
+  now: number = Date.now(),
+): Promise<void> {
   if (await writesClosed(organisationId, now)) {
     throw new ServiceError(
       "maintenance",
@@ -63,7 +72,9 @@ export async function closeWrites(
   options: { wait?: (ms: number) => Promise<void> } = {},
 ): Promise<void> {
   const id = organisationId.toLowerCase();
-  const wait = options.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const wait =
+    options.wait ??
+    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   // A final run without a rehearsal has no row yet; the run writes its own checksum over the empty one.
   await db.$executeRaw`
     INSERT INTO access_migration (organisation_id, export_checksum, report)

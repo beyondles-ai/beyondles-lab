@@ -15,7 +15,12 @@ import { db } from "@/lib/db";
 import * as rule from "@/lib/platform-client/core/access-list";
 
 import { seed } from "../access-kit";
-import { assertPerfDatabase, database, transactionsOf, type Line } from "./bench";
+import {
+  assertPerfDatabase,
+  database,
+  transactionsOf,
+  type Line,
+} from "./bench";
 import { measureDialog } from "./measure-dialog";
 import { measureCrowd, measureLists } from "./measure-lists";
 import { measureMigration } from "./measure-migration";
@@ -27,25 +32,42 @@ const THINGS = 100_000;
 
 async function main(): Promise<number> {
   const wanted = process.argv.slice(2);
-  const unknown = wanted.filter((name) => !(PARTS as readonly string[]).includes(name));
-  if (unknown.length > 0) throw new Error(`Unknown part: ${unknown.join(", ")}. Known: ${PARTS.join(", ")}`);
+  const unknown = wanted.filter(
+    (name) => !(PARTS as readonly string[]).includes(name),
+  );
+  if (unknown.length > 0)
+    throw new Error(
+      `Unknown part: ${unknown.join(", ")}. Known: ${PARTS.join(", ")}`,
+    );
   const parts = new Set(wanted.length === 0 ? PARTS : wanted);
   const pool = database();
   const run = transactionsOf(pool);
   try {
     const name = await assertPerfDatabase(pool);
-    await pool.query(`INSERT INTO organisations (id, slug, name, "updatedAt") VALUES ($1, 'perf', 'Perf', now()) ON CONFLICT (id) DO NOTHING`, [PERF_ORG]);
-    const { rows } = await pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM note_sections WHERE "organisationId" = $1`, [PERF_ORG]);
+    await pool.query(
+      `INSERT INTO organisations (id, slug, name, "updatedAt") VALUES ($1, 'perf', 'Perf', now()) ON CONFLICT (id) DO NOTHING`,
+      [PERF_ORG],
+    );
+    const { rows } = await pool.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM note_sections WHERE "organisationId" = $1`,
+      [PERF_ORG],
+    );
     if (rows[0]!.n < THINGS) {
       const start = performance.now();
       await seed(run, rule, accessRegistry, PERF_ORG, {
-        type: "note", contained: "note_section", things: THINGS,
+        type: "note",
+        contained: "note_section",
+        things: THINGS,
         row: (type, n) => ({
-          title: `Item ${n}`, body: "Text of the load test. ".repeat(20), updatedAt: new Date(Date.UTC(2026, 0, 1) + n * 60_000).toISOString(),
+          title: `Item ${n}`,
+          body: "Text of the load test. ".repeat(20),
+          updatedAt: new Date(Date.UTC(2026, 0, 1) + n * 60_000).toISOString(),
           ...(type === "note" ? { visibility: "PRIVATE" } : {}),
         }),
       });
-      console.log(`filled ${name} in ${Math.round((performance.now() - start) / 1000)} s`);
+      console.log(
+        `filled ${name} in ${Math.round((performance.now() - start) / 1000)} s`,
+      );
     }
     await pool.query("VACUUM ANALYZE notes");
     await pool.query("VACUUM ANALYZE note_sections");
@@ -68,18 +90,25 @@ async function main(): Promise<number> {
 const COMPARED = /: (plain filter|listPlan, cap \d+|shortened keys)$/;
 
 function print(lines: readonly Line[]): number {
-  const ms = (value: number) => (value < 1 ? value.toFixed(4) : value.toFixed(1));
+  const ms = (value: number) =>
+    value < 1 ? value.toFixed(4) : value.toFixed(1);
   let missed = 0;
   let extreme = 0;
-  console.log("| Measurement | mean ms | p95 ms | budget ms | errors | |\n|---|---|---|---|---|---|");
+  console.log(
+    "| Measurement | mean ms | p95 ms | budget ms | errors | |\n|---|---|---|---|---|---|",
+  );
   for (const { what, mean, p95, budget, errors, note } of lines) {
     const over = budget !== undefined && p95 > budget;
     const counts = over && !COMPARED.test(what);
     if (errors > 0 || (counts && !what.includes("extreme"))) missed += 1;
     else if (counts) extreme += 1;
-    console.log(`| ${what}${over ? " **over**" : ""} | ${ms(mean)} | ${ms(p95)} | ${budget ?? ""} | ${errors} | ${note ?? ""} |`);
+    console.log(
+      `| ${what}${over ? " **over**" : ""} | ${ms(mean)} | ${ms(p95)} | ${budget ?? ""} | ${errors} | ${note ?? ""} |`,
+    );
   }
-  console.log(`${missed} budgets missed, and ${extreme} more by the extreme person or thing.`);
+  console.log(
+    `${missed} budgets missed, and ${extreme} more by the extreme person or thing.`,
+  );
   return missed === 0 ? 0 : 1;
 }
 
@@ -88,7 +117,9 @@ main().then(
     process.exitCode = code;
   },
   (error: unknown) => {
-    console.error(`perf: ${error instanceof Error ? error.message : "unknown error"}`);
+    console.error(
+      `perf: ${error instanceof Error ? error.message : "unknown error"}`,
+    );
     process.exitCode = 1;
   },
 );

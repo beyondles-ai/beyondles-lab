@@ -18,8 +18,16 @@ import type { JobOutcome } from "@/server/jobs/run-job";
 export async function accessPurgeJob(now: Date): Promise<JobOutcome> {
   const due = { purgeAfter: { lt: now } };
   const rows = [
-    ...(await db.note.findMany({ where: due, distinct: ["organisationId"], select: { organisationId: true } })),
-    ...(await db.noteSection.findMany({ where: due, distinct: ["organisationId"], select: { organisationId: true } })),
+    ...(await db.note.findMany({
+      where: due,
+      distinct: ["organisationId"],
+      select: { organisationId: true },
+    })),
+    ...(await db.noteSection.findMany({
+      where: due,
+      distinct: ["organisationId"],
+      select: { organisationId: true },
+    })),
   ];
   const counts = { purged: 0, skipped: 0, waiting: 0 };
   for (const organisationId of new Set(rows.map((row) => row.organisationId))) {

@@ -10,7 +10,10 @@ import type { MigrationMap, SqlExecutor, TodayThing } from "../access-kit";
  */
 type Row = TodayThing & { visibility: string; collectionId: string | null };
 
-async function notes(sql: SqlExecutor, organisationId: string): Promise<TodayThing[]> {
+async function notes(
+  sql: SqlExecutor,
+  organisationId: string,
+): Promise<TodayThing[]> {
   return sql.query<Row>(
     `SELECT id, "ownerUserId", visibility::text AS visibility, "collectionId" FROM notes WHERE "organisationId" = $1 ORDER BY id`,
     [organisationId],
@@ -18,7 +21,10 @@ async function notes(sql: SqlExecutor, organisationId: string): Promise<TodayThi
 }
 
 /** A section has no container of its own: whoever sees the note sees it. So it follows the note's list. */
-async function sections(sql: SqlExecutor, organisationId: string): Promise<TodayThing[]> {
+async function sections(
+  sql: SqlExecutor,
+  organisationId: string,
+): Promise<TodayThing[]> {
   return sql.query<TodayThing>(
     `SELECT id, "ownerUserId", "noteId" AS "parentId" FROM note_sections WHERE "organisationId" = $1 ORDER BY id`,
     [organisationId],

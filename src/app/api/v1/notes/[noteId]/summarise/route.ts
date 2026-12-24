@@ -11,7 +11,10 @@ export const dynamic = "force-dynamic";
 
 type Context = { params: Promise<{ noteId: string }> };
 
-export async function POST(request: Request, context: Context): Promise<Response> {
+export async function POST(
+  request: Request,
+  context: Context,
+): Promise<Response> {
   return withErrorEnvelope(async () => {
     const actor = await openMachineDoor(request, "summariseNote");
     const { noteId } = await context.params;

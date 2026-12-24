@@ -2,9 +2,16 @@ import "server-only";
 
 import type { Prisma } from "@prisma/client";
 
-import { collectAfterCommit, runAfterCommit, type AfterCommit } from "@/lib/access/after-commit";
+import {
+  collectAfterCommit,
+  runAfterCommit,
+  type AfterCommit,
+} from "@/lib/access/after-commit";
 import { db } from "@/lib/db";
-import { fromPrisma, type SqlExecutor } from "@/lib/platform-client/core/access-list";
+import {
+  fromPrisma,
+  type SqlExecutor,
+} from "@/lib/platform-client/core/access-list";
 
 /** Prisma's default is 5 s; a list with many entries writes several rows per entry. */
 const TIMEOUT_MS = 15_000;

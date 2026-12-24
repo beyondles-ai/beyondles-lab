@@ -260,7 +260,12 @@ export const FUNCTIONS = {
     service: "note-sections",
     area: "notes",
     scopes: ["read"],
-    access: { kind: "thing", type: "note_section", level: "see", idParam: "sectionId" },
+    access: {
+      kind: "thing",
+      type: "note_section",
+      level: "see",
+      idParam: "sectionId",
+    },
     screen: { page: "/notes/sections/[sectionId]" },
     rest: {
       method: "GET",
@@ -296,7 +301,12 @@ export const FUNCTIONS = {
     service: "note-sections",
     area: "notes",
     scopes: ["write"],
-    access: { kind: "thing", type: "note_section", level: "change", idParam: "sectionId" },
+    access: {
+      kind: "thing",
+      type: "note_section",
+      level: "change",
+      idParam: "sectionId",
+    },
     screen: { action: "updateNoteSectionAction" },
     rest: {
       method: "PATCH",
@@ -312,7 +322,12 @@ export const FUNCTIONS = {
     service: "note-sections",
     area: "notes",
     scopes: ["write", "notes:delete"],
-    access: { kind: "thing", type: "note_section", level: "change", idParam: "sectionId" },
+    access: {
+      kind: "thing",
+      type: "note_section",
+      level: "change",
+      idParam: "sectionId",
+    },
     screen: { action: "deleteNoteSectionAction" },
     rest: {
       method: "DELETE",
@@ -334,8 +349,7 @@ export const FUNCTIONS = {
         "The page for people without a sign-in; a program reads the note with GET /api/v1/notes/{noteId}.",
     },
     mcp: {
-      excluded:
-        "The page for people without a sign-in; agents use get_note.",
+      excluded: "The page for people without a sign-in; agents use get_note.",
     },
     memory: NOTES_ARE_RAW_MATERIAL,
   },

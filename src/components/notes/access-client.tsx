@@ -19,7 +19,15 @@ import { LAB_KEY, LAB_NAME } from "@/lib/lab";
 import { SUPPORT_MAILTO } from "@/lib/suite-url";
 
 /** The button "Access" of a note or a section. The dialog asks the server for everything it shows. */
-export function ThingAccessButton({ type, id, linkUrl }: { type: AccessType; id: string; linkUrl: string }) {
+export function ThingAccessButton({
+  type,
+  id,
+  linkUrl,
+}: {
+  type: AccessType;
+  id: string;
+  linkUrl: string;
+}) {
   const router = useRouter();
   return (
     <AccessButton
@@ -46,14 +54,28 @@ export function LockedThing({
   details: LockedDetails | NotAvailable;
   way: { al: string } | { via: string };
 }) {
-  const props = { thing: { product: LAB_KEY, type, id }, details, endpoint: accessEndpoint };
-  return "al" in way ? <LockedPage {...props} al={way.al} /> : <LockedItem {...props} via={way.via} />;
+  const props = {
+    thing: { product: LAB_KEY, type, id },
+    details,
+    endpoint: accessEndpoint,
+  };
+  return "al" in way ? (
+    <LockedPage {...props} al={way.al} />
+  ) : (
+    <LockedItem {...props} via={way.via} />
+  );
 }
 
 const Owners = createContext<OwnerLabels>({});
 
 /** Asks once for the owners of a whole list; `NoteOwner` shows one of them. */
-export function NoteOwners({ ids, children }: { ids: string[]; children: ReactNode }) {
+export function NoteOwners({
+  ids,
+  children,
+}: {
+  ids: string[];
+  children: ReactNode;
+}) {
   const owners = useOwnerLabels(
     accessEndpoint,
     ids.map((id) => ({ type: "note", id })),
@@ -63,5 +85,7 @@ export function NoteOwners({ ids, children }: { ids: string[]; children: ReactNo
 
 /** Whose note it is. Nothing on own notes and until the names are there. */
 export function NoteOwner({ id }: { id: string }) {
-  return <OwnerLabel thing={{ type: "note", id }} owners={useContext(Owners)} />;
+  return (
+    <OwnerLabel thing={{ type: "note", id }} owners={useContext(Owners)} />
+  );
 }

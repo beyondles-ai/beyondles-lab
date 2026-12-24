@@ -3,8 +3,14 @@ import "server-only";
 import { AsyncLocalStorage } from "node:async_hooks";
 
 import { writesClosed } from "@/lib/access/maintenance";
-import { AccessUnavailableError, type Caller } from "@/lib/platform-client/core/access-list";
-import type { AccessServiceConfig, RouteHandlers } from "@/lib/platform-client/next/access-routes";
+import {
+  AccessUnavailableError,
+  type Caller,
+} from "@/lib/platform-client/core/access-list";
+import type {
+  AccessServiceConfig,
+  RouteHandlers,
+} from "@/lib/platform-client/next/access-routes";
 
 /**
  * Closed writes at the access routes (src/lib/access/maintenance.ts). The
@@ -19,7 +25,10 @@ import type { AccessServiceConfig, RouteHandlers } from "@/lib/platform-client/n
  * as the shared one does (`next build` checks this, `npm run typecheck` alone
  * does not).
  */
-export type PathHandler = (request: Request, context: { params: Promise<{ path: string[] }> }) => Promise<Response>;
+export type PathHandler = (
+  request: Request,
+  context: { params: Promise<{ path: string[] }> },
+) => Promise<Response>;
 export type PathHandlers = Record<keyof RouteHandlers, PathHandler>;
 
 interface Note {
@@ -29,28 +38,43 @@ interface Note {
 const current = new AsyncLocalStorage<Note>();
 
 /** POST routes that only read. Everything else that is no GET writes. */
-const READING = /^(labels|[^/]+\/[^/]+\/preview|consents\/(check|used)|things\/summary|references\/check|owned-shared)$/;
+const READING =
+  /^(labels|[^/]+\/[^/]+\/preview|consents\/(check|used)|things\/summary|references\/check|owned-shared)$/;
 
 function maintenance(): Response {
-  const message = "Changes are paused for a few minutes while your organisation's sharing settings are being moved. Try again in a few minutes.";
-  return new Response(JSON.stringify({ success: false, error: { code: "MAINTENANCE", message } }), {
-    status: 503,
-    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Retry-After": "120" },
-  });
+  const message =
+    "Changes are paused for a few minutes while your organisation's sharing settings are being moved. Try again in a few minutes.";
+  return new Response(
+    JSON.stringify({ success: false, error: { code: "MAINTENANCE", message } }),
+    {
+      status: 503,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Retry-After": "120",
+      },
+    },
+  );
 }
 
 /** Throws in a writing request while the writes of this organisation are closed. */
-export async function assertRouteMayWrite(organisationId: string): Promise<void> {
+export async function assertRouteMayWrite(
+  organisationId: string,
+): Promise<void> {
   const note = current.getStore();
   if (!note?.writes || !(await writesClosed(organisationId))) return;
   note.closed = true;
-  throw new AccessUnavailableError("Writes are closed while the organisation moves to the access lists.");
+  throw new AccessUnavailableError(
+    "Writes are closed while the organisation moves to the access lists.",
+  );
 }
 
 type Asked<A extends unknown[], T> = (...input: A) => Promise<T | null>;
 
 /** A proof that names a caller, asked about its organisation right away. */
-export function callerMayWrite<A extends unknown[]>(prove: Asked<A, Caller>): Asked<A, Caller> {
+export function callerMayWrite<A extends unknown[]>(
+  prove: Asked<A, Caller>,
+): Asked<A, Caller> {
   return async (...input) => {
     const caller = await prove(...input);
     if (caller !== null) await assertRouteMayWrite(caller.organisationId);
@@ -59,7 +83,9 @@ export function callerMayWrite<A extends unknown[]>(prove: Asked<A, Caller>): As
 }
 
 /** The proofs of the service routes with the same question. */
-export function serviceMayWrite(service: AccessServiceConfig): AccessServiceConfig {
+export function serviceMayWrite(
+  service: AccessServiceConfig,
+): AccessServiceConfig {
   return {
     ...service,
     serviceToken: async (token) => {
@@ -79,7 +105,9 @@ export function serviceMayWrite(service: AccessServiceConfig): AccessServiceConf
 /** The organisation of an offboarding step stands in the body alone; read only behind the platform's key. */
 async function organisationOf(request: Request): Promise<string | null> {
   try {
-    const { organisationId } = (await request.clone().json()) as { organisationId?: unknown };
+    const { organisationId } = (await request.clone().json()) as {
+      organisationId?: unknown;
+    };
     return typeof organisationId === "string" ? organisationId : null;
   } catch {
     // No readable body: the handler answers 400.
@@ -96,16 +124,31 @@ export function guarded(
   const guard =
     (method: keyof RouteHandlers): PathHandler =>
     async (request, context) => {
-      const path = new URL(request.url).pathname.slice(basePath.length + 1).replace(/\/+$/, "");
-      const note: Note = { writes: method !== "GET" && !READING.test(path), closed: false };
+      const path = new URL(request.url).pathname
+        .slice(basePath.length + 1)
+        .replace(/\/+$/, "");
+      const note: Note = {
+        writes: method !== "GET" && !READING.test(path),
+        closed: false,
+      };
       return current.run(note, async () => {
-        if (note.writes && bodyNamesOrganisation !== undefined && (await bodyNamesOrganisation(request))) {
+        if (
+          note.writes &&
+          bodyNamesOrganisation !== undefined &&
+          (await bodyNamesOrganisation(request))
+        ) {
           const organisationId = await organisationOf(request);
-          if (organisationId !== null && (await writesClosed(organisationId))) return maintenance();
+          if (organisationId !== null && (await writesClosed(organisationId)))
+            return maintenance();
         }
         const response = await handlers[method](request, context);
         return note.closed ? maintenance() : response;
       });
     };
-  return { GET: guard("GET"), POST: guard("POST"), PUT: guard("PUT"), DELETE: guard("DELETE") };
+  return {
+    GET: guard("GET"),
+    POST: guard("POST"),
+    PUT: guard("PUT"),
+    DELETE: guard("DELETE"),
+  };
 }

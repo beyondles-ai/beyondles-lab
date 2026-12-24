@@ -18,12 +18,22 @@ import { ServiceError } from "@/lib/service-errors";
  * the owner and the capability alone, which is narrower and can be widened.
  */
 async function circleOf(caller: Caller): Promise<CapabilityCircle | null> {
-  if (caller.callerKind !== "run" || caller.reach !== "org" || caller.capabilityId === null) return null;
+  if (
+    caller.callerKind !== "run" ||
+    caller.reach !== "org" ||
+    caller.capabilityId === null
+  )
+    return null;
   try {
-    return await accessPlatform().capabilityCircle(caller.organisationId, caller.capabilityId);
+    return await accessPlatform().capabilityCircle(
+      caller.organisationId,
+      caller.capabilityId,
+    );
   } catch (error) {
     if (!(error instanceof AccessUnavailableError)) throw error;
-    console.warn(`[access] circle=unavailable capability=${caller.capabilityId}: created for its owner only.`);
+    console.warn(
+      `[access] circle=unavailable capability=${caller.capabilityId}: created for its owner only.`,
+    );
     return null;
   }
 }
@@ -38,7 +48,8 @@ export async function ownershipOfNew(
   type: AccessType,
   options: { insideParent: boolean; companyWide?: boolean },
 ): Promise<Ownership> {
-  const machine = caller.callerKind === "key" || caller.callerKind === "service";
+  const machine =
+    caller.callerKind === "key" || caller.callerKind === "service";
   const circle = options.insideParent ? null : await circleOf(caller);
   try {
     return ownershipForCreate(accessRegistry, caller, {
@@ -50,7 +61,10 @@ export async function ownershipOfNew(
   } catch (error) {
     // A caller nothing can belong to. Every other mistake is one of this code.
     if (error instanceof AccessUsageError && error.code === "NO_CREATE_RULE") {
-      throw new ServiceError("forbidden", "This credential cannot create anything here.");
+      throw new ServiceError(
+        "forbidden",
+        "This credential cannot create anything here.",
+      );
     }
     throw error;
   }

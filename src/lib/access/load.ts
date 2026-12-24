@@ -34,9 +34,18 @@ export async function openThing(
   type: AccessType,
   id: string,
 ): Promise<OpenedThing | null> {
-  const loaded = await loadThing(sql, accessRegistry, { type, id, organisationId: caller.organisationId });
+  const loaded = await loadThing(sql, accessRegistry, {
+    type,
+    id,
+    organisationId: caller.organisationId,
+  });
   if (loaded === null) return null;
-  const level = levelOf(loaded.thing, caller.organisationId, caller, loaded.parent);
+  const level = levelOf(
+    loaded.thing,
+    caller.organisationId,
+    caller,
+    loaded.parent,
+  );
   return level === null ? null : { ...loaded, level };
 }
 

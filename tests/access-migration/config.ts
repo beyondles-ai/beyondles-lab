@@ -30,27 +30,46 @@ const REPOSITORY = path.resolve(__dirname, "..", "..");
 /** The folder holds the ids of people: never a place that git could pick up. */
 export function workFolder(env: Env): string {
   const named = env.ACCESS_KIT_FOLDER?.trim();
-  if (!named) throw new Error("ACCESS_KIT_FOLDER is not set. Name a folder outside the repository.");
+  if (!named)
+    throw new Error(
+      "ACCESS_KIT_FOLDER is not set. Name a folder outside the repository.",
+    );
   const folder = path.resolve(named);
   const from = path.relative(REPOSITORY, folder);
   if (from === "" || (!from.startsWith("..") && !path.isAbsolute(from))) {
-    throw new Error("ACCESS_KIT_FOLDER lies in the repository. It holds the ids of people: name a folder outside it.");
+    throw new Error(
+      "ACCESS_KIT_FOLDER lies in the repository. It holds the ids of people: name a folder outside it.",
+    );
   }
   return folder;
 }
 
 /** `GET /api/access/orgs/:org/export-for-migration`, with this Lab's own service key. */
-export async function fetchExport(organisationId: string, ask: typeof fetch = fetch): Promise<PlatformExport> {
+export async function fetchExport(
+  organisationId: string,
+  ask: typeof fetch = fetch,
+): Promise<PlatformExport> {
   const door = readDoorConfig();
-  if (door === null) throw new Error("PLATFORM_API_URL and PLATFORM_API_KEY are needed for the export of the platform.");
-  const answer = await ask(`${door.baseUrl.replace(/\/+$/, "")}/api/access/orgs/${organisationId}/export-for-migration`, {
-    headers: { "X-API-Key": door.apiKey },
-    redirect: "manual",
-    signal: AbortSignal.timeout(120_000),
-  });
-  const body = (await answer.json().catch(() => null)) as { success?: boolean; data?: PlatformExport } | null;
+  if (door === null)
+    throw new Error(
+      "PLATFORM_API_URL and PLATFORM_API_KEY are needed for the export of the platform.",
+    );
+  const answer = await ask(
+    `${door.baseUrl.replace(/\/+$/, "")}/api/access/orgs/${organisationId}/export-for-migration`,
+    {
+      headers: { "X-API-Key": door.apiKey },
+      redirect: "manual",
+      signal: AbortSignal.timeout(120_000),
+    },
+  );
+  const body = (await answer.json().catch(() => null)) as {
+    success?: boolean;
+    data?: PlatformExport;
+  } | null;
   if (!answer.ok || body?.success !== true || body.data === undefined) {
-    throw new Error(`The platform gave no export (${answer.status}). Nothing was changed.`);
+    throw new Error(
+      `The platform gave no export (${answer.status}). Nothing was changed.`,
+    );
   }
   return body.data;
 }
@@ -78,7 +97,10 @@ export function transactions(pool: Pool): rule.RunInTransaction {
 
 export function accessKitConfig(env: Env, pool: Pool): AccessKitConfig {
   const transaction = () => transactions(pool);
-  const [labUrl, askers] = [env.ACCESS_KIT_LAB_URL?.trim(), env.ACCESS_KIT_ASKERS?.trim()];
+  const [labUrl, askers] = [
+    env.ACCESS_KIT_LAB_URL?.trim(),
+    env.ACCESS_KIT_ASKERS?.trim(),
+  ];
   return {
     rule,
     registry: accessRegistry,
@@ -86,7 +108,10 @@ export function accessKitConfig(env: Env, pool: Pool): AccessKitConfig {
     map: MIGRATION_MAP,
     transaction,
     fetchExport: (organisationId) => fetchExport(organisationId),
-    maintenance: { close: (organisationId) => closeWrites(organisationId), open: openWrites },
+    maintenance: {
+      close: (organisationId) => closeWrites(organisationId),
+      open: openWrites,
+    },
     workFolder: workFolder(env),
     kitFolder: path.join(REPOSITORY, "tests", "access-kit"),
     labPrincipals,
@@ -98,7 +123,15 @@ export function accessKitConfig(env: Env, pool: Pool): AccessKitConfig {
           [organisationId],
         )
       ).map(({ id }) => id),
-    ...(labUrl && askers ? { record: recordWorld({ labUrl, askers: readAskers(askers), transaction }) } : {}),
+    ...(labUrl && askers
+      ? {
+          record: recordWorld({
+            labUrl,
+            askers: readAskers(askers),
+            transaction,
+          }),
+        }
+      : {}),
     seed: {
       type: "note",
       contained: "note_section",

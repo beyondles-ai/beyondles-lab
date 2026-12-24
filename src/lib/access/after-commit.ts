@@ -25,7 +25,11 @@ export function collectAfterCommit(sql: SqlExecutor): AfterCommit {
  * place of the first. `false` = this transaction is not one of
  * `withAccessTx` (a migration script), so nothing will run.
  */
-export function afterCommit(sql: SqlExecutor, key: string, step: () => Promise<void>): boolean {
+export function afterCommit(
+  sql: SqlExecutor,
+  key: string,
+  step: () => Promise<void>,
+): boolean {
   const steps = waiting.get(sql);
   steps?.set(key, step);
   return steps !== undefined;
@@ -37,7 +41,9 @@ export async function runAfterCommit(steps: AfterCommit): Promise<void> {
     try {
       await step();
     } catch (error) {
-      console.error(`[access] after_commit=failed step=${key} reason=${error instanceof Error ? error.name : "unknown"}`);
+      console.error(
+        `[access] after_commit=failed step=${key} reason=${error instanceof Error ? error.name : "unknown"}`,
+      );
     }
   }
 }

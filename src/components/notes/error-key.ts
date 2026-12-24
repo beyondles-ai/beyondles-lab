@@ -14,4 +14,5 @@ const KNOWN: ReadonlySet<string> = new Set([
 ]);
 
 /** The message key for a code of the one mapping (`actionErrorCode`). An unknown code never reaches the page. */
-export const errorKeyOf = (code: string): string => (KNOWN.has(code) ? code : "internal_error");
+export const errorKeyOf = (code: string): string =>
+  KNOWN.has(code) ? code : "internal_error";

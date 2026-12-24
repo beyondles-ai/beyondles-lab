@@ -1,7 +1,16 @@
 import { randomUUID } from "node:crypto";
 
 import { Client } from "pg";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import { PLATFORM, signToken, type TestClaims } from "../support/on-behalf";
 import { APP, KEYS, accessWorld, setWorldEnv } from "./access-world";
@@ -14,15 +23,24 @@ import { dropOrg, seedOrg, type SeededOrg } from "./seed";
  * (HOST-CONTRACT 9.9): the real route files, sessions, tokens and rows. Only
  * the Suite and the platform are played, at the network.
  */
-const h = vi.hoisted(() => ({ token: null as string | null, forgotten: [] as string[] }));
+const h = vi.hoisted(() => ({
+  token: null as string | null,
+  forgotten: [] as string[],
+}));
 vi.mock("server-only", () => ({}));
 vi.mock("next/headers", () => ({
-  cookies: async () => ({ get: (name: string) => (/token/.test(name) && h.token !== null ? { name, value: h.token } : undefined) }),
+  cookies: async () => ({
+    get: (name: string) =>
+      /token/.test(name) && h.token !== null
+        ? { name, value: h.token }
+        : undefined,
+  }),
   headers: async () => new Headers(),
 }));
 vi.mock("@/lib/platform/memory", async (original) => ({
   ...(await original<typeof import("@/lib/platform/memory")>()),
-  forgetDeletedObjects: async (_org: string, refs: string[]) => void h.forgotten.push(...refs),
+  forgetDeletedObjects: async (_org: string, refs: string[]) =>
+    void h.forgotten.push(...refs),
 }));
 
 const url = testDatabaseUrl();
@@ -30,17 +48,21 @@ if (url) process.env.DATABASE_URL = url;
 setWorldEnv();
 
 const { db } = await import("@/lib/db");
-const { forgetMaintenance, openWrites, closeWrites } = await import("@/lib/access/maintenance");
+const { forgetMaintenance, openWrites, closeWrites } =
+  await import("@/lib/access/maintenance");
 const { setAccessLoop } = await import("@/lib/access/loop");
-const { deliverAccessEvents, startAccessOutboxLoop } = await import("@/lib/platform-client/core/access-list");
+const { deliverAccessEvents, startAccessOutboxLoop } =
+  await import("@/lib/platform-client/core/access-list");
 const { __clearAccessCacheForTests } = await import("@/lib/platform/access");
 const { __clearGateCacheForTests } = await import("@/lib/platform-access");
 const { __clearIntrospectionCacheForTests } = await import("@/lib/auth");
 const { __resetOboDoorForTests } = await import("@/lib/tool-door/obo-door");
-const { accessOutboxInput, startAccessOutbox } = await import("@/server/access/outbox");
+const { accessOutboxInput, startAccessOutbox } =
+  await import("@/server/access/outbox");
 const access = await import("@/app/api/access/[...path]/route");
 const service = await import("@/app/api/platform/access/[...path]/route");
-const offboarding = await import("@/app/api/platform/offboarding/[...path]/route");
+const offboarding =
+  await import("@/app/api/platform/offboarding/[...path]/route");
 
 type Method = "GET" | "POST" | "PUT" | "DELETE";
 interface Answer {
@@ -52,7 +74,13 @@ interface Answer {
 
 describe.skipIf(!url)("the access routes", () => {
   const client = new Client({ connectionString: url });
-  const [anna, ben, cem, admin, outsider] = [randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+  const [anna, ben, cem, admin, outsider] = [
+    randomUUID(),
+    randomUUID(),
+    randomUUID(),
+    randomUUID(),
+    randomUUID(),
+  ];
   let org: SeededOrg;
   let other: SeededOrg;
   const world = accessWorld(() => org.id);
@@ -61,30 +89,81 @@ describe.skipIf(!url)("the access routes", () => {
     const text = await response.text();
     expect(text).not.toMatch(/access_?keys/i);
     expect(response.headers.get("cache-control")).toBe("no-store");
-    const body = JSON.parse(text) as { data?: Record<string, unknown>; error?: { code: string } };
-    return { status: response.status, text, code: body.error?.code, data: body.data ?? {} };
+    const body = JSON.parse(text) as {
+      data?: Record<string, unknown>;
+      error?: { code: string };
+    };
+    return {
+      status: response.status,
+      text,
+      code: body.error?.code,
+      data: body.data ?? {},
+    };
   };
-  const send = (file: Record<Method, (request: Request, context: { params: Promise<{ path: string[] }> }) => Promise<Response>>, base: string) =>
-    async (method: Method, path: string, body?: unknown, headers: Record<string, string> = {}) => {
+  const send =
+    (
+      file: Record<
+        Method,
+        (
+          request: Request,
+          context: { params: Promise<{ path: string[] }> },
+        ) => Promise<Response>
+      >,
+      base: string,
+    ) =>
+    async (
+      method: Method,
+      path: string,
+      body?: unknown,
+      headers: Record<string, string> = {},
+    ) => {
       const request = new Request(`${APP}${base}/${path}`, {
-        method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        method,
+        headers,
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
-      return read(await file[method](request, { params: Promise.resolve({ path: path.split("?")[0]!.split("/") }) }));
+      return read(
+        await file[method](request, {
+          params: Promise.resolve({ path: path.split("?")[0]!.split("/") }),
+        }),
+      );
     };
   const raw = send(access, "/api/access");
   /** A page of this Lab in the browser of a person. */
-  const as = (userId: string | null) => (method: Method, path: string, body?: unknown, headers: Record<string, string> = {}) => {
-    h.token = userId === null ? null : world.tokenOf(userId);
-    return raw(method, path, body, { "sec-fetch-site": "same-origin", ...headers });
-  };
+  const as =
+    (userId: string | null) =>
+    (
+      method: Method,
+      path: string,
+      body?: unknown,
+      headers: Record<string, string> = {},
+    ) => {
+      h.token = userId === null ? null : world.tokenOf(userId);
+      return raw(method, path, body, {
+        "sec-fetch-site": "same-origin",
+        ...headers,
+      });
+    };
   const serve = send(service, "/api/platform/access");
   const step = send(offboarding, "/api/platform/offboarding");
-  const bearer = (claims: Partial<TestClaims>) => ({ authorization: `Bearer ${signToken({ aud: "examplelab", org: org.id, ...claims })}` });
-  const version = async (id: string) => (await db.note.findUniqueOrThrow({ where: { id } })).accessVersion;
+  const bearer = (claims: Partial<TestClaims>) => ({
+    authorization: `Bearer ${signToken({ aud: "examplelab", org: org.id, ...claims })}`,
+  });
+  const version = async (id: string) =>
+    (await db.note.findUniqueOrThrow({ where: { id } })).accessVersion;
   const levelsOf = async (id: string) =>
-    Object.fromEntries((await db.accessEntry.findMany({ where: { objectId: id } })).map((entry) => [entry.principal, entry.level]));
-  const note = (seed: Parameters<typeof seedThing>[2] = {}) => seedThing(client, org, { ownerUserId: anna, ...seed });
-  const eventsOf = (id: string) => db.accessEvent.findMany({ where: { objectId: id }, orderBy: { createdAt: "asc" } });
+    Object.fromEntries(
+      (await db.accessEntry.findMany({ where: { objectId: id } })).map(
+        (entry) => [entry.principal, entry.level],
+      ),
+    );
+  const note = (seed: Parameters<typeof seedThing>[2] = {}) =>
+    seedThing(client, org, { ownerUserId: anna, ...seed });
+  const eventsOf = (id: string) =>
+    db.accessEvent.findMany({
+      where: { objectId: id },
+      orderBy: { createdAt: "asc" },
+    });
 
   beforeAll(async () => {
     await client.connect();
@@ -92,11 +171,25 @@ describe.skipIf(!url)("the access routes", () => {
     other = await seedOrg(client);
   });
   beforeEach(() => {
-    world.people = new Map([[anna, {}], [ben, {}], [cem, {}], [admin, { admin: true }], [outsider, { noProduct: true }]]);
-    Object.assign(world, { platform: "ok", gate: true, sent: [], events: [], messages: [], also: () => undefined });
+    world.people = new Map([
+      [anna, {}],
+      [ben, {}],
+      [cem, {}],
+      [admin, { admin: true }],
+      [outsider, { noProduct: true }],
+    ]);
+    Object.assign(world, {
+      platform: "ok",
+      gate: true,
+      sent: [],
+      events: [],
+      messages: [],
+      also: () => undefined,
+    });
     h.forgotten = [];
     vi.stubGlobal("fetch", world.fetch);
-    for (const method of ["warn", "log", "error"] as const) vi.spyOn(console, method).mockImplementation(() => undefined);
+    for (const method of ["warn", "log", "error"] as const)
+      vi.spyOn(console, method).mockImplementation(() => undefined);
     __clearAccessCacheForTests();
     __clearGateCacheForTests();
     __clearIntrospectionCacheForTests();
@@ -118,85 +211,179 @@ describe.skipIf(!url)("the access routes", () => {
   describe("who may write", () => {
     it("nobody but a person at a page of this Lab: a bearer, a key next to the cookie, another site", async () => {
       const id = await note();
-      const patch = { expectedVersion: 1, set: [{ principal: `user:${cem}`, level: "see" }] };
+      const patch = {
+        expectedVersion: 1,
+        set: [{ principal: `user:${cem}`, level: "see" }],
+      };
       h.token = null;
       const token = { authorization: `Bearer ${world.tokenOf(anna)}` };
-      expect(await raw("PUT", `note/${id}`, patch, token)).toMatchObject({ status: 403, code: "HUMAN_ONLY" });
-      for (const header of [token, { "x-api-key": "examplelab_key" }, { "x-user-token": "t" }] as Record<string, string>[]) {
-        expect(await as(anna)("PUT", `note/${id}`, patch, header)).toMatchObject({ status: 403, code: "HUMAN_ONLY" });
+      expect(await raw("PUT", `note/${id}`, patch, token)).toMatchObject({
+        status: 403,
+        code: "HUMAN_ONLY",
+      });
+      for (const header of [
+        token,
+        { "x-api-key": "examplelab_key" },
+        { "x-user-token": "t" },
+      ] as Record<string, string>[]) {
+        expect(
+          await as(anna)("PUT", `note/${id}`, patch, header),
+        ).toMatchObject({ status: 403, code: "HUMAN_ONLY" });
       }
-      expect(await as(anna)("PUT", `note/${id}`, patch, { "sec-fetch-site": "cross-site" })).toMatchObject({ status: 403, code: "HUMAN_ONLY" });
+      expect(
+        await as(anna)("PUT", `note/${id}`, patch, {
+          "sec-fetch-site": "cross-site",
+        }),
+      ).toMatchObject({ status: 403, code: "HUMAN_ONLY" });
       expect(await eventsOf(id)).toEqual([]);
     });
 
     it("purging and emptying go the same way: never a key, a chat or a run", async () => {
-      const id = await note({ deletedAt: new Date(), deletedBy: anna, purgeAfter: new Date(Date.now() + 86_400_000) });
+      const id = await note({
+        deletedAt: new Date(),
+        deletedBy: anna,
+        purgeAfter: new Date(Date.now() + 86_400_000),
+      });
       h.token = null;
-      const run = bearer({ typ: "beyondles-obo-cap+jwt", scp: ["examplelab:write"], extra: { cap: randomUUID(), reach: `person:${anna}`, owner: anna, run: "r" } });
-      const chat = bearer({ typ: "beyondles-obo-via+jwt", sub: anna, role: "member", scp: ["examplelab:write"], extra: { via: { kind: "agent", id: "a" }, run: "r" } });
-      for (const header of [run, chat, { "x-api-key": "examplelab_key" }] as Record<string, string>[]) {
-        expect(await raw("POST", `trash/note/${id}/purge`, { confirm: true }, header)).toMatchObject({ status: 403, code: "HUMAN_ONLY" });
+      const run = bearer({
+        typ: "beyondles-obo-cap+jwt",
+        scp: ["examplelab:write"],
+        extra: {
+          cap: randomUUID(),
+          reach: `person:${anna}`,
+          owner: anna,
+          run: "r",
+        },
+      });
+      const chat = bearer({
+        typ: "beyondles-obo-via+jwt",
+        sub: anna,
+        role: "member",
+        scp: ["examplelab:write"],
+        extra: { via: { kind: "agent", id: "a" }, run: "r" },
+      });
+      for (const header of [
+        run,
+        chat,
+        { "x-api-key": "examplelab_key" },
+      ] as Record<string, string>[]) {
+        expect(
+          await raw(
+            "POST",
+            `trash/note/${id}/purge`,
+            { confirm: true },
+            header,
+          ),
+        ).toMatchObject({ status: 403, code: "HUMAN_ONLY" });
       }
       expect(await db.note.count({ where: { id } })).toBe(1);
     });
 
     it("answers 401 without a session, 403 without this Lab, 503 when nobody can tell", async () => {
       const id = await note();
-      expect(await as(null)("GET", `note/${id}`)).toMatchObject({ status: 401, code: "UNAUTHENTICATED" });
-      expect(await as(outsider)("GET", `note/${id}`)).toMatchObject({ status: 403, code: "FORBIDDEN" });
+      expect(await as(null)("GET", `note/${id}`)).toMatchObject({
+        status: 401,
+        code: "UNAUTHENTICATED",
+      });
+      expect(await as(outsider)("GET", `note/${id}`)).toMatchObject({
+        status: 403,
+        code: "FORBIDDEN",
+      });
       __clearAccessCacheForTests();
       world.platform = "down";
-      expect(await as(anna)("GET", `note/${id}`)).toMatchObject({ status: 503, code: "ACCESS_UNAVAILABLE" });
+      expect(await as(anna)("GET", `note/${id}`)).toMatchObject({
+        status: 503,
+        code: "ACCESS_UNAVAILABLE",
+      });
     });
   });
 
   it("an unknown id, a thing of another organisation and one without a level answer the same bytes", async () => {
-    const foreign = await seedThing(client, other, { ownerUserId: anna, title: "Secret title" });
+    const foreign = await seedThing(client, other, {
+      ownerUserId: anna,
+      title: "Secret title",
+    });
     const hidden = await note({ ownerUserId: ben, title: "Secret title" });
     const answers = [];
     for (const id of [randomUUID(), foreign, hidden]) {
       answers.push(await as(anna)("GET", `note/${id}`));
-      answers.push(await as(anna)("PUT", `note/${id}`, { expectedVersion: 1, set: [{ principal: `user:${cem}`, level: "see" }] }));
+      answers.push(
+        await as(anna)("PUT", `note/${id}`, {
+          expectedVersion: 1,
+          set: [{ principal: `user:${cem}`, level: "see" }],
+        }),
+      );
     }
-    expect(new Set(answers.map(({ status, text }) => `${status} ${text}`)).size).toBe(1);
+    expect(
+      new Set(answers.map(({ status, text }) => `${status} ${text}`)).size,
+    ).toBe(1);
     expect(answers[0]).toMatchObject({ status: 404, code: "NOT_FOUND" });
     expect(answers[0]!.text).not.toMatch(/Secret/);
   });
 
   it("one save: the list, the event, the deliverer, the message with its link, and The Brain forgets", async () => {
     const id = await note();
-    const loop = startAccessOutboxLoop({ ...accessOutboxInput(), everyMs: 3_600_000 });
+    const loop = startAccessOutboxLoop({
+      ...accessOutboxInput(),
+      everyMs: 3_600_000,
+    });
     setAccessLoop(loop);
     try {
-      const saved = await as(anna)("PUT", `note/${id}`, { expectedVersion: 1, set: [{ principal: `user:${ben}`, level: "see" }] });
+      const saved = await as(anna)("PUT", `note/${id}`, {
+        expectedVersion: 1,
+        set: [{ principal: `user:${ben}`, level: "see" }],
+      });
       expect([saved.status, saved.code]).toEqual([200, undefined]);
       expect(await levelsOf(id)).toEqual({ [`user:${ben}`]: "see" });
       expect(h.forgotten).toEqual([`note:${id}`]);
-      await vi.waitFor(async () => expect((await eventsOf(id)).every((event) => event.deliveredAt !== null)).toBe(true), 5_000);
+      await vi.waitFor(
+        async () =>
+          expect(
+            (await eventsOf(id)).every((event) => event.deliveredAt !== null),
+          ).toBe(true),
+        5_000,
+      );
     } finally {
       loop.stop();
     }
     const [event] = await eventsOf(id);
     expect(world.events.filter((one) => one === event!.id)).toHaveLength(1);
     const messages = world.messages.filter(({ link }) => link?.includes(id));
-    expect(messages).toMatchObject([{ userId: ben, type: "examplelab.access.shared" }]);
+    expect(messages).toMatchObject([
+      { userId: ben, type: "examplelab.access.shared" },
+    ]);
     expect(messages[0]!.link).toMatch(new RegExp(`^${APP}/notes/${id}\\?al=`));
   });
 
   it("a transfer and an accepted request also make The Brain forget", async () => {
     const id = await note({ entries: [[`user:${ben}`, "change"]] });
-    const moved = await as(anna)("PUT", `note/${id}`, { expectedVersion: await version(id), transferTo: `user:${ben}` });
+    const moved = await as(anna)("PUT", `note/${id}`, {
+      expectedVersion: await version(id),
+      transferTo: `user:${ben}`,
+    });
     expect([moved.status, moved.code]).toEqual([200, undefined]);
-    expect((await db.note.findUniqueOrThrow({ where: { id } })).ownerUserId).toBe(ben);
+    expect(
+      (await db.note.findUniqueOrThrow({ where: { id } })).ownerUserId,
+    ).toBe(ben);
     expect(h.forgotten).toEqual([`note:${id}`]);
 
     h.forgotten = [];
     const request = randomUUID();
     world.also = (path) => {
-      if (path.endsWith(`/requests/${request}/claim`)) return { claimId: "c", request: { type: "note", objectId: id, userId: cem, level: "see" } };
-      return path.includes(`/requests/${request}/`) ? { status: "approved" } : undefined;
+      if (path.endsWith(`/requests/${request}/claim`))
+        return {
+          claimId: "c",
+          request: { type: "note", objectId: id, userId: cem, level: "see" },
+        };
+      return path.includes(`/requests/${request}/`)
+        ? { status: "approved" }
+        : undefined;
     };
-    const decided = await as(ben)("POST", `note/${id}/requests/${request}/decision`, { approve: true, level: "see" });
+    const decided = await as(ben)(
+      "POST",
+      `note/${id}/requests/${request}/decision`,
+      { approve: true, level: "see" },
+    );
     expect([decided.status, decided.code]).toEqual([200, undefined]);
     expect((await levelsOf(id))[`user:${cem}`]).toBe("see");
     expect(h.forgotten).toEqual([`note:${id}`]);
@@ -206,151 +393,332 @@ describe.skipIf(!url)("the access routes", () => {
     const id = await note({ entries: [[`user:${ben}`, "see"]] });
     world.platform = "old";
     const at = await version(id);
-    expect(await as(anna)("PUT", `note/${id}`, { expectedVersion: at, set: [{ principal: `user:${cem}`, level: "see" }] })).toMatchObject({ status: 503 });
+    expect(
+      await as(anna)("PUT", `note/${id}`, {
+        expectedVersion: at,
+        set: [{ principal: `user:${cem}`, level: "see" }],
+      }),
+    ).toMatchObject({ status: 503 });
     expect(await levelsOf(id)).toEqual({ [`user:${ben}`]: "see" });
-    expect((await as(anna)("PUT", `note/${id}`, { expectedVersion: at, remove: [`user:${ben}`] })).status).toBe(200);
+    expect(
+      (
+        await as(anna)("PUT", `note/${id}`, {
+          expectedVersion: at,
+          remove: [`user:${ben}`],
+        })
+      ).status,
+    ).toBe(200);
     expect(await levelsOf(id)).toEqual({});
   });
 
   describe("the trash", () => {
     it("the owner restores; the list comes back as it was", async () => {
       const id = await note({ entries: [[`user:${ben}`, "change"]] });
-      expect((await as(ben)("POST", `note/${id}/trash`, { expectedVersion: await version(id) })).status).toBe(200);
+      expect(
+        (
+          await as(ben)("POST", `note/${id}/trash`, {
+            expectedVersion: await version(id),
+          })
+        ).status,
+      ).toBe(200);
       expect((await as(anna)("GET", `note/${id}`)).status).toBe(404);
       expect((await as(anna)("GET", "trash")).text).toContain(id);
       expect((await as(cem)("GET", "trash")).text).not.toContain(id);
-      expect(await as(cem)("POST", `trash/note/${id}/restore`, {})).toMatchObject({ status: 404 });
-      expect((await as(anna)("POST", `trash/note/${id}/restore`, {})).status).toBe(200);
+      expect(
+        await as(cem)("POST", `trash/note/${id}/restore`, {}),
+      ).toMatchObject({ status: 404 });
+      expect(
+        (await as(anna)("POST", `trash/note/${id}/restore`, {})).status,
+      ).toBe(200);
       expect(await levelsOf(id)).toEqual({ [`user:${ben}`]: "change" });
       expect((await as(ben)("GET", `note/${id}`)).status).toBe(200);
     });
 
     it("a note at the place of the Lab is purged by its admin only, and only with a confirmation", async () => {
       const id = await note({
-        ownerUserId: null, managedBy: org.place, entries: [[`org:${org.id}`, "change"]],
-        deletedAt: new Date(), deletedBy: ben, purgeAfter: new Date(Date.now() + 86_400_000),
+        ownerUserId: null,
+        managedBy: org.place,
+        entries: [[`org:${org.id}`, "change"]],
+        deletedAt: new Date(),
+        deletedBy: ben,
+        purgeAfter: new Date(Date.now() + 86_400_000),
       });
-      expect([403, 404]).toContain((await as(ben)("POST", `trash/note/${id}/purge`, { confirm: true })).status);
+      expect([403, 404]).toContain(
+        (await as(ben)("POST", `trash/note/${id}/purge`, { confirm: true }))
+          .status,
+      );
       const refused = await as(admin)("POST", `trash/note/${id}/purge`, {});
       expect(refused.status).toBeGreaterThanOrEqual(400);
       expect(await db.note.count({ where: { id } })).toBe(1);
-      const purged = await as(admin)("POST", `trash/note/${id}/purge`, { confirm: true });
+      const purged = await as(admin)("POST", `trash/note/${id}/purge`, {
+        confirm: true,
+      });
       expect([purged.status, purged.code]).toEqual([200, undefined]);
       expect(await db.note.count({ where: { id } })).toBe(0);
     });
   });
 
   it("a section moves only into a note the person may change", async () => {
-    const [from, to] = [await note(), await note({ ownerUserId: ben, entries: [[`user:${anna}`, "see"]] })];
+    const [from, to] = [
+      await note(),
+      await note({ ownerUserId: ben, entries: [[`user:${anna}`, "see"]] }),
+    ];
     const section = await seedThing(client, org, { noteId: from });
     const move = { expectedVersion: 1, toParentId: to };
-    const refused = await as(anna)("POST", `note_section/${section}/move`, move);
+    const refused = await as(anna)(
+      "POST",
+      `note_section/${section}/move`,
+      move,
+    );
     expect([403, 404]).toContain(refused.status);
-    expect((await db.noteSection.findUniqueOrThrow({ where: { id: section } })).noteId).toBe(from);
+    expect(
+      (await db.noteSection.findUniqueOrThrow({ where: { id: section } }))
+        .noteId,
+    ).toBe(from);
   });
 
   describe("the emergency route", () => {
     it("serves an organisation admin without this Lab, and nobody else", async () => {
-      const id = await note({ ownerUserId: null, managedBy: org.place, entries: [[`org:${org.id}`, "see"]] });
+      const id = await note({
+        ownerUserId: null,
+        managedBy: org.place,
+        entries: [[`org:${org.id}`, "see"]],
+      });
       world.people.set(admin, { admin: true, noProduct: true });
       world.gate = false;
       const body = { organisationWide: true };
-      expect(await as(anna)("POST", `note/${id}/emergency-unshare`, body)).toMatchObject({ status: 403, code: "FORBIDDEN" });
-      expect(await as(null)("POST", `note/${id}/emergency-unshare`, body)).toMatchObject({ status: 401 });
+      expect(
+        await as(anna)("POST", `note/${id}/emergency-unshare`, body),
+      ).toMatchObject({ status: 403, code: "FORBIDDEN" });
+      expect(
+        await as(null)("POST", `note/${id}/emergency-unshare`, body),
+      ).toMatchObject({ status: 401 });
       const token = { authorization: `Bearer ${world.tokenOf(admin)}` };
-      expect(await as(admin)("POST", `note/${id}/emergency-unshare`, body, token)).toMatchObject({ status: 403, code: "HUMAN_ONLY" });
+      expect(
+        await as(admin)("POST", `note/${id}/emergency-unshare`, body, token),
+      ).toMatchObject({ status: 403, code: "HUMAN_ONLY" });
       expect(await levelsOf(id)).toEqual({ [`org:${org.id}`]: "see" });
-      expect(await as(admin)("POST", `note/${id}/emergency-unshare`, body)).toMatchObject({ status: 200, data: { done: true } });
+      expect(
+        await as(admin)("POST", `note/${id}/emergency-unshare`, body),
+      ).toMatchObject({ status: 200, data: { done: true } });
       expect(await levelsOf(id)).toEqual({});
       // The answer never says whether there was such a thing.
-      expect(await as(admin)("POST", `note/${randomUUID()}/emergency-unshare`, body)).toMatchObject({ status: 200, data: { done: true } });
+      expect(
+        await as(admin)("POST", `note/${randomUUID()}/emergency-unshare`, body),
+      ).toMatchObject({ status: 200, data: { done: true } });
     });
 
     it("answers 503 when the platform is silent", async () => {
       world.platform = "down";
-      expect(await as(admin)("POST", `note/${randomUUID()}/emergency-unshare`, { organisationWide: true })).toMatchObject({ status: 503 });
+      expect(
+        await as(admin)("POST", `note/${randomUUID()}/emergency-unshare`, {
+          organisationWide: true,
+        }),
+      ).toMatchObject({ status: 503 });
     });
   });
 
   describe("the proofs of other services", () => {
-    const summary = () => ({ userId: anna, usedBy: [`thing:examplelab/note/${randomUUID()}`] });
-    const consent = () => ({ usedBy: `cap:${randomUUID()}`, usedByLabel: "A capability", circle: [], items: [] });
-    const person = (): TestClaims => ({ aud: "examplelab", org: org.id, sub: anna });
+    const summary = () => ({
+      userId: anna,
+      usedBy: [`thing:examplelab/note/${randomUUID()}`],
+    });
+    const consent = () => ({
+      usedBy: `cap:${randomUUID()}`,
+      usedByLabel: "A capability",
+      circle: [],
+      items: [],
+    });
+    const person = (): TestClaims => ({
+      aud: "examplelab",
+      org: org.id,
+      sub: anna,
+    });
 
     it("a service token has no person, no agent, no key and is no newer type", async () => {
-      expect((await serve("POST", "things/summary", summary(), bearer({}))).status).toBe(200);
+      expect(
+        (await serve("POST", "things/summary", summary(), bearer({}))).status,
+      ).toBe(200);
       const wrong: Record<string, string>[] = [
-        {}, { "x-api-key": KEYS.reassign }, { "x-api-key": KEYS.read }, bearer({ sub: anna }), bearer({ aud: "contentlab" }),
-        bearer({ agt: { id: "a", level: "organisation" } }), bearer({ key: randomUUID(), sub: anna, scp: ["examplelab:write"] }),
-        bearer({ typ: "beyondles-obo-cap+jwt", scp: [], extra: { cap: randomUUID(), reach: "org", run: "r" } }),
+        {},
+        { "x-api-key": KEYS.reassign },
+        { "x-api-key": KEYS.read },
+        bearer({ sub: anna }),
+        bearer({ aud: "contentlab" }),
+        bearer({ agt: { id: "a", level: "organisation" } }),
+        bearer({ key: randomUUID(), sub: anna, scp: ["examplelab:write"] }),
+        bearer({
+          typ: "beyondles-obo-cap+jwt",
+          scp: [],
+          extra: { cap: randomUUID(), reach: "org", run: "r" },
+        }),
         { authorization: `Bearer ${world.tokenOf(anna)}` },
       ];
-      for (const headers of wrong) expect(await serve("POST", "things/summary", summary(), headers)).toMatchObject({ status: 401, code: "UNAUTHENTICATED" });
+      for (const headers of wrong)
+        expect(
+          await serve("POST", "things/summary", summary(), headers),
+        ).toMatchObject({ status: 401, code: "UNAUTHENTICATED" });
     });
 
     it("a consent is given with a token that names an active person, never with one of an agent", async () => {
-      const wrong = [bearer({}), bearer({ sub: outsider }), bearer({ sub: randomUUID() }), bearer({ sub: anna, agt: { id: "a", level: "private", owner: anna } })];
-      for (const headers of wrong) expect(await serve("POST", "consents/register", consent(), headers)).toMatchObject({ status: 401 });
-      expect((await serve("POST", "consents/register", consent(), bearer(person()))).status).not.toBe(401);
+      const wrong = [
+        bearer({}),
+        bearer({ sub: outsider }),
+        bearer({ sub: randomUUID() }),
+        bearer({ sub: anna, agt: { id: "a", level: "private", owner: anna } }),
+      ];
+      for (const headers of wrong)
+        expect(
+          await serve("POST", "consents/register", consent(), headers),
+        ).toMatchObject({ status: 401 });
+      expect(
+        (await serve("POST", "consents/register", consent(), bearer(person())))
+          .status,
+      ).not.toBe(401);
       __clearAccessCacheForTests();
       world.platform = "down";
-      expect(await serve("POST", "consents/register", consent(), bearer(person()))).toMatchObject({ status: 503 });
+      expect(
+        await serve("POST", "consents/register", consent(), bearer(person())),
+      ).toMatchObject({ status: 503 });
     });
 
     it("the two keys of the platform open their own routes only", async () => {
-      await db.jobRun.deleteMany({ where: { name: { startsWith: "access-" } } });
-      const health = await serve("GET", "health", undefined, { "x-api-key": KEYS.read });
+      await db.jobRun.deleteMany({
+        where: { name: { startsWith: "access-" } },
+      });
+      const health = await serve("GET", "health", undefined, {
+        "x-api-key": KEYS.read,
+      });
       expect(health).toMatchObject({ status: 200, data: { keysDrift: 0 } });
-      for (const headers of [{}, { "x-api-key": KEYS.reassign }, { "x-api-key": "wrong" }, { "x-api-key": "" }, bearer({})] as Record<string, string>[]) {
-        expect(await serve("GET", "health", undefined, headers)).toMatchObject({ status: 401 });
+      for (const headers of [
+        {},
+        { "x-api-key": KEYS.reassign },
+        { "x-api-key": "wrong" },
+        { "x-api-key": "" },
+        bearer({}),
+      ] as Record<string, string>[]) {
+        expect(await serve("GET", "health", undefined, headers)).toMatchObject({
+          status: 401,
+        });
       }
-      const body = { caseId: randomUUID(), organisationId: org.id, userId: ben, adminUserId: admin, ordinaryMember: true };
-      for (const headers of [{}, { "x-api-key": KEYS.read }, { "x-api-key": "" }, bearer({})] as Record<string, string>[]) {
-        for (const path of ["inventory", "execute", "reinstate"]) expect(await step("POST", path, body, headers)).toMatchObject({ status: 401 });
+      const body = {
+        caseId: randomUUID(),
+        organisationId: org.id,
+        userId: ben,
+        adminUserId: admin,
+        ordinaryMember: true,
+      };
+      for (const headers of [
+        {},
+        { "x-api-key": KEYS.read },
+        { "x-api-key": "" },
+        bearer({}),
+      ] as Record<string, string>[]) {
+        for (const path of ["inventory", "execute", "reinstate"])
+          expect(await step("POST", path, body, headers)).toMatchObject({
+            status: 401,
+          });
       }
-      expect((await step("POST", "inventory", body, { "x-api-key": KEYS.reassign })).status).toBe(200);
+      expect(
+        (await step("POST", "inventory", body, { "x-api-key": KEYS.reassign }))
+          .status,
+      ).toBe(200);
     });
 
     it("an unset key refuses everybody", async () => {
       vi.stubEnv("PLATFORM_REASSIGN_KEY", "");
       vi.stubEnv("PLATFORM_EXPORT_KEY", "");
-      const body = { caseId: randomUUID(), organisationId: org.id, userId: ben };
-      expect(await step("POST", "execute", body, { "x-api-key": KEYS.reassign })).toMatchObject({ status: 401 });
-      expect(await serve("GET", "health", undefined, { "x-api-key": KEYS.read })).toMatchObject({ status: 401 });
+      const body = {
+        caseId: randomUUID(),
+        organisationId: org.id,
+        userId: ben,
+      };
+      expect(
+        await step("POST", "execute", body, { "x-api-key": KEYS.reassign }),
+      ).toMatchObject({ status: 401 });
+      expect(
+        await serve("GET", "health", undefined, { "x-api-key": KEYS.read }),
+      ).toMatchObject({ status: 401 });
       vi.unstubAllEnvs();
     });
 
     it("handing over needs the platform's key AND the person's own token", async () => {
       const id = await note({ entries: [[`user:${ben}`, "see"]] });
       const body = { organisationId: org.id, userId: anna };
-      const both = { "x-api-key": KEYS.reassign, "x-user-token": world.tokenOf(anna) };
-      for (const headers of [{ "x-api-key": KEYS.reassign }, { "x-user-token": both["x-user-token"] }, { ...both, "x-user-token": "broken" }] as Record<string, string>[]) {
-        expect(await serve("POST", "owned-shared", body, headers)).toMatchObject({ status: 401 });
+      const both = {
+        "x-api-key": KEYS.reassign,
+        "x-user-token": world.tokenOf(anna),
+      };
+      for (const headers of [
+        { "x-api-key": KEYS.reassign },
+        { "x-user-token": both["x-user-token"] },
+        { ...both, "x-user-token": "broken" },
+      ] as Record<string, string>[]) {
+        expect(
+          await serve("POST", "owned-shared", body, headers),
+        ).toMatchObject({ status: 401 });
       }
-      expect(await serve("POST", "owned-shared", { ...body, userId: ben }, both)).toMatchObject({ status: 403, code: "CALLER_NOT_ALLOWED" });
-      expect((await serve("POST", "owned-shared", body, both)).text).toContain(id);
+      expect(
+        await serve("POST", "owned-shared", { ...body, userId: ben }, both),
+      ).toMatchObject({ status: 403, code: "CALLER_NOT_ALLOWED" });
+      expect((await serve("POST", "owned-shared", body, both)).text).toContain(
+        id,
+      );
       const items = [{ ref: { type: "note", id }, version: await version(id) }];
-      const done = await serve("POST", "handover", { ...body, successorUserId: ben, items }, both);
-      expect(done).toMatchObject({ status: 200, data: { items: [{ result: "done" }] } });
-      expect((await db.note.findUniqueOrThrow({ where: { id } })).ownerUserId).toBe(ben);
+      const done = await serve(
+        "POST",
+        "handover",
+        { ...body, successorUserId: ben, items },
+        both,
+      );
+      expect(done).toMatchObject({
+        status: 200,
+        data: { items: [{ result: "done" }] },
+      });
+      expect(
+        (await db.note.findUniqueOrThrow({ where: { id } })).ownerUserId,
+      ).toBe(ben);
     });
   });
 
   it("offboarding hands a shared note on, keeps a private one locked, and gives both back", async () => {
     const leaver = randomUUID();
     world.people.set(leaver, { gone: true });
-    const shared = await note({ ownerUserId: leaver, entries: [[`user:${ben}`, "see"]] });
+    const shared = await note({
+      ownerUserId: leaver,
+      entries: [[`user:${ben}`, "see"]],
+    });
     const alone = await note({ ownerUserId: leaver });
-    const ids = { caseId: randomUUID(), organisationId: org.id, userId: leaver };
+    const ids = {
+      caseId: randomUUID(),
+      organisationId: org.id,
+      userId: leaver,
+    };
     const key = { "x-api-key": KEYS.reassign };
-    const listed = await step("POST", "inventory", { ...ids, adminUserId: admin, ordinaryMember: true }, key);
+    const listed = await step(
+      "POST",
+      "inventory",
+      { ...ids, adminUserId: admin, ordinaryMember: true },
+      key,
+    );
     expect([listed.status, listed.code]).toEqual([200, undefined]);
-    const executed = await step("POST", "execute", { ...ids, successorUserId: ben }, key);
+    const executed = await step(
+      "POST",
+      "execute",
+      { ...ids, successorUserId: ben },
+      key,
+    );
     expect([executed.status, executed.code]).toEqual([200, undefined]);
-    expect((await db.note.findUniqueOrThrow({ where: { id: shared } })).ownerUserId).toBe(ben);
-    expect((await db.note.findUniqueOrThrow({ where: { id: alone } })).lockedAt).not.toBeNull();
+    expect(
+      (await db.note.findUniqueOrThrow({ where: { id: shared } })).ownerUserId,
+    ).toBe(ben);
+    expect(
+      (await db.note.findUniqueOrThrow({ where: { id: alone } })).lockedAt,
+    ).not.toBeNull();
     expect((await step("POST", "reinstate", ids, key)).status).toBe(200);
-    expect((await db.note.findUniqueOrThrow({ where: { id: alone } })).lockedAt).toBeNull();
+    expect(
+      (await db.note.findUniqueOrThrow({ where: { id: alone } })).lockedAt,
+    ).toBeNull();
   });
 
   describe("while the writes of the organisation are closed", () => {
@@ -364,81 +732,182 @@ describe.skipIf(!url)("the access routes", () => {
       const id = await note();
       const section = await seedThing(client, org, { noteId: id });
       const writes: [Method, string, unknown][] = [
-        ["PUT", `note/${id}`, { expectedVersion: 1, set: [{ principal: `user:${ben}`, level: "see" }] }],
+        [
+          "PUT",
+          `note/${id}`,
+          {
+            expectedVersion: 1,
+            set: [{ principal: `user:${ben}`, level: "see" }],
+          },
+        ],
         ["POST", `note/${id}/trash`, { expectedVersion: 1 }],
-        ["POST", `note_section/${section}/move`, { expectedVersion: 1, toParentId: id }],
-        ["POST", `note/${id}/requests/${randomUUID()}/decision`, { approve: true, level: "see" }],
+        [
+          "POST",
+          `note_section/${section}/move`,
+          { expectedVersion: 1, toParentId: id },
+        ],
+        [
+          "POST",
+          `note/${id}/requests/${randomUUID()}/decision`,
+          { approve: true, level: "see" },
+        ],
         ["DELETE", `consents/${randomUUID()}`, undefined],
         ["POST", `trash/note/${id}/restore`, {}],
         ["POST", `trash/note/${id}/purge`, { confirm: true }],
       ];
-      for (const [method, path, body] of writes) expect(await as(anna)(method, path, body), path).toMatchObject({ status: 503, code: "MAINTENANCE" });
-      expect(await as(admin)("POST", `note/${id}/emergency-unshare`, { organisationWide: true })).toMatchObject({ status: 503, code: "MAINTENANCE" });
+      for (const [method, path, body] of writes)
+        expect(await as(anna)(method, path, body), path).toMatchObject({
+          status: 503,
+          code: "MAINTENANCE",
+        });
+      expect(
+        await as(admin)("POST", `note/${id}/emergency-unshare`, {
+          organisationWide: true,
+        }),
+      ).toMatchObject({ status: 503, code: "MAINTENANCE" });
       expect(await eventsOf(id)).toEqual([]);
       expect((await as(anna)("GET", `note/${id}`)).status).toBe(200);
-      expect((await as(anna)("POST", `note/${id}/preview`, { expectedVersion: 1, set: [{ principal: `user:${ben}`, level: "see" }] })).status).toBe(200);
+      expect(
+        (
+          await as(anna)("POST", `note/${id}/preview`, {
+            expectedVersion: 1,
+            set: [{ principal: `user:${ben}`, level: "see" }],
+          })
+        ).status,
+      ).toBe(200);
     });
 
     it("so do the writing service routes; a wrong proof still answers 401", async () => {
       const key = { "x-api-key": KEYS.reassign };
-      const body = { caseId: randomUUID(), organisationId: org.id, userId: ben };
+      const body = {
+        caseId: randomUUID(),
+        organisationId: org.id,
+        userId: ben,
+      };
       for (const path of ["inventory", "execute", "reinstate"]) {
-        expect(await step("POST", path, body, key), path).toMatchObject({ status: 503, code: "MAINTENANCE" });
-        expect(await step("POST", path, body, { "x-api-key": "wrong" }), path).toMatchObject({ status: 401 });
+        expect(await step("POST", path, body, key), path).toMatchObject({
+          status: 503,
+          code: "MAINTENANCE",
+        });
+        expect(
+          await step("POST", path, body, { "x-api-key": "wrong" }),
+          path,
+        ).toMatchObject({ status: 401 });
       }
-      expect(await serve("POST", "consents/end", { usedBy: "x" }, bearer({}))).toMatchObject({ status: 503, code: "MAINTENANCE" });
-      expect(await serve("POST", "consents/register", {}, bearer({ sub: anna }))).toMatchObject({ status: 503, code: "MAINTENANCE" });
-      expect(await serve("POST", "handover", {}, { ...key, "x-user-token": world.tokenOf(anna) })).toMatchObject({ status: 503, code: "MAINTENANCE" });
-      expect(await serve("POST", "consents/end", {}, {})).toMatchObject({ status: 401 });
-      expect((await serve("POST", "things/summary", { userId: anna, usedBy: [] }, bearer({}))).status).toBe(200);
+      expect(
+        await serve("POST", "consents/end", { usedBy: "x" }, bearer({})),
+      ).toMatchObject({ status: 503, code: "MAINTENANCE" });
+      expect(
+        await serve("POST", "consents/register", {}, bearer({ sub: anna })),
+      ).toMatchObject({ status: 503, code: "MAINTENANCE" });
+      expect(
+        await serve(
+          "POST",
+          "handover",
+          {},
+          { ...key, "x-user-token": world.tokenOf(anna) },
+        ),
+      ).toMatchObject({ status: 503, code: "MAINTENANCE" });
+      expect(await serve("POST", "consents/end", {}, {})).toMatchObject({
+        status: 401,
+      });
+      expect(
+        (
+          await serve(
+            "POST",
+            "things/summary",
+            { userId: anna, usedBy: [] },
+            bearer({}),
+          )
+        ).status,
+      ).toBe(200);
     });
   });
 
   describe("the deliverer", () => {
     const saved = async () => {
       const id = await note();
-      expect((await as(anna)("PUT", `note/${id}`, { expectedVersion: 1, set: [{ principal: `user:${ben}`, level: "see" }] })).status).toBe(200);
+      expect(
+        (
+          await as(anna)("PUT", `note/${id}`, {
+            expectedVersion: 1,
+            set: [{ principal: `user:${ben}`, level: "see" }],
+          })
+        ).status,
+      ).toBe(200);
       const [event] = await eventsOf(id);
       return { note: id, id: event!.id };
     };
-    const due = (id: string) => client.query("UPDATE access_events SET next_attempt_at = now() - interval '1 second' WHERE id = $1", [id]);
+    const due = (id: string) =>
+      client.query(
+        "UPDATE access_events SET next_attempt_at = now() - interval '1 second' WHERE id = $1",
+        [id],
+      );
 
     it("an event waits while the platform is down and arrives afterwards", async () => {
       const { id } = await saved();
       world.platform = "down";
       await deliverAccessEvents(accessOutboxInput());
-      expect((await db.accessEvent.findUniqueOrThrow({ where: { id } })).deliveredAt).toBeNull();
+      expect(
+        (await db.accessEvent.findUniqueOrThrow({ where: { id } })).deliveredAt,
+      ).toBeNull();
       world.platform = "ok";
       __clearAccessCacheForTests();
       await due(id);
       await deliverAccessEvents(accessOutboxInput());
-      expect((await db.accessEvent.findUniqueOrThrow({ where: { id } })).deliveredAt).not.toBeNull();
+      expect(
+        (await db.accessEvent.findUniqueOrThrow({ where: { id } })).deliveredAt,
+      ).not.toBeNull();
       expect(world.events.filter((one) => one === id)).toHaveLength(1);
     });
 
     it("two processes together send an event once", async () => {
       const { id, note: about } = await saved();
-      await Promise.all([deliverAccessEvents(accessOutboxInput()), deliverAccessEvents(accessOutboxInput())]);
+      await Promise.all([
+        deliverAccessEvents(accessOutboxInput()),
+        deliverAccessEvents(accessOutboxInput()),
+      ]);
       expect(world.events.filter((one) => one === id)).toHaveLength(1);
-      expect(world.messages.filter(({ link }) => link?.includes(about))).toHaveLength(1);
+      expect(
+        world.messages.filter(({ link }) => link?.includes(about)),
+      ).toHaveLength(1);
     });
 
     it("leaves a heartbeat at most once a minute", async () => {
       await db.jobRun.deleteMany({ where: { name: "access-outbox" } });
       const input = accessOutboxInput();
       const beat = vi.fn(input.heartbeat!);
-      const loop = startAccessOutboxLoop({ ...input, heartbeat: beat, everyMs: 20 });
+      const loop = startAccessOutboxLoop({
+        ...input,
+        heartbeat: beat,
+        everyMs: 20,
+      });
       await vi.waitFor(() => expect(beat).toHaveBeenCalled(), 5_000);
       await new Promise((resolve) => setTimeout(resolve, 200));
       loop.stop();
       expect(beat).toHaveBeenCalledTimes(1);
-      await vi.waitFor(async () => expect(await db.jobRun.findUnique({ where: { name: "access-outbox" } })).toMatchObject({ lastStatus: "complete" }), 5_000);
+      await vi.waitFor(
+        async () =>
+          expect(
+            await db.jobRun.findUnique({ where: { name: "access-outbox" } }),
+          ).toMatchObject({ lastStatus: "complete" }),
+        5_000,
+      );
     });
 
     it("does not start in a test run, during a build, or twice", () => {
       expect(startAccessOutbox()).toBe(false);
-      expect(startAccessOutbox({ NODE_ENV: "production", NEXT_PHASE: "phase-production-build" })).toBe(false);
-      const loop = { stop: () => undefined, kick: () => undefined, lastRunAt: () => null };
+      expect(
+        startAccessOutbox({
+          NODE_ENV: "production",
+          NEXT_PHASE: "phase-production-build",
+        }),
+      ).toBe(false);
+      const loop = {
+        stop: () => undefined,
+        kick: () => undefined,
+        lastRunAt: () => null,
+      };
       setAccessLoop(loop);
       expect(startAccessOutbox({ NODE_ENV: "production" })).toBe(false);
     });
@@ -452,23 +921,59 @@ describe.skipIf(!url)("the access routes", () => {
       for (let at = 0; at < times; at += 1) all.push((await call()).status);
       return all;
     };
-    const saves = await statuses(61, () => as(many)("PUT", `note/${randomUUID()}`, { expectedVersion: 1, public: null }));
-    expect([saves.slice(0, 60).every((status) => status === 404), saves[60]]).toEqual([true, 429]);
-    const alarms = await statuses(11, () => as(rushed)("POST", `note/${randomUUID()}/emergency-unshare`, { organisationWide: true }));
-    expect([alarms.slice(0, 10).every((status) => status === 200), alarms[10]]).toEqual([true, 429]);
+    const saves = await statuses(61, () =>
+      as(many)("PUT", `note/${randomUUID()}`, {
+        expectedVersion: 1,
+        public: null,
+      }),
+    );
+    expect([
+      saves.slice(0, 60).every((status) => status === 404),
+      saves[60],
+    ]).toEqual([true, 429]);
+    const alarms = await statuses(11, () =>
+      as(rushed)("POST", `note/${randomUUID()}/emergency-unshare`, {
+        organisationWide: true,
+      }),
+    );
+    expect([
+      alarms.slice(0, 10).every((status) => status === 200),
+      alarms[10],
+    ]).toEqual([true, 429]);
     // Over the number a proven link answers like any unknown id: nothing to learn from it.
     const locked = await note();
     const { accessLinkProofs } = await import("@/lib/access/platform");
-    const al = new URL(accessLinkProofs().address(`${APP}/notes/${locked}`, { type: "note", id: locked, organisationId: org.id })!).searchParams.get("al");
-    const looks = await statuses(31, () => as(looker)("GET", `note/${locked}?al=${al}`));
-    expect([looks.slice(0, 30).every((status) => status === 403), looks[30]]).toEqual([true, 404]);
+    const al = new URL(
+      accessLinkProofs().address(`${APP}/notes/${locked}`, {
+        type: "note",
+        id: locked,
+        organisationId: org.id,
+      })!,
+    ).searchParams.get("al");
+    const looks = await statuses(31, () =>
+      as(looker)("GET", `note/${locked}?al=${al}`),
+    );
+    expect([
+      looks.slice(0, 30).every((status) => status === 403),
+      looks[30],
+    ]).toEqual([true, 404]);
     const steps = await statuses(11, () =>
-      step("POST", "reinstate", { caseId: randomUUID(), organisationId: other.id, userId: anna }, { "x-api-key": KEYS.reassign }));
+      step(
+        "POST",
+        "reinstate",
+        { caseId: randomUUID(), organisationId: other.id, userId: anna },
+        { "x-api-key": KEYS.reassign },
+      ),
+    );
     expect([steps.slice(0, 10).includes(429), steps[10]]).toEqual([false, 429]);
   }, 60_000);
 
   it("asks the platform at its own address only", () => {
     expect(PLATFORM).toBe("https://platform.test");
-    expect(world.fetch.mock.calls.every(([input]) => /^https:\/\/(platform|suite)\.test\//.test(String(input)))).toBe(true);
+    expect(
+      world.fetch.mock.calls.every(([input]) =>
+        /^https:\/\/(platform|suite)\.test\//.test(String(input)),
+      ),
+    ).toBe(true);
   });
 });

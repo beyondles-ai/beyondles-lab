@@ -4,7 +4,12 @@ import { getTranslations } from "next-intl/server";
 
 import { Panel } from "@/components/app-shell";
 import { LockedThing } from "@/components/notes/access-client";
-import { linkToCopy, lockedThing, openForPage, type WayHere } from "@/components/notes/access-server";
+import {
+  linkToCopy,
+  lockedThing,
+  openForPage,
+  type WayHere,
+} from "@/components/notes/access-server";
 import { NoteError } from "@/components/notes/note-error";
 import { NoteSection } from "@/components/notes/note-sections";
 import { uiActor } from "@/lib/actor";
@@ -40,9 +45,14 @@ export default async function NoteSectionPage({
   }
 
   const noteId = opened.thing.parentId;
-  if (noteId !== null && (await openForPage(ctx.caller, { type: "note", id: noteId })) !== null) {
+  if (
+    noteId !== null &&
+    (await openForPage(ctx.caller, { type: "note", id: noteId })) !== null
+  ) {
     const query = error ? `?error=${encodeURIComponent(error)}` : "";
-    redirect(`/notes/${encodeURIComponent(noteId)}${query}#section-${encodeURIComponent(sectionId)}`);
+    redirect(
+      `/notes/${encodeURIComponent(noteId)}${query}#section-${encodeURIComponent(sectionId)}`,
+    );
   }
 
   let section: Awaited<ReturnType<typeof getNoteSection>>;

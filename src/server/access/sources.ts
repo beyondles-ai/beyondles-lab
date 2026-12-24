@@ -1,7 +1,11 @@
 import "server-only";
 
 import { writesClosed } from "@/lib/access/maintenance";
-import { AccessUnavailableError, type LogEntry, type PendingSources } from "@/lib/platform-client/core/access-list";
+import {
+  AccessUnavailableError,
+  type LogEntry,
+  type PendingSources,
+} from "@/lib/platform-client/core/access-list";
 import { callerOfPerson } from "@/lib/platform/access";
 
 /** What the access routes and the outbox loop share: the same object in both (HOST-CONTRACT 9.1, 9.6). */
@@ -18,7 +22,8 @@ export function accessLog({ level, code, message, detail }: LogEntry): void {
  */
 export const pendingSources: PendingSources = {
   async callerOf(organisationId, userId) {
-    if (await writesClosed(organisationId)) throw new AccessUnavailableError("Writes are closed.");
+    if (await writesClosed(organisationId))
+      throw new AccessUnavailableError("Writes are closed.");
     return callerOfPerson(organisationId, userId);
   },
 };

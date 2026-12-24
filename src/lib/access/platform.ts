@@ -25,7 +25,11 @@ const NO_DOOR = async (): Promise<never> => {
   throw new Error("The platform door is not configured on this server.");
 };
 
-let built: { address: string; apiKey: string; client: AccessPlatformClient } | null = null;
+let built: {
+  address: string;
+  apiKey: string;
+  client: AccessPlatformClient;
+} | null = null;
 
 export function accessPlatform(): AccessPlatformClient {
   const door = readDoorConfig();
@@ -53,6 +57,7 @@ export function accessLinkSecret(): string {
 export function accessLinkProofs(): AccessLinks {
   return accessLinks({
     secret: accessLinkSecret(),
-    hmac: (secret, message) => createHmac("sha256", secret).update(message, "utf8").digest(),
+    hmac: (secret, message) =>
+      createHmac("sha256", secret).update(message, "utf8").digest(),
   });
 }

@@ -3,7 +3,11 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 
 import { accessRegistry, type AccessType } from "@/lib/access/registry";
-import { writeAccess, type SqlExecutor, type SystemCaller } from "@/lib/platform-client/core/access-list";
+import {
+  writeAccess,
+  type SqlExecutor,
+  type SystemCaller,
+} from "@/lib/platform-client/core/access-list";
 
 export interface HandOver {
   organisationId: string;
@@ -24,7 +28,10 @@ export interface HandOver {
  * call this (hand-over and person deletion) come without one, so the things
  * stand on a list of their own for the length of this transaction.
  */
-export async function handOver(sql: SqlExecutor, input: HandOver): Promise<number> {
+export async function handOver(
+  sql: SqlExecutor,
+  input: HandOver,
+): Promise<number> {
   const { type } = input;
   const { table } = accessRegistry.types[type];
   const organisationId = input.organisationId.toLowerCase();
@@ -38,7 +45,10 @@ export async function handOver(sql: SqlExecutor, input: HandOver): Promise<numbe
       WHERE lower("organisationId") = $1 AND lower("ownerUserId") = $2 AND "ownerUserId" <> $2 RETURNING 1`,
     [organisationId, from],
   );
-  const everShared = type === "note" ? `("firstSharedAt" IS NOT NULL OR visibility <> 'PRIVATE')` : `"firstSharedAt" IS NOT NULL`;
+  const everShared =
+    type === "note"
+      ? `("firstSharedAt" IS NOT NULL OR visibility <> 'PRIVATE')`
+      : `"firstSharedAt" IS NOT NULL`;
   const things = await sql.query<{ id: string; org: string }>(
     `SELECT id, "organisationId" AS org FROM "${table}"
       WHERE lower("organisationId") = $1 AND "ownerUserId" = $2 ${input.everSharedOnly ? `AND ${everShared}` : ""} ORDER BY id`,
@@ -52,14 +62,28 @@ export async function handOver(sql: SqlExecutor, input: HandOver): Promise<numbe
      SELECT $1::uuid, $2, $3, $4, id, 'shared', 1 FROM unnest($5::text[]) AS t(id) RETURNING 1`,
     [caseId, organisationId, from, type, things.map((thing) => thing.id)],
   );
-  const caller: SystemCaller = { system: true, organisationId, service: "offboarding" };
+  const caller: SystemCaller = {
+    system: true,
+    organisationId,
+    service: "offboarding",
+  };
   for (const { id } of things) {
     const result = await writeAccess(sql, accessRegistry, {
-      ref: { type, id, organisationId }, caller, now, op: "offboard", caseId, action: "transfer", toUserId: to,
+      ref: { type, id, organisationId },
+      caller,
+      now,
+      op: "offboard",
+      caseId,
+      action: "transfer",
+      toUserId: to,
     });
     // All or nothing: a thing that stays with somebody who is gone belongs to nobody who can act.
-    if (!result.ok) throw new Error(`Handing over a ${type} was refused: ${result.code}`);
+    if (!result.ok)
+      throw new Error(`Handing over a ${type} was refused: ${result.code}`);
   }
-  await sql.query(`DELETE FROM access_offboarding_items WHERE case_id = $1::uuid RETURNING 1`, [caseId]);
+  await sql.query(
+    `DELETE FROM access_offboarding_items WHERE case_id = $1::uuid RETURNING 1`,
+    [caseId],
+  );
   return things.length;
 }

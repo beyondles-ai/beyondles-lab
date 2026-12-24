@@ -2,7 +2,14 @@ import { createHmac } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { MESSAGES, current, inHtml, intlServer, renderPage, type TestLocale } from "../support/render-page";
+import {
+  MESSAGES,
+  current,
+  inHtml,
+  intlServer,
+  renderPage,
+  type TestLocale,
+} from "../support/render-page";
 
 /**
  * The screens of the example: list, note, sections, section page and trash
@@ -25,18 +32,27 @@ const ctx = {
   token: "t",
   isAdmin: false,
 };
-const opened = new Map<string, { thing: Record<string, unknown>; parent: null; level: string }>();
+const opened = new Map<
+  string,
+  { thing: Record<string, unknown>; parent: null; level: string }
+>();
 const notes = vi.fn();
 const badges = vi.fn();
 const sections = vi.fn();
 const section = vi.fn();
-const incoming = new Headers({ cookie: "platform-auth-token=abc", authorization: "Bearer other" });
+const incoming = new Headers({
+  cookie: "platform-auth-token=abc",
+  authorization: "Bearer other",
+});
 
 vi.mock("next-intl/server", () => intlServer);
 vi.mock("next/headers", () => ({ headers: async () => incoming }));
 vi.mock("next/link", async () => {
   const { createElement } = await import("react");
-  return { default: ({ href, children, ...rest }: { href: string; children: never }) => createElement("a", { href, ...rest }, children) };
+  return {
+    default: ({ href, children, ...rest }: { href: string; children: never }) =>
+      createElement("a", { href, ...rest }, children),
+  };
 });
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: () => undefined }),
@@ -50,23 +66,41 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@/lib/rbac", () => ({ requireAccess: async () => ctx }));
 vi.mock("@/lib/actor", () => ({ uiActor: () => ({ door: "ui" }) }));
-vi.mock("@/lib/access/executor", () => ({ withAccessTx: (work: (sql: object) => unknown) => work({}) }));
-vi.mock("@/lib/access/load", () => ({
-  openThing: async (_sql: object, _caller: object, type: string, id: string) => opened.get(`${type}/${id}`) ?? null,
+vi.mock("@/lib/access/executor", () => ({
+  withAccessTx: (work: (sql: object) => unknown) => work({}),
 }));
-vi.mock("@/lib/access/labels", () => ({ noteBadges: (...args: unknown[]) => badges(...args) }));
+vi.mock("@/lib/access/load", () => ({
+  openThing: async (_sql: object, _caller: object, type: string, id: string) =>
+    opened.get(`${type}/${id}`) ?? null,
+}));
+vi.mock("@/lib/access/labels", () => ({
+  noteBadges: (...args: unknown[]) => badges(...args),
+}));
 vi.mock("@/lib/access/platform", async () => {
-  const { accessLinks } = await import("@/lib/platform-client/core/access-list");
+  const { accessLinks } =
+    await import("@/lib/platform-client/core/access-list");
   return {
     accessLinkProofs: () =>
-      accessLinks({ secret: "s".repeat(40), hmac: (key, text) => createHmac("sha256", key).update(text, "utf8").digest() }),
+      accessLinks({
+        secret: "s".repeat(40),
+        hmac: (key, text) =>
+          createHmac("sha256", key).update(text, "utf8").digest(),
+      }),
   };
 });
 vi.mock("@/server/services/notes", () => ({
   listNotes: () => notes(),
-  getNote: async (_actor: object, id: string) => ({ id, title: "Budget 2027", body: "Numbers", ownerUserId: "anna" }),
+  getNote: async (_actor: object, id: string) => ({
+    id,
+    title: "Budget 2027",
+    body: "Numbers",
+    ownerUserId: "anna",
+  }),
 }));
-vi.mock("@/server/services/note-sections", () => ({ listNoteSections: () => sections(), getNoteSection: () => section() }));
+vi.mock("@/server/services/note-sections", () => ({
+  listNoteSections: () => sections(),
+  getNoteSection: () => section(),
+}));
 vi.mock("@/server/actions/notes", () => ({
   createNoteAction: async () => undefined,
   updateNoteAction: async () => undefined,
@@ -83,8 +117,17 @@ const NOTE = "11111111-1111-4111-8111-111111111111";
 const SECTION = "22222222-2222-4222-8222-222222222222";
 const when = new Date("2026-12-01T10:00:00Z");
 
-const open = (type: string, id: string, level: string, parentId: string | null = null): void => {
-  opened.set(`${type}/${id}`, { thing: { type, id, organisationId: "org-1", parentId }, parent: null, level });
+const open = (
+  type: string,
+  id: string,
+  level: string,
+  parentId: string | null = null,
+): void => {
+  opened.set(`${type}/${id}`, {
+    thing: { type, id, organisationId: "org-1", parentId },
+    parent: null,
+    level,
+  });
 };
 const sectionView = (over: object = {}) => ({
   id: SECTION,
@@ -97,11 +140,17 @@ const sectionView = (over: object = {}) => ({
   ...over,
 });
 const proofOf = async (type: string, id: string): Promise<string> =>
-  (await import("@/lib/access/platform")).accessLinkProofs().proof({ type, id, organisationId: "org-1" }) as string;
+  (await import("@/lib/access/platform"))
+    .accessLinkProofs()
+    .proof({ type, id, organisationId: "org-1" }) as string;
 
 type Search = Record<string, string | string[]>;
 const listPage = async (search: { error?: string } = {}) =>
-  renderPage((await import("@/app/(app)/notes/page")).default({ searchParams: Promise.resolve(search) }));
+  renderPage(
+    (await import("@/app/(app)/notes/page")).default({
+      searchParams: Promise.resolve(search),
+    }),
+  );
 const notePage = async (search: Search = {}) =>
   renderPage(
     (await import("@/app/(app)/notes/[noteId]/page")).default({
@@ -118,7 +167,9 @@ const sectionPage = async (search: Search = {}) =>
   );
 
 const refusal = (status: number, code: string, details?: object) =>
-  new Response(JSON.stringify({ success: false, error: { code, details } }), { status });
+  new Response(JSON.stringify({ success: false, error: { code, details } }), {
+    status,
+  });
 const LOCKED = {
   kind: { type: "note", en: "Note", de: "Notiz" },
   ownerName: "Anna Berg",
@@ -138,40 +189,57 @@ beforeEach(() => {
   vi.stubEnv("MCP_SELF_BASE_URL", "http://127.0.0.1:9");
 });
 
-describe.each(["en", "de"] as TestLocale[])("the list of notes (%s)", (locale) => {
-  const words = MESSAGES[locale];
-  beforeEach(() => {
-    current.locale = locale;
-  });
+describe.each(["en", "de"] as TestLocale[])(
+  "the list of notes (%s)",
+  (locale) => {
+    const words = MESSAGES[locale];
+    beforeEach(() => {
+      current.locale = locale;
+    });
 
-  it("says how to start when there is none, and that a new one is private", async () => {
-    notes.mockResolvedValue([]);
-    badges.mockResolvedValue(new Map());
-    const html = await listPage();
-    expect(html).toContain(inHtml(words.notes.emptyTitle));
-    expect(html).toContain(inHtml(words.notes.newHint));
-    expect(html).not.toContain('name="visibility"');
-  });
+    it("says how to start when there is none, and that a new one is private", async () => {
+      notes.mockResolvedValue([]);
+      badges.mockResolvedValue(new Map());
+      const html = await listPage();
+      expect(html).toContain(inHtml(words.notes.emptyTitle));
+      expect(html).toContain(inHtml(words.notes.newHint));
+      expect(html).not.toContain('name="visibility"');
+    });
 
-  it("shows how far each note reaches, on a wide and on a narrow screen", async () => {
-    notes.mockResolvedValue([{ id: "a", title: "Plan", body: "", ownerUserId: "me", createdAt: when }]);
-    badges.mockResolvedValue(new Map([["a", "shared"]]));
-    const html = await listPage();
-    const [wide, narrow] = html.split("by-app-mobile-only");
-    expect(wide).toContain("by-app-desktop-only");
-    for (const part of [wide, narrow]) {
-      expect(part).toContain("Plan");
-      expect(part).toContain(inHtml(words.share.access.badge.shared));
-      expect(part).toContain(inHtml(words.notes.ownerYou));
-    }
-  });
-});
+    it("shows how far each note reaches, on a wide and on a narrow screen", async () => {
+      notes.mockResolvedValue([
+        {
+          id: "a",
+          title: "Plan",
+          body: "",
+          ownerUserId: "me",
+          createdAt: when,
+        },
+      ]);
+      badges.mockResolvedValue(new Map([["a", "shared"]]));
+      const html = await listPage();
+      const [wide, narrow] = html.split("by-app-mobile-only");
+      expect(wide).toContain("by-app-desktop-only");
+      for (const part of [wide, narrow]) {
+        expect(part).toContain("Plan");
+        expect(part).toContain(inHtml(words.share.access.badge.shared));
+        expect(part).toContain(inHtml(words.notes.ownerYou));
+      }
+    });
+  },
+);
 
 describe("a note that went away while the list was built", () => {
   it("is left out and not counted", async () => {
     notes.mockResolvedValue([
       { id: "a", title: "Plan", body: "", ownerUserId: "me", createdAt: when },
-      { id: "b", title: "Secret salaries", body: "", ownerUserId: "anna", createdAt: when },
+      {
+        id: "b",
+        title: "Secret salaries",
+        body: "",
+        ownerUserId: "anna",
+        createdAt: when,
+      },
     ]);
     badges.mockResolvedValue(new Map([["a", "only_you"]]));
     const html = await listPage();
@@ -181,20 +249,23 @@ describe("a note that went away while the list was built", () => {
 });
 
 describe("the page of a note", () => {
-  it.each(["en", "de"] as TestLocale[])("lets nobody spend money who may only read (%s)", async (locale) => {
-    current.locale = locale;
-    const { summary } = MESSAGES[locale].notes;
-    open("note", NOTE, "see");
-    const reader = await notePage();
-    expect(reader).not.toContain(inHtml(summary.button));
-    expect(reader).not.toContain(inHtml(summary.hint));
-    for (const level of ["use", "change", "owner"]) {
-      open("note", NOTE, level);
-      const html = await notePage();
-      expect(html, level).toContain(inHtml(summary.button));
-      expect(html, level).toContain(inHtml(summary.hint));
-    }
-  });
+  it.each(["en", "de"] as TestLocale[])(
+    "lets nobody spend money who may only read (%s)",
+    async (locale) => {
+      current.locale = locale;
+      const { summary } = MESSAGES[locale].notes;
+      open("note", NOTE, "see");
+      const reader = await notePage();
+      expect(reader).not.toContain(inHtml(summary.button));
+      expect(reader).not.toContain(inHtml(summary.hint));
+      for (const level of ["use", "change", "owner"]) {
+        open("note", NOTE, level);
+        const html = await notePage();
+        expect(html, level).toContain(inHtml(summary.button));
+        expect(html, level).toContain(inHtml(summary.hint));
+      }
+    },
+  );
 
   it("offers a reader neither change nor trash", async () => {
     open("note", NOTE, "see");
@@ -209,18 +280,25 @@ describe("the page of a note", () => {
   it.each([
     ["change", "deleteHintColleague"],
     ["owner", "deleteHint"],
-  ] as const)("tells somebody with the level %s what the trash does", async (level, hint) => {
-    open("note", NOTE, level);
-    const html = await notePage();
-    expect(html).toContain(inHtml(MESSAGES.en.notes[hint]));
-    expect(html).toContain(inHtml(MESSAGES.en.notes.sections.create));
-  });
+  ] as const)(
+    "tells somebody with the level %s what the trash does",
+    async (level, hint) => {
+      open("note", NOTE, level);
+      const html = await notePage();
+      expect(html).toContain(inHtml(MESSAGES.en.notes[hint]));
+      expect(html).toContain(inHtml(MESSAGES.en.notes.sections.create));
+    },
+  );
 
   it("shows the sections, and what may be done with each", async () => {
     open("note", NOTE, "see");
     sections.mockResolvedValue([
       sectionView(),
-      sectionView({ id: "s2", title: "Hotels", access: { level: "change", own: true } }),
+      sectionView({
+        id: "s2",
+        title: "Hotels",
+        access: { level: "change", own: true },
+      }),
     ]);
     const html = await notePage();
     const [, travel, hotels] = html.split('id="section-');
@@ -229,22 +307,38 @@ describe("the page of a note", () => {
     expect(hotels).toContain(MESSAGES.en.share.access.own.badge);
   });
 
-  it.each(["en", "de"] as TestLocale[])("keeps the note readable when the sections cannot be loaded (%s)", async (locale) => {
-    current.locale = locale;
-    open("note", NOTE, "see");
-    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    sections.mockRejectedValue(new Error('relation "note_sections" says: Secret salaries'));
-    const html = await notePage();
-    expect(html).toContain("Numbers");
-    expect(html).toContain(inHtml(MESSAGES[locale].notes.sections.errorTitle));
-    expect(html).not.toContain("Secret salaries");
-    expect(JSON.stringify(log.mock.calls)).not.toContain("Secret salaries");
-    log.mockRestore();
-  });
+  it.each(["en", "de"] as TestLocale[])(
+    "keeps the note readable when the sections cannot be loaded (%s)",
+    async (locale) => {
+      current.locale = locale;
+      open("note", NOTE, "see");
+      const log = vi
+        .spyOn(console, "error")
+        .mockImplementation(() => undefined);
+      sections.mockRejectedValue(
+        new Error('relation "note_sections" says: Secret salaries'),
+      );
+      const html = await notePage();
+      expect(html).toContain("Numbers");
+      expect(html).toContain(
+        inHtml(MESSAGES[locale].notes.sections.errorTitle),
+      );
+      expect(html).not.toContain("Secret salaries");
+      expect(JSON.stringify(log.mock.calls)).not.toContain("Secret salaries");
+      log.mockRestore();
+    },
+  );
 
-  it.each(["maintenance", "ai_not_configured", "key_frozen", "access_unavailable"] as const)("has words for the refusal %s", async (code) => {
+  it.each([
+    "maintenance",
+    "ai_not_configured",
+    "key_frozen",
+    "access_unavailable",
+  ] as const)("has words for the refusal %s", async (code) => {
     open("note", NOTE, "owner");
-    expect(await notePage({ error: code })).toContain(inHtml(MESSAGES.en.notes.errors[code]));
+    expect(await notePage({ error: code })).toContain(
+      inHtml(MESSAGES.en.notes.errors[code]),
+    );
   });
 
   it("never prints a code it does not know", async () => {
@@ -278,11 +372,15 @@ describe.each([
     [429, "RATE_LIMITED"],
   ])("is not found for every other refusal (%s %s)", async (status, code) => {
     asked.mockResolvedValue(refusal(status, code, LOCKED));
-    await expect(page({ al: await proofOf(type, id) })).rejects.toThrow("NEXT_NOT_FOUND");
+    await expect(page({ al: await proofOf(type, id) })).rejects.toThrow(
+      "NEXT_NOT_FOUND",
+    );
   });
 
   it("names whom to ask when a copied link led here, and no title", async () => {
-    asked.mockResolvedValue(refusal(403, "ACCESS_REQUIRED", { ...LOCKED, title: "Budget 2027" }));
+    asked.mockResolvedValue(
+      refusal(403, "ACCESS_REQUIRED", { ...LOCKED, title: "Budget 2027" }),
+    );
     const al = await proofOf(type, id);
     const html = await page({ al });
     expect(html).toContain("Anna Berg");
@@ -290,7 +388,10 @@ describe.each([
     const [url, init] = asked.mock.calls[0];
     expect(url).toBe(`http://127.0.0.1:9/api/access/${type}/${id}?al=${al}`);
     expect(init.redirect).toBe("manual");
-    expect(init.headers).toEqual({ accept: "application/json", cookie: "platform-auth-token=abc" });
+    expect(init.headers).toEqual({
+      accept: "application/json",
+      cookie: "platform-auth-token=abc",
+    });
   });
 
   it("says nothing but that it is not available for a type that hides its owner", async () => {
@@ -301,7 +402,9 @@ describe.each([
 
   it("asks nothing for a caller who brought another proof next to the cookie", async () => {
     ctx.caller.humanPresent = false;
-    await expect(page({ al: await proofOf(type, id) })).rejects.toThrow("NEXT_NOT_FOUND");
+    await expect(page({ al: await proofOf(type, id) })).rejects.toThrow(
+      "NEXT_NOT_FOUND",
+    );
     expect(asked).not.toHaveBeenCalled();
   });
 
@@ -315,13 +418,19 @@ describe("the page of a section", () => {
   it("leads to the note, at the section, and takes an error along", async () => {
     open("note_section", SECTION, "see", NOTE);
     open("note", NOTE, "see");
-    await expect(sectionPage()).rejects.toThrow(`NEXT_REDIRECT /notes/${NOTE}#section-${SECTION}`);
-    await expect(sectionPage({ error: "conflict" })).rejects.toThrow(`NEXT_REDIRECT /notes/${NOTE}?error=conflict#section-${SECTION}`);
+    await expect(sectionPage()).rejects.toThrow(
+      `NEXT_REDIRECT /notes/${NOTE}#section-${SECTION}`,
+    );
+    await expect(sectionPage({ error: "conflict" })).rejects.toThrow(
+      `NEXT_REDIRECT /notes/${NOTE}?error=conflict#section-${SECTION}`,
+    );
   });
 
   it("stands alone for somebody who does not see the note, and does not mention it", async () => {
     open("note_section", SECTION, "see", NOTE);
-    section.mockResolvedValue(sectionView({ access: { level: "see", own: true } }));
+    section.mockResolvedValue(
+      sectionView({ access: { level: "see", own: true } }),
+    );
     const html = await sectionPage();
     expect(html).toContain("Trains only");
     expect(html).not.toContain("Budget 2027");
@@ -332,38 +441,60 @@ describe("the page of a section", () => {
 describe("the address behind Copy link", () => {
   it("is the configured one, with a proof for exactly this thing", async () => {
     const { linkToCopyOf } = await import("@/components/notes/access-server");
-    const link = new URL(linkToCopyOf({ type: "note", id: NOTE, organisationId: "org-1" }));
-    expect(link.origin + link.pathname).toBe(`https://examplelab.example/notes/${NOTE}`);
+    const link = new URL(
+      linkToCopyOf({ type: "note", id: NOTE, organisationId: "org-1" }),
+    );
+    expect(link.origin + link.pathname).toBe(
+      `https://examplelab.example/notes/${NOTE}`,
+    );
     expect(link.searchParams.get("al")).toBe(await proofOf("note", NOTE));
-    expect(link.searchParams.get("al")).not.toBe(await proofOf("note", SECTION));
+    expect(link.searchParams.get("al")).not.toBe(
+      await proofOf("note", SECTION),
+    );
   });
 });
 
 describe.each(["en", "de"] as TestLocale[])("the trash (%s)", (locale) => {
   it("starts with its loading state inside the frame's heading", async () => {
     current.locale = locale;
-    const html = await renderPage((await import("@/app/(app)/trash/page")).default());
+    const html = await renderPage(
+      (await import("@/app/(app)/trash/page")).default(),
+    );
     expect(html).toContain(inHtml(MESSAGES[locale].trash.intro));
     expect(html).toContain('aria-busy="true"');
   });
 });
 
 describe("the navigation", () => {
-  it.each(["en", "de"] as TestLocale[])("has the trash (%s)", async (locale) => {
-    current.locale = locale;
-    const { labNavGroups } = await import("@/lib/lab-nav");
-    const items = (await labNavGroups(false)).flatMap((group) => group.items);
-    expect(items).toContainEqual(expect.objectContaining({ href: "/trash", label: MESSAGES[locale].nav.trash }));
-  });
+  it.each(["en", "de"] as TestLocale[])(
+    "has the trash (%s)",
+    async (locale) => {
+      current.locale = locale;
+      const { labNavGroups } = await import("@/lib/lab-nav");
+      const items = (await labNavGroups(false)).flatMap((group) => group.items);
+      expect(items).toContainEqual(
+        expect.objectContaining({
+          href: "/trash",
+          label: MESSAGES[locale].nav.trash,
+        }),
+      );
+    },
+  );
 });
 
 describe("the index of the share blocks", () => {
   it("is loaded by no page: it brings hooks along, and then the build of a server page fails", () => {
-    const pages = readdirSync("src/app", { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".tsx"));
+    const pages = readdirSync("src/app", {
+      recursive: true,
+      encoding: "utf8",
+    }).filter((file) => file.endsWith(".tsx"));
     expect(pages.length).toBeGreaterThan(5);
     const loading = pages.filter((file) => {
       const source = readFileSync(`src/app/${file}`, "utf8");
-      return !/^["']use client["']/.test(source) && /from ["']@\/components\/share(\/access)?["']/.test(source);
+      return (
+        !/^["']use client["']/.test(source) &&
+        /from ["']@\/components\/share(\/access)?["']/.test(source)
+      );
     });
     expect(loading).toEqual([]);
   });

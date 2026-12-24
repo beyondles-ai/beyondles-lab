@@ -23,10 +23,16 @@ const SYSTEM = [
   "Answer with the summary alone, as plain text.",
 ].join("\n");
 
-export async function summariseNote(actor: Actor, noteId: string): Promise<{ id: string; summary: string }> {
+export async function summariseNote(
+  actor: Actor,
+  noteId: string,
+): Promise<{ id: string; summary: string }> {
   const note = await getNote(actor, noteId);
   if (note.access.level === "see") {
-    throw new ServiceError("forbidden", "You may read this note but not have it summarised.");
+    throw new ServiceError(
+      "forbidden",
+      "You may read this note but not have it summarised.",
+    );
   }
   const sections = await listNoteSections(actor, note.id);
   const answer = await complete({
@@ -48,11 +54,20 @@ export async function summariseNote(actor: Actor, noteId: string): Promise<{ id:
     maxTokens: 1024,
     ...(actor.personUserId ? { userId: actor.personUserId } : {}),
   });
-  if (answer.ok && answer.text.trim() !== "") return { id: note.id, summary: answer.text.trim() };
+  if (answer.ok && answer.text.trim() !== "")
+    return { id: note.id, summary: answer.text.trim() };
   if (!answer.ok && answer.code === "DOOR_NOT_CONFIGURED") {
-    throw new ServiceError("ai_not_configured", "This server has no AI door, so nothing can be summarised.");
+    throw new ServiceError(
+      "ai_not_configured",
+      "This server has no AI door, so nothing can be summarised.",
+    );
   }
   // The door's own words can name amounts and packages: they go to nobody.
-  console.warn(`[notes] summarise=failed code=${answer.ok ? "EMPTY_ANSWER" : answer.code}`);
-  throw new ServiceError("ai_unavailable", "The AI cannot answer at the moment. Try again later.");
+  console.warn(
+    `[notes] summarise=failed code=${answer.ok ? "EMPTY_ANSWER" : answer.code}`,
+  );
+  throw new ServiceError(
+    "ai_unavailable",
+    "The AI cannot answer at the moment. Try again later.",
+  );
 }

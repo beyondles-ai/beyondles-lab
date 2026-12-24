@@ -28,9 +28,15 @@ export const metadata: Metadata = {
  * decided before anything is rendered. Never say here whose note it is, that
  * sections are missing, or that signing in could help.
  */
-export default async function PublicNotePage({ params }: { params: Promise<{ id: string }> }) {
+export default async function PublicNotePage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
   const { id } = await params;
-  const note = noteIdSchema.safeParse(id).success ? await getPublicNote(id) : null;
+  const note = noteIdSchema.safeParse(id).success
+    ? await getPublicNote(id)
+    : null;
   if (!note) notFound();
 
   const t = await getTranslations("publicNote");
@@ -45,15 +51,25 @@ export default async function PublicNotePage({ params }: { params: Promise<{ id:
               {note.title}
             </h1>
           </header>
-          {note.body ? <p className="text-base break-words whitespace-pre-wrap text-body">{note.body}</p> : null}
+          {note.body ? (
+            <p className="text-base break-words whitespace-pre-wrap text-body">
+              {note.body}
+            </p>
+          ) : null}
           {note.sections.map((section) => (
             <section key={section.id} className="space-y-2">
-              <h2 className="font-heading text-xl font-semibold break-words text-heading">{section.title}</h2>
-              <p className="text-base break-words whitespace-pre-wrap text-body">{section.body}</p>
+              <h2 className="font-heading text-xl font-semibold break-words text-heading">
+                {section.title}
+              </h2>
+              <p className="text-base break-words whitespace-pre-wrap text-body">
+                {section.body}
+              </p>
             </section>
           ))}
         </article>
-        <p className="mt-12 border-t border-line pt-4 text-sm text-muted">{t("readOnly")}</p>
+        <p className="mt-12 border-t border-line pt-4 text-sm text-muted">
+          {t("readOnly")}
+        </p>
       </main>
       <PublicFooter locale={locale} productName={LAB_NAME} />
     </div>

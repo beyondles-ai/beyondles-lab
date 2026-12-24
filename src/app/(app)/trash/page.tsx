@@ -13,7 +13,12 @@ export default async function TrashPage() {
   const t = await getTranslations("trash");
   return (
     <div className="space-y-6">
-      <PageHeader kicker={t("kicker")} title={t("title")} titleMuted={t("titleMuted")} description={t("intro")} />
+      <PageHeader
+        kicker={t("kicker")}
+        title={t("title")}
+        titleMuted={t("titleMuted")}
+        description={t("intro")}
+      />
       <Panel>
         <div className="p-5 md:px-[22px]">
           <TrashList />

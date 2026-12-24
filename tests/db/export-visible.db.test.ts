@@ -2,7 +2,16 @@ import { randomUUID } from "node:crypto";
 
 import { NextRequest } from "next/server";
 import { Client } from "pg";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import { accessWorld, setWorldEnv, KEYS } from "./access-world";
 import { seedThing } from "./actors";
@@ -36,13 +45,28 @@ describe.skipIf(!url)("the tenant export and the lists", () => {
     await client.connect();
     org = await seedOrg(client);
     const note = (name: string, seed: Parameters<typeof seedThing>[2]) =>
-      seedThing(client, org, { title: `note ${name}`, ...seed }).then((id) => void (ids[name] = id));
+      seedThing(client, org, { title: `note ${name}`, ...seed }).then(
+        (id) => void (ids[name] = id),
+      );
     await note("private", { ownerUserId: anna });
-    await note("trashedPrivate", { ownerUserId: anna, deletedAt: new Date(), deletedBy: anna });
-    await note("forAdmin", { ownerUserId: anna, entries: [[`user:${admin}`, "see"]] });
-    await note("forAll", { ownerUserId: anna, entries: [[`org:${org.id}`, "see"]] });
+    await note("trashedPrivate", {
+      ownerUserId: anna,
+      deletedAt: new Date(),
+      deletedBy: anna,
+    });
+    await note("forAdmin", {
+      ownerUserId: anna,
+      entries: [[`user:${admin}`, "see"]],
+    });
+    await note("forAll", {
+      ownerUserId: anna,
+      entries: [[`org:${org.id}`, "see"]],
+    });
     await note("ofTheLab", { managedBy: org.place });
-    await note("trashedOfTheLab", { managedBy: org.place, deletedAt: new Date() });
+    await note("trashedOfTheLab", {
+      managedBy: org.place,
+      deletedAt: new Date(),
+    });
     await note("partOfPrivate", { noteId: ids.private });
     await note("partOfAll", { noteId: ids.forAll });
     await note("ownPartInAll", { noteId: ids.forAll, ownerUserId: anna });
@@ -52,18 +76,23 @@ describe.skipIf(!url)("the tenant export and the lists", () => {
         `INSERT INTO access_events (id, organisation_id, object_type, object_id, action, actor_user_id) VALUES ($1, $2, 'note', $3, 'access.changed', $4)`,
         [randomUUID(), org.id, id, anna],
       );
-      await client.query(`INSERT INTO access_pending_entries (organisation_id, object_type, object_id, principal, level, asked_by) VALUES ($1, 'note', $2, $3, 'see', $4)`, [
-        org.id, id, `user:${randomUUID()}`, anna,
-      ]);
+      await client.query(
+        `INSERT INTO access_pending_entries (organisation_id, object_type, object_id, principal, level, asked_by) VALUES ($1, 'note', $2, $3, 'see', $4)`,
+        [org.id, id, `user:${randomUUID()}`, anna],
+      );
     }
   });
   beforeEach(() => {
     __clearAccessCacheForTests();
     world.platform = "ok";
-    world.people = new Map([[anna, {}], [admin, { admin: true }]]);
+    world.people = new Map([
+      [anna, {}],
+      [admin, { admin: true }],
+    ]);
     world.fetch.mockClear();
     vi.stubGlobal("fetch", world.fetch);
-    for (const method of ["warn", "error"] as const) vi.spyOn(console, method).mockImplementation(() => undefined);
+    for (const method of ["warn", "error"] as const)
+      vi.spyOn(console, method).mockImplementation(() => undefined);
   });
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -76,38 +105,79 @@ describe.skipIf(!url)("the tenant export and the lists", () => {
   });
 
   const exported = async (exportedBy?: string, key: string = KEYS.read) => {
-    const headers = { "x-api-key": key, ...(exportedBy === undefined ? {} : { "x-exported-by": exportedBy }) };
-    const res = await GET(new NextRequest(`http://lab.test/api/platform/export?organisationId=${org.id}`, { headers }));
+    const headers = {
+      "x-api-key": key,
+      ...(exportedBy === undefined ? {} : { "x-exported-by": exportedBy }),
+    };
+    const res = await GET(
+      new NextRequest(
+        `http://lab.test/api/platform/export?organisationId=${org.id}`,
+        { headers },
+      ),
+    );
     const text = await res.text();
-    return { status: res.status, text, names: Object.keys(ids).filter((name) => text.includes(ids[name]!)).sort() };
+    return {
+      status: res.status,
+      text,
+      names: Object.keys(ids)
+        .filter((name) => text.includes(ids[name]!))
+        .sort(),
+    };
   };
-  const OF_THE_ORGANISATION = ["forAll", "ofTheLab", "partOfAll", "trashedOfTheLab"];
+  const OF_THE_ORGANISATION = [
+    "forAll",
+    "ofTheLab",
+    "partOfAll",
+    "trashedOfTheLab",
+  ];
 
   it("holds the things of the organisation, and no trace of anybody's private ones", async () => {
     const answer = await exported();
     expect(answer.status).toBe(200);
     expect(answer.names).toEqual(OF_THE_ORGANISATION);
-    for (const title of ["note private", "note forAdmin", "note ownPartInAll", "note partOfPrivate"]) expect(answer.text).not.toContain(title);
-    const { data } = JSON.parse(answer.text) as { data: { scope: string; entities: Record<string, unknown[]> } };
+    for (const title of [
+      "note private",
+      "note forAdmin",
+      "note ownPartInAll",
+      "note partOfPrivate",
+    ])
+      expect(answer.text).not.toContain(title);
+    const { data } = JSON.parse(answer.text) as {
+      data: { scope: string; entities: Record<string, unknown[]> };
+    };
     expect(data.scope).toBe("organisation");
-    expect([data.entities.access_entries, data.entities.access_events, data.entities.access_pending_entries].map((rows) => rows?.length)).toEqual([1, 1, 1]);
+    expect(
+      [
+        data.entities.access_entries,
+        data.entities.access_events,
+        data.entities.access_pending_entries,
+      ].map((rows) => rows?.length),
+    ).toEqual([1, 1, 1]);
   });
 
   it("adds what the exporting person sees, and nothing of others", async () => {
     const answer = await exported(admin);
     expect(answer.names).toEqual([...OF_THE_ORGANISATION, "forAdmin"].sort());
-    expect(JSON.parse(answer.text).data.scope).toBe("organisation-and-exporter");
+    expect(JSON.parse(answer.text).data.scope).toBe(
+      "organisation-and-exporter",
+    );
   });
 
   it("a malformed id, or somebody who is no member, adds nothing", async () => {
     for (const nobody of ["not-an-id", "", `${anna}, ${admin}`, randomUUID()]) {
       const answer = await exported(nobody);
-      expect([answer.status, answer.names], nobody).toEqual([200, OF_THE_ORGANISATION]);
+      expect([answer.status, answer.names], nobody).toEqual([
+        200,
+        OF_THE_ORGANISATION,
+      ]);
     }
   });
 
   it("the header opens nothing without the key", async () => {
-    expect(await exported(anna, "wrong")).toMatchObject({ status: 401, names: [] });
+    expect(await exported(anna, "wrong")).toMatchObject({
+      status: 401,
+      names: [],
+    });
     expect(world.fetch).not.toHaveBeenCalled();
   });
 

@@ -17,7 +17,10 @@ async function main(): Promise<number> {
   if (!connectionString) throw new Error("DATABASE_URL is not set.");
   const pool = new Pool({ connectionString, max: 25 });
   try {
-    return await runAccessKit(process.argv.slice(2), accessKitConfig(process.env, pool));
+    return await runAccessKit(
+      process.argv.slice(2),
+      accessKitConfig(process.env, pool),
+    );
   } finally {
     await pool.end();
     await db.$disconnect();
@@ -34,7 +37,9 @@ if (process.env.TSX_ENTRY_LOAD_CHECK === "1") {
     },
     (error: unknown) => {
       // The message alone: a driver error carries parameters, and they are ids of people.
-      console.error(`access-kit: ${error instanceof Error ? error.message : "unknown error"}`);
+      console.error(
+        `access-kit: ${error instanceof Error ? error.message : "unknown error"}`,
+      );
       process.exitCode = 1;
     },
   );

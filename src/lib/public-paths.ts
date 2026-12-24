@@ -15,5 +15,9 @@
  *   { path: "/embed", reason: "chat window framed on customer sites", embed: true }
  */
 export const LAB_PUBLIC_PATHS: readonly { path: string; reason: string }[] = [
-  { path: "/p", reason: "a note its owner opened to everyone with the link; 404 for every other note" },
+  {
+    path: "/p",
+    reason:
+      "a note its owner opened to everyone with the link; 404 for every other note",
+  },
 ];

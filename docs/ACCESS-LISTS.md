@@ -31,22 +31,22 @@ them the data is moved. Do not mix a step of release 2 into release 1.
 
 1. **Sync the shared package** (1.19.0 or later) with the modules `share`,
    `platform-client` and `access-kit`. Generated files only, nothing by hand.
-   *chore: sync beyondles-shared 1.19.0 with the access lists and the access kit*
+   _chore: sync beyondles-shared 1.19.0 with the access lists and the access kit_
 2. **The guard that closes writes.** `src/lib/access/maintenance.ts`, the
    error code `maintenance` (503), and `assertWritesOpen(organisationId)` as
    the first line of every function that writes, jobs included. Without it a
    write during the final run is lost or opens something.
-   *feat: add the maintenance guard for the move to the access lists*
+   _feat: add the maintenance guard for the move to the access lists_
 3. **The tables and fields.** Copy migration `0004_access_lists` with the names
    of your own tables. It only adds. The owner column becomes nullable, because
    a thing of a place has no person as its owner. Old columns stay.
-   *feat: add the tables and fields of the access lists*
+   _feat: add the tables and fields of the access lists_
 4. **Export, deletion, retention, hand-over** know the new tables, and the old
    code reads, lists, exports and deletes a row whose owner is `NULL`. Access
    fields never leave the Lab in an answer; the export carries the entries, not
    the derived keys.
-   *feat: carry the access lists through export, deletion and retention* and
-   *feat: delete a person from the lists through the shared package*
+   _feat: carry the access lists through export, deletion and retention_ and
+   _feat: delete a person from the lists through the shared package_
 
 Release 1 ends here. Block 31 is red in the new frame check: it lists every
 file that still imports the old rule. That list is the plan for release 2.
@@ -58,10 +58,10 @@ file that still imports the old rule. That list is the plan for release 2.
    `lab-principals.ts` (roles this Lab keeps in its own tables), and
    `actor.caller` for every door: screen, personal key, worker key, the tokens
    of the other products. One test per kind of caller.
-   *feat: name the caller of every door for the access lists*
+   _feat: name the caller of every door for the access lists_
 6. **A guard against writing past the package.** The test that finds every
    write to an access field or table outside the shared package.
-   *test: refuse writes to the access lists outside the shared package*
+   _test: refuse writes to the access lists outside the shared package_
 7. **The services.** One object after the other: `requireThing` for one thing,
    `whereAccess` inside `AND: [...]` for lists, searches, counts and exports,
    `ownershipOfNew` and `writeThing` for a new one, the trash instead of a
@@ -69,12 +69,12 @@ file that still imports the old rule. That list is the plan for release 2.
    (`/api/platform/access`, `/api/platform/offboarding`) come with it.
 8. **The screens.** Badge in the list, share button on the page, trash, the
    locked page. The fields for visibility and team disappear from every form.
-   *feat: show the notes screens by access list, with sections, trash and a
-   locked page*, and for a Lab with public pages *feat: public page of a note
-   without a sign-in*
+   _feat: show the notes screens by access list, with sections, trash and a
+   locked page_, and for a Lab with public pages _feat: public page of a note
+   without a sign-in_
 9. **The old rule goes out of the code.** Block 31 is green when no file
    imports it.
-   *feat: hold every file to the access lists in block 31 of the frame check*
+   _feat: hold every file to the access lists in block 31 of the frame check_
 10. **The leak suite** (`npm run test:leak`, `tests/leak`) runs every function
     against every kind of caller and every state of a thing. It is the proof of
     the move; do not switch without it. It needs a migrated Postgres whose name
@@ -85,17 +85,17 @@ file that still imports the old rule. That list is the plan for release 2.
 Written down in the Lab's own `migration-map.ts`, one comparison test per
 exception. The general rule:
 
-| Today | On the list |
-|---|---|
-| private | the owner, no entry |
-| a team | the owner, the team with change |
-| the whole organisation | the owner, the organisation with change |
-| a single share: view, use, edit | that person with see, use, change |
-| the owner is no person (empty, `system`, a key), for a team or everybody | the managers of the team, or the product admins of the Lab |
-| the owner is no person, private | nobody: the row stays invisible and stands in the report |
-| public today | everybody with the link: see for a page to read, use for one to work with |
-| a thing inside another one, same circle | follows its parent, no own list |
-| a thing inside another one, other circle or owner | its own owner and list |
+| Today                                                                    | On the list                                                               |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| private                                                                  | the owner, no entry                                                       |
+| a team                                                                   | the owner, the team with change                                           |
+| the whole organisation                                                   | the owner, the organisation with change                                   |
+| a single share: view, use, edit                                          | that person with see, use, change                                         |
+| the owner is no person (empty, `system`, a key), for a team or everybody | the managers of the team, or the product admins of the Lab                |
+| the owner is no person, private                                          | nobody: the row stays invisible and stands in the report                  |
+| public today                                                             | everybody with the link: see for a page to read, use for one to work with |
+| a thing inside another one, same circle                                  | follows its parent, no own list                                           |
+| a thing inside another one, other circle or owner                        | its own owner and list                                                    |
 
 For everything the Lab decides itself: a person gets the lowest level with
 which they keep what they can do today, and never more.
@@ -143,7 +143,7 @@ organisation. The way back is then the backup, so take one before step 4.
   missing thing.
 - Counting before filtering, a "related" list, a file name in a download and
   the title of a browser tab all tell something about a thing. So does the
-  sentence "you have no access to *Budget 2027*".
+  sentence "you have no access to _Budget 2027_".
 - The caller comes from the credential, never from a header, a form field or
   the row.
 

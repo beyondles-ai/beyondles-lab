@@ -21,11 +21,16 @@ const MESSAGES = { en, de } as const;
 const state: { locale: keyof typeof MESSAGES } = { locale: "en" };
 const getPublicNote = vi.fn();
 
-vi.mock("@/server/services/note-public", () => ({ getPublicNote: (id: string) => getPublicNote(id) }));
+vi.mock("@/server/services/note-public", () => ({
+  getPublicNote: (id: string) => getPublicNote(id),
+}));
 vi.mock("next-intl/server", () => ({
   getLocale: async () => state.locale,
   getTranslations: async (namespace: string) => (key: string) => {
-    const table = MESSAGES[state.locale][namespace as "publicNote"] as Record<string, string>;
+    const table = MESSAGES[state.locale][namespace as "publicNote"] as Record<
+      string,
+      string
+    >;
     if (!(key in table)) throw new Error(`missing message ${namespace}.${key}`);
     return table[key];
   },
@@ -37,11 +42,18 @@ vi.mock("next/navigation", () => ({
 }));
 
 const ID = "0b8f6d7e-3f0e-4b8e-9d5c-0c6f3f0a1b2c";
-const NOTE = { id: ID, title: "Opening hours", body: "Open <b>daily</b>.", sections: [{ id: "s1", title: "Summer", body: "Longer." }] };
+const NOTE = {
+  id: ID,
+  title: "Opening hours",
+  body: "Open <b>daily</b>.",
+  sections: [{ id: "s1", title: "Summer", body: "Longer." }],
+};
 
 async function render(id = ID): Promise<string> {
   const { default: PublicNotePage } = await import("@/app/p/[id]/page");
-  return renderToStaticMarkup(await PublicNotePage({ params: Promise.resolve({ id }) }));
+  return renderToStaticMarkup(
+    await PublicNotePage({ params: Promise.resolve({ id }) }),
+  );
 }
 
 beforeEach(() => {
@@ -50,15 +62,18 @@ beforeEach(() => {
 });
 
 describe("the public page of a note", () => {
-  it.each(["en", "de"] as const)("shows the note and its public sections (%s)", async (locale) => {
-    state.locale = locale;
-    getPublicNote.mockResolvedValue(NOTE);
-    const html = await render();
-    expect(html).toContain("Opening hours");
-    expect(html).toContain("Summer");
-    expect(html).toContain(MESSAGES[locale].publicNote.kicker);
-    expect(html).toContain("Open &lt;b&gt;daily&lt;/b&gt;.");
-  });
+  it.each(["en", "de"] as const)(
+    "shows the note and its public sections (%s)",
+    async (locale) => {
+      state.locale = locale;
+      getPublicNote.mockResolvedValue(NOTE);
+      const html = await render();
+      expect(html).toContain("Opening hours");
+      expect(html).toContain("Summer");
+      expect(html).toContain(MESSAGES[locale].publicNote.kicker);
+      expect(html).toContain("Open &lt;b&gt;daily&lt;/b&gt;.");
+    },
+  );
 
   it("carries nothing about the owner or about access, even if the service handed it over by mistake", async () => {
     getPublicNote.mockResolvedValue({
@@ -72,7 +87,9 @@ describe("the public page of a note", () => {
       hiddenSections: 3,
     });
     const html = await render();
-    expect(html).not.toMatch(/anna|ben hidden|org-1|team:|accessKeys|CUSTOM|owner/i);
+    expect(html).not.toMatch(
+      /anna|ben hidden|org-1|team:|accessKeys|CUSTOM|owner/i,
+    );
     expect(html).not.toContain(ID);
   });
 
@@ -82,7 +99,8 @@ describe("the public page of a note", () => {
   });
 
   it("is not found for an id that is none, without asking the database", async () => {
-    for (const id of ["x", "' OR 1=1", "%00"]) await expect(render(id)).rejects.toThrow("NEXT_NOT_FOUND");
+    for (const id of ["x", "' OR 1=1", "%00"])
+      await expect(render(id)).rejects.toThrow("NEXT_NOT_FOUND");
     expect(getPublicNote).not.toHaveBeenCalled();
   });
 
@@ -104,7 +122,17 @@ describe("the way to the public page", () => {
   });
 
   it("opens nothing else of the Lab", () => {
-    for (const path of ["/", "/notes", `/notes/${ID}`, "/notes/sections/s1", "/trash", "/pages", "/profile", "/settings", "/api/access/note/x"]) {
+    for (const path of [
+      "/",
+      "/notes",
+      `/notes/${ID}`,
+      "/notes/sections/s1",
+      "/trash",
+      "/pages",
+      "/profile",
+      "/settings",
+      "/api/access/note/x",
+    ]) {
       expect(isPublicPath(path, LAB_PUBLIC_PATHS), path).toBe(false);
     }
   });

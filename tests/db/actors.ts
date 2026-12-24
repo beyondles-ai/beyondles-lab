@@ -3,8 +3,17 @@ import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 
 import type { Actor } from "@/lib/actor";
-import { accessKeysOf, type StoredLevel } from "@/lib/platform-client/core/access-list";
-import { apiKeyAccessContext, companyKeyCaller, personCaller, workerAccessContext, type AccessContext } from "@/lib/platform/access";
+import {
+  accessKeysOf,
+  type StoredLevel,
+} from "@/lib/platform-client/core/access-list";
+import {
+  apiKeyAccessContext,
+  companyKeyCaller,
+  personCaller,
+  workerAccessContext,
+  type AccessContext,
+} from "@/lib/platform/access";
 import { ALL_SCOPES } from "@/lib/scopes";
 
 import type { SeededOrg } from "./seed";
@@ -22,17 +31,26 @@ export interface Who {
 export function contextOf(organisationId: string, who: Who): AccessContext {
   return {
     ...apiKeyAccessContext({ organisationId, createdByUserId: who.userId }),
-    source: who.mode === undefined || who.mode === "session" ? "platform" : "api-key",
+    source:
+      who.mode === undefined || who.mode === "session" ? "platform" : "api-key",
     orgRole: who.admin ? "admin" : "member",
     productRole: who.admin ? "product_admin" : "user",
     collections: [
       ...(who.teams ?? []).map((id) => ({ id, name: id, isOwner: false })),
-      ...(who.managedTeams ?? []).map((id) => ({ id, name: id, isOwner: true, role: "manager" as const })),
+      ...(who.managedTeams ?? []).map((id) => ({
+        id,
+        name: id,
+        isOwner: true,
+        role: "manager" as const,
+      })),
     ],
   };
 }
 
-export async function actorOf(organisationId: string, who: Who): Promise<Actor> {
+export async function actorOf(
+  organisationId: string,
+  who: Who,
+): Promise<Actor> {
   const access = contextOf(organisationId, who);
   const mode = who.mode ?? "session";
   return {
@@ -50,7 +68,10 @@ export async function actorOf(organisationId: string, who: Who): Promise<Actor> 
 }
 
 /** A WORKER key of this Lab. */
-export function companyKeyActor(organisationId: string, id: string = randomUUID()): Actor {
+export function companyKeyActor(
+  organisationId: string,
+  id: string = randomUUID(),
+): Actor {
   return {
     door: "worker",
     organisationId,
@@ -82,19 +103,43 @@ export interface ThingSeed {
 }
 
 /** A note or a section with its list, the derived keys computed as the shared package does. */
-export async function seedThing(client: Client, org: SeededOrg, seed: ThingSeed = {}): Promise<string> {
+export async function seedThing(
+  client: Client,
+  org: SeededOrg,
+  seed: ThingSeed = {},
+): Promise<string> {
   const id = randomUUID();
   const type = seed.noteId === undefined ? "note" : "note_section";
   const ownerUserId = seed.ownerUserId ?? null;
   const managedBy = seed.managedBy ?? null;
-  const entries = (seed.entries ?? []).map(([principal, level]) => ({ principal, level }));
+  const entries = (seed.entries ?? []).map(([principal, level]) => ({
+    principal,
+    level,
+  }));
   const row: Record<string, unknown> = {
-    id, organisationId: org.id, title: seed.title ?? "A title", body: "A body", ownerUserId, managedBy, createdBy: ownerUserId,
-    inherits: type === "note" ? false : (seed.inherits ?? (ownerUserId === null && managedBy === null)),
-    accessKeys: accessKeysOf({ ownerUserId, managedBy, entries: entries as never }),
+    id,
+    organisationId: org.id,
+    title: seed.title ?? "A title",
+    body: "A body",
+    ownerUserId,
+    managedBy,
+    createdBy: ownerUserId,
+    inherits:
+      type === "note"
+        ? false
+        : (seed.inherits ?? (ownerUserId === null && managedBy === null)),
+    accessKeys: accessKeysOf({
+      ownerUserId,
+      managedBy,
+      entries: entries as never,
+    }),
     firstSharedAt: entries.length > 0 ? new Date() : null,
-    createdAt: seed.createdAt ?? new Date(), updatedAt: new Date(),
-    deletedAt: seed.deletedAt ?? null, deletedBy: seed.deletedBy ?? null, purgeAfter: seed.purgeAfter ?? null, lockedAt: seed.lockedAt ?? null,
+    createdAt: seed.createdAt ?? new Date(),
+    updatedAt: new Date(),
+    deletedAt: seed.deletedAt ?? null,
+    deletedBy: seed.deletedBy ?? null,
+    purgeAfter: seed.purgeAfter ?? null,
+    lockedAt: seed.lockedAt ?? null,
     ...(seed.noteId === undefined ? {} : { noteId: seed.noteId }),
   };
   const columns = Object.keys(row);

@@ -1,5 +1,9 @@
 import { afterCommit } from "@/lib/access/after-commit";
-import type { SqlExecutor, ThingHooks, ThingRef } from "@/lib/platform-client/core/access-list";
+import type {
+  SqlExecutor,
+  ThingHooks,
+  ThingRef,
+} from "@/lib/platform-client/core/access-list";
 import { forgetDeletedObjects, sourceRefOf } from "@/lib/platform/memory";
 
 /**
@@ -16,7 +20,9 @@ import { forgetDeletedObjects, sourceRefOf } from "@/lib/platform/memory";
  */
 
 /** What lies inside a thing of a type: it is hidden with it, and follows its list. Lab-owned, like the registry. */
-const PARTS: Readonly<Record<string, readonly { type: string; table: string; column: string }[]>> = {
+const PARTS: Readonly<
+  Record<string, readonly { type: string; table: string; column: string }[]>
+> = {
   note: [{ type: "note_section", table: "note_sections", column: "noteId" }],
 };
 
@@ -32,10 +38,10 @@ async function memoryFollows(sql: SqlExecutor, ref: ThingRef): Promise<void> {
 
   sourceRefs.add(sourceRefOf(ref.type, ref.id));
   for (const { type, table, column } of PARTS[ref.type] ?? []) {
-    const rows = await sql.query(`SELECT id FROM "${table}" WHERE "${column}" = $1 AND "organisationId" = $2`, [
-      ref.id,
-      organisationId,
-    ]);
+    const rows = await sql.query(
+      `SELECT id FROM "${table}" WHERE "${column}" = $1 AND "organisationId" = $2`,
+      [ref.id, organisationId],
+    );
     for (const row of rows) sourceRefs.add(sourceRefOf(type, String(row.id)));
   }
   // A migration script is no transaction of `withAccessTx`: it changes who is

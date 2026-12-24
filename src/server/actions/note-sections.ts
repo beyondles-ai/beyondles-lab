@@ -7,8 +7,15 @@ import { ZodError } from "zod";
 import { uiActor, type Actor } from "@/lib/actor";
 import { requireAccessOrNull } from "@/lib/rbac";
 import { actionErrorCode } from "@/lib/service-errors";
-import { sectionInputSchema, sectionUpdateSchema } from "@/server/schemas/note-sections";
-import { createNoteSection, deleteNoteSection, updateNoteSection } from "@/server/services/note-sections";
+import {
+  sectionInputSchema,
+  sectionUpdateSchema,
+} from "@/server/schemas/note-sections";
+import {
+  createNoteSection,
+  deleteNoteSection,
+  updateNoteSection,
+} from "@/server/services/note-sections";
 import { getNote } from "@/server/services/notes";
 
 /**
@@ -32,8 +39,10 @@ const text = (formData: FormData, name: string): string => {
   return typeof value === "string" ? value : "";
 };
 
-const notePage = (noteId: string): string => `/notes/${encodeURIComponent(noteId)}`;
-const sectionPage = (sectionId: string): string => `/notes/sections/${encodeURIComponent(sectionId)}`;
+const notePage = (noteId: string): string =>
+  `/notes/${encodeURIComponent(noteId)}`;
+const sectionPage = (sectionId: string): string =>
+  `/notes/sections/${encodeURIComponent(sectionId)}`;
 
 /** Runs the service call; returns the error code or `null`. Redirects stay outside the try. */
 async function attempt(call: () => Promise<unknown>): Promise<string | null> {
@@ -41,29 +50,45 @@ async function attempt(call: () => Promise<unknown>): Promise<string | null> {
     await call();
     return null;
   } catch (thrown) {
-    return thrown instanceof ZodError ? "invalid_request" : actionErrorCode(thrown);
+    return thrown instanceof ZodError
+      ? "invalid_request"
+      : actionErrorCode(thrown);
   }
 }
 
-export async function createNoteSectionAction(formData: FormData): Promise<void> {
+export async function createNoteSectionAction(
+  formData: FormData,
+): Promise<void> {
   const who = await actor();
   const noteId = text(formData, "noteId");
   const error = await attempt(() =>
-    createNoteSection(who, noteId, sectionInputSchema.parse({ title: text(formData, "title"), body: text(formData, "body") })),
+    createNoteSection(
+      who,
+      noteId,
+      sectionInputSchema.parse({
+        title: text(formData, "title"),
+        body: text(formData, "body"),
+      }),
+    ),
   );
   const back = notePage(noteId);
   revalidatePath(back);
   redirect(error ? `${back}?error=${error}` : back);
 }
 
-export async function updateNoteSectionAction(formData: FormData): Promise<void> {
+export async function updateNoteSectionAction(
+  formData: FormData,
+): Promise<void> {
   const who = await actor();
   const sectionId = text(formData, "sectionId");
   const error = await attempt(() =>
     updateNoteSection(
       who,
       sectionId,
-      sectionUpdateSchema.parse({ title: formData.get("title") ?? undefined, body: formData.get("body") ?? undefined }),
+      sectionUpdateSchema.parse({
+        title: formData.get("title") ?? undefined,
+        body: formData.get("body") ?? undefined,
+      }),
     ),
   );
   const back = sectionPage(sectionId);
@@ -72,7 +97,9 @@ export async function updateNoteSectionAction(formData: FormData): Promise<void>
   redirect(error ? `${back}?error=${error}` : back);
 }
 
-export async function deleteNoteSectionAction(formData: FormData): Promise<void> {
+export async function deleteNoteSectionAction(
+  formData: FormData,
+): Promise<void> {
   const who = await actor();
   const noteId = text(formData, "noteId");
   const sectionId = text(formData, "sectionId");

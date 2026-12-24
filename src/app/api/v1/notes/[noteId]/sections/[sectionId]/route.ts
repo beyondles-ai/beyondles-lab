@@ -1,5 +1,10 @@
 import type { Actor } from "@/lib/actor";
-import { apiJson, readJson, withErrorEnvelope, zodToApiError } from "@/lib/api-errors";
+import {
+  apiJson,
+  readJson,
+  withErrorEnvelope,
+  zodToApiError,
+} from "@/lib/api-errors";
 import { openMachineDoor } from "@/server/machine-door";
 import { sectionUpdateSchema } from "@/server/schemas/note-sections";
 import {
@@ -20,19 +25,28 @@ export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ noteId: string; sectionId: string }> };
 
 /** The section of this address. One of another note does not exist here. */
-async function sectionAt(actor: Actor, context: Context): Promise<NoteSectionView> {
+async function sectionAt(
+  actor: Actor,
+  context: Context,
+): Promise<NoteSectionView> {
   const { noteId, sectionId } = await context.params;
   return getNoteSection(actor, sectionId, noteId);
 }
 
-export async function GET(request: Request, context: Context): Promise<Response> {
+export async function GET(
+  request: Request,
+  context: Context,
+): Promise<Response> {
   return withErrorEnvelope(async () => {
     const actor = await openMachineDoor(request, "getNoteSection");
     return apiJson({ data: await sectionAt(actor, context) });
   });
 }
 
-export async function PATCH(request: Request, context: Context): Promise<Response> {
+export async function PATCH(
+  request: Request,
+  context: Context,
+): Promise<Response> {
   return withErrorEnvelope(async () => {
     const actor = await openMachineDoor(request, "updateNoteSection");
     const parsed = sectionUpdateSchema.safeParse(await readJson(request));
@@ -42,7 +56,10 @@ export async function PATCH(request: Request, context: Context): Promise<Respons
   });
 }
 
-export async function DELETE(request: Request, context: Context): Promise<Response> {
+export async function DELETE(
+  request: Request,
+  context: Context,
+): Promise<Response> {
   return withErrorEnvelope(async () => {
     const actor = await openMachineDoor(request, "deleteNoteSection");
     const { id } = await sectionAt(actor, context);

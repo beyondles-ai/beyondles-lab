@@ -17,8 +17,13 @@ import {
  */
 
 /** Nothing of an outsider and nothing scheduled hangs on a note or a section. */
-async function plainFacts(_tx: SqlExecutor, ids: readonly string[]): Promise<ReadonlyMap<string, OffboardingFacts>> {
-  return new Map(ids.map((id) => [id, { holdsOutsiderData: false, hasScheduled: false }]));
+async function plainFacts(
+  _tx: SqlExecutor,
+  ids: readonly string[],
+): Promise<ReadonlyMap<string, OffboardingFacts>> {
+  return new Map(
+    ids.map((id) => [id, { holdsOutsiderData: false, hasScheduled: false }]),
+  );
 }
 
 export const accessRegistry = defineAccessRegistry({
@@ -32,7 +37,13 @@ export const accessRegistry = defineAccessRegistry({
       // Summarising a note spends money: that is `use`, not `see`.
       usable: true,
       parts: ["note_section"],
-      allowed: { user: "change", team: "change", org: "change", cap: "change", public: "see" },
+      allowed: {
+        user: "change",
+        team: "change",
+        org: "change",
+        cap: "change",
+        public: "see",
+      },
       link: (id) => `/notes/${encodeURIComponent(id)}`,
       labels: { en: "Note", de: "Notiz" },
       // Notes are kept for a period (src/server/retention/registry.ts), also private ones.
@@ -46,7 +57,12 @@ export const accessRegistry = defineAccessRegistry({
       columns: "camel",
       titleColumn: "title",
       usable: false,
-      parent: { type: "note", column: "noteId", relation: "note", required: true },
+      parent: {
+        type: "note",
+        column: "noteId",
+        relation: "note",
+        required: true,
+      },
       allowed: { user: "change", team: "change", org: "change", cap: "change" },
       link: (id) => `/notes/sections/${encodeURIComponent(id)}`,
       labels: { en: "Section", de: "Abschnitt" },

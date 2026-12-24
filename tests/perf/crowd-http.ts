@@ -39,7 +39,8 @@ function people(): Person[] {
   return Array.from({ length: PERSONS }, (_, n) => {
     const kind = n % 5;
     return {
-      userId: n === 0 ? SEED_PEOPLE.many : n === 1 ? SEED_PEOPLE.few : randomUUID(),
+      userId:
+        n === 0 ? SEED_PEOPLE.many : n === 1 ? SEED_PEOPLE.few : randomUUID(),
       teams: kind === 2 ? [SEED_TEAM] : kind > 2 ? usual : [],
       key: "",
     };
@@ -50,23 +51,64 @@ function people(): Person[] {
 function platform(crowd: readonly Person[]) {
   return createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://platform.test");
-    const person = /^\/api\/access\/orgs\/[^/]+\/users\/([^/]+)\/context/.exec(url.pathname)?.[1];
+    const person = /^\/api\/access\/orgs\/[^/]+\/users\/([^/]+)\/context/.exec(
+      url.pathname,
+    )?.[1];
     const found = crowd.find(({ userId }) => userId === person);
     let data: unknown = null;
     if (url.pathname.startsWith("/api/registry/released")) {
-      data = { organisationId: PERF_ORG, product: "examplelab", kind: "lab", organisationStatus: "active", released: true };
+      data = {
+        organisationId: PERF_ORG,
+        product: "examplelab",
+        kind: "lab",
+        organisationStatus: "active",
+        released: true,
+      };
     } else if (found) {
       data = {
-        userId: found.userId, organisationId: PERF_ORG, email: "", orgRole: "member", revokedAt: null, memberActive: true,
-        collections: found.teams.map((id) => ({ id, name: id, slug: id, role: "member" })),
-        settings: { membersMayShareOrg: true, membersMayCreateCollections: true },
-        product: { key: "examplelab", productRole: "user", mayPublish: false, releaseStep: null, accessMode: "assigned", personalAllowed: true, governed: true },
-        grantedObjects: {}, grantedLevels: {},
+        userId: found.userId,
+        organisationId: PERF_ORG,
+        email: "",
+        orgRole: "member",
+        revokedAt: null,
+        memberActive: true,
+        collections: found.teams.map((id) => ({
+          id,
+          name: id,
+          slug: id,
+          role: "member",
+        })),
+        settings: {
+          membersMayShareOrg: true,
+          membersMayCreateCollections: true,
+        },
+        product: {
+          key: "examplelab",
+          productRole: "user",
+          mayPublish: false,
+          releaseStep: null,
+          accessMode: "assigned",
+          personalAllowed: true,
+          governed: true,
+        },
+        grantedObjects: {},
+        grantedLevels: {},
       };
     }
     setTimeout(() => {
-      response.writeHead(data === null ? 404 : 200, { "content-type": "application/json" });
-      response.end(JSON.stringify(data === null ? { success: false, error: { code: "NOT_FOUND", message: "nothing" } } : { success: true, data }));
+      response.writeHead(data === null ? 404 : 200, {
+        "content-type": "application/json",
+      });
+      response.end(
+        JSON.stringify(
+          data === null
+            ? {
+                success: false,
+                error: { code: "NOT_FOUND", message: "nothing" },
+              }
+            : { success: true, data },
+        ),
+      );
     }, PLATFORM_MS);
   });
 }
@@ -88,19 +130,34 @@ async function main(): Promise<number> {
         [randomUUID(), hash, PERF_ORG, person.userId],
       );
     }
-    await new Promise<void>((resolve) => played.listen(PLATFORM.port, PLATFORM.host, resolve));
+    await new Promise<void>((resolve) =>
+      played.listen(PLATFORM.port, PLATFORM.host, resolve),
+    );
     // Only what it needs: nothing of the shell that starts this reaches the Lab.
     lab = spawn(process.execPath, [server], {
       stdio: "ignore",
       env: {
-        NODE_ENV: "production", PORT: String(LAB.port), HOSTNAME: LAB.host, PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
-        DATABASE_URL: process.env.DATABASE_URL, PLATFORM_API_URL: `http://${PLATFORM.host}:${PLATFORM.port}`, PLATFORM_API_KEY: "perf",
-        NEXT_PUBLIC_APP_URL: `http://${LAB.host}:${LAB.port}`, NEXT_PUBLIC_PLATFORM_URL: `http://${PLATFORM.host}:${PLATFORM.port}`,
+        NODE_ENV: "production",
+        PORT: String(LAB.port),
+        HOSTNAME: LAB.host,
+        PATH: process.env.PATH,
+        SystemRoot: process.env.SystemRoot,
+        DATABASE_URL: process.env.DATABASE_URL,
+        PLATFORM_API_URL: `http://${PLATFORM.host}:${PLATFORM.port}`,
+        PLATFORM_API_KEY: "perf",
+        NEXT_PUBLIC_APP_URL: `http://${LAB.host}:${LAB.port}`,
+        NEXT_PUBLIC_PLATFORM_URL: `http://${PLATFORM.host}:${PLATFORM.port}`,
       } as NodeJS.ProcessEnv,
     });
     const address = `http://${LAB.host}:${LAB.port}`;
     for (let turn = 0; ; turn += 1) {
-      if (await fetch(`${address}/api/health`).then(() => true, () => false)) break;
+      if (
+        await fetch(`${address}/api/health`).then(
+          () => true,
+          () => false,
+        )
+      )
+        break;
       if (turn > 60) throw new Error("The Lab did not start.");
       await new Promise((resolve) => setTimeout(resolve, 500));
     }
@@ -112,9 +169,12 @@ async function main(): Promise<number> {
       await Promise.all(
         crowd.map(async ({ key }) => {
           const start = performance.now();
-          const response = await fetch(`${address}/api/v1/notes?limit=50`, { headers: { "x-api-key": key } });
+          const response = await fetch(`${address}/api/v1/notes?limit=50`, {
+            headers: { "x-api-key": key },
+          });
           const body = (await response.json()) as { data?: unknown[] };
-          if (response.status !== 200) wrong[response.status] = (wrong[response.status] ?? 0) + 1;
+          if (response.status !== 200)
+            wrong[response.status] = (wrong[response.status] ?? 0) + 1;
           things += body.data?.length ?? 0;
           // The first round opens the connections and asks who everybody is.
           if (round > 0) took.push(performance.now() - start);
@@ -123,12 +183,16 @@ async function main(): Promise<number> {
     }
     const { mean, p95 } = summary(took);
     const errors = Object.values(wrong).reduce((sum, n) => sum + n, 0);
-    console.log(`${took.length} lists over HTTP, ${PERSONS} persons at once: mean ${mean.toFixed(1)} ms, p95 ${p95.toFixed(1)} ms, budget ${BUDGET} ms, ${errors} errors ${JSON.stringify(wrong)}, ${things} notes`);
+    console.log(
+      `${took.length} lists over HTTP, ${PERSONS} persons at once: mean ${mean.toFixed(1)} ms, p95 ${p95.toFixed(1)} ms, budget ${BUDGET} ms, ${errors} errors ${JSON.stringify(wrong)}, ${things} notes`,
+    );
     return errors === 0 && things > 0 && p95 <= BUDGET ? 0 : 1;
   } finally {
     lab?.kill();
     played.close();
-    await pool.query(`DELETE FROM api_keys WHERE "organisationId" = $1`, [PERF_ORG]).catch(() => undefined);
+    await pool
+      .query(`DELETE FROM api_keys WHERE "organisationId" = $1`, [PERF_ORG])
+      .catch(() => undefined);
     await pool.end();
   }
 }
@@ -138,7 +202,9 @@ main().then(
     process.exitCode = code;
   },
   (error: unknown) => {
-    console.error(`crowd: ${error instanceof Error ? error.message : "unknown error"}`);
+    console.error(
+      `crowd: ${error instanceof Error ? error.message : "unknown error"}`,
+    );
     process.exitCode = 1;
   },
 );

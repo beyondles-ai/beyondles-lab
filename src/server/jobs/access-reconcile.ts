@@ -16,17 +16,28 @@ import type { JobOutcome } from "@/server/jobs/run-job";
  * this, so the whole run waits and says so.
  */
 export async function accessReconcileJob(now: Date): Promise<JobOutcome> {
-  const moving = await db.accessMigration.count({ where: { completedAt: null } });
-  if (moving > 0) return { counts: { moving }, complete: false, reason: "migration_open" };
-
-  const { checked, repaired, orphansDeleted, ownerProblems } = await reconcileAccess({
-    transaction: (work) => withAccessTx((sql) => work(sql)),
-    registry: accessRegistry,
-    log: accessLog,
+  const moving = await db.accessMigration.count({
+    where: { completedAt: null },
   });
+  if (moving > 0)
+    return { counts: { moving }, complete: false, reason: "migration_open" };
+
+  const { checked, repaired, orphansDeleted, ownerProblems } =
+    await reconcileAccess({
+      transaction: (work) => withAccessTx((sql) => work(sql)),
+      registry: accessRegistry,
+      log: accessLog,
+    });
   await recordKeysDrift(repaired.length, now);
-  const counts = { checked, repaired: repaired.length, orphans_deleted: orphansDeleted, owner_problems: ownerProblems.length };
-  if (repaired.length > 0) return { counts, complete: false, reason: "keys_drift" };
-  if (ownerProblems.length > 0) return { counts, complete: false, reason: "owner_problems" };
+  const counts = {
+    checked,
+    repaired: repaired.length,
+    orphans_deleted: orphansDeleted,
+    owner_problems: ownerProblems.length,
+  };
+  if (repaired.length > 0)
+    return { counts, complete: false, reason: "keys_drift" };
+  if (ownerProblems.length > 0)
+    return { counts, complete: false, reason: "owner_problems" };
   return { counts };
 }

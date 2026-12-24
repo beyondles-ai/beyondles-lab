@@ -16,11 +16,14 @@ function shortened(tree: unknown, prefix = ""): string[] {
   if (typeof tree === "string") {
     const all = tree.match(/horaizon/gi)?.length ?? 0;
     const full = tree.match(/Beyondles HorAIzon(?![a-z])/g)?.length ?? 0;
-    const article = /\b(?:the|der|die|das|dem|den|des)\s+Beyondles\s+HorAIzon\b/i.test(tree);
+    const article =
+      /\b(?:the|der|die|das|dem|den|des)\s+Beyondles\s+HorAIzon\b/i.test(tree);
     return all === full && !article ? [] : [prefix];
   }
   if (typeof tree !== "object" || tree === null) return [];
-  return Object.entries(tree).flatMap(([key, value]) => shortened(value, prefix ? `${prefix}.${key}` : key));
+  return Object.entries(tree).flatMap(([key, value]) =>
+    shortened(value, prefix ? `${prefix}.${key}` : key),
+  );
 }
 
 describe("the product name in the messages", () => {
@@ -29,7 +32,9 @@ describe("the product name in the messages", () => {
   });
 
   it.each(files)("is written in full in %s", (name) => {
-    expect(shortened(JSON.parse(readFileSync(path.join(DIR, name), "utf8")))).toEqual([]);
+    expect(
+      shortened(JSON.parse(readFileSync(path.join(DIR, name), "utf8"))),
+    ).toEqual([]);
   });
 
   it("is recognised when it is shortened, misspelt or carries an article", () => {

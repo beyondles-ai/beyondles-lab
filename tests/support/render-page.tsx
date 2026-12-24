@@ -24,7 +24,10 @@ export const intlServer = {
   getLocale: async () => current.locale,
   getFormatter: async () => ({
     dateTime: (value: Date, options: Intl.DateTimeFormatOptions) =>
-      new Intl.DateTimeFormat(current.locale, { ...options, timeZone: "UTC" }).format(value),
+      new Intl.DateTimeFormat(current.locale, {
+        ...options,
+        timeZone: "UTC",
+      }).format(value),
   }),
   getTranslations: async (namespace: string) =>
     createTranslator({
@@ -40,7 +43,11 @@ export const intlServer = {
 async function toHtml(node: ReactNode): Promise<string> {
   const failures: unknown[] = [];
   const { prelude } = await prerender(
-    <NextIntlClientProvider locale={current.locale} messages={MESSAGES[current.locale]} timeZone="UTC">
+    <NextIntlClientProvider
+      locale={current.locale}
+      messages={MESSAGES[current.locale]}
+      timeZone="UTC"
+    >
       {node}
     </NextIntlClientProvider>,
     { onError: (error) => void failures.push(error) },
@@ -50,10 +57,17 @@ async function toHtml(node: ReactNode): Promise<string> {
 }
 
 /** The HTML of a page: a pending `<Suspense>` is waited for. */
-export async function renderPage(page: Promise<ReactNode> | ReactNode): Promise<string> {
+export async function renderPage(
+  page: Promise<ReactNode> | ReactNode,
+): Promise<string> {
   return toHtml(await page);
 }
 
 /** Text as it stands in HTML. */
 export const inHtml = (text: string): string =>
-  text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
+  text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#x27;");

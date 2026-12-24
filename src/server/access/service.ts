@@ -2,11 +2,19 @@ import "server-only";
 
 import { verifySuiteTokenState } from "@/lib/auth";
 import { LAB_KEY } from "@/lib/lab";
-import { AccessUnavailableError, type Caller } from "@/lib/platform-client/core/access-list";
+import {
+  AccessUnavailableError,
+  type Caller,
+} from "@/lib/platform-client/core/access-list";
 import type { AccessServiceConfig } from "@/lib/platform-client/next/access-routes";
 import { exportKeyEquals, exportKeyFromEnv } from "@/lib/platform-export-auth";
 import { reassignKeyFromEnv } from "@/lib/platform-reassign-auth";
-import { accessClient, callerOfPerson, localAccessContext, personCaller } from "@/lib/platform/access";
+import {
+  accessClient,
+  callerOfPerson,
+  localAccessContext,
+  personCaller,
+} from "@/lib/platform/access";
 import { door } from "@/lib/platform/door";
 import type { OnBehalfClaims } from "@/lib/platform/on-behalf";
 import { checkOnBehalfToken } from "@/lib/tool-door/obo-door";
@@ -34,20 +42,33 @@ async function productToken(token: string): Promise<OnBehalfClaims | null> {
   }
   const { claims } = check;
   // The four newer types name a run, a chat, a thing or a company key: never a product alone.
-  if (claims.typ !== undefined && claims.typ !== "beyondles-obo+jwt") return null;
+  if (claims.typ !== undefined && claims.typ !== "beyondles-obo+jwt")
+    return null;
   const classic = claims as OnBehalfClaims;
-  return classic.agt === undefined && classic.key === undefined ? classic : null;
+  return classic.agt === undefined && classic.key === undefined
+    ? classic
+    : null;
 }
 
-async function serviceToken(token: string): Promise<{ organisationId: string; callingProduct: string } | null> {
+async function serviceToken(
+  token: string,
+): Promise<{ organisationId: string; callingProduct: string } | null> {
   const claims = await productToken(token);
-  return claims === null || claims.sub !== undefined ? null : { organisationId: claims.org, callingProduct: claims.cp };
+  return claims === null || claims.sub !== undefined
+    ? null
+    : { organisationId: claims.org, callingProduct: claims.cp };
 }
 
-async function personToken(token: string): Promise<{ caller: Caller; callingProduct: string } | null> {
+async function personToken(
+  token: string,
+): Promise<{ caller: Caller; callingProduct: string } | null> {
   const claims = await productToken(token);
   if (claims === null || claims.sub === undefined) return null;
-  const caller = await callerOfPerson(claims.org, claims.sub, new Date(claims.iat * 1000));
+  const caller = await callerOfPerson(
+    claims.org,
+    claims.sub,
+    new Date(claims.iat * 1000),
+  );
   return caller === null ? null : { caller, callingProduct: claims.cp };
 }
 
@@ -57,12 +78,17 @@ async function userToken(token: string): Promise<Caller | null> {
   if (found.state === "unavailable") throw new AccessUnavailableError();
   if (found.state !== "ok") return null;
   const { session } = found;
-  if (door().state === "local") return personCaller(localAccessContext(session), { mode: "token" });
+  if (door().state === "local")
+    return personCaller(localAccessContext(session), { mode: "token" });
 
   const answer = await accessClient.me(token.trim());
   if (answer.status === "unavailable") throw new AccessUnavailableError();
   if (answer.status !== "ok") return null;
-  if (answer.context.organisationId.toLowerCase() !== session.organisationId.toLowerCase()) throw new AccessUnavailableError();
+  if (
+    answer.context.organisationId.toLowerCase() !==
+    session.organisationId.toLowerCase()
+  )
+    throw new AccessUnavailableError();
   return personCaller(answer.context, { mode: "token" });
 }
 

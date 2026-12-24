@@ -12,5 +12,11 @@ const TYPES: AccessType[] = ["note", "note_section"];
 /** The shared trash with its own loading, empty and error state. It asks the server what this person may see in it. */
 export function TrashList() {
   const router = useRouter();
-  return <TrashView endpoint={accessEndpoint} types={TYPES} onChanged={() => router.refresh()} />;
+  return (
+    <TrashView
+      endpoint={accessEndpoint}
+      types={TYPES}
+      onChanged={() => router.refresh()}
+    />
+  );
 }

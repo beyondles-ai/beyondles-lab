@@ -1,4 +1,9 @@
-import { decodeEntry, parsePrincipal, type AccessThing, type PrincipalKind } from "@/lib/platform-client/core/access-list";
+import {
+  decodeEntry,
+  parsePrincipal,
+  type AccessThing,
+  type PrincipalKind,
+} from "@/lib/platform-client/core/access-list";
 import { ServiceError } from "@/lib/service-errors";
 
 /**
@@ -19,14 +24,25 @@ export interface Container {
 }
 
 /** Entries of machines name nobody who looks at anything. */
-const MACHINES: readonly PrincipalKind[] = ["cap", "svc", "key", "runs", "thing"];
+const MACHINES: readonly PrincipalKind[] = [
+  "cap",
+  "svc",
+  "key",
+  "runs",
+  "thing",
+];
 
 export function containerOf(principals: readonly string[]): Container {
   const people = principals
     .map(parsePrincipal)
-    .filter((parsed): parsed is NonNullable<typeof parsed> => parsed !== null && !MACHINES.includes(parsed.kind));
-  if (people.some((one) => one.kind === "public")) return { visibility: "CUSTOM", collectionId: null };
-  if (people.some((one) => one.kind === "org")) return { visibility: "ORGANISATION", collectionId: null };
+    .filter(
+      (parsed): parsed is NonNullable<typeof parsed> =>
+        parsed !== null && !MACHINES.includes(parsed.kind),
+    );
+  if (people.some((one) => one.kind === "public"))
+    return { visibility: "CUSTOM", collectionId: null };
+  if (people.some((one) => one.kind === "org"))
+    return { visibility: "ORGANISATION", collectionId: null };
   if (people.length === 0) return { visibility: "PRIVATE", collectionId: null };
   const [only] = people;
   if (people.length === 1 && only.kind === "team" && only.id !== null) {
@@ -36,7 +52,10 @@ export function containerOf(principals: readonly string[]): Container {
 }
 
 /** The same for a loaded thing. Owners are no entries. `isPublic` stands on the list, not in the derived keys. */
-export function containerOfThing(thing: Pick<AccessThing, "accessKeys">, isPublic: boolean): Container {
+export function containerOfThing(
+  thing: Pick<AccessThing, "accessKeys">,
+  isPublic: boolean,
+): Container {
   const principals = thing.accessKeys.flatMap((key) => {
     const entry = decodeEntry(key);
     return entry === null || entry.level === "own" ? [] : [entry.principal];
@@ -53,8 +72,10 @@ export function assertSameContainer(
   current: Container,
 ): void {
   const same =
-    (sent.visibility === undefined || sent.visibility.toUpperCase() === current.visibility) &&
-    (sent.collectionId === undefined || sent.collectionId === current.collectionId);
+    (sent.visibility === undefined ||
+      sent.visibility.toUpperCase() === current.visibility) &&
+    (sent.collectionId === undefined ||
+      sent.collectionId === current.collectionId);
   if (same) return;
   throw new ServiceError(
     "invalid_request",

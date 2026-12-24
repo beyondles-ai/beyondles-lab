@@ -1,6 +1,9 @@
 import { Client } from "pg";
 
-import { fromPg, type RunInTransaction } from "@/lib/platform-client/core/access-list";
+import {
+  fromPg,
+  type RunInTransaction,
+} from "@/lib/platform-client/core/access-list";
 
 /**
  * A process that dies before its nth statement, for tests/db/access-crash.db.test.ts.
@@ -25,7 +28,9 @@ export function dyingProcess(connectionString: string, dieBefore: number) {
       statements += 1;
       if (statements === dieBefore) {
         dead = true;
-        (client as unknown as { connection: { stream: { destroy(): void } } }).connection.stream.destroy();
+        (
+          client as unknown as { connection: { stream: { destroy(): void } } }
+        ).connection.stream.destroy();
         throw new ProcessDied();
       }
       return client.query(text, params);

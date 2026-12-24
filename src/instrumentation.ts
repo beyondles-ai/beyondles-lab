@@ -69,7 +69,9 @@ export async function register(): Promise<void> {
       const { startAccessOutbox } = await import("@/server/access/outbox");
       startAccessOutbox();
     } catch (error) {
-      console.error(`access_outbox=failed reason=${error instanceof Error ? error.name : "unknown"}`);
+      console.error(
+        `access_outbox=failed reason=${error instanceof Error ? error.name : "unknown"}`,
+      );
     }
   }
 

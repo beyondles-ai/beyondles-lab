@@ -24,12 +24,18 @@ export interface SeededOrg {
 
 export async function seedOrg(client: Client): Promise<SeededOrg> {
   const id = randomUUID();
-  await client.query(`INSERT INTO organisations (id, slug, name, "updatedAt") VALUES ($1, 'x', 'X', now())`, [id]);
+  await client.query(
+    `INSERT INTO organisations (id, slug, name, "updatedAt") VALUES ($1, 'x', 'X', now())`,
+    [id],
+  );
   return { id, place: `group:product-admins:examplelab:${id}` };
 }
 
 export async function dropOrg(client: Client, org: SeededOrg): Promise<void> {
-  for (const table of ACCESS_TABLES) await client.query(`DELETE FROM ${table} WHERE organisation_id = $1`, [org.id]);
+  for (const table of ACCESS_TABLES)
+    await client.query(`DELETE FROM ${table} WHERE organisation_id = $1`, [
+      org.id,
+    ]);
   await client.query(`DELETE FROM organisations WHERE id = $1`, [org.id]);
 }
 
@@ -44,14 +50,25 @@ export interface NoteSeed {
   deletedBy?: string | null;
 }
 
-export async function seedNote(client: Client, org: SeededOrg, note: NoteSeed = {}): Promise<string> {
+export async function seedNote(
+  client: Client,
+  org: SeededOrg,
+  note: NoteSeed = {},
+): Promise<string> {
   const { rows } = await client.query(
     `INSERT INTO notes (id, "organisationId", title, body, "ownerUserId", "managedBy", visibility, "accessKeys",
                         "firstSharedAt", "createdBy", "deletedBy", "updatedAt")
      VALUES (gen_random_uuid()::text, $1, $2, 'A body', $3, $4, $5::"Visibility", $6, $7, $8, $9, now()) RETURNING id`,
     [
-      org.id, note.title ?? "A title", note.ownerUserId ?? null, note.managedBy ?? null, note.visibility ?? "PRIVATE",
-      note.accessKeys ?? [], note.firstSharedAt ?? null, note.createdBy ?? null, note.deletedBy ?? null,
+      org.id,
+      note.title ?? "A title",
+      note.ownerUserId ?? null,
+      note.managedBy ?? null,
+      note.visibility ?? "PRIVATE",
+      note.accessKeys ?? [],
+      note.firstSharedAt ?? null,
+      note.createdBy ?? null,
+      note.deletedBy ?? null,
     ],
   );
   return rows[0].id as string;
@@ -61,14 +78,24 @@ export async function seedSection(
   client: Client,
   org: SeededOrg,
   noteId: string,
-  section: { ownerUserId?: string | null; createdBy?: string | null; accessKeys?: string[]; firstSharedAt?: Date | null } = {},
+  section: {
+    ownerUserId?: string | null;
+    createdBy?: string | null;
+    accessKeys?: string[];
+    firstSharedAt?: Date | null;
+  } = {},
 ): Promise<string> {
   const { rows } = await client.query(
     `INSERT INTO note_sections (id, "organisationId", "noteId", title, body, "ownerUserId", "createdBy", "inherits", "accessKeys",
                                 "firstSharedAt", "updatedAt")
      VALUES (gen_random_uuid()::text, $1, $2, 'A part', 'Its text', $3, $4, $5, $6, $7, now()) RETURNING id`,
     [
-      org.id, noteId, section.ownerUserId ?? null, section.createdBy ?? null, !section.ownerUserId, section.accessKeys ?? [],
+      org.id,
+      noteId,
+      section.ownerUserId ?? null,
+      section.createdBy ?? null,
+      !section.ownerUserId,
+      section.accessKeys ?? [],
       section.firstSharedAt ?? null,
     ],
   );
@@ -91,10 +118,31 @@ export async function seedEntry(
 }
 
 /** One row in each of the seven tables that names `person` in every column that can hold a person. */
-export async function seedPersonEverywhere(client: Client, org: SeededOrg, person: string, objectId: string): Promise<void> {
+export async function seedPersonEverywhere(
+  client: Client,
+  org: SeededOrg,
+  person: string,
+  objectId: string,
+): Promise<void> {
   const other = randomUUID();
-  await seedEntry(client, org, "note", objectId, `user:${person}`, "change", other);
-  await seedEntry(client, org, "note", objectId, `org:${org.id}`, "see", person);
+  await seedEntry(
+    client,
+    org,
+    "note",
+    objectId,
+    `user:${person}`,
+    "change",
+    other,
+  );
+  await seedEntry(
+    client,
+    org,
+    "note",
+    objectId,
+    `org:${org.id}`,
+    "see",
+    person,
+  );
   await client.query(
     `INSERT INTO access_events (id, organisation_id, object_type, object_id, action, actor_user_id)
      VALUES (gen_random_uuid(), $1, 'note', $2, 'access.granted', $3)`,

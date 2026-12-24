@@ -111,38 +111,85 @@ describe("the template", () => {
 describe("the access checks", () => {
   const files = nodeSourceFiles(path.resolve(__dirname, "..", ".."));
   const doors: OutwardDoor[] = [
-    { name: "the AI door", effect: "cost", modules: ["src/lib/platform/llm", "src/lib/platform/media", "src/lib/platform/embeddings"], harmless: ["purposeFor", "safeNumber"] },
-    { name: "the mail door", effect: "outward", modules: ["src/lib/platform/mail", "src/lib/platform/customer-mail"] },
-    { name: "the notification door", effect: "outward", modules: ["src/lib/notifications/core"] },
+    {
+      name: "the AI door",
+      effect: "cost",
+      modules: [
+        "src/lib/platform/llm",
+        "src/lib/platform/media",
+        "src/lib/platform/embeddings",
+      ],
+      harmless: ["purposeFor", "safeNumber"],
+    },
+    {
+      name: "the mail door",
+      effect: "outward",
+      modules: ["src/lib/platform/mail", "src/lib/platform/customer-mail"],
+    },
+    {
+      name: "the notification door",
+      effect: "outward",
+      modules: ["src/lib/notifications/core"],
+    },
   ];
-  const tables = Object.entries(accessRegistry.types).map(([type, { table }]) => ({
-    type,
-    table,
-    model: { notes: "note", note_sections: "noteSection" }[table] ?? null,
-  }));
+  const tables = Object.entries(accessRegistry.types).map(
+    ([type, { table }]) => ({
+      type,
+      table,
+      model: { notes: "note", note_sections: "noteSection" }[table] ?? null,
+    }),
+  );
   const withoutLine = (problem: string) => problem.replace(/:\d+:/, ":");
 
   it("every handler belongs to a function or is excluded with a reason", () => {
-    expect(accessRouteProblems({ functions: FUNCTIONS, routes: readAccessRoutes({ files }), exclusions: ACCESS_EXCLUSIONS })).toEqual([]);
+    expect(
+      accessRouteProblems({
+        functions: FUNCTIONS,
+        routes: readAccessRoutes({ files }),
+        exclusions: ACCESS_EXCLUSIONS,
+      }),
+    ).toEqual([]);
   });
 
   it("a function that costs money or acts outside says so", () => {
     expect(accessEffectProblems(FUNCTIONS, { files, doors })).toEqual([]);
-    const silent: AccessFunctions = { ...FUNCTIONS, summariseNote: { ...FUNCTIONS.summariseNote, effects: undefined } };
-    expect(accessEffectProblems(silent, { files, doors })).toEqual([expect.stringContaining("summariseNote")]);
+    const silent: AccessFunctions = {
+      ...FUNCTIONS,
+      summariseNote: { ...FUNCTIONS.summariseNote, effects: undefined },
+    };
+    expect(accessEffectProblems(silent, { files, doors })).toEqual([
+      expect.stringContaining("summariseNote"),
+    ]);
   });
 
   it("only the caller helper builds a person at a screen", () => {
-    expect(principalsModeProblems({ files, sessionHelpers: ["src/lib/platform/access.ts"] })).toEqual([]);
-    const users = files.list("src").filter((file) => /\.tsx?$/.test(file) && /\bpersonCaller\(/.test(files.read(`src/${file}`)));
+    expect(
+      principalsModeProblems({
+        files,
+        sessionHelpers: ["src/lib/platform/access.ts"],
+      }),
+    ).toEqual([]);
+    const users = files
+      .list("src")
+      .filter(
+        (file) =>
+          /\.tsx?$/.test(file) &&
+          /\bpersonCaller\(/.test(files.read(`src/${file}`)),
+      );
     expect(users.map((file) => file.replaceAll("\\", "/")).sort()).toEqual([
-      "lib/api-auth.ts", "lib/platform/access.ts", "lib/rbac.ts", "server/access/service.ts",
+      "lib/api-auth.ts",
+      "lib/platform/access.ts",
+      "lib/rbac.ts",
+      "server/access/service.ts",
     ]);
   });
 
   it("only the platform's two deletions touch the lists beside the shared code", () => {
-    const only = "only writeAccess and reconcileAccess of the shared code do that";
-    expect([...new Set(accessWriteProblems({ files }).map(withoutLine))].sort()).toEqual([
+    const only =
+      "only writeAccess and reconcileAccess of the shared code do that";
+    expect(
+      [...new Set(accessWriteProblems({ files }).map(withoutLine))].sort(),
+    ).toEqual([
       `(guard write) src/server/services/platform-delete-member.ts: writes accessBlocked; ${only}`,
       `(guard write) src/server/services/platform-delete-member.ts: writes accessEntry; ${only}`,
       `(guard write) src/server/services/platform-delete.ts: writes accessBlocked; ${only}`,
@@ -153,10 +200,17 @@ describe("the access checks", () => {
   it("no query on a thing goes without the rule, and the rule is never spread", () => {
     expect(tables.map(({ model }) => model)).not.toContain(null);
     expect(whereAccessSpreadProblems({ files })).toEqual([]);
-    expect(unfilteredAccessProblems({ files, tables, allowed: ACCESS_UNFILTERED })).toEqual([]);
-    const { "src/server/services/platform-export.ts#exportOrganisation": dropped, ...rest } = ACCESS_UNFILTERED;
+    expect(
+      unfilteredAccessProblems({ files, tables, allowed: ACCESS_UNFILTERED }),
+    ).toEqual([]);
+    const {
+      "src/server/services/platform-export.ts#exportOrganisation": dropped,
+      ...rest
+    } = ACCESS_UNFILTERED;
     expect(dropped).toBeTruthy();
-    expect(unfilteredAccessProblems({ files, tables, allowed: rest })).toContainEqual(expect.stringContaining("exportOrganisation"));
+    expect(
+      unfilteredAccessProblems({ files, tables, allowed: rest }),
+    ).toContainEqual(expect.stringContaining("exportOrganisation"));
   });
 
   it("a key that may only read opens no writing function", () => {
