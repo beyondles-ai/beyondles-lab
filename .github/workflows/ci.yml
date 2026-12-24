@@ -95,6 +95,9 @@ jobs:
             DATABASE_URL=postgresql://build:build@localhost:5432/build
             JWT_SECRET=build-only-placeholder
             ALLOW_LOCAL_JWT=true
+      # Dev #453: the shared code is synced from a reviewed commit of 1.19.0 that
+      # has no release tag yet, so this step and block 5e of check:frame are red.
+      # Raise the version below to the tag v1.19.0 as soon as it exists.
       - name: Shared code is unchanged
         uses: beyondles-ai/beyondles-shared/check@v1.18.0
 
