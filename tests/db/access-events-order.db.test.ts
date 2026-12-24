@@ -179,6 +179,21 @@ describe.skipIf(!url)("access events that come twice or in the wrong order", () 
     expect((await eventsOf(bad))[0]).toMatchObject({ deliveredAt: null, lastError: "REJECTED:VALIDATION" });
   });
 
+  it("with a platform from before the access lists the events wait, and arrive once it is new", async () => {
+    const id = await note();
+    await save(id, { expectedVersion: 1, set: [{ principal: `user:${ben}`, level: "see" }] });
+    world.platform = "old";
+    await deliver();
+    const [waiting] = await eventsOf(id);
+    expect(waiting).toMatchObject({ deliveredAt: null, auditDoneAt: null, attempts: 1, lastError: "AUDIT_UNAVAILABLE" });
+    expect(world.events).toEqual([]);
+    world.platform = "ok";
+    await dueIn(waiting!.id, -1);
+    await deliver();
+    expect(world.events).toEqual([waiting!.id]);
+    expect((await eventsOf(id))[0]!.deliveredAt).not.toBeNull();
+  });
+
   it("the steps of an offboarding, sent twice or too early, hand nothing on twice and give nothing back", async () => {
     const leaver = randomUUID();
     const shared = await seedThing(client, org, { ownerUserId: leaver, entries: [[`user:${ben}`, "see"]] });
