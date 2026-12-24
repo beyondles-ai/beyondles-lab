@@ -89,7 +89,8 @@ describe("deletePerson", () => {
       select: { id: true },
     });
     const whose = { organisationId: STORED_ORG, userId: USER };
-    expect(erase.mock.calls.map(([, input]) => input)).toEqual([{ ...whose, type: "note" }, { ...whose, type: "note_section" }]);
+    // The sections first: whether one was seen is asked of the note around it, while that is still the person's.
+    expect(erase.mock.calls.map(([, input]) => input)).toEqual([{ ...whose, type: "note_section" }, { ...whose, type: "note" }]);
     expect(note.updateMany).toHaveBeenCalledTimes(2);
     for (const column of ["createdBy", "deletedBy"])
       expect(note.updateMany).toHaveBeenCalledWith({
@@ -97,7 +98,7 @@ describe("deletePerson", () => {
         data: { [column]: null },
       });
     const move = { organisationId: STORED_ORG, fromUserId: USER, toUserId: TO, everSharedOnly: true };
-    expect(handOver.mock.calls.map(([, input]) => input)).toEqual([{ ...move, type: "note" }, { ...move, type: "note_section" }]);
+    expect(handOver.mock.calls.map(([, input]) => input)).toEqual([{ ...move, type: "note_section" }, { ...move, type: "note" }]);
     expect(apiKey.deleteMany).toHaveBeenCalledTimes(1);
     expect(apiKey.deleteMany).toHaveBeenCalledWith({
       where: {
