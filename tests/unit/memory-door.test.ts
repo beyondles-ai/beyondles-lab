@@ -132,7 +132,7 @@ describe("memory door rule (check:frame block 14)", () => {
     expect(memoryDoorFindings(repoWith({ ...writing, [HOOKS]: noCall })).join("\n")).toMatch(wanted);
     const inComment = real.read(HOOKS).replace(/await forgetDeletedObjects\(/g, "// forgetDeletedObjects(\n void (");
     expect(memoryDoorFindings(repoWith({ ...writing, [HOOKS]: inComment })).join("\n")).toMatch(wanted);
-    const noHooks = real.read(REGISTRY).replace(/hooks: memoryHooks,/g, "");
+    const noHooks = real.read(REGISTRY).replace(/^\s*hooks: .*$/gm, "");
     expect(noHooks).not.toBe(real.read(REGISTRY));
     expect(memoryDoorFindings(repoWith({ ...writing, [REGISTRY]: noHooks })).join("\n")).toMatch(wanted);
     // A Lab that writes nothing owes nothing, and one without lists yet is judged by its services.
