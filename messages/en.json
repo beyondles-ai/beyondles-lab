@@ -16,7 +16,8 @@
     "dashboard": "Overview",
     "notes": "Notes",
     "groupLab": "Lab",
-    "settings": "Settings"
+    "settings": "Settings",
+    "trash": "Trash"
   },
   "dashboard": {
     "kicker": "Workspace",
@@ -41,7 +42,7 @@
     "kicker": "Workspace",
     "title": "Notes.",
     "titleMuted": "Write, keep and share.",
-    "intro": "A worked example of a tenant object with visibility. Everything you can do here also exists under /api/v1/notes and as an MCP tool.",
+    "intro": "A worked example of something people keep and share with each other. Everything you can do here also exists under /api/v1/notes and as an MCP tool.",
     "newPanel": "New note",
     "newTitle": "Title",
     "newBody": "Text",
@@ -57,8 +58,8 @@
     "back": "Back to notes",
     "editTitle": "Edit note",
     "save": "Save",
-    "deleteHint": "Deleting removes the note for everybody who can see it.",
-    "delete": "Delete permanently",
+    "deleteHint": "Nobody sees the note any more. It stays in the trash for 30 days, then it is deleted.",
+    "delete": "Move to trash",
     "readOnly": "You can see this note but not change it.",
     "errors": {
       "not_found": "This note does not exist or is not visible to you.",
@@ -66,7 +67,37 @@
       "invalid_request": "Please check your input.",
       "conflict": "The note was changed in the meantime. Please reload.",
       "container_required": "Please choose who may see the note.",
-      "internal_error": "Something went wrong. Please try again."
+      "internal_error": "Something went wrong. Please try again.",
+      "maintenance": "Changes are paused for a few minutes while access rights are being updated. Please try again shortly.",
+      "key_frozen": "This key is paused because the person who created it has left. An administrator can decide what happens to it.",
+      "ai_not_configured": "AI features are not set up here yet. Please talk to your administrator.",
+      "ai_unavailable": "AI features are not available at the moment. Please try again later.",
+      "rate_limited": "That was a lot in a short time. Please wait a minute and try again."
+    },
+    "newHint": "Only you see a new note. Share it afterwards with the button Access on its page.",
+    "colAccess": "Who can see it",
+    "deleteHintColleague": "Nobody sees the note any more. It waits in the trash until its owner decides.",
+    "sections": {
+      "title": "Sections",
+      "emptyTitle": "No sections yet",
+      "empty": "Split a longer note into sections. A section follows the access of its note until it gets its own.",
+      "emptyRead": "This note has no sections for you to read.",
+      "errorTitle": "The sections could not be loaded",
+      "error": "The note itself is not affected. Please reload the page in a moment.",
+      "newTitle": "New section",
+      "fieldTitle": "Title",
+      "fieldBody": "Text",
+      "create": "Add section",
+      "edit": "Edit section",
+      "save": "Save section",
+      "delete": "Move section to trash"
+    },
+    "summary": {
+      "title": "Summary",
+      "hint": "A short summary of this note, written by AI. Please check it before you rely on it.",
+      "button": "Summarise note",
+      "again": "Summarise again",
+      "working": "Writing the summary …"
     }
   },
   "settings": {
@@ -432,5 +463,15 @@
         "failed": "This did not work. Nothing was changed."
       }
     }
+  },
+  "trash": {
+    "kicker": "Workspace",
+    "title": "Trash.",
+    "titleMuted": "Restore or delete for good.",
+    "intro": "Notes and sections that were deleted. Your own ones are removed for good after 30 days."
+  },
+  "publicNote": {
+    "kicker": "Shared note",
+    "readOnly": "Anyone with this link can read this page."
   }
 }

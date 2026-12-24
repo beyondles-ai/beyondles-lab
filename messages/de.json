@@ -16,7 +16,8 @@
     "dashboard": "Übersicht",
     "notes": "Notizen",
     "groupLab": "Lab",
-    "settings": "Einstellungen"
+    "settings": "Einstellungen",
+    "trash": "Papierkorb"
   },
   "dashboard": {
     "kicker": "Arbeitsbereich",
@@ -41,7 +42,7 @@
     "kicker": "Arbeitsbereich",
     "title": "Notizen.",
     "titleMuted": "Schreiben, aufbewahren, teilen.",
-    "intro": "Ein Beispiel für ein mandantengebundenes Objekt mit Sichtbarkeit. Alles, was Sie hier tun können, gibt es auch unter /api/v1/notes und als MCP-Werkzeug.",
+    "intro": "Ein Beispiel für etwas, das Menschen aufbewahren und miteinander teilen. Alles, was Sie hier tun können, gibt es auch unter /api/v1/notes und als MCP-Werkzeug.",
     "newPanel": "Neue Notiz",
     "newTitle": "Titel",
     "newBody": "Text",
@@ -57,8 +58,8 @@
     "back": "Zurück zu den Notizen",
     "editTitle": "Notiz bearbeiten",
     "save": "Speichern",
-    "deleteHint": "Löschen entfernt die Notiz für alle, die sie sehen können.",
-    "delete": "Endgültig löschen",
+    "deleteHint": "Danach sieht niemand mehr die Notiz. Sie bleibt 30 Tage im Papierkorb und wird dann gelöscht.",
+    "delete": "In den Papierkorb legen",
     "readOnly": "Sie können diese Notiz sehen, aber nicht ändern.",
     "errors": {
       "not_found": "Diese Notiz gibt es nicht oder Sie können sie nicht sehen.",
@@ -66,7 +67,37 @@
       "invalid_request": "Bitte prüfen Sie Ihre Eingaben.",
       "conflict": "Die Notiz wurde zwischendurch geändert. Bitte neu laden.",
       "container_required": "Bitte wählen Sie, wer die Notiz sehen darf.",
-      "internal_error": "Etwas ist schiefgegangen. Bitte versuchen Sie es noch einmal."
+      "internal_error": "Etwas ist schiefgegangen. Bitte versuchen Sie es noch einmal.",
+      "maintenance": "Änderungen sind für ein paar Minuten angehalten, weil die Zugriffsrechte umgestellt werden. Bitte versuchen Sie es gleich noch einmal.",
+      "key_frozen": "Dieser Schlüssel ruht, weil die Person, die ihn erstellt hat, nicht mehr da ist. Eine Administratorin oder ein Administrator kann darüber entscheiden.",
+      "ai_not_configured": "Die KI-Funktionen sind hier noch nicht eingerichtet. Bitte wenden Sie sich an Ihre Administratorin oder Ihren Administrator.",
+      "ai_unavailable": "Die KI-Funktionen stehen im Moment nicht zur Verfügung. Bitte versuchen Sie es später noch einmal.",
+      "rate_limited": "Das war viel in kurzer Zeit. Bitte warten Sie eine Minute und versuchen Sie es dann noch einmal."
+    },
+    "newHint": "Eine neue Notiz sehen nur Sie. Teilen können Sie sie danach auf ihrer Seite über den Knopf Zugriff.",
+    "colAccess": "Wer sie sieht",
+    "deleteHintColleague": "Danach sieht niemand mehr die Notiz. Sie wartet im Papierkorb, bis die Person entscheidet, der sie gehört.",
+    "sections": {
+      "title": "Abschnitte",
+      "emptyTitle": "Noch keine Abschnitte",
+      "empty": "Teilen Sie eine längere Notiz in Abschnitte. Ein Abschnitt hat denselben Zugriff wie seine Notiz, bis er einen eigenen bekommt.",
+      "emptyRead": "Für Sie gibt es in dieser Notiz keine Abschnitte zu lesen.",
+      "errorTitle": "Die Abschnitte konnten nicht geladen werden",
+      "error": "Die Notiz selbst ist davon nicht betroffen. Bitte laden Sie die Seite gleich noch einmal.",
+      "newTitle": "Neuer Abschnitt",
+      "fieldTitle": "Titel",
+      "fieldBody": "Text",
+      "create": "Abschnitt anlegen",
+      "edit": "Abschnitt bearbeiten",
+      "save": "Abschnitt speichern",
+      "delete": "Abschnitt in den Papierkorb legen"
+    },
+    "summary": {
+      "title": "Zusammenfassung",
+      "hint": "Eine kurze Zusammenfassung dieser Notiz, geschrieben von KI. Bitte prüfen Sie sie, bevor Sie sich darauf verlassen.",
+      "button": "Notiz zusammenfassen",
+      "again": "Noch einmal zusammenfassen",
+      "working": "Die Zusammenfassung wird geschrieben …"
     }
   },
   "settings": {
@@ -432,5 +463,15 @@
         "failed": "Das hat nicht geklappt. Es wurde nichts geändert."
       }
     }
+  },
+  "trash": {
+    "kicker": "Arbeitsbereich",
+    "title": "Papierkorb.",
+    "titleMuted": "Wiederherstellen oder endgültig löschen.",
+    "intro": "Gelöschte Notizen und Abschnitte. Ihre eigenen werden nach 30 Tagen endgültig entfernt."
+  },
+  "publicNote": {
+    "kicker": "Geteilte Notiz",
+    "readOnly": "Alle, die diesen Link haben, können diese Seite lesen."
   }
 }
