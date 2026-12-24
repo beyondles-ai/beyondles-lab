@@ -13,6 +13,8 @@ export default defineConfig({
   test: {
     environment: "node",
     globals: true,
+    // One file after the other: the nightly jobs and the outbox work on the whole database.
+    fileParallelism: false,
     include: ["tests/db/**/*.{test,spec}.ts"],
     exclude: ["node_modules", ".next", "mcp"],
   },

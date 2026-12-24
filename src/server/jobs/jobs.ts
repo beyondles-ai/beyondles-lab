@@ -1,5 +1,9 @@
+import { accessRegistry } from "@/lib/access/registry";
 import { db } from "@/lib/db";
+import type { AccessRegistry } from "@/lib/platform-client/core/access-list";
 import { reportOps } from "@/lib/platform/ops";
+import { accessPurgeJob } from "@/server/jobs/access-purge";
+import { accessReconcileJob } from "@/server/jobs/access-reconcile";
 import { jobCheck, reportJobRun } from "@/server/jobs/alert";
 import { PENDING_STATUS, runHeartbeat } from "@/server/jobs/heartbeat";
 import type { JobDeps, JobOutcome, JobResult } from "@/server/jobs/run-job";
@@ -12,36 +16,46 @@ import { runRetention, type RetentionStore } from "@/server/retention/retention-
  * frame; the host's cron calls that script (docs/FRAME.md 7a).
  */
 
+/**
+ * Which rows the retention job may touch (Dev #453, plan G5): the period of a
+ * type that declares `retention: { expires: true }` in the access registry
+ * holds for every row; without it only for things that belong to no person.
+ * Erasing the text of somebody's private thing must be a promise of the type,
+ * never a side effect of a period in a setting.
+ */
+export function retentionScope(
+  table: string,
+  registry: Pick<AccessRegistry, "types"> = accessRegistry,
+): { ownerUserId?: null } {
+  const type = Object.values(registry.types).find((one) => one.table === table);
+  const expires = type !== undefined && typeof type.retention === "object" && type.retention.expires;
+  return type === undefined || expires ? {} : { ownerUserId: null };
+}
+
 /** Prisma store for the retention job. One `case` per registry table. */
-export const prismaRetentionStore: RetentionStore = {
-  async countLive(table) {
-    if (table === "notes") return db.note.count({ where: { redactedAt: null } });
-    if (table === "note_sections") return db.noteSection.count({ where: { redactedAt: null } });
-    throw new Error(`no retention store for table ${table}`);
-  },
-  async countExpired(table, cutoff) {
-    if (table === "notes") return db.note.count({ where: { createdAt: { lt: cutoff }, redactedAt: null } });
-    if (table === "note_sections") return db.noteSection.count({ where: { createdAt: { lt: cutoff }, redactedAt: null } });
-    throw new Error(`no retention store for table ${table}`);
-  },
-  async redactExpired(entry, cutoff, at) {
-    if (entry.table === "notes") {
-      const result = await db.note.updateMany({
-        where: { createdAt: { lt: cutoff }, redactedAt: null },
-        data: { ...redactedValues(entry.personalColumns), redactedAt: at },
-      });
-      return result.count;
-    }
-    if (entry.table === "note_sections") {
-      const result = await db.noteSection.updateMany({
-        where: { createdAt: { lt: cutoff }, redactedAt: null },
-        data: { ...redactedValues(entry.personalColumns), redactedAt: at },
-      });
-      return result.count;
-    }
-    throw new Error(`no retention store for table ${entry.table}`);
-  },
-};
+export function retentionStore(registry: Pick<AccessRegistry, "types"> = accessRegistry): RetentionStore {
+  const live = (table: string) => ({ redactedAt: null, ...retentionScope(table, registry) });
+  return {
+    async countLive(table) {
+      if (table === "notes") return db.note.count({ where: live(table) });
+      if (table === "note_sections") return db.noteSection.count({ where: live(table) });
+      throw new Error(`no retention store for table ${table}`);
+    },
+    async countExpired(table, cutoff) {
+      if (table === "notes") return db.note.count({ where: { ...live(table), createdAt: { lt: cutoff } } });
+      if (table === "note_sections") return db.noteSection.count({ where: { ...live(table), createdAt: { lt: cutoff } } });
+      throw new Error(`no retention store for table ${table}`);
+    },
+    async redactExpired(entry, cutoff, at) {
+      const change = { where: { ...live(entry.table), createdAt: { lt: cutoff } }, data: { ...redactedValues(entry.personalColumns), redactedAt: at } };
+      if (entry.table === "notes") return (await db.note.updateMany(change)).count;
+      if (entry.table === "note_sections") return (await db.noteSection.updateMany(change)).count;
+      throw new Error(`no retention store for table ${entry.table}`);
+    },
+  };
+}
+
+export const prismaRetentionStore: RetentionStore = retentionStore();
 
 export async function heartbeatJob(now: Date): Promise<JobOutcome> {
   return runHeartbeat(now, {
@@ -59,6 +73,8 @@ export async function heartbeatJob(now: Date): Promise<JobOutcome> {
 
 export const JOBS: Record<string, (now: Date) => Promise<JobOutcome>> = {
   retention: (now) => runRetention(prismaRetentionStore, process.env, now),
+  "access-reconcile": accessReconcileJob,
+  "access-purge": accessPurgeJob,
   heartbeat: heartbeatJob,
 };
 
