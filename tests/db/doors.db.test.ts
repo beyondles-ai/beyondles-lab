@@ -249,6 +249,24 @@ describe.skipIf(!url)("one function, three doors", () => {
     expect((await db.noteSection.findUniqueOrThrow({ where: { id } })).title).toBe("Part");
   });
 
+  it("a person who sees the section alone never lands on the note he does not see", async () => {
+    const noteId = await add({ ownerUserId: ben });
+    const id = await add({ noteId, title: "Part", ownerUserId: ben, inherits: false, entries: [[`user:${anna}`, "change"]] });
+    const own = await add({ noteId, title: "Hers", ownerUserId: anna, inherits: false });
+    const alone = `REDIRECT /notes/sections/${id}`;
+    await expect(sectionActions.updateNoteSectionAction(form({ noteId, sectionId: id, title: "Part 2" }))).rejects.toThrow(new RegExp(`${alone}$`));
+    expect((await db.noteSection.findUniqueOrThrow({ where: { id } })).title).toBe("Part 2");
+    await expect(sectionActions.updateNoteSectionAction(form({ noteId, sectionId: id }))).rejects.toThrow(`${alone}?error=invalid_request`);
+    await expect(sectionActions.deleteNoteSectionAction(form({ noteId, sectionId: own }))).rejects.toThrow(/REDIRECT \/notes$/);
+    expect((await db.noteSection.findUniqueOrThrow({ where: { id: own } })).deletedAt).not.toBeNull();
+  });
+
+  it("after deleting a section the person is back on the note he sees", async () => {
+    const noteId = await add({ ownerUserId: anna });
+    const id = await add({ noteId, title: "Part" });
+    await expect(sectionActions.deleteNoteSectionAction(form({ noteId, sectionId: id }))).rejects.toThrow(new RegExp(`REDIRECT /notes/${noteId}$`));
+  });
+
   it("who sees a note is no field: owner, organisation and a foreign container are refused with 400", async () => {
     for (const extra of [{ ownerUserId: ben }, { organisationId: other.id }, { managedBy: org.place }, { visibility: "organisation" }, { collectionId: randomUUID() }, { accessKeys: [] }]) {
       const res = await call("/api/v1/notes", "rw", "POST", { title: "x", ...extra });
