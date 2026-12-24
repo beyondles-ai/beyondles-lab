@@ -2372,7 +2372,11 @@ test; only the rest is review.
   Lab's older copy tests the older rule and goes red. For
   `src/lib/platform/register.ts` that makes three files: the file itself,
   `scripts/support/frame-manifest.json` and
-  `tests/unit/platform-register.test.ts`.
+  `tests/unit/platform-register.test.ts`, plus every other frame file that
+  block 18 then names. The template's manifest may already carry newer
+  digests of them (for example `src/lib/platform/llm.ts` and
+  `src/lib/platform/media.ts` when the Lab's copies are older), so copy
+  those from the template in the same commit until block 18 passes.
 - Every block prints one line: `[<id>] ok`, `[<id>] FAIL (<n>)` with its
   findings, or `[<id>] skipped: <reason>`. "Skipped" is never "passed": the
   last line is `Frame check passed.` or names every skipped block
