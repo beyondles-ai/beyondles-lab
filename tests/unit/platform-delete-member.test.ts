@@ -19,6 +19,7 @@ const h = vi.hoisted(() => {
     accessMigration: { findUnique: vi.fn(async () => null) },
     // The person stands in none of the lists here; tests/db/export-access.db.test.ts proves them on real rows.
     $executeRaw: vi.fn(async () => 0),
+    $queryRawUnsafe: vi.fn(async () => []),
   };
   for (const model of ["noteSection", "accessEntry", "accessEvent", "accessConsent", "accessBlocked", "accessPendingEntry", "accessOffboardingItem"])
     dbMock[model] = { deleteMany: vi.fn(async () => ({ count: 0 })), updateMany: vi.fn(async () => ({ count: 0 })) };

@@ -3,8 +3,10 @@ import "server-only";
 import type { Prisma } from "@prisma/client";
 
 import { writesClosed } from "@/lib/access/maintenance";
+import { accessRegistry } from "@/lib/access/registry";
 import { db } from "@/lib/db";
 import { LAB_KEY } from "@/lib/lab";
+import { fromPrisma, isUuid, personDeletion } from "@/lib/platform-client/core/access-list";
 import { forgetMemoryMany, noteSourceRef } from "@/lib/platform/memory";
 import { brainDeletionItem, type DeletionItem } from "@/server/services/platform-delete";
 
@@ -42,7 +44,10 @@ import { brainDeletionItem, type DeletionItem } from "@/server/services/platform
  *
  * The access lists (contract 18.5): entries, waiting entries and blocked marks
  * of the person go, the person leaves every circle, and whoever granted, asked
- * or decided becomes nobody.
+ * or decided becomes nobody. The entries go through the shared
+ * `personDeletion`, which also rebuilds the derived keys of every thing. The
+ * rows of an offboarding stay while something of the person waits for its
+ * purge: they say what may still be given back.
  *
  * People who are not Suite users (guests, signers, visitors) are data
  * subjects of the customer and out of scope of this door.
@@ -164,13 +169,6 @@ export const PERSON_PLAN: readonly PersonPlanEntry[] = [
     scope: "who asked set to nobody (the column may not be empty)",
   },
   {
-    id: "access_entries_principal",
-    table: "access_entries",
-    column: "principal",
-    treatment: "delete_rows",
-    scope: "entries of the person",
-  },
-  {
     id: "access_entries_granted_by",
     table: "access_entries",
     column: "grantedBy",
@@ -225,7 +223,15 @@ export const PERSON_PLAN: readonly PersonPlanEntry[] = [
     table: "access_offboarding_items",
     column: "userId",
     treatment: "delete_rows",
-    scope: "what an offboarding case listed for the person",
+    scope: "what an offboarding case listed for the person, unless a thing still waits for its purge",
+  },
+  // After the entries above: the shared deletion clears their columns too, and would leave them nothing to count.
+  {
+    id: "access_entries_principal",
+    table: "access_entries",
+    column: "principal",
+    treatment: "delete_rows",
+    scope: "entries of the person",
   },
   {
     id: "api_keys_user",
@@ -381,8 +387,18 @@ export const PERSON_EXECUTORS: Record<string, PersonExecutor> = {
     return (await tx.accessPendingEntry.updateMany({ where: { ...org, askedBy: person }, data: { askedBy: NOBODY } })).count;
   },
   access_entries_principal: async (tx, scope) => {
-    const { org, principal } = listScope(scope);
-    return (await tx.accessEntry.deleteMany({ where: { ...org, principal } })).count;
+    const { org, person } = listScope(scope);
+    // The lists know people and organisations of the Suite only; both are uuids.
+    if (!isUuid(person) || !isUuid(org.organisationId)) return 0;
+    const sql = fromPrisma(tx);
+    const { entriesRemoved } = await personDeletion({
+      // One transaction for the whole deletion: all of it happens, or nothing.
+      transaction: (work) => work(sql),
+      registry: accessRegistry,
+      userId: person,
+      ...org,
+    });
+    return entriesRemoved;
   },
   access_entries_granted_by: async (tx, scope) => {
     const { org, person } = listScope(scope);
@@ -412,7 +428,19 @@ export const PERSON_EXECUTORS: Record<string, PersonExecutor> = {
   },
   access_offboarding_user: async (tx, scope) => {
     const { org, person } = listScope(scope);
-    return (await tx.accessOffboardingItem.deleteMany({ where: { ...org, userId: person } })).count;
+    const mine = { ...org, userId: person };
+    const waiting: string[] = [];
+    for (const { name, table } of Object.values(accessRegistry.types)) {
+      const rows = await fromPrisma(tx).query<{ id: string }>(
+        `SELECT item.object_id AS id FROM access_offboarding_items item JOIN "${table}" thing ON thing.id = item.object_id
+          WHERE item.organisation_id = $1 AND item.user_id = $2 AND item.object_type = $3 AND item.state = 'locked'`,
+        [org.organisationId, person, name],
+      );
+      waiting.push(...rows.map((row) => row.id));
+    }
+    // A locked thing this deletion just erased waits for nothing any more.
+    const over = waiting.length > 0 ? { state: "locked", objectId: { notIn: waiting } } : {};
+    return (await tx.accessOffboardingItem.deleteMany({ where: { ...mine, ...over } })).count;
   },
   api_keys_user: async (tx, { organisationId, userId }) =>
     (

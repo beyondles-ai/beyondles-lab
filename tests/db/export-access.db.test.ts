@@ -8,7 +8,7 @@ vi.mock("server-only", () => ({}));
 import { omitAccessFields } from "@/lib/platform-client/core/access-list";
 
 import { testDatabaseUrl } from "./database-url";
-import { ACCESS_TABLES, dropOrg, seedNote, seedOrg, seedPersonEverywhere, seedSection, type SeededOrg } from "./seed";
+import { ACCESS_TABLES, dropOrg, seedEntry, seedNote, seedOrg, seedPersonEverywhere, seedSection, type SeededOrg } from "./seed";
 
 /**
  * The seven access tables in the three doors every Lab has (contract 18.5):
@@ -120,6 +120,37 @@ describe.skipIf(!url)("the access lists in export and deletion", () => {
 
     expect(await count("access_entries", "granted_by", person)).toBe(1);
     expect(await count("notes", "\"ownerUserId\"", person)).toBe(1);
+  });
+
+  it("rebuilds the keys of every thing the person stood on, and touches nobody else's", async () => {
+    const colleague = randomUUID();
+    const noteId = await seedNote(client, org, {
+      ownerUserId: successor, firstSharedAt: new Date(),
+      accessKeys: [`user:${successor}=own`, `user:${person}=change`, `user:${colleague}=see`],
+    });
+    await seedEntry(client, org, "note", noteId, `user:${person}`, "change");
+    await seedEntry(client, org, "note", noteId, `user:${colleague}`, "see");
+    expect((await deletePerson(org.id, person, successor, randomUUID())).failures).toEqual([]);
+    const { rows } = await client.query(`SELECT "accessKeys" AS keys FROM notes WHERE id = $1`, [noteId]);
+    expect(rows[0].keys.sort()).toEqual([`user:${colleague}=see`, `user:${successor}=own`].sort());
+  });
+
+  it("keeps the offboarding items while something of the person waits for its purge", async () => {
+    const itemsLeft = async (state: string, noteId: string) => {
+      await client.query(`DELETE FROM access_offboarding_items WHERE organisation_id = $1`, [org.id]);
+      await client.query(
+        `INSERT INTO access_offboarding_items (case_id, organisation_id, user_id, object_type, object_id, item_group, access_version, state)
+         VALUES (gen_random_uuid(), $1, $2, 'note', $4, 'private', 1, $3), (gen_random_uuid(), $1, $2, 'note', 'n-2', 'shared', 1, 'transferred')`,
+        [org.id, person, state, noteId],
+      );
+      expect((await deletePerson(org.id, person, successor, randomUUID())).failures).toEqual([]);
+      return count("access_offboarding_items", "organisation_id", org.id);
+    };
+    const shared = await seedNote(client, org, { ownerUserId: person, firstSharedAt: new Date() });
+    expect(await itemsLeft("locked", shared)).toBe(2);
+    expect(await itemsLeft("transferred", shared)).toBe(0);
+    // Nothing waits for a thing that is gone: this deletion takes the person's own private note.
+    expect(await itemsLeft("locked", await seedNote(client, org, { ownerUserId: person }))).toBe(0);
   });
 
   it("removes the person while the writes are closed: nothing, and says so", async () => {
