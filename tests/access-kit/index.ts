@@ -27,12 +27,23 @@ export { RECORD_ROLES, recordAnswers, type RecordRole, type RecordWorld, type Re
 export { mapThing, personOf, type MapFacts, type Mapped, type MigrationMap, type PlatformExport, type TodayThing, type TypeMap } from "./map";
 export {
   MigrationError,
+  completeHeld,
   migrate,
   restoreOwners,
+  type CompleteResult,
   type MigrationConfig,
+  type MigrationDatabase,
   type MigrationReport,
   type MigrationRun,
   type OwnerBefore,
 } from "./migrate";
+export {
+  importSlots,
+  writeSlotFile,
+  type ImportSlotsOptions,
+  type ImportSlotsResult,
+  type SlotFile,
+  type SlotItem,
+} from "./import-slots";
 export { SEED_PEOPLE, SEED_TEAM, measure, seed, type Measured, type SeedOptions } from "./seed";
 export { USAGE, runAccessKit, type AccessKitConfig } from "./cli";

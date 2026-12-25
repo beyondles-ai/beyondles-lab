@@ -5,6 +5,9 @@
  * Both are the same truth as `levelOf` and `inTrashView`; a property test compares them. They
  * differ in one thing only: a filter cannot throw for a parent nobody loaded, so the parent's
  * conditions are always part of the statement as soon as the type has a parent.
+ *
+ * They judge the list of the thing and of its parent, never what the thing is made from (5.4). A
+ * list of a type that declares `sources` therefore needs the ids of `ids.ts` beside them.
  */
 import { OWNING_KINDS, levelOfOwn } from "./levels";
 import { countingPrincipals } from "./principals";

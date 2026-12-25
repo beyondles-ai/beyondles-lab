@@ -26,9 +26,11 @@ const STATUSES: readonly string[] = ["decided", "follows", "own_choice"];
  * - `ownerless_shared_by_name`: today's owner is no person, no team or company has it, and active
  *   people were let in by name; the person is one of the admins of the place.
  * - `clearing`: no owner and nobody to manage it, so nobody sees it.
+ * - `inherits_parent`: the person owns the parent, the thing inherits from it, and its own list
+ *   alone would not make him the owner.
  */
-export type DifferenceCause = "owner_spelling" | "ownerless" | "ownerless_shared_by_name" | "clearing";
-const CAUSES: readonly string[] = ["owner_spelling", "ownerless", "ownerless_shared_by_name", "clearing"];
+export type DifferenceCause = "owner_spelling" | "ownerless" | "ownerless_shared_by_name" | "clearing" | "inherits_parent";
+const CAUSES: readonly string[] = ["owner_spelling", "ownerless", "ownerless_shared_by_name", "clearing", "inherits_parent"];
 
 /** Which computed differences an entry covers. Without it the entry only documents. */
 export type DifferenceMatch =
@@ -42,10 +44,18 @@ export type DifferenceMatch =
       /** Only differences with this cause. Without it "team, edit -> own" would cover every member. */
       cause?: DifferenceCause;
     }
-  | { layer: "route"; fn: string[]; who: string[]; before: string[]; after: string[] };
+  | {
+      layer: "route";
+      fn: string[];
+      who: string[];
+      before: string[];
+      after: string[];
+      /** The key of the one product whose functions `fn` means, in an entry for several products. */
+      product?: string;
+    };
 const MATCH_FIELDS: Readonly<Record<string, readonly string[]>> = {
   rule: ["layer", "who", "before", "after", "frozen", "cause"],
-  route: ["layer", "who", "before", "after", "fn"],
+  route: ["layer", "who", "before", "after", "fn", "product"],
 };
 
 export interface AcceptedDifference {
@@ -105,6 +115,10 @@ function checkMatch(name: string, value: unknown): void {
     const unknown = Object.keys(match).find((field) => !fields.includes(field));
     if (unknown !== undefined) throw refuse(`has the unknown field "${unknown}"`);
     if (match.cause !== undefined && !CAUSES.includes(match.cause as string)) throw refuse(`has the unknown cause "${String(match.cause)}"`);
+    if (match.layer === "route" && (!Array.isArray(match.fn) || match.fn.length === 0)) throw refuse("names no function");
+    if (match.product !== undefined && !(typeof match.product === "string" && /^[a-z][a-z0-9_]*$/.test(match.product))) {
+      throw refuse("has a product that is no product key");
+    }
   }
 }
 
@@ -112,10 +126,13 @@ function checkMatch(name: string, value: unknown): void {
 const CORE = ["suite", "horaizon", "brain", "connections"];
 
 export function forProduct(accepted: readonly AcceptedDifference[], productKey: string): AcceptedDifference[] {
-  return accepted.filter(({ product }) => {
+  const its = accepted.filter(({ product }) => {
     const named = product.split(",").map((one) => one.trim());
     return named.includes("all") || named.includes(productKey) || (named.includes("labs") && !CORE.includes(productKey));
   });
+  // Two products may give a function the same name. What one of them may change says nothing about the other.
+  const elsewhere = (match: DifferenceMatch) => match.layer === "route" && match.product !== undefined && match.product !== productKey;
+  return its.map((entry) => (entry.match?.some(elsewhere) ? { ...entry, match: entry.match.filter((match) => !elsewhere(match)) } : entry));
 }
 
 /* ------------------------------------------------------------------------ rule to rule */
@@ -252,7 +269,7 @@ export async function compareRules(input: CompareRulesInput): Promise<CompareRes
       const was = before(one.judged ?? one.today);
       const is = seenWith(rule.levelOf(one.thing, org, caller, one.parent));
       if (was === is) continue;
-      const cause = userId === undefined ? undefined : causeOf(one, userId, is, productKey, exported, caller);
+      const cause = userId === undefined ? undefined : causeOf(rule, one, userId, is, productKey, exported, caller);
       const isPrivate = !["COLLECTION", "ORGANISATION"].includes(normaliseVisibility(one.today.visibility) ?? "");
       keep(result, list, {
         layer: "rule",
@@ -309,8 +326,9 @@ export async function compareRules(input: CompareRulesInput): Promise<CompareRes
   return result;
 }
 
-/** Only what the table of 19.1 says, read from the data. Anything else has no cause. */
+/** Only what the table of 19.1 and the inheritance of 5.3 say, read from the data. Anything else has no cause. */
 function causeOf(
+  rule: AccessRule,
   one: ComparedThing,
   userId: string,
   is: Seen,
@@ -324,6 +342,10 @@ function causeOf(
   if (decides === null) return undefined;
   const person = personOf(asked.ownerUserId);
   if (is === "own" && person === userId && asked.ownerUserId !== userId && decides.ownerUserId === userId) return "owner_spelling";
+  if (is === "own" && one.thing.inherits && one.parent?.ownerUserId === userId) {
+    const alone = rule.levelOf({ ...one.thing, inherits: false }, exported.organisationId, caller, one.parent);
+    return alone === "owner" ? undefined : "inherits_parent";
+  }
   if (person !== null || personOf(decides.ownerUserId) !== null) return undefined;
   if (is === "nothing") return decides.managedBy === null && decides.accessKeys.length === 0 ? "clearing" : undefined;
   // Owner rights through the group that manages it, and nobody else's.
@@ -382,11 +404,13 @@ export function compareRoutes(
       keep(result, list, { ...about, id: was.id, before: String(was.status), after: is === undefined ? "not asked" : String(is.status) });
       continue;
     }
+    const listed: Difference[] = [];
     for (const id of new Set([...was.ids, ...is.ids])) {
       const [had, has] = [was.ids.includes(id), is.ids.includes(id)];
-      if (had !== has) keep(result, list, { ...about, id, before: had ? "listed" : "not listed", after: has ? "listed" : "not listed" });
+      if (had === has) continue;
+      listed.push(keep(result, list, { ...about, id, before: had ? "listed" : "not listed", after: has ? "listed" : "not listed" }));
     }
-    if (was.count !== is.count) keep(result, list, { ...about, id: null, before: `count ${was.count}`, after: `count ${is.count}` });
+    if (was.count !== is.count && !explains(listed, was.count, is.count)) keep(result, list, { ...about, id: null, before: `count ${was.count}`, after: `count ${is.count}` });
   }
   for (const call of after.calls) {
     if (earlier.has(keyOf(call))) continue;
@@ -395,11 +419,23 @@ export function compareRoutes(
   return result;
 }
 
-function keep(result: CompareResult, accepted: readonly AcceptedDifference[], found: Omit<Difference, "accepted">): void {
+/**
+ * Do the things that came and went account for the new count, exactly (24u.3)? `listed` are the
+ * differences of the same call and caller. One of them that nobody accepted explains nothing, and a
+ * count that is not there on one side is no number to add to.
+ */
+function explains(listed: readonly Difference[], before: number | null, after: number | null): boolean {
+  if (before === null || after === null || listed.some((one) => one.accepted === null)) return false;
+  const came = listed.filter((one) => one.after === "listed").length;
+  return after - before === came - (listed.length - came);
+}
+
+function keep(result: CompareResult, accepted: readonly AcceptedDifference[], found: Omit<Difference, "accepted">): Difference {
   const entry = accepted.find((one) => (one.match ?? []).some((match) => covers(match, found)));
   const difference: Difference = { ...found, accepted: entry?.id ?? null };
   result.differences.push(difference);
   if (difference.accepted === null) result.unexplained.push(difference);
+  return difference;
 }
 
 function covers(match: DifferenceMatch, found: Omit<Difference, "accepted">): boolean {

@@ -9,10 +9,10 @@
  * Every step is a transaction of at most 200 things. A run that was cut off is simply started
  * again. Other products are asked between the transactions, never inside one.
  */
-import { ENTRY_CONSENT, endConsents, listedPrincipals, loadConsents, needsEntryConsent } from "./consents";
+import { ENTRY_CONSENT, endConsents, endNobodyAsked, listedPrincipals, loadConsents, needsEntryConsent } from "./consents";
 import { idParam, isThingId, isUuid, loadThing, loadThings, lockThing, type LoadedThing } from "./executor";
 import { quoteIdentifier } from "./filters";
-import { levelOf } from "./levels";
+import { atRest, levelOf } from "./levels";
 import { countPeople, membersReader, type MembersSource } from "./members";
 import { P, parsePrincipal } from "./principals";
 import {
@@ -56,6 +56,8 @@ const NOBODY = "00000000-0000-0000-0000-000000000000";
 const MARK = {
   /** One freeze of company keys: `object_id` is its time, `access_version` the number of keys. */
   keys: "company-keys",
+  /** An inventory went through to its end. A person may own nothing, so the rows alone do not say it. */
+  listed: "case-listed",
   /** The person came back: nothing is locked or handed over for this case any more. */
   closed: "case-closed",
   /** `access_version` counts the entries taken away, over all runs of execute. */
@@ -66,7 +68,7 @@ const THINGS_ONLY = "position('-' in object_type) = 0";
 export interface OffboardingRefusal {
   ok: false;
   status: number;
-  /** `CASE_CLOSED`, `CASE_MISMATCH`, `SUCCESSOR_REQUIRED`, `TARGET_NOT_ELIGIBLE`, `VALIDATION`. */
+  /** `CASE_CLOSED`, `CASE_MISMATCH`, `INVENTORY_REQUIRED`, `SUCCESSOR_REQUIRED`, `TARGET_NOT_ELIGIBLE`, `VALIDATION`. */
   code: string;
 }
 type Result<T> = { ok: true; answer: T } | OffboardingRefusal;
@@ -197,6 +199,11 @@ async function look(
   );
   const above =
     type.parent === undefined ? null : await namesOf(tx, organisationId, type.parent.type, [...new Set(parentIds)]);
+  // A thing that inherits carries no stamp of its own while it is inside: its parent answers "ever shared" (24u.2).
+  const aboveRows =
+    type.parent === undefined || parentIds.length === 0
+      ? null
+      : await loadThings(tx, registry, type.parent.type, organisationId, [...new Set(parentIds)]);
   const found = new Map<string, Looked>();
   for (const [id, loaded] of things) {
     const { thing, parent } = loaded;
@@ -210,7 +217,12 @@ async function look(
     found.set(id, {
       loaded,
       listed,
-      shared: listed || loaded.firstSharedAt !== null || its?.holdsOutsiderData === true || its?.hasScheduled === true,
+      shared:
+        listed ||
+        loaded.firstSharedAt !== null ||
+        (inherited !== null && (aboveRows?.get(inherited.id)?.firstSharedAt ?? null) !== null) ||
+        its?.holdsOutsiderData === true ||
+        its?.hasScheduled === true,
       using: new Set([
         ...(names.using.get(id) ?? []),
         ...(inherited === null ? [] : (above?.using.get(inherited.id) ?? [])),
@@ -527,6 +539,7 @@ export async function offboardingInventory(
       counts[row.item_group] = row.n;
     }
     counts.companyKeysFrozen = await marked(tx, body, MARK.keys);
+    await mark(tx, body, MARK.listed, "all", 1);
     const shared: OffboardingInventoryAnswer["shared"] = [];
     for (const row of listed) {
       if (shared.length === LIST_MAX) break;
@@ -563,10 +576,13 @@ export async function offboardingInventory(
 }
 
 async function namesWithParent(tx: SqlExecutor, organisationId: string, { thing, parent }: LoadedThing): Promise<string[]> {
+  const over = thing.inherits && parent !== null && parent.ownerUserId !== null ? [P.user(parent.ownerUserId)] : [];
+  // At rest nobody on a list is reached (24m.6). The entries still say that it is not private.
+  if (atRest(thing, parent)) return over;
   const its = (await namesOf(tx, organisationId, thing.type, [thing.id])).entries.get(thing.id) ?? [];
   if (!thing.inherits || parent === null) return its;
   const above = (await namesOf(tx, organisationId, parent.type, [parent.id])).entries.get(parent.id) ?? [];
-  return [...its, ...above, ...(parent.ownerUserId === null ? [] : [P.user(parent.ownerUserId)])];
+  return [...its, ...above, ...over];
 }
 
 /* --------------------------------------------------------------------- marks and company keys */
@@ -699,7 +715,11 @@ async function concernedBy(
   return [...people].sort().slice(0, LIST_MAX);
 }
 
-/** Hands over exactly the stored items (18.1), then takes the person off every list. */
+/**
+ * Hands over exactly the stored items (18.1), then takes the person off every list. Before the
+ * first whole inventory of the case it does nothing at all and answers `409 INVENTORY_REQUIRED`:
+ * a success with nothing in it would read as "done" (24i.7).
+ */
 export async function offboardingExecute(input: OffboardingExecuteInput): Promise<Result<OffboardingExecuteAnswer>> {
   const { transaction, registry, body } = input;
   const { caseId, organisationId, userId, successorUserId } = body;
@@ -710,7 +730,9 @@ export async function offboardingExecute(input: OffboardingExecuteInput): Promis
 
   const first = await transaction(async (tx) => {
     const refused = await openCase(tx, body);
-    if (refused !== null || successorUserId !== null) return refused;
+    if (refused !== null) return refused;
+    if ((await marked(tx, body, MARK.listed)) === 0) return no(409, "INVENTORY_REQUIRED");
+    if (successorUserId !== null) return null;
     const waiting = await tx.query(
       `SELECT 1 FROM access_offboarding_items
         WHERE case_id = $1::text::uuid AND organisation_id = $2 AND item_group = 'shared' AND state IN ('listed', 'changed') LIMIT 1`,
@@ -810,6 +832,7 @@ async function endPersonalConsents(tx: SqlExecutor, registry: AccessRegistry, re
   const declared = Object.prototype.hasOwnProperty.call(registry.types, ref.type) ? registry.types[ref.type] : undefined;
   if (declared?.offboardingFacts === undefined) return;
   if ((await declared.offboardingFacts(tx, [ref.id])).get(ref.id)?.personal !== true) return;
+  await endNobodyAsked(tx, ref, null, "offboarded", now);
   const consents: AccessConsent[] = await loadConsents(tx, ref);
   if (consents.length === 0) return;
   const save = consentSave(tx, registry, systemCaller("offboarding", ref.organisationId), now);
@@ -1029,6 +1052,9 @@ export interface PurgeDueInput {
   log: Log;
 }
 
+/** Refusals of the write that only mean: this thing is not due any more. */
+const PASSING: readonly string[] = ["NOT_FOUND", "VERSION_CONFLICT", "NOT_IN_TRASH", "NOT_DUE", "OWNER_INVALID"];
+
 /** The nightly job of 14: erases what was in the trash or locked for 30 days. */
 export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
   const { transaction, registry, log } = input;
@@ -1039,8 +1065,18 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
     const written = await writeAccess(tx, registry, { ref, caller: systemCaller("purge-job", ref.organisationId), now, op: "purge" });
     if (!written.ok) {
       const { code } = written;
-      // Everything else means that it was restored, moved or erased a moment ago.
-      return code === "MUST_KEEP" || code === "CONTAINS_OTHER_OWNERS" ? { ref, code } : false;
+      if (code === "MUST_KEEP" || code === "CONTAINS_OTHER_OWNERS") return { ref, code };
+      // Everything else means that it was restored, moved or erased a moment ago, or that the
+      // product said no (24m.7). Then it comes up every night, and somebody has to know why.
+      if (!PASSING.includes(code)) {
+        log({
+          level: "warn",
+          code: "ACCESS_PURGE_REFUSED",
+          message: "The product does not let a thing go that is due. It is asked again tomorrow.",
+          detail: { type: ref.type, id: ref.id, refusal: code },
+        });
+      }
+      return false;
     }
     await tx.query(
       `UPDATE access_offboarding_items SET state = 'purged'

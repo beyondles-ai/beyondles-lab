@@ -5,6 +5,7 @@
  */
 import { AccessError } from './endpoint';
 import type {
+  AccessConsentView,
   AccessPatch,
   AccessState,
   AccessWarning,
@@ -19,7 +20,7 @@ export function isFull(state: AccessState | null): state is FullAccessState {
 }
 
 /** Things that are worked with rather than read. */
-const WORKED_WITH = ['agent', 'capability', 'connection'];
+const WORKED_WITH = ['agent', 'capability', 'connection', 'skill'];
 
 export function isWorkedWith(type: string): boolean {
   return WORKED_WITH.includes(type);
@@ -199,6 +200,26 @@ export function codeOf(error: unknown): string {
 export function warningsOf(error: unknown): AccessWarning[] {
   const warnings = codeOf(error) === 'CONFIRM_REQUIRED' ? (error as AccessError).details.warnings : null;
   return Array.isArray(warnings) ? (warnings as AccessWarning[]) : [];
+}
+
+/**
+ * The sentence a product gave for a code of its own, with which it refused what the rule allows. `null`
+ * for everything else: what the package says itself keeps its words.
+ */
+export function refusalText(error: unknown, refusals: Readonly<Record<string, string>> | undefined): string | null {
+  if (refusals === undefined || !(error instanceof AccessError) || error.status !== 409) return null;
+  if (errorKey(error) !== 'access.error.failed' || !Object.prototype.hasOwnProperty.call(refusals, error.code)) return null;
+  return refusals[error.code] || null;
+}
+
+/** For whom a consent is, by name. Guests come last and are no name that is missing. */
+export function circleNames(
+  { circle, guests }: Pick<AccessConsentView, 'circle' | 'guests'>,
+  words: { other: string; guests: string }
+): { named: string[]; all: string[] } {
+  const gap = guests ? circle.indexOf(null) : -1;
+  const named = circle.filter((_label, index) => index !== gap).map((label) => label ?? words.other);
+  return { named, all: guests ? [...named, words.guests] : named };
 }
 
 /** The sentence for a change that did not go through. */

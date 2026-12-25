@@ -81,6 +81,18 @@ export interface AccessEndpoint {
   purge(thing: AccessThingRef, confirm?: boolean): Promise<void>;
 }
 
+/**
+ * The emergency route of an administrator. Not a member of `AccessEndpoint`, so
+ * that an endpoint a product wrote itself stays complete without it.
+ */
+export interface EmergencyEndpoint {
+  /**
+   * Takes back the share with the whole company. Resolves in the same way whether
+   * there was one, there was none, or there is no such thing.
+   */
+  emergencyUnshare(thing: AccessThingRef): Promise<void>;
+}
+
 function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -170,7 +182,9 @@ const CODE_OF_STATUS: Record<number, string> = {
   429: 'RATE_LIMITED',
 };
 
-export function createAccessEndpoint(baseUrl = '/api/access'): AccessEndpoint {
+export function createAccessEndpoint(
+  baseUrl = '/api/access'
+): AccessEndpoint & EmergencyEndpoint {
   const base = baseUrl.replace(/\/+$/, '');
 
   function path(...parts: string[]): string {
@@ -325,6 +339,13 @@ export function createAccessEndpoint(baseUrl = '/api/access'): AccessEndpoint {
     },
     async purge(thing, confirm = false) {
       await call('POST', path('trash', thing.type, thing.id, 'purge'), confirm ? { confirm } : {});
+    },
+    async emergencyUnshare(thing) {
+      const data = await call('POST', path(thing.type, thing.id, 'emergency-unshare'), {
+        organisationWide: true,
+      });
+      // Only a clear "done" counts: an administrator relies on it.
+      if (!isObject(data) || data.done !== true) throw new AccessError(200, 'BAD_ANSWER');
     },
   };
 }

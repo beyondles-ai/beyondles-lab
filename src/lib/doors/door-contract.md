@@ -304,7 +304,12 @@ kit (`access-kit`), which calls every function as every kind of caller.
 | access 8 | `principalsModeProblems` | `principalsOf` without a written `mode`, or `"session"` outside the session helper |
 | guard write | `accessWriteProblems` | `accessKeys`, `managedBy`, `deletedAt`, `access_entries` or `access_blocked` are written outside the shared folder and the migration script |
 | guard spread | `whereAccessSpreadProblems` | `whereAccess(…)` is spread into an object |
-| guard unfiltered | `unfilteredAccessProblems` | a query on a registry table has no `whereAccess`, `sqlAccess` or earlier `levelOf`, and is not in `src/server/access-unfiltered.ts` |
+| guard unfiltered | `unfilteredAccessProblems` | a query on a registry table has no `whereAccess`, `sqlAccess` or earlier `levelOf` (`levelOfDerived` for a thing made from several sources), and is not in `src/server/access-unfiltered.ts` |
+
+**A list inside a thing** (the sections of a note, `GET /notes/{noteId}/sections`) says in `inside`
+which thing it is asked about: `{ kind: "list", type: "note_section", level: "see", inside: { type:
+"note", level: "see", idParam: "noteId" } }`. Who has no level on that thing gets the answer of an
+unknown id, not an empty list.
 
 **How check 5 recognises a function.** Every function with level `own` counts: what only the owner may
 do is exactly the list of actions reserved for people. At any other level its words decide (id, REST

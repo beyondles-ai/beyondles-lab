@@ -41,6 +41,8 @@ export const SEED_PEOPLE = {
   many: "5eed0001-0000-4000-8000-000000000001",
   /** Is named on 20 things. */
   few: "5eed0001-0000-4000-8000-000000000002",
+  /** A usual person: 30 principals, which are himself, his company and 28 teams. The budgets are his. */
+  usual: "5eed0001-0000-4000-8000-000000000004",
   /** Carries 200 principals. */
   groups: "5eed0001-0000-4000-8000-000000000003",
 } as const;
@@ -60,6 +62,20 @@ export interface Seeded {
   contained: number;
 }
 
+/** Why the load test cannot take these types, or `null`. Asked before anything is written. */
+export function seedProblem(registry: AccessRegistry, options: Pick<SeedOptions, "type" | "contained">): string | null {
+  const derived = [options.type, options.contained].find((type) => type !== undefined && typeOf(registry, type).sources !== undefined);
+  return derived === undefined
+    ? null
+    : `access-kit: the load test cannot fill "${derived}", which is made from sources: it knows no level on the sources. ` +
+        "Measure the lists of this type in the product.";
+}
+
+function assertSeedable(registry: AccessRegistry, options: SeedOptions): void {
+  const problem = seedProblem(registry, options);
+  if (problem !== null) throw new Error(problem);
+}
+
 export async function seed(
   run: RunInTransaction,
   rule: AccessRule,
@@ -67,6 +83,7 @@ export async function seed(
   organisationId: string,
   options: SeedOptions,
 ): Promise<Seeded> {
+  assertSeedable(registry, options);
   const database = await run((tx) => assertTestDatabase(tx));
   const total = options.things ?? 100_000;
   const size = options.batch ?? 5_000;
@@ -213,6 +230,7 @@ export async function measure(
   organisationId: string,
   options: SeedOptions,
 ): Promise<Measured[]> {
+  assertSeedable(registry, options);
   await run((tx) => assertTestDatabase(tx));
   const repeat = options.repeat ?? 20;
   const lines: Measured[] = [];
@@ -232,10 +250,12 @@ export async function measure(
     lines.push({ name, ...summary(took), errors, ...(plan === undefined ? {} : { plan }) });
   };
 
+  const inTeams = (count: number) => Array.from({ length: count }, (_, n) => `team:${team(n + 2)}`);
   const people: Array<[string, Caller]> = [
     [`sees ${SEES}`, caller(organisationId, SEED_PEOPLE.few)],
     ["sees almost all", caller(organisationId, SEED_PEOPLE.many)],
-    ["200 principals", caller(organisationId, SEED_PEOPLE.groups, Array.from({ length: 198 }, (_, n) => `team:${team(n + 2)}`))],
+    ["usual person, 30 principals", caller(organisationId, SEED_PEOPLE.usual, inTeams(28))],
+    ["200 principals", caller(organisationId, SEED_PEOPLE.groups, inTeams(198))],
     ["member of the team of 500", caller(organisationId, person(9_000), [`team:${SEED_TEAM}`])],
   ];
 

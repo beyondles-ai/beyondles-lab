@@ -11,7 +11,7 @@ import { useFormatter, useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/share-primitives/Button';
 import { Loading, Unavailable } from './AccessParts';
 import { AccessError, type AccessEndpoint } from './endpoint';
-import { codeOf, errorKey, isGone } from './model';
+import { codeOf, errorKey, isGone, refusalText } from './model';
 import type { StoppedItem, TrashItem } from './types';
 import { useKindName } from './wording';
 
@@ -23,6 +23,11 @@ export interface TrashViewProps {
   types: string[];
   /** something was restored or deleted for good, so other lists are out of date */
   onChanged?(): void;
+  /**
+   * Sentences for the codes of the product's own `beforeChange`, by code, in the language of the page:
+   * `{ UNDER_REVIEW: 'Ask the review team first.' }`. A code without one gets the general sentence.
+   */
+  refusals?: Readonly<Record<string, string>>;
 }
 
 /** Where the list goes on: the next page of a type, or the first of the next type. */
@@ -61,7 +66,7 @@ type Question = { key: string; step: 'first' | 'company' };
 
 const BUTTON = 'min-h-[44px] w-full min-[760px]:min-h-0 min-[760px]:w-auto';
 
-export function TrashView({ endpoint, types, onChanged }: TrashViewProps): JSX.Element {
+export function TrashView({ endpoint, types, onChanged, refusals }: TrashViewProps): JSX.Element {
   const t = useTranslations('share');
   const format = useFormatter();
   const nameOfKind = useKindName();
@@ -151,11 +156,14 @@ export function TrashView({ endpoint, types, onChanged }: TrashViewProps): JSX.E
         return typeof count === 'number' && count > 0
           ? t('access.trash.otherOwners', { n: count })
           : t('access.trash.otherOwnersPlain');
-      default:
+      default: {
+        const own = refusalText(error, refusals);
+        if (own !== null) return own;
         // A product may refuse to restore with a code of its own, such as an address that is taken.
         return restoring && error instanceof AccessError && error.status === 409
           ? t('access.trash.notNow')
           : t(errorKey(error));
+      }
     }
   }
 
@@ -292,7 +300,7 @@ export function TrashView({ endpoint, types, onChanged }: TrashViewProps): JSX.E
             </p>
           )}
 
-          {items.length === 0 && next === null && (
+          {items.length === 0 && next === null && !goneNotice && (
             <p className="text-sm text-content-secondary">{t('access.trash.empty')}</p>
           )}
 

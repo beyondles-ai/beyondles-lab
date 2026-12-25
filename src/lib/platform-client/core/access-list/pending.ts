@@ -20,6 +20,7 @@ import { isPersonId, loadThing, loadWaiting, lockThing } from "./executor";
 import { levelOf } from "./levels";
 import { recordAccessEvent } from "./notices";
 import { P, parsePrincipal } from "./principals";
+import { loadCircle, sendCircle } from "./run-circle";
 import type {
   AccessPlatformClient,
   AccessRegistry,
@@ -34,7 +35,7 @@ import type {
   StoredLevel,
   ThingRef,
 } from "./types";
-import { consentSave, recordConsentChanges, writeAccess } from "./write";
+import { consentSave, noteFreeSlots, recordConsentChanges, refusedByProduct, writeAccess } from "./write";
 
 const PAGE = 100;
 
@@ -150,7 +151,7 @@ async function verdictOf(input: RecheckPendingInput, entry: Waiting, asker: Call
     const others = [...new Set(used.map((item) => item.product))].filter((name) => name !== registry.productKey);
     const mine = body(registry.productKey);
     if ((mine.refs ?? []).length === 0) return { own: null, others: others.map((name) => ({ name, body: body(name) })) };
-    const question = { organisationId: ref.organisationId, actor: asker, body: mine };
+    const question: LocalConsentQuestion = { organisationId: ref.organisationId, actor: asker, body: mine, builtIn: true };
     const own =
       sources.checkConsentLocally === undefined
         ? await checkConsentLocally(tx, registry, question)
@@ -208,6 +209,13 @@ async function release(input: RecheckPendingInput, entry: Waiting, asker: Caller
   } else if (needsEntryConsent(principal)) {
     return false;
   }
+  // He joins the circle where nobody had to be asked (24k.5). Said before he comes in: when the
+  // other product is silent, he waits for the next round.
+  const { products } = input.sources;
+  const stands = products === undefined ? null : await loadCircle(input, ref);
+  if (products !== undefined && stands !== null) {
+    await sendCircle({ registry, products, ref, userId: entry.askedBy, log: input.log, ...stands, circle: [...stands.circle, principal] });
+  }
   return input.transaction(async (tx) => {
     const locked = await lockThing(tx, registry, ref);
     if (!locked.found || !(await stillThere(tx, entry)) || !(await mayShare(tx, registry, ref, asker))) return false;
@@ -223,6 +231,8 @@ async function release(input: RecheckPendingInput, entry: Waiting, asker: Caller
         return false;
       }
     }
+    // It was asked about when it was shared. That is a while ago, and now somebody really comes in.
+    if ((await refusedByProduct({ tx, ref, registry }, { operation: "patch", wider: true })) !== null) return false;
     const written = await writeAccess(tx, registry, {
       ref,
       caller: { system: true, service: "consent", organisationId: ref.organisationId, actorUserId: entry.askedBy },
@@ -232,6 +242,7 @@ async function release(input: RecheckPendingInput, entry: Waiting, asker: Caller
       reason: "consent",
       ...(circle === null ? {} : { circles: { [principal]: circle } }),
     });
+    if (written.ok) await noteFreeSlots(tx, registry, ref, now);
     return written.ok;
   });
 }

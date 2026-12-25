@@ -56,16 +56,16 @@ export function membersReader(source: MembersSource, organisationId: string): Me
 
 export interface PeopleCount {
   people: number;
-  /** The platform cut a list: these are more than `people`. */
+  /** The platform cut a list: there are persons nobody named. `people` is surely reached. */
   morePeople?: true;
 }
 
 const GROUPS: readonly string[] = ["team", "org", "platform_group", "lab_group"];
 
 /**
- * How many persons these principals are, without `except`. A group nobody can open counts as
- * nobody. When a list was cut, the number is the length of that list: the one that is surely
- * reached, whoever the persons are who are missing in it.
+ * How many persons these principals are, without `except`. Whoever is in several counts once. A
+ * group nobody can open counts as nobody. When a list was cut, the number is everybody who is
+ * known: that many are surely reached.
  */
 export async function countPeople(read: MembersReader, principals: Iterable<string>, except?: string): Promise<PeopleCount> {
   const people = new Set<string>();
@@ -75,14 +75,19 @@ export async function countPeople(read: MembersReader, principals: Iterable<stri
     if (parsed?.kind === "user" && parsed.id !== null) people.add(parsed.id);
     else if (parsed !== null && GROUPS.includes(parsed.kind)) groups.push(principal);
   }
+  let cut = false;
   let floor = 0;
   await each(groups, async (group) => {
     const members = await read(group);
     for (const userId of members?.userIds ?? []) people.add(userId);
-    if (members?.truncated === true) floor = Math.max(floor, members.userIds.length);
+    if (members?.truncated !== true) return;
+    cut = true;
+    floor = Math.max(floor, members.userIds.length);
   });
   if (except !== undefined) people.delete(except);
-  return floor === 0 ? { people: people.size } : { people: floor, morePeople: true };
+  // A cut list has at least one person more than it names, so without `except` it still has that many.
+  // What is shown is "at least" this number (24j.6).
+  return cut ? { people: Math.max(floor, people.size), morePeople: true } : { people: people.size };
 }
 
 /** One line for the product's log, without an id: only the kind of the principal and the number. */

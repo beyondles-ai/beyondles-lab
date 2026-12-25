@@ -1,3 +1,5 @@
+'use client';
+
 /**
  * The owner names of one page of a list, in one call. The names are an extra: if
  * they cannot be loaded, the list stands there without them and nothing is said.

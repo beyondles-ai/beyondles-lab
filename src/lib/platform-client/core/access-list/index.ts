@@ -4,23 +4,48 @@
  */
 export * from "./types";
 export * from "./principals";
-export * from "./levels";
+// Without `levelJudge`: what it remembers must not outlive one evaluation (24j).
+export {
+  OWNING_KINDS,
+  accessKeysOf,
+  can,
+  canDerived,
+  canPurge,
+  canRestore,
+  canTrash,
+  decodeEntry,
+  encodeEntry,
+  inTrashView,
+  isPublic,
+  levelOf,
+  levelOfDerived,
+  levelOfOwn,
+  levelOnAll,
+  requireHuman,
+  sourceMinimum,
+} from "./levels";
 export * from "./filters";
 export * from "./search-keys";
 export * from "./registry";
 // Named on purpose: what writes single rows stays inside. A list, an owner or a consent changes
-// through `writeAccess` and the consent functions only.
+// through `writeAccess` and the consent functions only. A product that settles agreements of its own
+// (`askConsent`) writes their events with `recordConsentChanges(consentSave(...), changes)`.
 export { assertInTransaction, fromPg, fromPrisma, isUuid, loadEntries, loadThing, type LoadedThing } from "./executor";
-export { accessIds, listPlan } from "./ids";
+export { accessIds, judgedIds, listPlan } from "./ids";
 export {
   ENTRY_CONSENT,
+  askConsent,
   circleOf,
   consentCovers,
+  consentGaps,
   consentNeeded,
   coveredCapability,
+  grantThroughSlot,
   levelThroughSlot,
   loadConsents,
   loadConsentsOf,
+  type ConsentChange,
+  type ConsentKey,
 } from "./consents";
 export {
   ENTRIES_MAX,
@@ -32,7 +57,17 @@ export {
   warningName,
   type EntryChange,
 } from "./patch";
-export { reconcileAccess, writeAccess } from "./write";
+export {
+  consentSave,
+  endConsentsOn,
+  hold,
+  reconcileAccess,
+  recordConsentChanges,
+  release,
+  sourcesChanged,
+  writeAccess,
+  type RestOptions,
+} from "./write";
 export {
   CONSENT_ITEMS_MAX,
   checkConsents,
@@ -74,6 +109,7 @@ export {
   type PersonDeletionResult,
   type PurgeDueInput,
 } from "./offboarding";
+export { exportableAccessRows } from "./export";
 export { accessLinks, parseVia, type AccessLinks, type HmacSha256 } from "./links";
 export {
   AccessNames,

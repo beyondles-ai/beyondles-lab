@@ -6,7 +6,7 @@
  * `levelOf`. "No key" never means "no filter": every list these functions return has at least
  * one entry, and a store query without a key list must throw.
  */
-import { decodeEntry } from "./levels";
+import { atRest, countingKeys, decodeEntry } from "./levels";
 import { countingPrincipals, parsePrincipal } from "./principals";
 import { AccessUsageError, type AccessThing, type Caller } from "./types";
 
@@ -32,7 +32,7 @@ export function seeKeys(thing: AccessThing, parent?: AccessThing | null): string
     if (thing.inherits) above = parent.accessKeys;
   }
   const principals = new Set<string>();
-  for (const key of [...thing.accessKeys, ...above]) {
+  for (const key of countingKeys([...thing.accessKeys, ...above], atRest(thing, parent))) {
     const principal = decodeEntry(key)?.principal;
     if (principal === undefined) continue;
     const organisationId = parsePrincipal(principal)?.organisationId ?? null;
@@ -45,7 +45,7 @@ export function seeKeys(thing: AccessThing, parent?: AccessThing | null): string
 
 /**
  * For a piece made from several sources (5.4): the asker must match EVERY group, so one group
- * per source. More distinct sources than groups cannot be expressed: then nobody finds it.
+ * per source. That is all `see` needs; `use` and more is `levelOfDerived` after loading. More distinct sources than groups cannot be expressed: then nobody finds it.
  */
 export function seeKeyGroups(sources: ReadonlyArray<string[]>, groups: number): string[][] {
   if (!Number.isInteger(groups) || groups < 1) {

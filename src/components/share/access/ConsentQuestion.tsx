@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/share-primitives/Button';
 import { AccessError, type AccessEndpoint } from './endpoint';
-import { codeOf, errorKey, isGone } from './model';
+import { circleNames, codeOf, errorKey, isGone, refusalText } from './model';
 import type { AccessConsentView } from './types';
 
 export interface ConsentQuestionProps {
@@ -19,6 +19,11 @@ export interface ConsentQuestionProps {
   used: { type: string; title: string };
   endpoint: Pick<AccessEndpoint, 'decideConsent'>;
   onDecided?(approved: boolean): void;
+  /**
+   * Sentences for the codes of the product's own `beforeChange`, by code, in the language of the page:
+   * `{ UNDER_REVIEW: 'Ask the review team first.' }`. A code without one gets the general sentence.
+   */
+  refusals?: Readonly<Record<string, string>>;
 }
 
 export function ConsentQuestion({
@@ -26,6 +31,7 @@ export function ConsentQuestion({
   used,
   endpoint,
   onDecided,
+  refusals,
 }: ConsentQuestionProps): JSX.Element {
   const t = useTranslations('share');
   const format = useFormatter();
@@ -66,7 +72,7 @@ export function ConsentQuestion({
             : t('access.request.alreadyPlain')
         );
         boxRef.current?.focus();
-      } else setProblem(t(errorKey(error)));
+      } else setProblem(refusalText(error, refusals) ?? t(errorKey(error)));
     } finally {
       working.current = false;
       if (alive.current) setBusy(null);
@@ -83,9 +89,13 @@ export function ConsentQuestion({
 
   const other = t('access.unnamed.other');
   const join = (names: string[]): string => format.list(names, { type: 'conjunction' });
-  const circle = consent.circle.map((label) => label ?? other);
-  const names = circle.length > 0 ? circle : [other];
-  const teams = consent.teams ?? names;
+  const { named, all } = circleNames(consent, {
+    other,
+    guests: consent.guests ? t('access.consent.guests') : '',
+  });
+  const names = all.length > 0 ? all : [other];
+  // Nobody joins the guests later.
+  const teams = consent.teams ?? (consent.guests ? named : names);
   const said = answer ?? (consent.open ? null : t('access.consent.allowed'));
   const button = 'min-h-[44px] w-full min-[760px]:w-auto';
 
@@ -99,7 +109,8 @@ export function ConsentQuestion({
         {t('access.consent.ask', {
           name: consent.askedBy ?? other,
           team: join(names),
-          count: names.length,
+          // Guests are always several.
+          count: consent.guests ? names.length + 1 : names.length,
           what: used.type,
           thing: used.title,
           hidden: consent.usedBy.label ? 'no' : 'yes',

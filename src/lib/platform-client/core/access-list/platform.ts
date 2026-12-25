@@ -29,6 +29,7 @@ import {
   type Ref,
   type StoredLevel,
   type ThingsSummaryAnswer,
+  type ThingsTitlesAnswer,
 } from "./types";
 
 const TIMEOUT_MS = 5_000;
@@ -561,6 +562,12 @@ function summaryItem(row: unknown): ThingsSummaryAnswer["items"][number] | null 
   };
 }
 
+function titleItem(row: unknown): ThingsTitlesAnswer["items"][number] | null {
+  if (!isRecord(row)) return null;
+  const { type, id, title } = row;
+  return isText(type) && isText(id) && isText(title) ? { type, id, title } : null;
+}
+
 /** All rows or nothing: a list with a hole would hide that something is missing. */
 function itemsFrom<T>(answer: Answer, read: (row: unknown) => T | null): T[] | null {
   if (answer.kind !== "data" || !Array.isArray(answer.data.items)) return null;
@@ -603,7 +610,8 @@ export function createAccessProductClient(options: AccessProductClientOptions): 
     },
     async registerConsents(product, organisationId, userId, body) {
       const answer = await ask("consents/register", product, organisationId, userId, body);
-      if (answer.kind === "refused" && REGISTER_CODES.includes(answer.code)) return refusal(answer);
+      // With 409 the other product may say a code of its own (24m.7). That is a no, and no outage.
+      if (answer.kind === "refused" && (REGISTER_CODES.includes(answer.code) || answer.status === 409)) return refusal(answer);
       const items = itemsFrom(answer, registerItem);
       if (items === null) throw unavailable(product, answer);
       return { ok: true, answer: { items } };
@@ -618,6 +626,16 @@ export function createAccessProductClient(options: AccessProductClientOptions): 
       for (const usedBy of parts(body.usedBy)) {
         const answer = await ask("things/summary", product, organisationId, null, { ...body, usedBy });
         const part = itemsFrom(answer, summaryItem);
+        if (part === null) throw unavailable(product, answer);
+        items.push(...part);
+      }
+      return { items };
+    },
+    async thingsTitles(product, organisationId, userId, body) {
+      const items: ThingsTitlesAnswer["items"] = [];
+      for (const refs of parts(body.refs)) {
+        const answer = await ask("things/titles", product, organisationId, userId, { refs: refs.map(({ type, id }) => ({ type, id })) });
+        const part = itemsFrom(answer, titleItem);
         if (part === null) throw unavailable(product, answer);
         items.push(...part);
       }

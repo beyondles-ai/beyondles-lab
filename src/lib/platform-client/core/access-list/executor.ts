@@ -14,6 +14,7 @@ import {
   type AccessRegistry,
   type AccessThing,
   type EntryOrigin,
+  type JudgedThing,
   type RegisteredType,
   type SqlExecutor,
   type StoredLevel,
@@ -88,6 +89,8 @@ export interface LoadedThing {
   createdBy: string | null;
   /** Only with `title: true`, and `null` for a type without a title. */
   title: string | null;
+  /** What stands in the `heldColumn` (24m.6). Missing = the thing is not at rest by itself. */
+  heldAs?: string;
 }
 
 /** All columns the rule and the write read, quoted. */
@@ -97,6 +100,7 @@ function selectList(declared: RegisteredType, withTitle: boolean): string {
     if (column !== null) names.add(column);
   }
   if (declared.parent !== undefined) names.add(declared.parent.column);
+  if (declared.heldColumn !== undefined) names.add(declared.heldColumn);
   if (withTitle && declared.titleColumn !== null) names.add(declared.titleColumn);
   return [...names].map((name) => quoteIdentifier(name)).join(", ");
 }
@@ -153,18 +157,90 @@ function loaded(
   const { columns } = declared;
   const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
   const first = row[columns.firstSharedAt];
+  const thing = thingFromRow(registry, ref.type, row, ref.organisationId);
   return {
-    thing: thingFromRow(registry, ref.type, row, ref.organisationId),
+    thing,
     parent,
     firstSharedAt: first === null || first === undefined ? null : new Date(first as string | Date),
     privateHistory: row[columns.privateHistory] === "unknown" ? "unknown" : "known",
     createdBy: text(row[columns.createdBy]),
     title: declared.titleColumn === null ? null : text(row[declared.titleColumn]),
+    ...(thing.held === true ? { heldAs: String(row[declared.heldColumn as string]) } : {}),
   };
 }
 
+type SourceRef = { type: string; id: string };
+const nodeKey = (type: string, id: string): string => `${type}/${id}`;
+
 /**
- * One thing with its parent, without a lock, or `null` when there is none in this organisation.
+ * The loaded things of one type with what they are made from (5.4), or as they came when the type
+ * declares no `sources`. A source may be made from others itself. One that is not there is `null`,
+ * and so is one that is made from itself in the end.
+ */
+async function withSources(
+  tx: SqlExecutor,
+  registry: AccessRegistry,
+  type: string,
+  orgId: string,
+  things: ReadonlyMap<string, LoadedThing>,
+): Promise<ReadonlyMap<string, LoadedThing>> {
+  if (typeOf(registry, type).sources === undefined || things.size === 0) return things;
+  const known = new Map<string, LoadedThing | null>();
+  for (const [id, one] of things) known.set(nodeKey(type, id), one);
+  const madeFrom = new Map<string, ReadonlyArray<SourceRef | null>>();
+
+  // One round per step away from the things that were asked for. Nothing is loaded twice.
+  let round = new Map<string, readonly string[]>([[type, [...things.keys()]]]);
+  while (round.size > 0) {
+    const wanted = new Map<string, Set<string>>();
+    for (const [name, ids] of round) {
+      const answer = await typeOf(registry, name).sources?.(tx, ids);
+      if (answer === undefined) continue;
+      for (const id of ids) {
+        const from = answer.get(id) ?? [];
+        madeFrom.set(nodeKey(name, id), from);
+        for (const source of from) {
+          if (source === null || known.has(nodeKey(source.type, source.id))) continue;
+          wanted.set(source.type, (wanted.get(source.type) ?? new Set()).add(source.id));
+        }
+      }
+    }
+    round = new Map();
+    for (const [name, ids] of wanted) {
+      const found = await loadPlain(tx, registry, name, orgId, [...ids]);
+      for (const id of ids) known.set(nodeKey(name, id), found.get(id) ?? null);
+      if (found.size > 0) round.set(name, [...found.keys()]);
+    }
+  }
+
+  const built = new Map<string, JudgedThing | null>();
+  const build = (key: string): JudgedThing | null => {
+    const before = built.get(key);
+    if (before !== undefined) return before;
+    // Until it is built it counts as missing, so a circle ends here and gives nobody a level.
+    built.set(key, null);
+    const one = known.get(key) ?? null;
+    if (one === null) return null;
+    const from = madeFrom.get(key);
+    const thing =
+      from === undefined
+        ? one.thing
+        : { ...one.thing, sources: from.map((source) => (source === null ? null : build(nodeKey(source.type, source.id)))) };
+    const judged = { thing, parent: one.parent };
+    built.set(key, judged);
+    return judged;
+  };
+  return new Map([...things].map(([id, one]) => [id, { ...one, thing: build(nodeKey(type, id))?.thing ?? one.thing }]));
+}
+
+/** The same for one thing. */
+async function oneWithSources(tx: SqlExecutor, registry: AccessRegistry, ref: ThingRef, one: LoadedThing): Promise<LoadedThing> {
+  const { id } = one.thing;
+  return (await withSources(tx, registry, ref.type, ref.organisationId, new Map([[id, one]]))).get(id) ?? one;
+}
+
+/**
+ * One thing with its parent and its sources, without a lock, or `null` when there is none in this organisation.
  * A thing whose parent row is gone is `null` as well: nobody has a level on it.
  */
 export async function loadThing(
@@ -181,14 +257,25 @@ export async function loadThing(
   const parent =
     parentId === null ? null : await selectParent(tx, registry, declared, parentId, ref.organisationId, "");
   if (parentId !== null && parent === null) return null;
-  return loaded(registry, ref, declared, row, parent);
+  return oneWithSources(tx, registry, ref, loaded(registry, ref, declared, row, parent));
 }
 
 /**
- * Many things of one type with their parents, by id, in two statements. A thing that is not
- * there, or whose parent row is gone, is missing in the answer.
+ * Many things of one type with their parents and sources, by id. A thing that is not there, or
+ * whose parent row is gone, is missing in the answer.
  */
 export async function loadThings(
+  tx: SqlExecutor,
+  registry: AccessRegistry,
+  type: string,
+  orgId: string,
+  ids: readonly string[],
+): Promise<ReadonlyMap<string, LoadedThing>> {
+  return withSources(tx, registry, type, orgId, await loadPlain(tx, registry, type, orgId, ids));
+}
+
+/** `loadThings` without the sources, in two statements. Never handed out: the rule refuses such a thing. */
+async function loadPlain(
   tx: SqlExecutor,
   registry: AccessRegistry,
   type: string,
@@ -247,6 +334,9 @@ export type LockedThing =
  * Steps 1 and 2 of 10.5: the parent first (`FOR SHARE`), then the thing (`FOR UPDATE`). With
  * `alsoParentId` (a move) both parents, in the order of their ids. `moved` = the thing changed
  * its parent between the two steps, so the wrong row is locked.
+ *
+ * Sources are read after the lock and not locked themselves: many things share one, and a change
+ * of its list is a change for the next question.
  */
 export async function lockThing(
   tx: SqlExecutor,
@@ -277,7 +367,7 @@ export async function lockThing(
   if (parentId !== null && parent === null) return { found: false, reason: "missing" };
   return {
     found: true,
-    loaded: loaded(registry, ref, declared, row, parent),
+    loaded: await oneWithSources(tx, registry, ref, loaded(registry, ref, declared, row, parent)),
     target: alsoParentId === null ? null : (parents.get(alsoParentId) ?? null),
   };
 }

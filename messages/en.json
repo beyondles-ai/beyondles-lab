@@ -241,6 +241,11 @@
       },
       "share": "Share",
       "sharedWith": "Shared with {name}.",
+      "held": {
+        "note": "Right now only the owner and the people who manage this have access, because it is a draft or was paused. Everyone on the list gets access when that ends.",
+        "listed": "{name} is on the list and gets access when this is no longer a draft or paused.",
+        "removed": "{name} is no longer on the list."
+      },
       "asked": "We asked for permission. Until then nothing changes for {name}.",
       "removed": "{name} no longer has access.",
       "levelChanged": "Changed for {name}: {level}.",
@@ -346,6 +351,7 @@
         "usedBy": "\"{title}\" of {owner}",
         "usedByHidden": "Something that belongs to {owner}",
         "circle": "For {names}",
+        "guests": "guests",
         "open": "Waiting for your answer",
         "allow": "Allow",
         "deny": "Do not allow",
@@ -379,7 +385,7 @@
       "publicStop": "No longer public",
       "whereUsed": "Where is this used",
       "usedIn": "Also used in {n, plural, one {# capability} other {# capabilities}}. {m, plural, one {# person can start it.} other {# people can start them.}}",
-      "usedInMore": "Also used in {n, plural, one {# capability} other {# capabilities}}. More than {m, number} people can start {n, plural, one {it.} other {them.}}",
+      "usedInMore": "Also used in {n, plural, one {# capability} other {# capabilities}}. At least {m, plural, one {# person} other {# people}} can start {n, plural, one {it.} other {them.}}",
       "usedNowhere": "Not used anywhere else.",
       "usedInUnavailable": "We cannot check this right now.",
       "worksWith": "What this works with",
@@ -449,6 +455,15 @@
         "notNow": "This cannot be restored as it is. Nothing was changed.",
         "gone": "This is no longer in the trash.",
         "more": "Show more"
+      },
+      "stopAll": {
+        "button": "Stop sharing with everyone",
+        "question": "Stop sharing with everyone? {owner} is told. Teams and people on the list keep their access.",
+        "questionPlain": "Stop sharing with everyone? The owner is told. Teams and people on the list keep their access.",
+        "confirm": "Stop sharing",
+        "working": "Stopping …",
+        "done": "Sharing with everyone has been stopped here. If the place this belongs to is shared with everyone, it has to be stopped there too.",
+        "notAdmin": "Only an admin of the organisation can do this. Nothing was changed."
       },
       "error": {
         "network": "We could not confirm this. Please check your connection and try again.",

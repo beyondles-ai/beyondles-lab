@@ -53,8 +53,12 @@ export interface AccessAlso {
  */
 export type AccessRequirement =
   | { kind: "thing"; type: string; level: AccessEntryLevel | "own"; idParam: string; also?: readonly AccessAlso[] }
-  /** List, search, count, export, statistics. */
-  | { kind: "list"; type: string; level: AccessEntryLevel }
+  /**
+   * List, search, count, export, statistics. With `inside` it is asked about ONE thing (the
+   * sections of a note): who has no level there gets the answer of an unknown id, and everybody
+   * else the things in it that he may see.
+   */
+  | { kind: "list"; type: string; level: AccessEntryLevel; inside?: AccessAlso }
   | { kind: "create"; type: string; inside?: AccessAlso }
   | { kind: "role"; needs: "org-admin" | "product-admin" | "team-manager" | "lab-group"; group?: string }
   /** Only the caller's own data. */

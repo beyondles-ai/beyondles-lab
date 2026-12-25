@@ -2,7 +2,7 @@
  * Step 1 of 19.2: what every reading route says today, to six people and to every machine the
  * product lets in. Kept are the status, the ids and a count. Never a title, never a body.
  */
-import type { LeakFunction, Manifest, ThingRef } from "./rule";
+import { askedAbout, type LeakFunction, type Manifest, type ThingRef } from "./rule";
 
 export const RECORD_ROLES = [
   "owner",
@@ -65,8 +65,9 @@ export async function recordAnswers(input: {
     const { access } = entry;
     if (access === undefined) throw new Error(`access-kit: ${id} has no \`access\`, so it cannot be recorded.`);
     if (world.skip?.[id] !== undefined || !reads(entry)) continue;
+    const about = askedAbout(access);
     const refs: Array<[string | null, string | null]> =
-      access.kind === "thing" ? (things[access.type] ?? []).map((one) => [access.type, one]) : [["type" in access ? access.type : null, null]];
+      about !== null ? (things[about.type] ?? []).map((one) => [about.type, one]) : [["type" in access ? access.type : null, null]];
     for (const [who, asker] of askers) {
       if (asker === null) continue;
       for (const [type, one] of refs) {

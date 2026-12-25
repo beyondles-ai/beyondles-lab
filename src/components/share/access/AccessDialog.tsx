@@ -39,6 +39,7 @@ import {
   isOnlyOwner,
   levelKey,
   preselectedLevel,
+  refusalText,
   warningsOf,
   type RequestAnswer,
   type WarningAnswers,
@@ -72,6 +73,11 @@ export interface AccessDialogProps {
   /** "LeadLab": for "does not have LeadLab yet". Without it a general sentence is shown. */
   productName?: string;
   supportHref?: string;
+  /**
+   * Sentences for the codes of the product's own `beforeChange`, by code, in the language of the page:
+   * `{ UNDER_REVIEW: 'Ask the review team first.' }`. A code without one gets the general sentence.
+   */
+  refusals?: Readonly<Record<string, string>>;
 }
 
 /** The dialog keeps nothing between two openings: closed means not mounted. */
@@ -118,6 +124,7 @@ function OpenDialog({
   slots,
   productName,
   supportHref = 'mailto:support@beyondles.ai',
+  refusals,
 }: Omit<AccessDialogProps, 'open'>): JSX.Element {
   const t = useTranslations('share');
   const format = useFormatter();
@@ -248,7 +255,7 @@ function OpenDialog({
     if (codeOf(error) === 'VERSION_CONFLICT') return outdated(error);
     if (isGone(error)) return showGone();
     const lostRight = codeOf(error) === 'FORBIDDEN';
-    setNotice({ tone: 'error', text: t(errorKey(error)), ...(lostRight ? {} : { retry }) });
+    setNotice({ tone: 'error', text: refusalText(error, refusals) ?? t(errorKey(error)), ...(lostRight ? {} : { retry }) });
     if (lostRight) {
       epoch.current += 1;
       await refresh();
@@ -402,6 +409,10 @@ function OpenDialog({
   const level = full ? (chosenLevel ?? preselectedLevel(full.kind.type, full.levelsOffered)) : 'see';
   const ownerName = state?.owner?.name ?? state?.managedBy?.label ?? null;
 
+  /** Who is on the list has access, unless the thing is a draft or paused. */
+  const nowShared = (after: AccessState | null, name: string): string =>
+    t(isFull(after) && after.held === true ? 'access.held.listed' : 'access.sharedWith', { name });
+
   function share(current: FullAccessState, changes: Changes): void {
     setRefused([]);
     change({
@@ -415,7 +426,7 @@ function OpenDialog({
         const now = chosen.filter((one) => !waiting.has(one.principal));
         const names = (now.length > 0 ? now : chosen).map((one) => nameOf(one.principal, one.label));
         const name = format.list(names, { type: 'conjunction' });
-        return now.length > 0 ? t('access.sharedWith', { name }) : t('access.asked', { name });
+        return now.length > 0 ? nowShared(after, name) : t('access.asked', { name });
       },
       onSaved: () => {
         setChosen([]);
@@ -444,7 +455,7 @@ function OpenDialog({
       (after) => {
         if (!answer.approve) return t('access.request.declinedByYou', { name });
         // A yes can need the yes of another owner first. Then nothing changed yet.
-        return waits(after) ? t('access.asked', { name }) : t('access.sharedWith', { name });
+        return waits(after) ? t('access.asked', { name }) : nowShared(after, name);
       },
       (warnings) =>
         ask({ warnings, names: [name], go: (next) => answerRequest(request, answer, next) })
@@ -614,6 +625,12 @@ function OpenDialog({
 
       {phase === 'ready' && full && (
         <>
+          {full.held === true && (
+            <p className="break-words rounded-lg bg-surface-secondary px-3 py-2 text-sm text-content-primary">
+              {t('access.held.note')}
+            </p>
+          )}
+
           {full.requests.length > 0 && mayShare && (
             <AccessRequests
               requests={full.requests}
@@ -748,7 +765,8 @@ function OpenDialog({
                           key,
                           changes: { remove: [entry.principal] },
                           mayLoseAccess: true,
-                          done: () => t('access.removed', { name }),
+                          done: (_before, after) =>
+                            t(isFull(after) && after.held === true ? 'access.held.removed' : 'access.removed', { name }),
                         })
                       }
                     />

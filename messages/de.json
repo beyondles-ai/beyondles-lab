@@ -241,6 +241,11 @@
       },
       "share": "Teilen",
       "sharedWith": "Mit {name} geteilt.",
+      "held": {
+        "note": "Im Moment haben nur der Besitzer und alle, die das hier verwalten, Zugriff. Es ist ein Entwurf oder wurde pausiert. Wer auf der Liste steht, bekommt Zugriff, sobald das vorbei ist.",
+        "listed": "{name} steht auf der Liste und bekommt Zugriff, sobald das hier kein Entwurf mehr und nicht mehr pausiert ist.",
+        "removed": "{name} steht nicht mehr auf der Liste."
+      },
       "asked": "Wir haben um Zustimmung gebeten. Bis dahin ändert sich für {name} nichts.",
       "removed": "{name} hat keinen Zugriff mehr.",
       "levelChanged": "Geändert für {name}: {level}.",
@@ -346,6 +351,7 @@
         "usedBy": "„{title}“ von {owner}",
         "usedByHidden": "Etwas, das {owner} gehört",
         "circle": "Für {names}",
+        "guests": "Gäste",
         "open": "Wartet auf Ihre Antwort",
         "allow": "Erlauben",
         "deny": "Nicht erlauben",
@@ -379,7 +385,7 @@
       "publicStop": "Nicht mehr öffentlich",
       "whereUsed": "Wo wird das benutzt",
       "usedIn": "Auch in {n, plural, one {# Capability} other {# Capabilities}} benutzt. {m, plural, one {# Person kann sie starten.} other {# Personen können sie starten.}}",
-      "usedInMore": "Auch in {n, plural, one {# Capability} other {# Capabilities}} benutzt. Mehr als {m, number} Personen können sie starten.",
+      "usedInMore": "Auch in {n, plural, one {# Capability} other {# Capabilities}} benutzt. Mindestens {m, plural, one {# Person kann} other {# Personen können}} sie starten.",
       "usedNowhere": "Wird sonst nirgends benutzt.",
       "usedInUnavailable": "Wir können das gerade nicht prüfen.",
       "worksWith": "Womit das arbeitet",
@@ -449,6 +455,15 @@
         "notNow": "Das lässt sich so nicht wiederherstellen. Es wurde nichts geändert.",
         "gone": "Das liegt nicht mehr im Papierkorb.",
         "more": "Mehr anzeigen"
+      },
+      "stopAll": {
+        "button": "Freigabe an die ganze Firma beenden",
+        "question": "Freigabe an die ganze Firma beenden? {owner} wird informiert. Teams und Personen auf der Liste behalten ihren Zugriff.",
+        "questionPlain": "Freigabe an die ganze Firma beenden? Der Besitzer wird informiert. Teams und Personen auf der Liste behalten ihren Zugriff.",
+        "confirm": "Freigabe beenden",
+        "working": "Wird beendet …",
+        "done": "Die Freigabe an die ganze Firma ist hier beendet. Ist der Ort, zu dem das gehört, für die ganze Firma freigegeben, muss sie auch dort beendet werden.",
+        "notAdmin": "Das kann nur ein Admin der Organisation. Es wurde nichts geändert."
       },
       "error": {
         "network": "Wir konnten das nicht bestätigen. Bitte prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",

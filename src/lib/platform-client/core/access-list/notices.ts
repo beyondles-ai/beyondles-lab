@@ -10,7 +10,7 @@
  */
 import { asLive, loadConsent } from "./consents";
 import { isPersonId, isUuid, loadThing, type LoadedThing } from "./executor";
-import { decodeEntry, levelOf } from "./levels";
+import { atRest, decodeEntry, levelOf } from "./levels";
 import { logCutList, membersReader } from "./members";
 import { entriesOfEvent } from "./patch";
 import { parsePrincipal } from "./principals";
@@ -391,9 +391,13 @@ export function accessNoticeDefinitions(productKey: string, group = "access"): A
 /** Entries nobody clicked (10.3, 18.1): the change that caused them has its own message or none. */
 const SILENT_REASONS: readonly unknown[] = ["inherited", "owner", "offboarding"];
 
+/** 24m.6: an entry that was stored while the thing was at rest let nobody in and took nothing away. */
+const writtenAtRest = ({ after }: Pick<StoredAccessEvent, "after">): boolean => after?.held === true;
+
 /** The person or team an entry was made for or raised for. Groups, companies and machines get no message. */
 function sharedWith(event: Pick<StoredAccessEvent, "action" | "before" | "after">): string[] {
   if (event.action !== "access.granted" && event.action !== "access.level_changed") return [];
+  if (writtenAtRest(event)) return [];
   return entriesOfEvent(event)
     .filter(({ before, after, reason }) => {
       if (after === null || SILENT_REASONS.includes(reason)) return false;
@@ -404,7 +408,7 @@ function sharedWith(event: Pick<StoredAccessEvent, "action" | "before" | "after"
 }
 
 function removedPersons(event: StoredAccessEvent): string[] {
-  if (event.action !== "access.revoked") return [];
+  if (event.action !== "access.revoked" || writtenAtRest(event)) return [];
   return entriesOfEvent(event)
     .filter(({ reason }) => !SILENT_REASONS.includes(reason) && reason !== "emergency")
     .map(({ principal }) => parsePrincipal(principal))
@@ -501,8 +505,11 @@ export async function loadNoticeFacts(
         WHERE e.organisation_id = $1 AND e.object_type = $2 AND e.object_id = $3
           AND e.action IN ('access.granted', 'access.level_changed')
           AND e.created_at >= me.created_at - make_interval(mins => ${REPEAT_MINUTES})
-          AND (e.created_at, e.id) < (me.created_at, me.id)`,
-      [...key, event.id],
+          AND (e.created_at, e.id) < (me.created_at, me.id)
+          AND (NOT $5::boolean OR e.batch_id IS NOT DISTINCT FROM me.batch_id)`,
+      // The first release (24m.6) tells everybody, also about an entry of a moment ago that nobody
+      // was told of because the thing went to rest. Within itself it still tells each person once.
+      [...key, event.id, after.first === true],
     );
     facts.earlier = rows
       .map((row) => ({ principals: sharedWith(row), actorUserId: row.actor }))
@@ -726,7 +733,11 @@ export async function noticesFor(
     groups.set(key, group);
   }
   const link = kind === "trashed" ? null : sources.link(ref);
+  // At rest a thing exists for its owner and the managers of its place alone (24m.6): not even the
+  // sentence that names nothing goes to anybody else. The same for whom a first release did not let in.
+  const known = atRest(thing, parent) || after.first === true;
   return [...groups.values()].flatMap(({ text, level, userIds }) => {
+    if (known && level === null) return [];
     const named = level === null || name === null || name === "" ? null : { kind: labels, name };
     const words = TEXTS[text]({ product: sources.productName, thing: named, level: level ?? "see" });
     const made: AccessNotice[] = [];

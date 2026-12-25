@@ -31,6 +31,10 @@ export type AccessUsageCode =
   | "CLAIMS_INVALID"
   /** A contained thing judged without its parent (5.2). */
   | "PARENT_NOT_LOADED"
+  /** A thing made from others judged without them (5.4). */
+  | "SOURCES_NOT_LOADED"
+  /** The used thing is in several slots with different limits, and nobody said which slot is meant (12.4). */
+  | "SLOT_NOT_NAMED"
   /** A minimum level that does not exist (9.1, 9.2). */
   | "LEVEL_INVALID"
   /** The registry is wrong (10.1). */
@@ -232,6 +236,13 @@ export interface RunPrincipalsOptions {
     capabilityId: string,
     starter: readonly string[],
   ): Promise<boolean>;
+  /**
+   * Temporary (24m.8), until the last step of the access lists. `true` = a classic token without a
+   * person and without an agent keeps the sight it had before: that of an old agent of the
+   * organisation (`org:`, `runs:`, reach `agt:organisation`), and not `svc:<calling product>`.
+   * Only for a product whose callers ask that way today. Taking the option out ends it.
+   */
+  oldSightWithoutPerson?: boolean;
 }
 
 export type OnBehalfTokenType =
@@ -306,6 +317,23 @@ export interface AccessThing {
   deletedBy: string | null;
   lockedAt: Date | null;
   purgeAfter: Date | null;
+  /**
+   * What the thing is made from (5.4, 24h.3), for a type that declares `sources`. The package fills
+   * it when it loads the thing. `null` in the list = that source does not exist any more. `null`
+   * alone = nobody loaded them, and then the rule throws. Missing = not made from others.
+   */
+  sources?: ReadonlyArray<JudgedThing | null> | null;
+  /**
+   * The thing is at rest (24m.6): only its owner and the managers of its place count, on everything
+   * it contains as well. Missing = it is not, or its type declares no `heldColumn`.
+   */
+  held?: true;
+}
+
+/** A loaded thing with its parent, as the rule wants the two. */
+export interface JudgedThing {
+  thing: AccessThing;
+  parent?: AccessThing | null;
 }
 
 export type EntryOrigin = "person" | "migration" | "system";
@@ -420,6 +448,23 @@ export interface ThingParent {
   required: boolean;
 }
 
+/** What `beforeChange` is asked about (24m.7). */
+export interface ProposedChange {
+  /**
+   * `patch` is also the entry of a capability its owner puts on the thing through `consents/register`,
+   * and an entry that waited for a yes, at the moment it comes in. `decide-request`: a yes to a
+   * request of 13.6, or to the question whether a capability may stand on the thing (12.3). A no
+   * changes no list and is not asked about.
+   */
+  operation: "patch" | "move" | "decide-request" | "purge";
+  /**
+   * Does the audience get wider: a new principal, a higher level, public on, a new owner, or a new
+   * parent that brings people along? Also `true` for an entry that waits for a yes first, and for a
+   * thing at rest whose list gets wider for the time after: its release does not ask again.
+   */
+  wider: boolean;
+}
+
 export interface ThingType {
   table: string;
   /** Default `id`. */
@@ -437,7 +482,10 @@ export interface ThingType {
   parts?: readonly string[];
   /** Highest level a HUMAN may set, per kind. Replaces the defaults completely. */
   allowed?: Partial<Record<PrincipalKind, StoredLevel>>;
-  /** Path inside the product. */
+  /**
+   * Path inside the product. Or, for things that open on a page of the Beyondles Suite, an absolute
+   * address on the `suiteOrigin` of the registry (24m.8). `addressOf` makes the full address of both.
+   */
   link: (id: string) => string;
   labels: { en: string; de: string };
   /**
@@ -448,10 +496,40 @@ export interface ThingType {
   hooks?: ThingHooks;
   /** 24b.2: what this thing works with. Without it the thing uses nothing. */
   usedThings?(tx: SqlExecutor, ref: ThingRef): Promise<readonly UsedThing[]>;
+  /**
+   * 5.4, 24h.3: this type is made from several sources, and these are they, for each id asked. With
+   * it every function of the package that loads a thing caps the level by the sources. Name EVERY
+   * source; `null` = one that does not exist any more and has no id left. Leave out only one that the
+   * thing records as purged, where the product's section of the contract allows it. An id without an
+   * answer, or with an empty list, is a thing nobody has a level on.
+   *
+   * Such a type is never public and contains no other type.
+   */
+  sources?(
+    tx: SqlExecutor,
+    ids: readonly string[],
+  ): Promise<ReadonlyMap<string, ReadonlyArray<{ type: string; id: string } | null>>>;
   /** 24b.4: `false` = this type has no trash (`409 NOT_TRASHABLE`). */
   trashable?: boolean;
   /** 24b.5: asked before a restore. A code refuses it with 409 and changes nothing. */
   beforeRestore?(tx: SqlExecutor, ref: ThingRef): Promise<null | { code: string }>;
+  /**
+   * 24m.7: the product may refuse a change the rule allows. Asked once per change, inside its
+   * transaction, after every check of the rule and before anything is written. `null` lets it
+   * through. A code (`A-Z`, `0-9`, `_`) refuses the whole change with `409` and that code. A hook
+   * that throws, or answers anything else, is a `503`, and nothing is written either.
+   *
+   * It only reads. It is not asked for `hold` and `release`, for what `op: "system"` or offboarding
+   * writes, for a creation, for the trash, for a change that changes nothing, and for the emergency
+   * unshare, which only takes away (13.3). A purge asks whoever starts it: a person, the nightly job,
+   * or the product itself with the reason `expired`. A consent for a slot changes no list: not asked.
+   */
+  beforeChange?(tx: SqlExecutor, ref: ThingRef, change: ProposedChange): Promise<null | { code: string }>;
+  /**
+   * 24m.8: the level of the company entry of a thing that is created for the whole organisation.
+   * Default `change`.
+   */
+  companyLevelAtCreate?: StoredLevel;
   /**
    * 24b.7, for the groups of 18.1: what the lists cannot tell about these things. A type without
    * it is reported as not declared, and offboarding sets no date of erasure for its things.
@@ -459,6 +537,15 @@ export interface ThingType {
   offboardingFacts?(tx: SqlExecutor, ids: readonly string[]): Promise<ReadonlyMap<string, OffboardingFacts>>;
   /** Addition (13.5): people without access are told "not available" and never the owner. */
   locked?: "unavailable";
+  /**
+   * 24m.6: a text column of the table that says why the thing is at rest, as a draft or a skill an
+   * administrator stopped. `NULL` = it is not. While it is set, only the owner and the managers of
+   * the place count, and the list stays stored. Written by the INSERT of the product or by `hold`
+   * and `release`, never by an UPDATE of its own: `accessKeys` would not follow.
+   *
+   * Not for a contained type: a part rests together with what contains it.
+   */
+  heldColumn?: string;
 }
 
 export interface OffboardingFacts {
@@ -491,6 +578,11 @@ export interface AccessRegistryInput {
   types: Record<string, ThingType>;
   /** Addition (18.1): `null` = this product has no company keys. */
   companyKeys?: CompanyKeys | null;
+  /**
+   * Addition (24m.8): the origin of the Beyondles Suite, `https://…` without a path. Only a product
+   * whose `link` leads there needs it. An absolute `link` on any other origin is refused.
+   */
+  suiteOrigin?: string;
 }
 
 /** A type after `defineAccessRegistry`: the shorthands are written out. */
@@ -507,6 +599,8 @@ export interface AccessRegistry {
   readonly types: Readonly<Record<string, RegisteredType>>;
   /** `undefined` = the product has not declared it (18.1 reports that). */
   readonly companyKeys: Readonly<CompanyKeys> | null | undefined;
+  /** Only there when the product gave one. */
+  readonly suiteOrigin?: string;
 }
 
 /* ----------------------------------------------------------------------------- filters */
@@ -543,7 +637,7 @@ export interface SqlFragment {
   nextParam: number;
 }
 
-/** 9.5 */
+/** 9.5. Never `filter` for a type that declares `sources`: the filter does not know them. */
 export type ListPlan = { kind: "ids"; ids: string[] } | { kind: "filter" };
 
 /* ------------------------------------------------------------------------ change a list */
@@ -770,7 +864,11 @@ export type WriteAccessOperation =
       userId?: string;
     }
   | { op: "emergency-unshare" }
-  | { op: "migrate"; state: MigratedState };
+  | { op: "migrate"; state: MigratedState }
+  /** 24m.6, `product-sync` only and behind no route. `reason`: what stands in the `heldColumn`. */
+  | { op: "hold"; reason: string }
+  /** `first`: the first release of a new thing. Its people are told as with a new share. */
+  | { op: "release"; first?: boolean };
 
 export type WriteAccessInput = {
   ref: ThingRef;
@@ -892,6 +990,11 @@ export interface AccessProductClient {
   endConsents(product: string, organisationId: string, body: ConsentsEndBody): Promise<ConsentsEndAnswer>;
   thingsSummary(product: string, organisationId: string, body: ThingsSummaryBody): Promise<ThingsSummaryAnswer>;
   /**
+   * Addition (24m.8), for the Beyondles Suite alone: the titles of what `userId` may see himself. What he
+   * may not see is missing without a word. More than 100 things are asked in parts.
+   */
+  thingsTitles?(product: string, organisationId: string, userId: string, body: ThingsTitlesBody): Promise<ThingsTitlesAnswer>;
+  /**
    * Addition (13.5): does a thing of `product` that the person sees refer to `target` of this one?
    * Without it, or when it throws, `?via=…@<product>` proves nothing.
    */
@@ -939,6 +1042,8 @@ export interface LocalConsentQuestion {
   /** The person who asked, as the rule sees him now. */
   actor: Caller;
   body: ConsentsCheckBody;
+  /** 24u.1: `refs` is what the using thing works with already. Whether the actor may use it himself does not matter. */
+  builtIn?: true;
 }
 
 /** How a waiting entry is judged again (12.2). */
@@ -999,17 +1104,30 @@ export interface AccessConsent {
   usedBy: string;
   /** Slot id, or `entry` for a cap or thing entry. */
   slotOrKind: string;
+  /** The limits of the slot, in the words of the product. Also on a row of `nobody_asked`: a run stays within them. */
   scope: Record<string, unknown>;
   circle: readonly string[];
   requestedLevel: StoredLevel | null;
   requestedBy: string | null;
   givenBy: string | null;
-  /** `null` = still open. */
+  /** `null` = still open, or nobody had to be asked (`origin`). */
   givenAt: Date | null;
-  origin: EntryOrigin;
+  /**
+   * `nobody_asked` (24k.5) is neither a consent nor a question: the slot was filled, and everybody
+   * in `circle` may use the thing anyway. Only `loadConsentsOf` hands out such a row, for
+   * `levelThroughSlot`: a run without a starter may use the thing while that is still so.
+   */
+  origin: EntryOrigin | "nobody_asked";
   endedAt: Date | null;
+  /** An open question about something a used thing is made from: it ends together with that reason (24k.7). */
+  asSource?: true;
 }
 export type ConsentEndReason = "owner" | "declined" | "unused" | "offboarded" | "replaced";
+/**
+ * Why everything on one thing ends (24m.8). `unused`: the thing is gone from every slot, as after a
+ * disconnected account. `owner`, `offboarded`: it still sits there and may not be used any more.
+ */
+export type EndConsentsOnReason = Extract<ConsentEndReason, "owner" | "unused" | "offboarded">;
 
 export interface ConsentNeededInput {
   used: AccessThing;
@@ -1020,6 +1138,18 @@ export interface ConsentNeededInput {
   live: AccessConsent | null;
   /** Addition: what counts as "may anyway". `see` for a `cap:` entry a colleague adds (12.3), else `use`. */
   min?: "see" | "use";
+  /**
+   * For a used thing made from sources: every live consent of the using thing in this product
+   * (`loadConsentsOf`). A source nobody named here counts as one without a consent (24j.4).
+   */
+  consents?: readonly AccessConsent[];
+}
+/** The same question without a person: whose yes is missing does not depend on who asks. */
+export interface ConsentGapsInput extends Omit<ConsentNeededInput, "actor"> {
+  /** The question is about a `cap:` or `thing:` entry: the sources cap it in `levelOf`, not here. */
+  entry?: boolean;
+  /** The owner of the used thing agrees by the same act, and his row is not among `consents` yet. */
+  given?: boolean;
 }
 export type ConsentNeeded =
   | { needed: false; reason: "owner" | "covered" | "everyone_may_use" }
@@ -1037,7 +1167,28 @@ export interface LevelThroughSlotInput {
   usedParent?: AccessThing | null;
   caller: Caller;
   starter: readonly string[];
+  /**
+   * The consents of the using thing. For a used thing made from sources they include the ones on
+   * the sources, so load them with `loadConsentsOf`: one that is left out counts as not given.
+   * Without a starter that is so for every used thing: only there is the row of 24k.5.
+   */
   consents: readonly AccessConsent[];
+  /**
+   * The using thing, where the product that asks has it in hand (24m.6). While it is at rest its slots
+   * give nothing, unless the starter owns or manages it. The names in a token do not say that a thing
+   * rests, so without this member nobody looks: then the product must not start its runs.
+   */
+  using?: JudgedThing;
+}
+export interface GrantThroughSlotInput extends LevelThroughSlotInput {
+  /** The slot the call works through. Needed as soon as one thing can be in two slots of the using thing. */
+  slot?: string;
+}
+/** What a caller gets through a slot: `use`, never more, and only within `scope` (12.4, 24l.2). */
+export interface SlotGrant {
+  level: "use";
+  /** The limits of the slot, in the words of the product. `{}` = none. */
+  scope: Record<string, unknown>;
 }
 
 /** Bodies of the service routes (13.7). */
@@ -1048,13 +1199,19 @@ export interface ConsentsCheckBody {
   refs?: Array<{ type: string; id: string; slot: string }>;
 }
 export interface ConsentsCheckAnswer {
+  /**
+   * One item per used thing and slot. A used thing that is made from others brings an item for each
+   * source that keeps somebody out, with the same slot (24j.4): that owner is the one who can help.
+   * A source that keeps nobody out but has no consent of its own is an item as well when the using
+   * thing can work without a starter: not `covered`, with no `principals`. It holds nobody back.
+   */
   items: Array<{
     ref: Ref;
     slot: string;
     ownerName: string | null;
     actorIsOwner: boolean;
     status: "covered" | "missing" | "asked" | "declined";
-    /** Who is missing. Empty when covered. */
+    /** Who is missing. Empty when covered, and when only a run without a starter waits for this yes. */
     principals: string[];
     /**
      * Addition, with `declined` only: when the owner said no (ISO time). A waiting entry that is
@@ -1076,6 +1233,11 @@ export interface ConsentsRegisterBody {
   }>;
 }
 export interface ConsentsRegisterAnswer {
+  /**
+   * What this call did, thing by thing: first the items that were sent, then every source whose
+   * owner was asked, or gave his own consent by the same click. `covered` = nothing was left to
+   * give or to ask here. Whether the slot works now is what `consents/check` says.
+   */
   items: Array<{ ref: Ref; slot: string; result: "given" | "asked" | "covered" }>;
 }
 export interface ConsentsEndBody {
@@ -1109,10 +1271,16 @@ export interface ThingsSummaryAnswer {
     label: string | null;
     ownerName: string | null;
     people: number;
-    /** Addition: a list was cut, there are more than `people`. */
+    /** Addition: a list was cut. `people` is surely reached. */
     morePeople?: true;
     othersCanUse?: boolean;
   }>;
+}
+export interface ThingsTitlesBody {
+  refs: Array<{ type: string; id: string }>;
+}
+export interface ThingsTitlesAnswer {
+  items: Array<{ type: string; id: string; title: string }>;
 }
 export interface ReferencesCheckBody {
   userId: string;
@@ -1174,7 +1342,7 @@ export interface UsedThingView {
 export interface ConsentView {
   id: string;
   usedBy: { label: string | null; ownerName: string | null };
-  /** `null` = a team or a capability the reader does not see. */
+  /** `null` = a team or a capability the reader does not see, or the guests of `guests`. */
   circle: Array<string | null>;
   givenAt: string | null;
   origin: EntryOrigin;
@@ -1183,6 +1351,8 @@ export interface ConsentView {
   askedBy?: string | null;
   /** Addition: the teams among `circle`, by name. */
   teams?: string[];
+  /** Addition: one `null` in `circle` is everybody who opens the using thing without signing in. */
+  guests?: true;
 }
 export interface RequestView {
   id: string;
@@ -1223,13 +1393,21 @@ export interface GetAccessBodyFull {
   /** Entries whose name the caller may not know. */
   hiddenEntries: number;
   public: { level: "see" | "use" | null; offered: boolean };
+  /**
+   * 24m.6: the thing, or what contains it, is at rest. The list is stored and takes effect with the
+   * release; until then only the owner and the managers of the place get in. Missing = it is not.
+   */
+  held?: true;
   inherits: { on: boolean; parent: { type: string; id: string; title: string | null } } | null;
   /** What `inherits: true` would drop (10.3). */
   beyondParent: AccessEntryView[];
   childrenWithOwnAccess: number;
   levelsOffered: StoredLevel[];
   orgSharingAllowed: boolean;
-  /** `morePeople`: a group is larger than the platform tells, there are more than `people`. */
+  /**
+   * `people` is surely reached. `morePeople`: there may be more, because a group is larger than
+   * the platform tells or because numbers of several other products meet. Say "at least".
+   */
   usedIn: { count: number; people: number; morePeople?: true } | Unavailable | null;
   usedThings: UsedThingView[] | Unavailable | null;
   /** Filled only for the owner or a manager. */

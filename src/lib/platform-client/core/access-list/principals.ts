@@ -826,7 +826,13 @@ async function classicCaller(
       ? null
       : await personWithProduct(fetch.person, org, need(claims.sub, "sub"), issuedAt);
   if (claims.agt !== undefined) return oldAgentCaller(claims.agt, org, issuedAt, fetch, options);
-  if (context === null) return gated(fetch, org, servicePrincipals(claims.cp, org));
+  if (context === null) {
+    // Built in either case: a name that is no product never becomes a caller.
+    const job = servicePrincipals(claims.cp, org);
+    if (options.oldSightWithoutPerson !== true) return gated(fetch, org, job);
+    // 24m.8: until the last step it sees what an old agent of the organisation sees.
+    return oldAgentCaller({ id: claims.cp, level: "organisation" }, org, issuedAt, fetch, options);
+  }
 
   if (claims.cp !== "horaizon") {
     return principalsOf(context, {

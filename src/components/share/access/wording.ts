@@ -1,3 +1,5 @@
+'use client';
+
 /** Words that depend on the language of the reader but come from the server. */
 import { useLocale } from 'next-intl';
 import type { AccessKind } from './types';

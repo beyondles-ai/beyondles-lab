@@ -43,6 +43,8 @@ export interface ThingState {
   deletedBy: string | null;
   deleted: boolean;
   locked: boolean;
+  /** 24m.6: at rest. Only in a type with a `heldColumn`; the kit writes the column. */
+  held?: boolean;
 }
 
 /** What a product writes for the suite. It runs against a database with `_h1` in its name. */
@@ -62,8 +64,8 @@ export interface LeakWorld {
   /** Call a function through the door the actor uses in real life. The body parsed, not cut. */
   call(fn: LeakFunction, actor: Actor, params: Record<string, string>): Promise<{ status: number; body: unknown }>;
   /**
-   * Valid parameters for this call. For a function on a thing `ref` names it. For `create` with
-   * `inside` it names the parent; without one, and for all other kinds, its id is empty.
+   * Valid parameters for this call. For a function on a thing `ref` names it. For `create` and
+   * `list` with `inside` it names the parent; without one, and for all other kinds, its id is empty.
    */
   params(fn: LeakFunction, ref: ThingRef): Record<string, string>;
   /** An id nobody has, in the form of this type. Default: a random UUID. */
@@ -119,8 +121,12 @@ function madeBy(
 export const C4_STATE = "made by C4, whose consent does not cover Ben";
 export const T2_ONLY = "team T2 only";
 
-/** A thing that stands alone, in every state of 20.3. */
-export function topStates(productKey: string, usable: boolean): Record<string, ThingState> {
+/** What a thing at rest (24m.6) contains is at rest with it. */
+export const HELD_COMPANY = "at rest, company may change";
+export const HELD_PUBLIC = "at rest, with a public entry";
+
+/** A thing that stands alone, in every state of 20.3. `rests`: its type has a `heldColumn`. */
+export function topStates(productKey: string, usable: boolean, rests = false): Record<string, ThingState> {
   const change = (principal: string): EntryInput => ({ principal, level: "change" });
   const see = (principal: string): EntryInput => ({ principal, level: "see" });
   const c4 = `cap:${CAPABILITIES.c4.id}`;
@@ -166,11 +172,30 @@ export function topStates(productKey: string, usable: boolean): Record<string, T
       entries: [change(`org:${ORG2}`)],
     }),
     "private to Cem in organisation 2": base({ organisationId: ORG2, ownerUserId: cem }),
+    ...(rests
+      ? {
+          [HELD_COMPANY]: base({ entries: company, held: true }),
+          [HELD_PUBLIC]: base({ entries: [{ principal: "public", level: usable ? "use" : "see" }], held: true }),
+          "at rest, Ben and team T1 may change": base({ entries: [change(user(ben)), change(`team:${T1}`)], held: true }),
+          "at rest, made by C2": { ...madeBy(CAPABILITIES.c2, []), held: true },
+          "at rest, a place of the product admins": base({
+            ownerUserId: null,
+            managedBy: `group:product-admins:${productKey}:${ORG1}`,
+            entries: company,
+            held: true,
+          }),
+          "at rest, in the trash": base({ entries: company, held: true, deleted: true, deletedBy: ben }),
+        }
+      : {}),
   };
 }
 
-/** A contained thing: the state of its parent, and its own access or none. */
-export function containedStates(productKey: string, usable: boolean): Record<string, { parent: string; own: ThingState | null }> {
+/** A contained thing: the state of its parent, and its own access or none. `parentRests`: the type of the parent has a `heldColumn`. */
+export function containedStates(
+  productKey: string,
+  usable: boolean,
+  parentRests = false,
+): Record<string, { parent: string; own: ThingState | null }> {
   const own = topStates(productKey, usable);
   const inheriting = [
     "private to Anna",
@@ -184,6 +209,7 @@ export function containedStates(productKey: string, usable: boolean): Record<str
     "made by a run with reach team",
     C4_STATE,
     "company of organisation 2",
+    ...(parentRests ? [HELD_COMPANY, HELD_PUBLIC] : []),
   ];
   const separate: Array<[string, string]> = [
     ["private to Anna", "company, may change"],
@@ -198,6 +224,13 @@ export function containedStates(productKey: string, usable: boolean): Record<str
     ["public", "private to Anna"],
     ["with a consent that has ended", "company, may change"],
     ["private to Cem in organisation 2", "company of organisation 2"],
+    ...(parentRests
+      ? ([
+          ["company, may change", HELD_COMPANY],
+          ["Ben by name, may change", HELD_COMPANY],
+          ["public", HELD_COMPANY],
+        ] satisfies Array<[string, string]>)
+      : []),
   ];
   return {
     ...Object.fromEntries(inheriting.map((parent) => [`inherits; parent: ${parent}`, { parent, own: null }])),
@@ -221,6 +254,7 @@ export function entriesOf(state: ThingState): AccessEntry[] {
 /** The thing as the rule reads it, from what was written and not from what the product reads back. */
 export function thingOf(rule: AccessRule, placed: Placed): AccessThing {
   const { given, ref } = placed;
+  const held = given.held === true || placed.parent?.given.held === true;
   return {
     organisationId: given.organisationId,
     type: ref.type,
@@ -230,26 +264,30 @@ export function thingOf(rule: AccessRule, placed: Placed): AccessThing {
     inherits: given.inherits,
     parentId: given.parent?.id ?? null,
     accessVersion: 2,
-    accessKeys: rule.accessKeysOf({ ...given, entries: entriesOf(given) }),
+    accessKeys: rule.accessKeysOf({ ...given, entries: entriesOf(given), held }),
     deletedAt: given.deleted ? new Date(0) : null,
     deletedBy: given.deletedBy,
     lockedAt: given.locked ? new Date(0) : null,
     purgeAfter: null,
+    ...(given.held === true ? { held: true as const } : {}),
   };
 }
 
 /* --------------------------------------------------------------------------- database */
 
-/** Writes the access state of one row, and replaces what was there. */
+/** Writes the access state of one row, and replaces what was there. `insideHeld`: its parent is at rest (24m.6). */
 export async function storeState(
   tx: SqlExecutor,
   rule: AccessRule,
   registry: AccessRegistry,
   ref: ThingRef,
   state: ThingState,
+  insideHeld = false,
 ): Promise<void> {
   const declared = typeOf(registry, ref.type);
-  const { columns } = declared;
+  const { columns, heldColumn } = declared;
+  if (state.held === true && heldColumn === undefined) throw new Error(`access-kit: ${ref.type} has no heldColumn, so it cannot be at rest.`);
+  const held = state.held === true || insideHeld;
   const now = new Date();
   const values: Array<[string, unknown]> = [
     [columns.ownerUserId, state.ownerUserId],
@@ -257,12 +295,13 @@ export async function storeState(
     [columns.createdBy, state.createdBy],
     [columns.inherits, state.inherits],
     [columns.accessVersion, 2],
-    [columns.firstSharedAt, state.entries.length > 0 ? now : null],
+    [columns.firstSharedAt, state.entries.length > 0 && !held ? now : null],
     [columns.deletedAt, state.deleted ? now : null],
     [columns.deletedBy, state.deletedBy],
     [columns.lockedAt, state.locked ? now : null],
-    [columns.accessKeys, rule.accessKeysOf({ ...state, entries: entriesOf(state) })],
+    [columns.accessKeys, rule.accessKeysOf({ ...state, entries: entriesOf(state), held })],
   ];
+  if (heldColumn !== undefined) values.push([heldColumn, state.held === true ? "leak-suite" : null]);
   const updated = await tx.query(
     `UPDATE ${quoted(declared.table)} SET ${values.map(([name], index) => `${quoted(name)} = $${index + 2}`).join(", ")}
       WHERE ${quoted(columns.id)}::text = $1 RETURNING 1`,

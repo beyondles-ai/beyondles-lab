@@ -186,8 +186,15 @@ function mailOf(value: unknown): Record<string, { html: string; text: string }> 
 }
 
 /**
- * An absolute https URL without credentials, or plain http to localhost / 127.0.0.1 (the door
- * accepts those only in local mode). The host list itself is the door's rule (B.4.2).
+ * A name under `.localhost`, which never leaves this computer (RFC 6761). Every label has to say
+ * something, and a dot at the end is another name.
+ */
+const UNDER_LOCALHOST = /^(?:[^.]+\.)+localhost$/;
+
+/**
+ * An absolute https URL without credentials, or plain http to localhost, a name under
+ * `.localhost` or 127.0.0.1 (the door accepts those only in local mode). Decided on the parsed
+ * host name. The host list itself is the door's rule (B.4.2).
  */
 function isSendableLink(value: unknown): boolean {
   if (typeof value !== "string" || value.length > MAX_LINK) return false;
@@ -199,7 +206,8 @@ function isSendableLink(value: unknown): boolean {
   }
   if (url.username !== "" || url.password !== "") return false;
   if (url.protocol === "https:") return true;
-  return url.protocol === "http:" && (url.hostname === "localhost" || url.hostname === "127.0.0.1");
+  if (url.protocol !== "http:") return false;
+  return url.hostname === "localhost" || url.hostname === "127.0.0.1" || UNDER_LOCALHOST.test(url.hostname);
 }
 
 function count(value: unknown): number {

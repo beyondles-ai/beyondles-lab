@@ -71,8 +71,11 @@ interface PageLocation {
   hostname: string;
 }
 
+/** A name under `.localhost` never leaves this computer. A dot at the end is another name. */
+const UNDER_LOCALHOST = /^(?:[^.]+\.)+localhost$/;
+
 function isLocalHost(hostname: string): boolean {
-  return hostname === 'localhost' || hostname === '127.0.0.1';
+  return hostname === 'localhost' || hostname === '127.0.0.1' || UNDER_LOCALHOST.test(hostname);
 }
 
 function currentLocation(): PageLocation | null {
@@ -81,8 +84,9 @@ function currentLocation(): PageLocation | null {
 
 /**
  * The browser's second line behind the door's link rule (B.4.2): `https` and host `beyondles.ai`
- * or a subdomain of it, no user name or password. `http(s)://localhost` and `127.0.0.1` only
- * when the page itself is on localhost or 127.0.0.1. A link that breaks it is never opened.
+ * or a subdomain of it, no user name or password. `http(s)://localhost`, a name under
+ * `.localhost` and `127.0.0.1` only when the page itself is on one of them. A link that breaks it
+ * is never opened.
  */
 export function isAllowedNotificationLink(link: string | null | undefined, location: PageLocation | null = currentLocation()): boolean {
   if (typeof link !== 'string' || link === '') return false;

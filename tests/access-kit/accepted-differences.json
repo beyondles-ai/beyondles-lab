@@ -41,7 +41,32 @@
     "after": "every action of the level change, archive and trash included",
     "reason": "One rule everywhere.",
     "status": "own_choice",
-    "source": "ANHANG21-einordnung.md Nr. 4: eigene Wahl des Baus"
+    "source": "ANHANG21-einordnung.md Nr. 4: eigene Wahl des Baus",
+    "match": [
+      {
+        "layer": "route",
+        "product": "bookinglab",
+        "fn": [
+          "deleteBookingPage"
+        ],
+        "who": [
+          "owner",
+          "team member",
+          "team manager",
+          "outsider",
+          "organisation admin",
+          "key of the company",
+          "key of the owner",
+          "key of the organisation admin"
+        ],
+        "before": [
+          "403"
+        ],
+        "after": [
+          "200"
+        ]
+      }
+    ]
   },
   {
     "id": "5",
@@ -56,6 +81,7 @@
     "match": [
       {
         "layer": "rule",
+        "cause": "inherits_parent",
         "who": [
           "parent-owner"
         ],
@@ -139,7 +165,26 @@
     "after": "no bulk export; opening one by one stays",
     "reason": "A downloaded list with data of others cannot be taken back.",
     "status": "own_choice",
-    "source": "ANHANG21-einordnung.md Nr. 10: eigene Wahl des Baus"
+    "source": "ANHANG21-einordnung.md Nr. 10: eigene Wahl des Baus",
+    "match": [
+      {
+        "layer": "route",
+        "product": "bookinglab",
+        "fn": [
+          "exportBookingsCsv"
+        ],
+        "who": [
+          "outsider",
+          "team manager"
+        ],
+        "before": [
+          "listed"
+        ],
+        "after": [
+          "not listed"
+        ]
+      }
+    ]
   },
   {
     "id": "11",
@@ -150,7 +195,45 @@
     "after": "cannot; pausing and resuming stays",
     "reason": "One person decides on purpose that the whole world sees it.",
     "status": "own_choice",
-    "source": "ANHANG21-einordnung.md Nr. 11: eigene Wahl des Baus; Einzelfall von Nr. 3"
+    "source": "ANHANG21-einordnung.md Nr. 11: eigene Wahl des Baus; Einzelfall von Nr. 3",
+    "match": [
+      {
+        "layer": "route",
+        "product": "bookinglab",
+        "fn": [
+          "setBookingPageActive:on"
+        ],
+        "who": [
+          "team member",
+          "team manager",
+          "outsider"
+        ],
+        "before": [
+          "200"
+        ],
+        "after": [
+          "422"
+        ]
+      },
+      {
+        "layer": "route",
+        "product": "bookinglab",
+        "fn": [
+          "setBookingPageActive:on"
+        ],
+        "who": [
+          "key of the owner",
+          "agent:team",
+          "team agent for the owner"
+        ],
+        "before": [
+          "200"
+        ],
+        "after": [
+          "409"
+        ]
+      }
+    ]
   },
   {
     "id": "12",
@@ -216,7 +299,25 @@
     "after": "may copy it; the copy is theirs",
     "reason": "The copy changes nothing on the first page.",
     "status": "own_choice",
-    "source": "ANHANG21-einordnung.md Nr. 88: eigene Wahl des Baus"
+    "source": "ANHANG21-einordnung.md Nr. 88: eigene Wahl des Baus",
+    "match": [
+      {
+        "layer": "route",
+        "fn": [
+          "duplicateBookingPage"
+        ],
+        "who": [
+          "outsider",
+          "team manager"
+        ],
+        "before": [
+          "403"
+        ],
+        "after": [
+          "200"
+        ]
+      }
+    ]
   },
   {
     "id": "106",
@@ -270,6 +371,251 @@
         "after": [
           "own"
         ]
+      },
+      {
+        "layer": "route",
+        "product": "bookinglab",
+        "fn": [
+          "listTeamCandidates"
+        ],
+        "who": [
+          "owner"
+        ],
+        "before": [
+          "not listed"
+        ],
+        "after": [
+          "listed"
+        ]
+      },
+      {
+        "layer": "route",
+        "product": "bookinglab",
+        "fn": [
+          "listSelectableSources"
+        ],
+        "who": [
+          "owner"
+        ],
+        "before": [
+          "not listed"
+        ],
+        "after": [
+          "listed"
+        ]
+      },
+      {
+        "layer": "route",
+        "product": "bookinglab",
+        "fn": [
+          "listConnections"
+        ],
+        "who": [
+          "owner"
+        ],
+        "before": [
+          "not listed"
+        ],
+        "after": [
+          "listed"
+        ]
+      },
+      {
+        "layer": "route",
+        "product": "bookinglab",
+        "fn": [
+          "listConnections"
+        ],
+        "who": [
+          "owner"
+        ],
+        "before": [
+          "count 6"
+        ],
+        "after": [
+          "count 7"
+        ]
+      },
+      {
+        "layer": "route",
+        "product": "bookinglab",
+        "fn": [
+          "listCalendars"
+        ],
+        "who": [
+          "key of the owner",
+          "owner"
+        ],
+        "before": [
+          "not listed"
+        ],
+        "after": [
+          "listed"
+        ]
+      },
+      {
+        "layer": "route",
+        "product": "bookinglab",
+        "fn": [
+          "listCalendars"
+        ],
+        "who": [
+          "key of the owner",
+          "owner"
+        ],
+        "before": [
+          "count 6"
+        ],
+        "after": [
+          "count 7"
+        ]
+      },
+      {
+        "layer": "route",
+        "product": "bookinglab",
+        "fn": [
+          "deleteBookingPage"
+        ],
+        "who": [
+          "owner",
+          "key of the owner"
+        ],
+        "before": [
+          "403"
+        ],
+        "after": [
+          "200"
+        ]
+      },
+      {
+        "layer": "route",
+        "product": "bookinglab",
+        "fn": [
+          "saveAvailabilityOverride"
+        ],
+        "who": [
+          "owner",
+          "key of the owner"
+        ],
+        "before": [
+          "403"
+        ],
+        "after": [
+          "200"
+        ]
+      },
+      {
+        "layer": "route",
+        "product": "bookinglab",
+        "fn": [
+          "testCalendar"
+        ],
+        "who": [
+          "owner",
+          "key of the owner"
+        ],
+        "before": [
+          "404"
+        ],
+        "after": [
+          "200"
+        ]
+      },
+      {
+        "layer": "route",
+        "product": "bookinglab",
+        "fn": [
+          "syncCalendarSources"
+        ],
+        "who": [
+          "owner"
+        ],
+        "before": [
+          "404"
+        ],
+        "after": [
+          "200"
+        ]
+      },
+      {
+        "layer": "route",
+        "product": "bookinglab",
+        "fn": [
+          "disconnectConnection"
+        ],
+        "who": [
+          "owner"
+        ],
+        "before": [
+          "404"
+        ],
+        "after": [
+          "200"
+        ]
+      },
+      {
+        "layer": "route",
+        "product": "bookinglab",
+        "fn": [
+          "removeConnection"
+        ],
+        "who": [
+          "owner"
+        ],
+        "before": [
+          "404"
+        ],
+        "after": [
+          "200"
+        ]
+      },
+      {
+        "layer": "route",
+        "product": "bookinglab",
+        "fn": [
+          "unlinkCentralCalendar"
+        ],
+        "who": [
+          "owner"
+        ],
+        "before": [
+          "404"
+        ],
+        "after": [
+          "200"
+        ]
+      },
+      {
+        "layer": "route",
+        "product": "bookinglab",
+        "fn": [
+          "setSourceRole"
+        ],
+        "who": [
+          "owner"
+        ],
+        "before": [
+          "404"
+        ],
+        "after": [
+          "200"
+        ]
+      },
+      {
+        "layer": "route",
+        "product": "bookinglab",
+        "fn": [
+          "setSourceEnabled"
+        ],
+        "who": [
+          "owner"
+        ],
+        "before": [
+          "404"
+        ],
+        "after": [
+          "200"
+        ]
       }
     ]
   },
@@ -299,6 +645,40 @@
         ],
         "after": [
           "own"
+        ]
+      },
+      {
+        "layer": "route",
+        "product": "bookinglab",
+        "fn": [
+          "removeConnection"
+        ],
+        "who": [
+          "team manager",
+          "organisation admin"
+        ],
+        "before": [
+          "403"
+        ],
+        "after": [
+          "200"
+        ]
+      },
+      {
+        "layer": "route",
+        "product": "bookinglab",
+        "fn": [
+          "unlinkCentralCalendar"
+        ],
+        "who": [
+          "team manager",
+          "organisation admin"
+        ],
+        "before": [
+          "403"
+        ],
+        "after": [
+          "200"
         ]
       }
     ]
@@ -330,6 +710,339 @@
         ],
         "after": [
           "own"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "146",
+    "product": "bookinglab",
+    "type": "calendar connection",
+    "who": "programs that block time",
+    "before": "it landed in the calendar of any person they saw",
+    "after": "in the caller's own, or in the named one he may use",
+    "reason": "Nobody writes into a calendar that was not given to him.",
+    "status": "own_choice",
+    "source": "ANHANG21-einordnung.md Nr. 146: eigene Wahl des Baus; `PLAN-step3-template-bookinglab.md` G34 and G37",
+    "match": [
+      {
+        "layer": "route",
+        "fn": [
+          "blockTime"
+        ],
+        "who": [
+          "key of the company",
+          "key of the owner",
+          "key of the organisation admin",
+          "agent:organisation",
+          "agent:team",
+          "agent for the owner",
+          "agent for the organisation admin",
+          "team agent for the owner"
+        ],
+        "before": [
+          "201"
+        ],
+        "after": [
+          "404"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "151",
+    "product": "bookinglab",
+    "type": "host",
+    "who": "keys and agents that have no bookable person of their own in reach",
+    "before": "read and changed the settings and days off of a colleague",
+    "after": "find none",
+    "reason": "The settings are those of the caller's own person, never of the oldest one he sees.",
+    "status": "own_choice",
+    "source": "ANHANG21-einordnung.md Nr. 151: eigene Wahl des Baus; `PLAN-step3-template-bookinglab.md` B3 (updateSettings, getSettings)",
+    "match": [
+      {
+        "layer": "route",
+        "fn": [
+          "getSettings"
+        ],
+        "who": [
+          "key of the company",
+          "agent:organisation",
+          "agent:team",
+          "agent for the owner",
+          "agent for the organisation admin",
+          "team agent for the owner"
+        ],
+        "before": [
+          "200"
+        ],
+        "after": [
+          "404"
+        ]
+      },
+      {
+        "layer": "route",
+        "fn": [
+          "updateSettings"
+        ],
+        "who": [
+          "key of the company",
+          "agent:organisation",
+          "agent:team",
+          "agent for the owner",
+          "agent for the organisation admin",
+          "team agent for the owner"
+        ],
+        "before": [
+          "200"
+        ],
+        "after": [
+          "404"
+        ]
+      },
+      {
+        "layer": "route",
+        "fn": [
+          "listAvailabilityOverrides"
+        ],
+        "who": [
+          "agent:team",
+          "team agent for the owner"
+        ],
+        "before": [
+          "listed"
+        ],
+        "after": [
+          "not listed"
+        ]
+      },
+      {
+        "layer": "route",
+        "fn": [
+          "listAvailabilityOverrides"
+        ],
+        "who": [
+          "agent:team",
+          "team agent for the owner"
+        ],
+        "before": [
+          "count 2"
+        ],
+        "after": [
+          "count null"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "152",
+    "product": "bookinglab",
+    "type": "booking page",
+    "who": "guests and callers of a page whose target calendar the bookable person may not write into",
+    "before": "were shown free times, every booking failed, only moving an old appointment worked",
+    "after": "see that the page cannot be booked, and move nothing",
+    "reason": "There is no agreement for a calendar he may not write into today; free times nobody can book help no guest.",
+    "status": "own_choice",
+    "source": "ANHANG21-einordnung.md Nr. 152: eigene Wahl des Baus; `PLAN-step3-template-bookinglab.md` B5 and G32",
+    "match": [
+      {
+        "layer": "route",
+        "fn": [
+          "publicSlots"
+        ],
+        "who": [
+          "a guest"
+        ],
+        "before": [
+          "count 2"
+        ],
+        "after": [
+          "count null"
+        ]
+      },
+      {
+        "layer": "route",
+        "fn": [
+          "findFreeSlots"
+        ],
+        "who": [
+          "team member"
+        ],
+        "before": [
+          "count 2"
+        ],
+        "after": [
+          "count null"
+        ]
+      },
+      {
+        "layer": "route",
+        "fn": [
+          "bookAppointment"
+        ],
+        "who": [
+          "team member"
+        ],
+        "before": [
+          "409"
+        ],
+        "after": [
+          "422"
+        ]
+      },
+      {
+        "layer": "route",
+        "fn": [
+          "rescheduleAppointment"
+        ],
+        "who": [
+          "team member"
+        ],
+        "before": [
+          "200"
+        ],
+        "after": [
+          "409"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "153",
+    "product": "bookinglab",
+    "type": "booking page",
+    "who": "guests",
+    "before": "book a private page that is online and has no person as its owner",
+    "after": "do not find it until somebody takes it from the clearing list",
+    "reason": "Nobody is there to answer for it. The rehearsal counts these pages, so that they get an owner before the switch.",
+    "status": "own_choice",
+    "source": "ANHANG21-einordnung.md Nr. 153: eigene Wahl des Baus; `SPEC-access-core.md` 19.1",
+    "match": [
+      {
+        "layer": "route",
+        "fn": [
+          "publicSlots"
+        ],
+        "who": [
+          "a guest"
+        ],
+        "before": [
+          "200"
+        ],
+        "after": [
+          "404"
+        ]
+      },
+      {
+        "layer": "route",
+        "fn": [
+          "publicBooking"
+        ],
+        "who": [
+          "a guest"
+        ],
+        "before": [
+          "201"
+        ],
+        "after": [
+          "404"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "154",
+    "product": "bookinglab",
+    "type": "booking page",
+    "who": "everybody who sees a page with several people",
+    "before": "asked for free times and got none, only the public address had them",
+    "after": "gets the same free times as a guest",
+    "reason": "One engine for both doors.",
+    "status": "own_choice",
+    "source": "ANHANG21-einordnung.md Nr. 154: eigene Wahl des Baus; `PLAN-step3-template-bookinglab.md` G19 and G37",
+    "match": [
+      {
+        "layer": "route",
+        "fn": [
+          "findFreeSlots"
+        ],
+        "who": [
+          "owner",
+          "team member",
+          "team manager",
+          "outsider",
+          "organisation admin",
+          "key of the company",
+          "key of the owner",
+          "key of the organisation admin",
+          "agent:organisation",
+          "agent:team",
+          "agent for the owner",
+          "agent for the organisation admin",
+          "team agent for the owner"
+        ],
+        "before": [
+          "count null"
+        ],
+        "after": [
+          "count 2"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "155",
+    "product": "bookinglab",
+    "type": "calendar connection",
+    "who": "people on whose bookable person a calendar of somebody else hangs",
+    "before": "saw it among the calendars of their account",
+    "after": "do not see it",
+    "reason": "It is the owner's and was never shown to them.",
+    "status": "own_choice",
+    "source": "ANHANG21-einordnung.md Nr. 155: eigene Wahl des Baus; `PLAN-step3-template-bookinglab.md` G37",
+    "match": [
+      {
+        "layer": "route",
+        "fn": [
+          "centralCalendarPanel"
+        ],
+        "who": [
+          "outsider"
+        ],
+        "before": [
+          "listed"
+        ],
+        "after": [
+          "not listed"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "156",
+    "product": "bookinglab",
+    "type": "booking page",
+    "who": "people who copy a page",
+    "before": "people and calendars they may not use were left out silently",
+    "after": "the answer names their ids",
+    "reason": "He sees these ids on the first page already.",
+    "status": "own_choice",
+    "source": "ANHANG21-einordnung.md Nr. 156: eigene Wahl des Baus; `PLAN-step3-template-bookinglab.md` G19",
+    "match": [
+      {
+        "layer": "route",
+        "fn": [
+          "duplicateBookingPage"
+        ],
+        "who": [
+          "key of the owner",
+          "key of the organisation admin"
+        ],
+        "before": [
+          "not listed"
+        ],
+        "after": [
+          "listed"
         ]
       }
     ]

@@ -4,6 +4,7 @@
 import type { JSX } from 'react';
 import { useFormatter, useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/share-primitives/Button';
+import { circleNames } from './model';
 import type { AccessConsentView } from './types';
 
 export interface AccessConsentsProps {
@@ -35,7 +36,10 @@ export function AccessConsents({
           const what = consent.usedBy.label
             ? t('access.consent.usedBy', { title: consent.usedBy.label, owner })
             : t('access.consent.usedByHidden', { owner });
-          const circle = consent.circle.map((label) => label ?? t('access.unnamed.other'));
+          const { all: circle } = circleNames(consent, {
+            other: t('access.unnamed.other'),
+            guests: consent.guests ? t('access.consent.guests') : '',
+          });
           return (
             <li
               key={consent.id}

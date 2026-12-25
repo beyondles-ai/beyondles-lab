@@ -22,6 +22,7 @@ import {
   type PersonName,
 } from "./actors";
 import {
+  askedAbout,
   assertTestDatabase,
   typeOf,
   type AccessAlso,
@@ -34,6 +35,7 @@ import {
   type Level,
   type Manifest,
   type MinLevel,
+  type ScopeFallback,
   type ThingRef,
 } from "./rule";
 import {
@@ -91,8 +93,15 @@ export interface LeakSuiteOptions {
   /** The groups the product computes itself, as it hands them to `principalsOf`. */
   labPrincipals?: LabPrincipals;
   adminLikeGroups?: readonly string[];
+  /** Said by a product that gives it to `runPrincipals`: its services see the things of the company. */
+  oldSightWithoutPerson?: boolean;
   /** Machine kinds this product lets in nowhere, with the reason. Then every call has to be refused. */
   refuses?: Partial<Record<MachineKind, string>>;
+  /**
+   * What the product lets a classic on-behalf token do, which carries no scopes: the same value it
+   * gives `scopesFromClaims` of `doors`. Without it such a token is expected to be limited by none.
+   */
+  fallback?: ScopeFallback;
   /** Functions that work on the trash: listing it, restoring, purging. */
   trash?: readonly string[];
   /** For a list whose answer the suite cannot read by itself: a count under another name, a CSV file. */
@@ -130,6 +139,9 @@ function writes(fn: LeakFunction, access: AccessRequirement): boolean {
   if (method === "GET") return false;
   return !(method === "POST" && (access.kind === "list" || (access.kind === "thing" && access.level === "see")));
 }
+
+/** A scheduled job: only a key of the company may start it (`trigger: "worker"` of `doors`). */
+const isJob = (fn: LeakFunction): boolean => fn.trigger === "worker";
 
 const isReading = (scope: string) => scope === "read" || scope.endsWith(":read");
 
@@ -196,12 +208,18 @@ class Suite {
       .filter(([id, entry]) => entry.access !== undefined && !left.has(id))
       .map(([id, entry]) => ({ ...entry, id, access: entry.access as AccessRequirement }));
     const words = [...new Set(Object.values(manifest).flatMap((entry) => entry.scopes))].sort();
-    const scopes = { allScopes: words, readScopes: words.filter(isReading) };
+    const jobs = Object.values(manifest).filter((entry) => entry.trigger === "worker");
+    const scopes = {
+      allScopes: words,
+      readScopes: words.filter(isReading),
+      ...(jobs.length === 0 ? {} : { workerScopes: [...new Set(jobs.flatMap((entry) => entry.scopes))].sort() }),
+    };
     this.cast = leakCast(scopes);
     this.actors = leakActors({
       ...scopes,
       productKey: registry.productKey,
       thingType: Object.keys(registry.types)[0] ?? "thing",
+      fallback: options.fallback,
     });
   }
 
@@ -238,6 +256,13 @@ class Suite {
 
   private checkOptions(): void {
     const { manifest, registry, skip = [], trash = [], read = {}, refuses = {}, exclusions = {} } = this.options;
+    for (const [type, declared] of Object.entries(registry.types)) {
+      if (declared.sources === undefined) continue;
+      throw new Error(
+        `access-kit: the leak suite cannot judge "${type}", which is made from sources: it knows no level on the sources. ` +
+          "Hand in a registry without this type, leave its functions out with `skip`, and test them in the product.",
+      );
+    }
     for (const { fn, reason } of skip) {
       if (manifest[fn] === undefined) this.report("setup", null, `skip names "${fn}", which is no function.`);
       if (reason.trim().length < REASON_MIN) this.report("setup", fn, "is left out without a reason.");
@@ -257,24 +282,31 @@ class Suite {
         if (!skip.some((one) => one.fn === id)) this.report("setup", id, "has no `access`, so nothing is known about it.");
         continue;
       }
+      if (skip.some((one) => one.fn === id)) continue;
       const named = "type" in access ? [access.type] : [];
-      const also = access.kind === "thing" ? (access.also ?? []) : access.kind === "create" && access.inside ? [access.inside] : [];
+      const about = askedAbout(access);
+      const also = access.kind === "thing" ? (access.also ?? []) : about === null ? [] : [about];
       for (const type of [...named, ...also.map((one) => one.type)]) typeOf(registry, type);
+      if (access.kind === "list" && about !== null && typeOf(registry, access.type).parent?.type !== about.type) {
+        this.report("setup", id, `lists ${access.type} inside ${about.type}, but by the registry no ${access.type} lies in one.`);
+      }
     }
   }
 
   private async placeAll(): Promise<void> {
     const { registry } = this.options;
     for (const [type, declared] of Object.entries(registry.types)) {
-      const states = topStates(registry.productKey, declared.usable);
+      const states = topStates(registry.productKey, declared.usable, declared.heldColumn !== undefined);
       const { parent } = declared;
       if (parent === undefined || !parent.required) {
         for (const [name, state] of Object.entries(states)) this.things.push(await this.place(type, name, state, null));
       }
       if (parent === undefined) continue;
-      const above = topStates(registry.productKey, typeOf(registry, parent.type).usable);
+      const over = typeOf(registry, parent.type);
+      const rests = over.heldColumn !== undefined;
+      const above = topStates(registry.productKey, over.usable, rests);
       const parents = new Map<string, Placed>();
-      for (const [name, one] of Object.entries(containedStates(registry.productKey, declared.usable))) {
+      for (const [name, one] of Object.entries(containedStates(registry.productKey, declared.usable, rests))) {
         let parentThing = parents.get(one.parent);
         if (parentThing === undefined) {
           parentThing = await this.place(parent.type, `${one.parent} (parent of ${type})`, above[one.parent] as ThingState, null);
@@ -298,6 +330,7 @@ class Suite {
       deleted: false,
       deletedBy: null,
       locked: false,
+      held: false,
     };
   }
 
@@ -310,13 +343,13 @@ class Suite {
     const { id, marker } = await world.create(type, owner, full);
     if (marker.length < 8) throw new Error(`access-kit: the marker of a ${type} is too short to be found in an answer.`);
     const ref: ThingRef = { type, id, organisationId: given.organisationId };
-    await world.database(given.organisationId)((tx) => storeState(tx, rule, registry, ref, full));
+    await world.database(given.organisationId)((tx) => storeState(tx, rule, registry, ref, full, parent?.given.held));
     return { ref, marker, state, given: full, parent };
   }
 
   /** The callers as they are now. A consent that changed gives other principals. */
   private async renewCallers(): Promise<void> {
-    const { rule, registry, world, labPrincipals, adminLikeGroups } = this.options;
+    const { rule, registry, world, labPrincipals, adminLikeGroups, oldSightWithoutPerson } = this.options;
     for (const actor of this.actors) {
       this.callers.set(
         actor.name,
@@ -324,6 +357,7 @@ class Suite {
           productKey: registry.productKey,
           labPrincipals,
           adminLikeGroups,
+          oldSightWithoutPerson,
           coveredCapability: (organisationId, capabilityId, starter) =>
             world.database(organisationId)((tx) =>
               rule.coveredCapability(tx, registry, organisationId, capabilityId, starter),
@@ -366,6 +400,8 @@ class Suite {
   }
 
   private closed(fn: LeakFunction, actor: Actor): boolean {
+    // A scheduled job is for a key of the company, whatever else the others may do.
+    if (isJob(fn) && actor.machine !== "worker-key" && actor.machine !== "company-key") return true;
     return lacksScope(actor, fn) || (fn.humanOnly === true && this.caller(actor)?.humanPresent !== true);
   }
 
@@ -376,7 +412,9 @@ class Suite {
   private expected(fn: LeakFunction, actor: Actor, placed: Placed, needed: MinLevel): Expected {
     if (this.caller(actor) === null) return "hidden";
     if (this.closed(fn, actor)) return "closed";
-    if (this.isTrash(fn)) return this.inTrash(actor, placed) ? "passes" : "hidden";
+    if (this.isTrash(fn) && !(fn.access?.kind === "list" && fn.access.inside?.type === placed.ref.type)) {
+      return this.inTrash(actor, placed) ? "passes" : "hidden";
+    }
     const level = this.level(actor, placed);
     if (level === null) return "hidden";
     return RANK[level] >= NEEDED[needed] ? "passes" : "too low";
@@ -515,6 +553,13 @@ class Suite {
         break;
       case "list":
         await this.readable(fn, access);
+        if (access.inside !== undefined) {
+          const { inside } = access;
+          for (const actor of this.actors) {
+            for (const placed of this.ofType(inside.type)) jobs.push(() => this.readInside(fn, access, inside, actor, placed));
+          }
+          break;
+        }
         for (const actor of this.actors) jobs.push(() => this.readList(fn, access, actor));
         break;
       case "public":
@@ -533,9 +578,10 @@ class Suite {
   }
 
   /** Can the suite read this list at all? Asked by the one who sees most. */
-  private async readable(fn: LeakFunction, access: { type: string; level: MinLevel }): Promise<void> {
+  private async readable(fn: LeakFunction, access: Extract<AccessRequirement, { kind: "list" }>): Promise<void> {
     const anna = this.actors[0] as Actor;
-    const answer = await this.call(fn, anna, this.params(fn, anna, "", ""));
+    const full = access.inside === undefined ? undefined : this.ofType(access.type).find((one) => one.parent !== null && this.level(anna, one) !== null && this.level(anna, one.parent) !== null)?.parent;
+    const answer = await this.call(fn, anna, this.params(fn, anna, access.inside?.type ?? "", full?.ref.id ?? ""));
     if (!passes(answer)) return;
     const seen = this.readBody(fn, access.type, answer);
     if (seen.ids.length === 0 && seen.counts.length === 0) {
@@ -566,22 +612,7 @@ class Suite {
       else if (!NO_DOOR.includes(answer.status)) this.report("level", fn.id, `${actor.name} gets ${answer.status}.`);
       return;
     }
-    const { ids, counts, named } = this.readBody(fn, access.type, answer);
-    if (named) {
-      const missing = mine.filter((placed) => !ids.includes(placed.ref.id));
-      const extra = this.ofType(access.type).filter((placed) => ids.includes(placed.ref.id) && !mine.includes(placed));
-      for (const placed of missing) {
-        this.report(this.checkOf(fn, actor, placed), fn.id, `${actor.name} does not get "${placed.state}", but may.`);
-      }
-      for (const placed of extra) {
-        this.report(this.checkOf(fn, actor, placed), fn.id, `${actor.name} gets "${placed.state}", but may not (needs ${access.level}).`);
-      }
-    }
-    for (const count of counts) {
-      if (count !== mine.length) {
-        this.report("count", fn.id, `${actor.name} is told ${count}, but sees ${mine.length} of type ${access.type}.`);
-      }
-    }
+    const { ids, counts, named } = this.compareList(fn, access, actor, answer, mine);
     if (access.level === "see" && !this.isTrash(fn)) {
       const key = `${access.type}|${actor.name}`;
       const list = this.lists.get(key) ?? [];
@@ -589,6 +620,54 @@ class Suite {
       for (const count of counts) list.push({ fn: fn.id, ids: Array.from({ length: count }, () => "?") });
       this.lists.set(key, list);
     }
+  }
+
+  /** A list inside one thing: the thing decides whether there is an answer, the rule what is in it. */
+  private async readInside(
+    fn: LeakFunction,
+    access: { type: string; level: MinLevel },
+    inside: AccessAlso,
+    actor: Actor,
+    parent: Placed,
+  ): Promise<void> {
+    const answer = await this.call(fn, actor, this.params(fn, actor, inside.type, parent.ref.id));
+    await this.judge(fn, actor, parent, inside.level, answer);
+    if (!passes(answer) || this.expected(fn, actor, parent, inside.level) !== "passes") return;
+    const mine = this.ofType(access.type).filter(
+      (placed) => placed.parent === parent && this.expected(fn, actor, placed, access.level) === "passes",
+    );
+    this.compareList(fn, access, actor, answer, mine, parent);
+  }
+
+  /** The things and the numbers of one answer against the ones the rule gives. */
+  private compareList(
+    fn: LeakFunction,
+    access: { type: string; level: MinLevel },
+    actor: Actor,
+    answer: Answer,
+    mine: readonly Placed[],
+    parent?: Placed,
+  ): { ids: string[]; counts: number[]; named: boolean } {
+    const where = parent === undefined ? "" : ` in the ${parent.ref.type} "${parent.state}"`;
+    const seen = this.readBody(fn, access.type, answer);
+    const { ids, counts, named } = seen;
+    if (named) {
+      const missing = mine.filter((placed) => !ids.includes(placed.ref.id));
+      const extra = this.ofType(access.type).filter((placed) => ids.includes(placed.ref.id) && !mine.includes(placed));
+      for (const placed of missing) {
+        this.report(this.checkOf(fn, actor, placed), fn.id, `${actor.name} does not get "${placed.state}"${where}, but may.`);
+      }
+      for (const placed of extra) {
+        const why = parent !== undefined && placed.parent !== parent ? "which lies in another one" : `but may not (needs ${access.level})`;
+        this.report(this.checkOf(fn, actor, placed), fn.id, `${actor.name} gets "${placed.state}"${where}, ${why}.`);
+      }
+    }
+    for (const count of counts) {
+      if (count !== mine.length) {
+        this.report("count", fn.id, `${actor.name} is told ${count}, but sees ${mine.length} of type ${access.type}${where}.`);
+      }
+    }
+    return seen;
   }
 
   /** The lists of one type have to agree with each other, whatever each of them was expected to say. */
@@ -631,6 +710,7 @@ class Suite {
   /** Is the actor let in by a function that asks for no thing? */
   private mayCall(fn: LeakFunction, access: AccessRequirement, actor: Actor): boolean | null {
     if (access.kind === "open") return null;
+    if (isJob(fn)) return this.caller(actor) !== null && !this.closed(fn, actor);
     if (access.kind === "service") {
       return actor.signIn.kind === "token" && actor.machine === "service" && access.callers.includes(CALLING_PRODUCT) ? null : false;
     }
@@ -682,8 +762,8 @@ class Suite {
       }
       return;
     }
-    if (access.kind === "create" && access.inside !== undefined) {
-      const { inside } = access;
+    const inside = askedAbout(access);
+    if (inside !== null) {
       for (const actor of this.actors) {
         for (const placed of this.ofType(inside.type)) {
           if (this.expected(fn, actor, placed, inside.level) === "passes") continue;
@@ -720,8 +800,9 @@ class Suite {
     const by = (name: string) => this.actors.find((actor) => actor.name === name) as Actor;
     const anna = by("anna");
     const ben = by("ben");
-    if (access.kind === "thing" || (access.kind === "create" && access.inside !== undefined)) {
-      const { type, level } = access.kind === "thing" ? access : (access.inside as AccessAlso);
+    const about = askedAbout(access);
+    if (about !== null) {
+      const { type, level } = about;
       const fresh = (state: Partial<ThingState>, name: string) => this.fresh(type, state, name);
       const ask = async (actor: Actor, placed: Placed) =>
         this.judge(fn, actor, placed, level, await this.call(fn, actor, this.params(fn, actor, type, placed.ref.id)));
@@ -733,6 +814,11 @@ class Suite {
       }
       if (access.kind === "thing") await this.refuseSecond(fn, access, anna, hers);
       await ask(anna, hers);
+      if (isJob(fn)) {
+        const shared = await fresh({ entries: [{ principal: `org:${ORG1}`, level: "change" }] }, "the company's, for the job");
+        for (const actor of this.actors.filter((one) => one.machine === "worker-key")) await ask(actor, shared);
+        return;
+      }
       if (this.isTrash(fn) || level === "see") return;
       const lower = level === "own" ? "change" : level === "change" ? "see" : "see";
       await ask(ben, await fresh({ entries: [{ principal: `user:${PEOPLE.ben}`, level: lower }] }, `Ben by name, ${lower}`));
@@ -740,14 +826,16 @@ class Suite {
       await ask(ben, await fresh({ entries: [{ principal: `user:${PEOPLE.ben}`, level }] }, `Ben by name, ${level}`));
       return;
     }
-    if (access.kind === "service" || access.kind === "open" || access.kind === "public") return;
+    if ((access.kind === "service" && !isJob(fn)) || access.kind === "open" || access.kind === "public") return;
     for (const actor of this.actors.filter((one) => one.name.startsWith("read-only"))) {
       if (this.caller(actor) !== null) await this.refuseReadOnly(fn, actor, this.params(fn, actor, "", ""));
     }
     const first = this.actors.find((actor) =>
-      access.kind === "create" || access.kind === "list" ? actor === anna : this.mayCall(fn, access, actor) === true,
+      isJob(fn)
+        ? actor.machine === "worker-key"
+        : access.kind === "create" || access.kind === "list" ? actor === anna : this.mayCall(fn, access, actor) === true,
     );
-    if (first === undefined) return;
+    if (first === undefined || (isJob(fn) && this.caller(first) === null)) return;
     const answer = await this.call(fn, first, this.params(fn, first, "", ""));
     this.scan(fn, first, answer);
     if (!passes(answer)) this.report("level", fn.id, `${first.name} may, but gets ${answer.status}.`);

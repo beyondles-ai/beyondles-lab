@@ -1,3 +1,5 @@
+'use client';
+
 /** The name to show for an entry, also when the server sent none. */
 import { useTranslations } from 'next-intl';
 

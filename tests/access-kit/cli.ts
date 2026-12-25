@@ -10,9 +10,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { compareRoutes, forProduct, loadAccepted, type AcceptedDifference, type CompareResult, type Difference } from "./compare";
+import { importSlots, momentOf } from "./import-slots";
 import {
   MigrationError,
   compareNow,
+  completeHeld,
   exportFile,
   migrate,
   readExport,
@@ -23,7 +25,7 @@ import {
 } from "./migrate";
 import { recordAnswers, type Recorded, type RecordWorld } from "./record";
 import type { Manifest } from "./rule";
-import { measure, seed, type SeedOptions } from "./seed";
+import { measure, seed, seedProblem, type SeedOptions } from "./seed";
 
 export interface AccessKitConfig extends MigrationConfig {
   manifest: Manifest;
@@ -39,18 +41,25 @@ export const USAGE = `access-kit <command> --org <organisation id>
   migrate [--dry-run]           rehearsal; the old code goes on working
           [--keep-export]       with the export file of the last run
           --final               minutes before the switch; closes the writes
+          --final --hold        the same, but nothing is completed yet
+  complete                      without --org: completes every held organisation, all or none
+  import-slots <file> --switched <moment with its zone>
+                                slots of a product that moved later; says what it would do
+          [--apply]             writes it
   compare                       today's rule against the new one, and before against after
   restore-owners                takes the final run back and opens the writes
   seed [--measure]              the data of the load test, only in a database with _h1 in its name`;
 
 const FLAGS: Record<string, readonly string[]> = {
   record: ["--as"],
-  migrate: ["--dry-run", "--final", "--keep-export"],
+  migrate: ["--dry-run", "--final", "--hold", "--keep-export"],
+  complete: [],
+  "import-slots": ["--switched", "--apply"],
   compare: [],
   "restore-owners": [],
   seed: ["--measure"],
 };
-const WITH_VALUE = ["--org", "--as"];
+const WITH_VALUE = ["--org", "--as", "--switched"];
 
 export type Say = (line: string) => void;
 
@@ -60,17 +69,22 @@ export async function runAccessKit(
   say: Say = (line) => console.log(line),
 ): Promise<number> {
   const [command, ...rest] = argv;
+  // The one command that takes a file, and takes it first.
+  const file = command === "import-slots" && rest[0]?.startsWith("--") === false ? rest.shift() : undefined;
   const allowed = command === undefined ? undefined : FLAGS[command];
   const values = new Map<string, string>();
   for (let at = 0; at < rest.length; at += 1) {
     const name = rest[at] as string;
-    if (allowed === undefined || (name !== "--org" && !allowed.includes(name)) || values.has(name)) return usage(say);
+    if (allowed === undefined || (name === "--org" ? command === "complete" : !allowed.includes(name)) || values.has(name)) return usage(say);
     if (WITH_VALUE.includes(name)) at += 1;
     values.set(name, WITH_VALUE.includes(name) ? (rest[at] ?? "") : "yes");
   }
   const org = (values.get("--org") ?? "").toLowerCase();
-  if (allowed === undefined || !/^[0-9a-f-]{36}$/.test(org)) return usage(say);
+  if (allowed === undefined || (command !== "complete" && !/^[0-9a-f-]{36}$/.test(org))) return usage(say);
   if (values.has("--final") && (values.has("--dry-run") || values.has("--keep-export"))) return usage(say);
+  const switched = momentOf(values.get("--switched"));
+  if (command === "import-slots" && (file === undefined || switched === null)) return usage(say);
+  if (values.has("--hold") && !values.has("--final")) return usage(say);
 
   try {
     switch (command) {
@@ -78,9 +92,13 @@ export async function runAccessKit(
         return await record(config, org, values.get("--as"), say);
       case "migrate": {
         const mode = values.has("--final") ? "final" : values.has("--dry-run") ? "dry-run" : "rehearsal";
-        const run = await migrate(config, org, mode, { keepExport: values.has("--keep-export") });
+        const run = await migrate(config, org, mode, { keepExport: values.has("--keep-export"), hold: values.has("--hold") });
         return tell(run, config, org, say);
       }
+      case "complete":
+        return await complete(config, say);
+      case "import-slots":
+        return await takeSlots(config, org, file as string, switched as Date, values.has("--apply"), say);
       case "compare":
         return await compare(config, org, say);
       case "restore-owners": {
@@ -97,6 +115,9 @@ export async function runAccessKit(
     if (values.has("--final") && !(error instanceof MigrationError && error.code === "ALREADY_COMPLETE")) {
       say("The final run broke off. The writes are closed. Run it again, or run restore-owners to go back.");
     }
+    if (command === "complete" && !(error instanceof MigrationError)) {
+      say("It broke off. Run complete again before anything else: some databases may be complete already.");
+    }
     if (!(error instanceof MigrationError)) throw error;
     say(`${error.code}: ${error.message}`);
     return 1;
@@ -106,6 +127,37 @@ export async function runAccessKit(
 function usage(say: Say): number {
   say(USAGE);
   return 2;
+}
+
+async function complete(config: AccessKitConfig, say: Say): Promise<number> {
+  if (config.databases === undefined) {
+    say("This product has not said which organisations its databases hold (config.databases).");
+    return 2;
+  }
+  const { ok, completed, waiting } = await completeHeld(config);
+  for (const org of completed) say(`  complete: ${org}`);
+  for (const org of waiting) say(`  not held: ${org}`);
+  say(
+    ok
+      ? `Completed ${completed.length} organisations. Switch the code now and keep the writes closed. Run record --as after and compare, then open the writes.`
+      : `STOPPED. ${waiting.length} organisations have no final run that passed. Hold them as well, or run restore-owners for all.`,
+  );
+  return ok ? 0 : 1;
+}
+
+async function takeSlots(config: AccessKitConfig, org: string, file: string, switched: Date, apply: boolean, say: Say): Promise<number> {
+  const { product, slots, present, taken, clearing } = await importSlots(config, org, { file, switched, apply });
+  say(`from ${product}: ${slots.length} slots ${apply ? "written" : "would be written"}.`);
+  const left = (many: typeof slots, why: string): void => {
+    if (many.length === 0) return;
+    say(`  ${many.length} ${why}, left alone.`);
+    for (const { type, id, usedBy, slot } of many.slice(0, 50)) say(`    ${type} ${id}: ${slot} (${usedBy})`);
+  };
+  left(present, "have a row already");
+  left(taken, "are filled with another thing already");
+  left(clearing, "are on the clearing list, nobody owns or manages them");
+  if (!apply) say("Nothing is written yet. Run it again with --apply.");
+  return 0;
 }
 
 const recordFile = (folder: string, org: string, as: string) => join(folder, `access-record.${as}.${org}.json`);
@@ -147,9 +199,11 @@ function tell({ report, ok, ownChoice }: MigrationRun, config: AccessKitConfig, 
   say(`report: ${reportFile(config.workFolder, org)}`);
   if (report.mode === "final") {
     say(
-      ok
-        ? "Completed. Switch the code now, then open the writes."
-        : "STOPPED. Nothing is completed. Run restore-owners: it brings the old owners back and opens the writes.",
+      ok && report.held === true
+        ? "Held. Nothing is completed, the writes stay closed. When every organisation is held run complete; restore-owners still goes back."
+        : ok
+          ? "Completed. Switch the code now and keep the writes closed. Run record --as after and compare, then open the writes."
+          : "STOPPED. Nothing is completed. Run restore-owners: it brings the old owners back and opens the writes.",
     );
   } else if (!ok) {
     say("There are differences nobody has accepted. Sort them out before the final run.");
@@ -197,6 +251,11 @@ function told(name: string, result: CompareResult, say: Say): boolean {
 async function fillForLoad(config: AccessKitConfig, org: string, measured: boolean, say: Say): Promise<number> {
   if (config.seed === undefined) {
     say("This product has not said what to fill for the load test (config.seed).");
+    return 2;
+  }
+  const problem = seedProblem(config.registry, config.seed);
+  if (problem !== null) {
+    say(problem);
     return 2;
   }
   const run = config.transaction(org);

@@ -1,7 +1,6 @@
 /**
  * What the dialog, the locked page, the trash and the share preview say (SPEC-access-core 13, 14),
- * without HTTP. `next/access-routes.ts` answers it in a product with Next. The Brain and
- * Beyondles HorAIzon answer the same JSON with these functions.
+ * without HTTP. `core/access-routes/` answers it, behind Next and behind Express.
  *
  * Two steps everywhere, because no network call happens in a transaction: `load…` reads the rows
  * and judges them by the rule, the function after it asks for names.
@@ -18,15 +17,16 @@ import {
   loadConsents,
   usingPrincipal,
 } from "./consents";
-import { checkConsents, type ItemOwner } from "./consent-service";
+import { checkConsents, consentPlace, type ItemOwner } from "./consent-service";
 import { isUuid, loadEntries, loadThing, loadThings, loadWaiting, type LoadedThing } from "./executor";
 import { quoteIdentifier, sqlAccess } from "./filters";
-import { canPurge, canRestore, decodeEntry, inTrashView, levelOf, levelOfOwn } from "./levels";
+import { asReleased, atRest, canPurge, canRestore, decodeEntry, inTrashView, levelOf, levelOfOwn } from "./levels";
 import { countPeople, each, logCutList, membersReader, type PeopleCount } from "./members";
-import { checkRefusal, gainedThroughParent, holdsBack, planAccessChange, unconfirmed, warningName } from "./patch";
+import { checkRefusal, gainedThroughParent, holdsBack, planAccessChange, releasedPair, unconfirmed, warningName } from "./patch";
 import { recheckPendingEntries } from "./pending";
 import { P, parsePrincipal } from "./principals";
 import { allowedLevel, levelsOffered, typeOf } from "./registry";
+import { resendCircle, sendCircle } from "./run-circle";
 import {
   AccessUnavailableError,
   type AccessConsent,
@@ -75,7 +75,7 @@ import {
   type UsedThingView,
   type WriteAccessResult,
 } from "./types";
-import { isAnswerFor, usingThings, writeAccess, type UsingThing } from "./write";
+import { isAnswerFor, loadReleased, usingThings, writeAccess, type UsingThing } from "./write";
 
 export type AccessLanguage = "en" | "de";
 
@@ -292,6 +292,8 @@ interface Using {
   owner: ItemOwner;
   /** Everybody on the list, the owner and the parent's list included. */
   principals: string[];
+  /** Of these who gets in now: at rest the owner and the managers of the place alone (24m.6). */
+  reached: string[];
 }
 
 /** `cap:<id>` or `thing:<this product>/<type>/<id>` as a thing of this product, else `null`. */
@@ -330,11 +332,14 @@ async function loadUsing(
     const above = thing.inherits && parent !== null ? parent : null;
     const entries = [...(await loadEntries(tx, thing)), ...(above === null ? [] : await loadEntries(tx, above))];
     const visible = reader !== null && levelOf(thing, organisationId, reader, parent) !== null;
+    const all = (list: readonly AccessEntry[]): string[] =>
+      unique([...circleOf({ ...thing, entries: list }), ...(above === null ? [] : circleOf({ ...above, entries: [] }))]);
     found.set(name, {
       title: visible ? loaded.title : null,
       visible,
       owner: ownerBehind(loaded),
-      principals: unique([...circleOf({ ...thing, entries }), ...(above === null ? [] : circleOf({ ...above, entries: [] }))]),
+      principals: all(entries),
+      reached: all(atRest(thing, parent) ? [] : entries),
     });
   }
   return found;
@@ -366,7 +371,8 @@ export async function summarizeThings(
     usedBy,
     label: one.title,
     ownerName: names.ownerOf(one.owner),
-    ...(await countPeople(members, one.principals)),
+    ...(await countPeople(members, one.reached)),
+    // Stored entries count here: they come back, and nothing is erased on a guess (18.1).
     ...(body.soleUserId === undefined ? {} : { othersCanUse: othersIn(one.principals, body.soleUserId) }),
   }));
   return { items };
@@ -389,6 +395,7 @@ export interface DialogFacts {
   /** Only with `change` and `owner`. */
   full: null | {
     entries: AccessEntry[];
+    /** While the thing inherits, and of a parent at rest: its keys do not say who is on its list. */
     parentEntries: AccessEntry[];
     childrenWithOwnAccess: number;
     consents: AccessConsent[];
@@ -451,7 +458,7 @@ export async function loadDialogFacts(
   }
   facts.full = {
     entries,
-    parentEntries: parent !== null && thing.inherits ? await loadEntries(tx, parent) : [],
+    parentEntries: parent !== null && (thing.inherits || parent.held === true) ? await loadEntries(tx, parent) : [],
     childrenWithOwnAccess: await countChildren(tx, registry, ref),
     consents,
     waiting,
@@ -623,7 +630,7 @@ async function bodyOf(
   const labelOf = (principal: string): string | null =>
     names.complete ? (users?.items.get(principal)?.label ?? names.of(principal)) : null;
   const above = loaded.parent;
-  const beyond = above === null ? new Map<string, number>() : listedPrincipals(above, null);
+  const beyond = above === null ? new Map<string, number>() : listedPrincipals(above.held === true ? asReleased(above, full.parentEntries) : above, null);
   const present = caller.humanPresent;
   const owns = level === "owner" && present;
   const view = (row: Row): AccessEntryView => entryView(row, facts, names, notes, present, labelOf(row.principal));
@@ -637,6 +644,7 @@ async function bodyOf(
       level: (full.entries.find((entry) => entry.principal === P.public)?.level ?? null) as "see" | "use" | null,
       offered: allowedLevel(registry, ref.type, "public") !== null,
     },
+    ...(atRest(thing, above) ? { held: true as const } : {}),
     inherits:
       contained === undefined || above === null
         ? null
@@ -713,7 +721,9 @@ function levelVia({ loaded: { thing, parent }, level }: DialogFacts, caller: Cal
     const entry = decodeEntry(key);
     if (entry === null || !carried.has(entry.principal)) return [];
     const kind = parsePrincipal(entry.principal)?.kind;
-    const gives = entry.level === "own" ? levelOfOwn(caller.callerKind) : entry.level;
+    const own = entry.level === "own" ? levelOfOwn(caller.callerKind) : entry.level;
+    // Capped by a source, every way gives the same, and the owner is still the owner (24h.3).
+    const gives = own !== null && thing.sources !== undefined && level === "see" ? "see" : own;
     if (gives !== level) return [];
     if (entry.level === "own") return [{ kind: kind === "user" ? "owner" : "manager", through: kind === "user" ? null : entry.principal }];
     return [{ kind: "entry", through: kind === "user" ? null : entry.principal }];
@@ -858,15 +868,26 @@ async function usersOf(
   let people = 0;
   let more = false;
   let silent = false;
-  const add = (name: string, label: string | null, ownerName: string | null, some: PeopleCount): void => {
+  const add = (name: string, label: string | null, ownerName: string | null): void => {
     items.set(name, { label, ownerName });
     count += 1;
-    people += some.people;
+  };
+  // Two parts may hold the same persons, so they are never added: the largest one is surely reached.
+  // A number of another product comes without ids. As soon as a second number joins it, from
+  // anywhere, the largest is only a floor (24j.6, 24k.8).
+  let ownPeople = 0;
+  let foreign = 0;
+  const reached = (some: PeopleCount): void => {
+    people = Math.max(people, some.people);
     more ||= some.morePeople === true;
   };
   const members = membersReader(sources, org);
   try {
-    for (const [name, one] of own) add(name, one.title, names.ownerOf(one.owner), await countPeople(members, one.principals));
+    // The ids behind this product's own things are known: everybody counts once.
+    const mine = await countPeople(members, own.flatMap(([, one]) => one.reached));
+    reached(mine);
+    ownPeople = mine.people;
+    for (const [name, one] of own) add(name, one.title, names.ownerOf(one.owner));
   } catch {
     silent = true;
   }
@@ -874,10 +895,16 @@ async function usersOf(
   await each(others, async (product) => {
     const asked = usedBy.filter((name) => productOf(name) === product);
     const answer = await (products?.thingsSummary(product, org, { userId: personOf(caller), usedBy: asked }) ?? Promise.reject(new Error())).catch(() => null);
-    for (const item of answer?.items ?? []) if (asked.includes(item.usedBy)) add(item.usedBy, item.label, item.ownerName, item);
+    for (const item of answer?.items ?? []) {
+      if (!asked.includes(item.usedBy)) continue;
+      add(item.usedBy, item.label, item.ownerName);
+      reached(item);
+      if (item.people > 0) foreign += 1;
+    }
     // An answer with a hole is no number either.
     if (asked.some((name) => !items.has(name))) silent = true;
   });
+  more ||= foreign > 1 || (foreign > 0 && ownPeople > 0);
   return { usedIn: silent ? { unavailable: true } : { count, people, ...(more ? { morePeople: true as const } : {}) }, items };
 }
 
@@ -964,13 +991,15 @@ function consentView(
     usedBy: { label: known?.label ?? null, ownerName: known?.ownerName ?? null },
     circle: consent.circle.map(label),
     givenAt: consent.givenAt?.toISOString() ?? null,
-    origin: consent.origin,
+    // `loadConsents` never hands out the row that says nobody had to be asked.
+    origin: consent.origin as ConsentView["origin"],
     open: consent.givenAt === null,
     askedBy: names.person(consent.requestedBy),
     teams: consent.circle
       .filter((principal) => principal.startsWith("team:"))
       .map(label)
       .filter((name): name is string => name !== null),
+    ...(consent.circle.includes(P.public) ? { guests: true as const } : {}),
   };
 }
 
@@ -1014,6 +1043,9 @@ export async function loadLockedFacts(tx: SqlExecutor, registry: AccessRegistry,
   // The trash and a lock are nobody's business, whatever was proven.
   const gone = (one: AccessThing | null): boolean => one !== null && (one.deletedAt !== null || one.lockedAt !== null);
   if (gone(thing) || gone(parent)) return null;
+  // At rest it is there for its owner and the managers of its place alone (24m.6). Everybody else
+  // reads the answer for a thing that does not exist, and nobody can ask for access.
+  if (atRest(thing, parent)) return null;
   const owner = ownerBehind(loaded);
   const none = owner.ownerUserId === null && owner.managedBy === null;
   // The clearing list of a migration, or an owner that is no person: there is nobody to ask.
@@ -1144,7 +1176,9 @@ export async function prepareChange(
     const first = planConfirmed({ ...facts.input, patch, checked: nobody });
     const opens = !first.ok && first.code === "PRINCIPAL_CHECK_UNAVAILABLE";
     // Only for somebody who may share, and only when there is something to warn about.
-    if ((opens || (first.ok && first.plan.widened)) && sources.warnings !== undefined) {
+    // At rest nobody gets in now, but the list that is saved will let them in later (24m.6).
+    const later = first.ok && first.plan.newInCircle.length > 0 && atRest(facts.input.thing, facts.input.parent?.thing);
+    if ((opens || later || (first.ok && first.plan.widened)) && sources.warnings !== undefined) {
       facts.warnings = [...(await sources.warnings(tx, { ref, patch, caller }))];
     }
     return { facts, patch, first };
@@ -1171,7 +1205,8 @@ export async function prepareChange(
     told.add(warningName(warning));
     warnings.push(warning);
   }
-  const whole = planConfirmed({ ...base, used, warnings });
+  // Nothing it works with and nothing to warn of beyond that: the plan is the one from above.
+  const whole = used.length === 0 ? second : planConfirmed({ ...base, used, warnings });
   if (!whole.ok) return whole;
   return { ok: true, plan: whole.plan, patch, checked, foreign: asked.foreign, warnings, owners: asked.owners, facts };
 }
@@ -1189,10 +1224,10 @@ function principalsToAsk(input: PlanFacts["input"], patch: AccessPatch): string[
   const { thing, entries } = input;
   const wanted = (patch.set ?? []).filter((entry) => higherThan(entries, entry)).map((entry) => entry.principal);
   if (patch.transferTo !== undefined) wanted.push(patch.transferTo);
-  const parent = input.parent?.thing ?? null;
+  const { thing: free, parent } = releasedPair(input);
   const now = { inherits: thing.inherits, parent };
   const company = P.org(thing.organisationId);
-  if (gainedThroughParent(thing, now, { inherits: patch.inherits ?? thing.inherits, parent }).includes(company)) {
+  if (gainedThroughParent(free, now, { inherits: patch.inherits ?? thing.inherits, parent }).includes(company)) {
     wanted.push(company);
   }
   return wanted;
@@ -1274,7 +1309,10 @@ async function askUsedOf(
         const answer = await checkConsents(tx, registry, input);
         if (!answer.ok) continue;
         answer.answer.items.forEach((one, at) => {
-          if (one.ref.type !== item.type || one.ref.id !== item.id || one.slot !== item.slot) return;
+          const itself = one.ref.type === item.type && one.ref.id === item.id && one.slot === item.slot;
+          // A source that keeps somebody out belongs to the answer about this thing (24j.4).
+          if (!itself && !answer.sourceOf[at]?.has(consentPlace(item))) return;
+          if (own.some((known) => refKey(known.ref) === refKey(one.ref) && known.slot === one.slot)) return;
           own.push(one);
           owners.set(refKey(one.ref), answer.owners[at] as ItemOwner);
         });
@@ -1316,7 +1354,9 @@ export async function confirmedChange(
 /**
  * A patch from the first check to the commit (13.2, 12.2). The owners of used things in other
  * products are asked, or his own consent is given, BEFORE the list is written: if that fails,
- * nothing was opened and nobody waits for an answer that was never asked for.
+ * nothing was opened and nobody waits for an answer that was never asked for. They hear for whom
+ * their thing is needed also when nobody has to be asked (24k.5), and after the save when somebody
+ * went; then a silent neighbour is only logged.
  */
 export async function applyChange(
   sources: AccessViewSources,
@@ -1330,14 +1370,22 @@ export async function applyChange(
   const { plan, facts, foreign } = ready;
   const { thing, parent } = facts.input;
   const gone = new Set(plan.remove);
-  const circle = circleOf({
-    ...(plan.owner ?? { ownerUserId: thing.ownerUserId, managedBy: thing.managedBy }),
-    entries: [...facts.input.entries.filter((entry) => !gone.has(entry.principal)), ...plan.upsert, ...plan.pendingEntries],
-  });
-  const above = (plan.inherits ?? thing.inherits) && parent !== null ? [...listedPrincipals(parent.thing, null).keys()] : [];
-  const refused = await askOwners(sources, caller, ref, facts, foreign, unique([...circle, ...above]));
-  if (refused !== null) return refused;
-  return sources.transaction((tx) =>
+  const above = (plan.inherits ?? thing.inherits) && parent !== null ? [...listedPrincipals(releasedPair(facts.input).parent ?? parent.thing, null).keys()] : [];
+  const circleWith = (waiting: readonly EntryInput[]): string[] => unique([
+    ...circleOf({
+      ...(plan.owner ?? { ownerUserId: thing.ownerUserId, managedBy: thing.managedBy }),
+      entries: [...facts.input.entries.filter((entry) => !gone.has(entry.principal)), ...plan.upsert, ...waiting],
+    }),
+    ...above,
+  ]);
+  const told = await askOwners(sources, caller, ref, facts, foreign, () => ({
+    circle: circleWith(plan.pendingEntries),
+    // Who waits joins when he comes in.
+    now: circleWith([]),
+    ...(input.patch.slotChoices === undefined ? {} : { slotChoices: input.patch.slotChoices }),
+  }));
+  if (!told.ok) return told;
+  const result = await sources.transaction((tx) =>
     writeAccess(tx, sources.registry, {
       ref,
       caller,
@@ -1350,6 +1398,12 @@ export async function applyChange(
       ...(requestId === undefined ? {} : { requestId }),
     }),
   );
+  if (result.ok ? result.changed && plan.newInCircle.length === 0 : told.sent) {
+    const stood = releasedPair(facts.input);
+    const before = result.ok ? () => listedPrincipals(stood.thing, stood.parent).keys() : null;
+    await resendCircle(sources, { ref, userId: caller.personUserId, before });
+  }
+  return result;
 }
 
 /** A move from the first check to the commit (13.2). The new parent opens the thing like a patch. */
@@ -1364,8 +1418,14 @@ export async function applyMove(
     sources.transaction((tx) =>
       writeAccess(tx, registry, { ref, caller, ...(sources.now === undefined ? {} : { now: sources.now() }), ...more, ...move }),
     );
+  /** Nobody comes in, and with the old parent somebody may have gone. */
+  const plain = async (): Promise<WriteAccessResult> => {
+    const result = await write();
+    if (result.ok && result.changed) await resendCircle(sources, { ref, userId: caller.personUserId, before: null });
+    return result;
+  };
   const above = knows(registry, ref.type) ? typeOf(registry, ref.type).parent : undefined;
-  if (toParentId === null || above === undefined || !caller.humanPresent) return write();
+  if (toParentId === null || above === undefined || !caller.humanPresent) return plain();
 
   const looked = await sources.transaction(async (tx) => {
     const facts = await loadPlanFacts(tx, sources, caller, ref);
@@ -1378,13 +1438,15 @@ export async function applyMove(
     const may = levelOf(thing, ref.organisationId, caller, parent) === "owner" && (there === "change" || there === "owner");
     if (!may || thing.accessVersion !== expectedVersion || thing.parentId === toParentId) return null;
     const { inherits } = thing;
-    const gained = gainedThroughParent(thing, { inherits, parent }, { inherits, parent: target });
+    const free = releasedPair(facts.input);
+    const freeTarget = await loadReleased(tx, target);
+    const gained = gainedThroughParent(free.thing, { inherits, parent: free.parent }, { inherits, parent: freeTarget });
     if (gained.length > 0 && sources.warnings !== undefined) {
       facts.warnings = [...(await sources.warnings(tx, { ref, patch: { expectedVersion }, caller, toParentId }))];
     }
-    return { facts, gained, target };
+    return { facts, gained, target: freeTarget };
   });
-  if (looked === null || looked.gained.length === 0) return write();
+  if (looked === null || looked.gained.length === 0) return plain();
   const { facts, gained, target } = looked;
   const company = P.org(ref.organisationId);
   const checked = gained.includes(company) ? await askPrincipals(sources, caller, [company]) : new Map<string, CheckedPrincipal>();
@@ -1394,12 +1456,16 @@ export async function applyMove(
   // Whatever holds the move back is found by the write itself. Only what it would let through may
   // reach another product before.
   const refusal = moveRefusal(checked, gained, company, asked, more);
+  let sent = false;
   if (!refusal) {
     const circle = unique([...circleOf({ ...facts.input.thing, entries: facts.input.entries }), ...listedPrincipals(target, null).keys()]);
-    const silent = await askOwners(sources, caller, ref, facts, asked.foreign, circle);
-    if (silent !== null) return silent;
+    const told = await askOwners(sources, caller, ref, facts, asked.foreign, () => ({ circle, now: circle }));
+    if (!told.ok) return told;
+    sent = told.sent;
   }
-  return write(more);
+  const result = await write(more);
+  if (!result.ok && sent) await resendCircle(sources, { ref, userId: caller.personUserId, before: null });
+  return result;
 }
 
 function moveRefusal(
@@ -1417,50 +1483,71 @@ function moveRefusal(
   );
 }
 
-/** Registers at the other products: his own things are given, others' owners are asked. */
+/**
+ * Registers at the other products: his own things are given, others' owners are asked. Where nobody
+ * is missing, what can run without a starter still needs the circle to be known there (24k.5).
+ * `sent` = the circle went out like that, before the change is written.
+ */
 async function askOwners(
   sources: AccessViewSources,
   caller: Caller,
   ref: ThingRef,
   facts: PlanFacts,
   foreign: readonly UsedByAnswer[],
-  circle: readonly string[],
-): Promise<Refused | null> {
+  /** Worked out only when there is somebody to ask: a list may hold 5,000 entries. */
+  whom: () => { circle: readonly string[]; now: readonly string[]; slotChoices?: AccessPatch["slotChoices"] },
+): Promise<Refused | { ok: true; sent: boolean }> {
+  const { products } = sources;
+  if (foreign.length === 0 || !products) return { ok: true, sent: false };
+  const { circle, now: joined, slotChoices = {} } = whom();
   const open = foreign.filter((item) => item.status !== "covered");
-  if (open.length === 0) return null;
   // The questions to the neighbours took a while. A list that somebody saved meanwhile refuses this
   // change anyway, and then no other product should have heard of it.
   const now = await sources.transaction((tx) => loadThing(tx, sources.registry, ref));
   if (now?.thing.accessVersion !== facts.input.thing.accessVersion) return refuse(409, "VERSION_CONFLICT");
   const silent = refuse(503, "CONSENT_CHECK_UNAVAILABLE");
+  // First what asks nobody: when that fails, nobody was asked for nothing.
+  let sent: boolean;
+  try {
+    const question = { registry: sources.registry, products, log: sources.log, ref, title: facts.title, userId: personOf(caller), using: facts.using, circle: joined };
+    sent = await sendCircle(question, (item, by) => {
+      if (by === undefined && slotChoices[item.slot] === "starter") return false;
+      return !open.some((one) => one.ref.product === item.product && one.slot === item.slot && one.by?.type === by?.type && one.by?.id === by?.id);
+    });
+  } catch (error) {
+    if (!(error instanceof AccessUnavailableError)) throw error;
+    return silent;
+  }
   for (const { by, own, used } of facts.using) {
     const its = open.filter((item) => item.by?.type === by?.type && item.by?.id === by?.id);
     const using = { ...ref, ...by };
     for (const product of unique(its.map((item) => item.ref.product))) {
-      const items = its.filter((item) => item.ref.product === product);
+      const waiting = its.filter((item) => item.ref.product === product);
+      // The other product names a source that holds somebody back beside the used thing (24j.4). It
+      // knows itself what the thing is made from: it is told about the slot, and asks the right owner.
+      const slots = new Set(waiting.map((item) => item.slot));
+      const known = used.filter((one) => one.product === product);
+      const items = [
+        ...known.filter((one) => slots.has(one.slot)).map(({ type, id, slot, scope }) => ({ type, id, slot, scope })),
+        ...waiting
+          .filter((item) => !known.some((one) => one.slot === item.slot))
+          .map(({ ref: { type, id }, slot }) => ({ type, id, slot, scope: undefined })),
+      ];
       try {
-        const answer = await sources.products?.registerConsents(product, ref.organisationId, personOf(caller), {
+        const answer = await products.registerConsents(product, ref.organisationId, personOf(caller), {
           usedBy: usingPrincipal(sources.registry, using.type, using.id),
           usedByLabel: (by === undefined ? facts.title : null) ?? typeOf(sources.registry, using.type).labels.en,
           circle: unique([...circle, ...own]),
-          items: items.map((item) => {
-            const slot = used.find((one) => isAnswerFor(item, one, by));
-            return {
-              type: item.ref.type,
-              id: item.ref.id,
-              slot: item.slot,
-              ...(slot?.scope === undefined ? {} : { scope: slot.scope }),
-            };
-          }),
+          items: items.map(({ scope, ...item }) => ({ ...item, ...(scope === undefined ? {} : { scope }) })),
         });
-        if (answer?.ok !== true) return silent;
+        if (!answer.ok) return silent;
       } catch (error) {
         if (!(error instanceof AccessUnavailableError)) throw error;
         return silent;
       }
     }
   }
-  return null;
+  return { ok: true, sent };
 }
 
 /** Names for warnings and waiting entries. A thing the caller may not see has no title here. */

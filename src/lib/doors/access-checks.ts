@@ -101,8 +101,10 @@ function shapeProblem(access: AccessRequirement): string | null {
       if (!Array.isArray(access.also)) return "access.also must be a list";
       return access.also.map((ref) => thingRefProblem(ref, ENTRY_LEVELS, "access.also")).find((problem) => problem !== null) ?? null;
     }
-    case "list":
-      return thingRefProblem({ ...access, idParam: "-" }, ENTRY_LEVELS, "access");
+    case "list": {
+      const main = thingRefProblem({ ...access, idParam: "-" }, ENTRY_LEVELS, "access");
+      return main ?? (access.inside === undefined ? null : thingRefProblem(access.inside, ENTRY_LEVELS, "access.inside"));
+    }
     case "public":
       return thingRefProblem({ ...access, idParam: "-" }, ["see", "use"], "access");
     case "create":
@@ -130,8 +132,8 @@ function typesOf(access: AccessRequirement): string[] {
     case "thing":
       return [access.type, ...(access.also ?? []).map((ref) => ref.type)];
     case "create":
-      return [access.type, ...(access.inside ? [access.inside.type] : [])];
     case "list":
+      return [access.type, ...(access.inside ? [access.inside.type] : [])];
     case "public":
       return [access.type];
     default:
@@ -1105,8 +1107,8 @@ function sqlQueries(text: string, table: string): boolean {
 
 /**
  * Guard of contract 20.4: every query on a registry table has `whereAccess` in its `where`,
- * `sqlAccess` in its statement, or a `levelOf` (`levelOnAll`, `can` of the access lists) before it
- * in the same block or an outer one. Everything else stands in `allowed` with a reason.
+ * `sqlAccess` in its statement, or a `levelOf` (`levelOnAll`, `levelOfDerived`, `canDerived`, `can` of the access lists) before
+ * it in the same block or an outer one. Everything else stands in `allowed` with a reason.
  *
  * `where` may name a variable of the same file. What does not count: `OR: [whereAccess(…), …]`, a
  * condition (`isAdmin ? {} : whereAccess(…)`), a `whereAccess` inside another query or an
@@ -1178,6 +1180,8 @@ export function unfilteredAccessProblems(options: UnfilteredAccessOptions): stri
         const rule =
           isCall(before, "levelOf") ||
           isCall(before, "levelOnAll") ||
+          isCall(before, "levelOfDerived") ||
+          isCall(before, "canDerived") ||
           (isCall(before, "can") && (imports.get("can")?.spec ?? "").includes("access-list"));
         const declared = wordAt(source, before - 1) === "function";
         return rule && !declared && isInside(source, blockAround(source, before), at);

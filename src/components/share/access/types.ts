@@ -109,9 +109,11 @@ export interface AccessConsentView {
   askedBy?: string | null;
   /** the teams among `circle`; left out: all of them are taken for teams */
   teams?: string[];
+  /** guests of a public page are meant, too; the `null` that stands for them in `circle` is not "someone else" then */
+  guests?: true;
 }
 
-/** `morePeople`: a team is larger than the platform tells, there are more than `people` */
+/** `morePeople`: `people` is a floor, there may be more. The text says "at least". */
 export type AccessUsedIn = { count: number; people: number; morePeople?: true } | { unavailable: true };
 
 export interface AccessUsedThing {
@@ -177,6 +179,8 @@ export interface FullAccessState extends AccessStateBase {
   actions: AccessActions;
   /** The change is stored, the names could not be loaded. */
   namesUnavailable?: boolean;
+  /** A draft, or paused: for now only the owner and who manages it get in. The list counts afterwards. */
+  held?: true;
 }
 
 /** The answer for `see` and `use`. No other names, no counts. */

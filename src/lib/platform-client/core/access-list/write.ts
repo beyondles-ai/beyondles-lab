@@ -11,20 +11,35 @@
  * consents) comes in.
  */
 import {
+  AS_SOURCE,
   ENTRY_CONSENT,
+  NOBODY_ASKED,
   asLive,
   askConsent,
   circleOf,
-  consentNeeded,
+  consentGaps,
+  consentPlace,
   endConsents,
+  endNobodyAsked,
+  formerSources,
   giveConsent,
+  isAsked,
+  isNobodyAsked,
   listedPrincipals,
   loadConsents,
   loadConsentsOf,
+  markLeft,
   needsEntryConsent,
+  noteNobodyAsked,
+  placeOfRow,
+  placesStillFilled,
   sortedCircle,
+  sourcePlaces,
   usingPrincipal,
+  wholeCircleMayUse,
+  worksAlone,
   type ConsentChange,
+  type Place,
 } from "./consents";
 import {
   idParam,
@@ -38,7 +53,7 @@ import {
   type LoadedThing,
 } from "./executor";
 import { quoteIdentifier } from "./filters";
-import { accessKeysOf, canPurge, canRestore, levelOf } from "./levels";
+import { accessKeysOf, asReleased, atRest, canPurge, canRestore, levelOf, reaches } from "./levels";
 import {
   checkRefusal,
   circleForCreate,
@@ -52,24 +67,32 @@ import {
   packed,
   planAccessChange,
   unconfirmed,
+  withList,
   type EntryChange,
+  type EventMark,
   type ListState,
   type PlannedEvent,
 } from "./patch";
 import { P, countingPrincipals, parsePrincipal } from "./principals";
 import { placeOf, typeOf } from "./registry";
 import {
+  AccessUnavailableError,
   AccessUsageError,
   type AccessChange,
+  type AccessConsent,
   type AccessEntry,
   type AccessRegistry,
   type AccessThing,
   type Caller,
+  type ConsentEndReason,
+  type EndConsentsOnReason,
   type EntryInput,
   type EntryOrigin,
   type EventVia,
+  type JudgedThing,
   type Ownership,
   type PrincipalKind,
+  type ProposedChange,
   type ReconcileAccessInput,
   type ReconcileAccessResult,
   type RegisteredType,
@@ -208,6 +231,8 @@ export async function recordConsentChanges(
   changes: readonly ConsentChange[],
 ): Promise<void> {
   for (const change of changes) {
+    // Nobody agreed, nobody asked: nothing to tell (24k.5).
+    if (isNobodyAsked(change.consent)) continue;
     const { ref } = change.consent;
     const declared = Object.prototype.hasOwnProperty.call(save.registry.types, ref.type)
       ? typeOf(save.registry, ref.type)
@@ -225,6 +250,53 @@ export function consentSave(
   now: Date,
 ): Pick<Save, "tx" | "registry" | "now" | "actor" | "batchId" | "eventIds"> {
   return { tx, registry, now, actor: actorOf(registry, caller), batchId: crypto.randomUUID(), eventIds: [] };
+}
+
+/**
+ * Ends the open questions of a using thing about sources nothing in the slot is made from any more
+ * (24k.7). Answers their ids. `named`: places the using thing names itself. `present`: its rows,
+ * when they are loaded already. A thing whose owner said no counts as in the slot until somebody
+ * takes it out, so a call about another slot ends nothing about its sources (24l.4).
+ */
+export async function endFormerSources(
+  tx: SqlExecutor,
+  registry: AccessRegistry,
+  input: { organisationId: string; usedBy: string; named?: readonly Place[]; present?: readonly AccessConsent[]; now?: Date | undefined },
+): Promise<Set<string>> {
+  const { organisationId, usedBy } = input;
+  const present = input.present ?? (await loadConsentsOf(tx, organisationId, usedBy));
+  if (!present.some((one) => one.asSource === true)) return new Set();
+  const still = await placesStillFilled(tx, organisationId, usedBy);
+  const former = await formerSources(tx, registry, organisationId, present, input.named, still);
+  if (former.length === 0) return new Set();
+  const save = consentSave(tx, registry, { system: true, service: "consent", organisationId }, input.now ?? new Date());
+  const changes = await endConsents(tx, former, "unused", null, save.now);
+  await recordConsentChanges(save, changes);
+  return new Set(changes.map(({ consent }) => consent.id));
+}
+
+/**
+ * The same for every using thing of the organisation that waits for the owner of a source. Found by
+ * these questions themselves: the thing made from the source may have no open or live row left, for
+ * example because its owner said no.
+ */
+async function endAllFormerSources(tx: SqlExecutor, registry: AccessRegistry, organisationId: string, now?: Date): Promise<void> {
+  const waiting = await tx.query<{ name: string }>(
+    `SELECT DISTINCT used_by AS name FROM access_consents
+      WHERE organisation_id = $1 AND given_at IS NULL AND ended_at IS NULL AND origin <> '${NOBODY_ASKED}'
+        AND scope ->> '${AS_SOURCE}' = 'true' ORDER BY 1`,
+    [organisationId],
+  );
+  for (const { name } of waiting) await endFormerSources(tx, registry, { organisationId, usedBy: name, now });
+}
+
+/**
+ * To be called by a product when a thing is made from other sources than before, in the transaction
+ * that changes them: open questions about a source it does not name any more end at once (24k.7).
+ * Without the call they end when the using thing is checked or registered the next time.
+ */
+export async function sourcesChanged(tx: SqlExecutor, registry: AccessRegistry, ref: ThingRef, now?: Date): Promise<void> {
+  await endAllFormerSources(tx, registry, ref.organisationId, now);
 }
 
 /* --------------------------------------------------------------------------- writing rows */
@@ -248,6 +320,10 @@ interface Change {
   /** A move: the new parent and its row. */
   moved?: { parentId: string | null; parent: AccessThing | null };
   marks?: Marks;
+  /** 24m.6: the new text of the `heldColumn`, `null` = released. Missing = it stays. */
+  held?: string | null;
+  /** The keys are written again because the container was held or released. */
+  rested?: true;
   /** Is the parent shared with anybody? For `firstSharedAt` of a thing that inherits (6.3). */
   parentShared?: boolean;
   /** The migration writes these itself and leaves the version at 1. */
@@ -256,6 +332,24 @@ interface Change {
 
 function placeholders(params: unknown[]): (value: unknown) => string {
   return (value) => `$${params.push(value)}`;
+}
+
+/**
+ * Could anybody but its owner see this thing through the parent it leaves (24u.2)? While it is
+ * inside, the parent answers that. Afterwards only its own row can.
+ *
+ * A parent that was shared once counts, also when it is private today: nobody can tell any more
+ * whether the thing was inside at that time, and "never shared" is what things are erased by.
+ */
+async function seenThroughParent(at: Locked): Promise<boolean> {
+  const { thing, parent } = at;
+  if (parent === null) return false;
+  const owned = thing.ownerUserId !== null || thing.managedBy !== null;
+  const others = parent.ownerUserId !== thing.ownerUserId || parent.managedBy !== thing.managedBy;
+  if (owned && others && (parent.ownerUserId !== null || parent.managedBy !== null)) return true;
+  const above = await loadThing(at.tx, at.registry, parent);
+  if (above !== null && above.firstSharedAt !== null) return true;
+  return parent.held !== true && (await sharedParent(at, parent));
 }
 
 /** Steps 4 and 5 of 10.5: the difference of the entries, then the thing. Returns the version. */
@@ -301,14 +395,20 @@ async function store(at: Locked, change: Change): Promise<number> {
 
   const owner = change.owner ?? { ownerUserId: thing.ownerUserId, managedBy: thing.managedBy };
   const inherits = change.inherits ?? thing.inherits;
+  const above = change.moved === undefined ? at.parent : change.moved.parent;
+  const held = atRest({ ...((change.held === undefined ? thing.held === true : change.held !== null) ? { held: true } : {}) }, above);
   const keys = accessKeysOf({
     ...owner,
     entries: [...next.values()].map((entry) => ({ ...entry, grantedBy: null, grantedAt: now, origin: "person" })),
+    held,
   });
   const version = change.migrated === undefined ? thing.accessVersion + 1 : thing.accessVersion;
-  const shared = hasPeople([...next.values()]) || (inherits && change.parentShared === true);
+  // Nobody was let in while it is at rest: the first time is its release (24m.6).
+  const shared = !held && (hasPeople([...next.values()]) || (inherits && change.parentShared === true));
+  const leaves = thing.inherits && change.migrated === undefined && (!inherits || change.moved !== undefined);
+  const wasSeen = leaves && at.loaded.firstSharedAt === null && (await seenThroughParent(at));
   const firstSharedAt =
-    change.migrated?.firstSharedAt ?? at.loaded.firstSharedAt ?? (shared ? now : null);
+    change.migrated?.firstSharedAt ?? at.loaded.firstSharedAt ?? (shared || wasSeen ? now : null);
 
   const params: unknown[] = [];
   const bind = placeholders(params);
@@ -332,6 +432,7 @@ async function store(at: Locked, change: Change): Promise<number> {
       set(columns.purgeAfter, change.marks.purgeAfter),
     );
   }
+  if (change.held !== undefined) assignments.push(set(declared.heldColumn as string, change.held));
   if (change.migrated !== undefined) assignments.push(set(columns.privateHistory, change.migrated.privateHistory));
   if (change.moved !== undefined && declared.parent !== undefined) {
     assignments.push(set(declared.parent.column, change.moved.parentId));
@@ -342,7 +443,58 @@ async function store(at: Locked, change: Change): Promise<number> {
     params,
   );
   if (rows.length !== 1) throw new Error("The locked row of a thing was not there any more.");
+  const list = [change.entries, change.owner, change.inherits, change.held, change.rested];
+  if (list.some((part) => part !== undefined)) await followList(at);
   return version;
+}
+
+/**
+ * Where nobody had to be asked for a thing of this product, the row holds everybody the using thing
+ * is for (24k.5). That is this list, so it follows every change of it, also for what is contained
+ * here and takes the list over.
+ */
+async function followList(at: Locked): Promise<void> {
+  const { tx, registry, ref } = at;
+  const users = new Map<string, { type: string; id: string }>();
+  const itself = usingPrincipalOrNull(registry, ref);
+  if (itself !== null) users.set(itself, ref);
+  for (const { type, id } of await insideOf(tx, registry, ref)) {
+    const name = usingPrincipalOrNull(registry, { ...ref, type, id });
+    if (name !== null) users.set(name, { type, id });
+  }
+  const rows = await tx.query<{ name: string }>(
+    `SELECT DISTINCT used_by AS name FROM access_consents
+      WHERE organisation_id = $1 AND used_by = ANY($2::text[]) AND origin = '${NOBODY_ASKED}' AND ended_at IS NULL`,
+    [ref.organisationId, [...users.keys()]],
+  );
+  for (const { name } of rows) {
+    const { type, id } = users.get(name) as { type: string; id: string };
+    const now = await loadThing(tx, registry, { type, id, organisationId: ref.organisationId });
+    if (now === null) continue;
+    const { thing, parent } = await loadReleasedPair(tx, now);
+    await tx.query(
+      `UPDATE access_consents SET circle = $3::text[]
+        WHERE organisation_id = $1 AND used_by = $2 AND origin = '${NOBODY_ASKED}' AND ended_at IS NULL RETURNING 1`,
+      [ref.organisationId, name, sortedCircle(listedPrincipals(thing, parent).keys())],
+    );
+  }
+}
+
+/** The contained things that work with others and take over the list of this one. */
+async function insideOf(tx: SqlExecutor, registry: AccessRegistry, ref: ThingRef): Promise<Array<{ type: string; id: string }>> {
+  const above = typeOf(registry, ref.type);
+  const found: Array<{ type: string; id: string }> = [];
+  for (const type of Object.values(registry.types)) {
+    if (type.parent?.type !== ref.type || type.usedThings === undefined) continue;
+    const rows = await tx.query<{ id: string }>(
+      `SELECT ${quoteIdentifier(type.columns.id)}::text AS id FROM ${quoteIdentifier(type.table)}
+        WHERE ${quoteIdentifier(type.parent.column)} = ${idParam(above, "$1")}
+          AND ${quoteIdentifier(type.columns.inherits)} ORDER BY 1`,
+      [ref.id],
+    );
+    found.push(...rows.map(({ id }) => ({ type: type.name, id })));
+  }
+  return found;
 }
 
 async function tellHooks(at: Locked, change: AccessChange): Promise<void> {
@@ -362,6 +514,7 @@ function listEvents(
   before: readonly EntryInput[],
   after: ReadonlyMap<string, EntryInput>,
   reason?: string,
+  mark: EventMark = {},
 ): PlannedEvent[] {
   const old = new Map(before.map((entry) => [entry.principal, entry.level]));
   const changes: EntryChange[] = [...new Set([...old.keys(), ...after.keys()])]
@@ -373,7 +526,26 @@ function listEvents(
       ...(reason === undefined ? {} : { reason }),
     }))
     .filter((change) => change.before !== change.after);
-  return entryEvents(changes);
+  return entryEvents(changes, mark);
+}
+
+/** What the events of a list say about the thing: written at rest, they told nobody anything (24m.6). */
+function markOf(at: Pick<Locked, "thing" | "parent">): EventMark {
+  return atRest(at.thing, at.parent) ? { held: true } : {};
+}
+
+/** This thing with its whole list, as it counts once it is released. For the checks of a widening. */
+export async function loadReleased(tx: SqlExecutor, thing: AccessThing): Promise<AccessThing> {
+  return thing.held === true ? asReleased(thing, await loadEntries(tx, thing)) : thing;
+}
+
+/**
+ * The thing and its container for the question whom it is for: the whole list, also at rest. Its people
+ * come in with the release, which asks nobody and tells no other product (24k.5, 24m.6).
+ */
+export async function loadReleasedPair(tx: SqlExecutor, { thing, parent }: Pick<LoadedThing, "thing" | "parent">): Promise<Pick<LoadedThing, "thing" | "parent">> {
+  if (!atRest(thing, parent)) return { thing, parent };
+  return { thing: asReleased(thing, await loadEntries(tx, thing)), parent: parent === null ? null : await loadReleased(tx, parent) };
 }
 
 function done(at: Pick<Save, "eventIds">, version: number, changed: boolean): Extract<WriteAccessResult, { ok: true }> {
@@ -419,6 +591,35 @@ async function endEntryConsents(
   }
 }
 
+/* ------------------------------------------------------------------- the product may say no */
+
+const REFUSAL_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
+
+/**
+ * `beforeChange` (24m.7): the last question before the first write, when the rule has said yes.
+ * `null` = go on. A hook that throws, or answers something that is no answer, is never read as a
+ * yes: it throws, so that the transaction is rolled back.
+ */
+export async function refusedByProduct(
+  { registry, tx, ref }: Pick<Save, "registry" | "tx" | "ref">,
+  change: ProposedChange,
+): Promise<{ ok: false; status: number; code: string } | null> {
+  const declared = typeOf(registry, ref.type);
+  if (declared.beforeChange === undefined) return null;
+  let answer: { code?: unknown } | null;
+  try {
+    answer = await declared.beforeChange(tx, { ...ref }, change);
+  } catch (error) {
+    const failed = new AccessUnavailableError("The product could not be asked about this change.", error);
+    // Where the signal of a framework is looked for (24m.5).
+    throw Object.assign(failed, { cause: error });
+  }
+  if (answer === null) return null;
+  const code = (answer as { code?: unknown } | undefined)?.code;
+  if (typeof code === "string" && REFUSAL_CODE.test(code)) return refuse(409, code);
+  throw new AccessUnavailableError("The product gave no answer about this change: null, or a code in capital letters.");
+}
+
 /* ---------------------------------------------------------------------------- the function */
 
 /** Operations of a person or a machine, and those only a present person may ask for (3.3, 10.5). */
@@ -433,6 +634,7 @@ function checkCaller(input: WriteAccessInput): Refusal | null {
     const fits =
       (input.op === "purge" &&
         (service === "purge-job" || (service === "product-sync" && input.reason === "expired"))) ||
+      ((input.op === "hold" || input.op === "release") && service === "product-sync") ||
       (input.op === "system" && (service === "product-sync" || service === "consent")) ||
       (input.op === "offboard" &&
         (service === "offboarding" || (service === "person-deletion" && input.action === "drop-person"))) ||
@@ -514,6 +716,10 @@ export async function writeAccess(
       return offboard(at, input);
     case "migrate":
       return migrate(at, input);
+    case "hold":
+      return holdThing(at, input);
+    case "release":
+      return releaseThing(at, input);
   }
 }
 
@@ -578,8 +784,8 @@ async function create(at: Locked, input: Op<"create">, caller: Caller): Promise<
     );
     await recordConsentChanges(at, changes);
   }
-  await insertEvents(at, at.ref, listEvents([], entries));
-  await tellHooks(at, { wider: entries.size > 0, narrower: false, ownerChanged: false, publicChanged: false });
+  await insertEvents(at, at.ref, listEvents([], entries, undefined, markOf(at)));
+  await tellHooks(at, { wider: entries.size > 0 && !atRest(thing, parent), narrower: false, ownerChanged: false, publicChanged: false });
   return done(at, version, true);
 }
 
@@ -601,21 +807,15 @@ export interface UsingThing {
 export async function usingThings(tx: SqlExecutor, registry: AccessRegistry, ref: ThingRef): Promise<UsingThing[]> {
   const declared = typeOf(registry, ref.type);
   const found: UsingThing[] = [{ own: [], used: [...((await declared.usedThings?.(tx, ref)) ?? [])] }];
-  const contained = Object.values(registry.types).filter(
-    (type) => type.parent?.type === ref.type && type.usedThings !== undefined,
-  );
-  for (const type of contained) {
-    const { columns } = type;
-    const rows = await tx.query<{ id: string }>(
-      `SELECT ${quoteIdentifier(columns.id)}::text AS id FROM ${quoteIdentifier(type.table)}
-        WHERE ${quoteIdentifier(type.parent?.column as string)} = ${idParam(declared, "$1")}
-          AND ${quoteIdentifier(columns.inherits)} ORDER BY 1`,
-      [ref.id],
-    );
-    const things = await loadThings(tx, registry, type.name, ref.organisationId, rows.map((row) => row.id));
-    for (const [id, { thing }] of things) {
+  const inside = await insideOf(tx, registry, ref);
+  for (const name of new Set(inside.map((one) => one.type))) {
+    const type = typeOf(registry, name);
+    const ids = inside.filter((one) => one.type === name).map((one) => one.id);
+    const things = await loadThings(tx, registry, name, ref.organisationId, ids);
+    for (const [id, loaded] of things) {
       const used = [...((await type.usedThings?.(tx, { ...ref, type: type.name, id })) ?? [])];
       if (used.length > 0) {
+        const { thing } = await loadReleasedPair(tx, loaded);
         found.push({ by: { type: type.name, id }, own: [...listedPrincipals(thing, null).keys()], used });
       }
     }
@@ -655,29 +855,79 @@ async function usedHere(
     const found = await loadThing(at.tx, at.registry, ref);
     if (found === null) continue;
     const present = await loadConsents(at.tx, ref, { usedBy, slotOrKind: item.slot });
-    const need = consentNeeded({
-      used: asLive(found.thing),
-      usedParent: asLive(found.parent),
+    const used = { thing: asLive(found.thing), parent: asLive(found.parent) };
+    const levelOn = (one: JudgedThing) => levelOf(asLive(one.thing), ref.organisationId, caller, asLive(one.parent ?? null));
+    const owns = (one: JudgedThing): boolean => levelOn(one) === "owner";
+    const mayUse = reaches(levelOn(used), "use");
+    // What it is made from has consents of its own (24j.4).
+    const consents = found.thing.sources === undefined ? present : await loadConsentsOf(at.tx, ref.organisationId, usedBy);
+    const gaps = consentGaps({
+      used: used.thing,
+      usedParent: used.parent,
       usedBy,
-      actor: caller,
       circle: principals,
       live: present.find((consent) => consent.givenAt !== null) ?? null,
+      consents,
+      given: owns(used),
     });
-    const mine = !need.needed && need.reason === "owner";
-    if (!mine && !need.needed) continue;
-    const missing = need.needed ? need.missing : [...principals];
-    answers.push({
-      ...(by === undefined ? {} : { by }),
-      ref: { product: item.product, type: item.type, id: item.id },
-      slot: item.slot,
-      ownerName: null,
-      actorIsOwner: mine,
-      status: "missing",
-      principals: missing,
-    });
-    local.push({ ref, usedBy, slot: item.slot, scope: item.scope, mine, missing, own });
+    // Sharing his own is his consent, for everybody, also when nobody is missing.
+    const all = { ...used, source: false, ask: [...principals], kept: [...principals], run: false };
+    const asked = owns(used) ? [all, ...gaps.filter((gap) => gap.source)] : gaps;
+    // Nobody has to be asked for it, and nobody agreed either: a run lives on that (24k.5).
+    const nobody = !owns(used) && worksAlone(usedBy) && !present.some((consent) => consent.givenAt !== null);
+    if (nobody && !gaps.some((gap) => !gap.source && gap.kept.length > 0)) {
+      local.push({ ref, usedBy, slot: item.slot, scope: item.scope, mine: false, mayUse, missing: [], own, free: used });
+    }
+    for (const gap of asked) {
+      // The thing itself without anybody to ask: what a run needs is the line above.
+      if (!gap.source && gap.run && gap.kept.length === 0) continue;
+      const mine = owns(gap);
+      const place = { type: gap.thing.type, id: gap.thing.id };
+      answers.push({
+        ...(by === undefined ? {} : { by }),
+        ref: { product: item.product, ...place },
+        slot: item.slot,
+        ownerName: null,
+        actorIsOwner: mine,
+        status: "missing",
+        principals: gap.kept,
+      });
+      // The scope is in the words of the used thing and says nothing about a source.
+      const scope = gap.source ? undefined : item.scope;
+      const key = { ref: { ...ref, ...place }, usedBy, slotOrKind: item.slot };
+      // Only a run waits for this yes: one open question is enough, for whomever it was asked.
+      const run = gap.run && gap.ask.length === 0 && (mine || !isAsked(consents, key));
+      if (gap.ask.length === 0 && !run) continue;
+      local.push({ ref: key.ref, usedBy, slot: item.slot, scope, mine, mayUse, missing: run ? [...principals] : gap.ask, own, asSource: gap.source });
+    }
   }
   return { answers, local };
+}
+
+/**
+ * After a waiting entry came in: the things of this product that everybody of the list may use, and
+ * nobody agreed to, get the row of 24k.5. A save writes it only when nobody had to be asked then.
+ */
+export async function noteFreeSlots(tx: SqlExecutor, registry: AccessRegistry, ref: ThingRef, now: Date): Promise<void> {
+  const { organisationId } = ref;
+  for (const { by, used } of await usingThings(tx, registry, ref)) {
+    const own = used.filter((item) => item.product === registry.productKey);
+    if (own.length === 0) continue;
+    const using = { ...ref, ...by };
+    const usedBy = usingPrincipal(registry, using.type, using.id);
+    const itself = worksAlone(usedBy) ? await loadThing(tx, registry, using) : null;
+    if (itself === null) continue;
+    const whole = await loadReleasedPair(tx, itself);
+    const circle = [...listedPrincipals(whole.thing, whole.parent).keys()];
+    for (const { type, id, slot, scope } of own) {
+      const place = { type, id, organisationId };
+      const found = await loadThing(tx, registry, place);
+      if (found === null || !wholeCircleMayUse({ thing: asLive(found.thing), parent: asLive(found.parent) }, circle)) continue;
+      const key = { ref: place, usedBy, slotOrKind: slot };
+      if ((await loadConsents(tx, place, key)).some((consent) => consent.givenAt !== null)) continue;
+      await noteNobodyAsked(tx, key, circle, scope, now);
+    }
+  }
 }
 
 interface LocalUse {
@@ -686,9 +936,15 @@ interface LocalUse {
   slot: string;
   scope: Record<string, unknown> | undefined;
   mine: boolean;
+  /** May the person who saves use the thing himself? Otherwise his scope opens nothing without the owner. */
+  mayUse: boolean;
   missing: string[];
   /** Whom a contained thing is for by itself. */
   own: string[];
+  /** Asked because something in the slot is made from it. */
+  asSource?: boolean;
+  /** The used thing, when nobody has to be asked for it (24k.5). */
+  free?: JudgedThing;
 }
 
 /**
@@ -699,8 +955,15 @@ async function settleLocal(at: Locked, local: readonly LocalUse[], circle: reado
   const person = at.actor.personUserId;
   for (const use of local) {
     const key = { ref: use.ref, usedBy: use.usedBy, slotOrKind: use.slot };
+    const whole = sortedCircle([...circle, ...use.own]);
+    if (use.free !== undefined) {
+      const all = wholeCircleMayUse(use.free, whole);
+      await noteNobodyAsked(at.tx, key, all ? whole : null, all || use.mayUse ? use.scope : undefined, at.now);
+      continue;
+    }
+    // Somebody is asked for, or the owner agrees: what was stored without a question keeps its circle.
+    if (use.asSource !== true) await noteNobodyAsked(at.tx, key, null, use.mayUse ? use.scope : undefined, at.now);
     if (use.mine) {
-      const whole = sortedCircle([...circle, ...use.own]);
       const given = { circle: whole, scope: use.scope, givenBy: person, requestedBy: person, origin: "person" as const };
       await recordConsentChanges(at, await giveConsent(at.tx, key, { ...given, now: at.now }));
     } else {
@@ -710,6 +973,7 @@ async function settleLocal(at: Locked, local: readonly LocalUse[], circle: reado
         requestedLevel: null,
         requestedBy: person as string,
         now: at.now,
+        asSource: use.asSource === true,
       });
       await recordConsentChanges(at, asked.changes);
     }
@@ -754,7 +1018,8 @@ async function applyPatch(at: Locked, input: Op<"patch">, caller: Caller): Promi
     const used = await usedHere(at, caller, planned.plan.newInCircle, input.used ?? [], input.patch.slotChoices);
     if (used === null) return refuse(503, "CONSENT_CHECK_UNAVAILABLE");
     local = used.local;
-    planned = planAccessChange({ ...facts, used: used.answers });
+    // Without a used thing in either the answer would be the same.
+    if (used.answers.length > 0 || (input.used ?? []).length > 0) planned = planAccessChange({ ...facts, used: used.answers });
   }
   if (!planned.ok) {
     return refuse(planned.status, planned.code, planned.details as Record<string, unknown> | undefined);
@@ -773,6 +1038,22 @@ async function applyPatch(at: Locked, input: Op<"patch">, caller: Caller): Promi
     plan.owner !== undefined ||
     plan.inherits !== undefined ||
     plan.publicLevel !== undefined;
+
+  const deciding = input.requestId !== undefined;
+  const does =
+    changed ||
+    deciding ||
+    plan.pendingEntries.length > 0 ||
+    plan.dropPending.length > 0 ||
+    plan.consents.length > 0 ||
+    Object.keys(patch.slotChoices ?? {}).length > 0;
+  if (does) {
+    const no = await refusedByProduct(at, {
+      operation: deciding ? "decide-request" : "patch",
+      wider: plan.widened || plan.newInCircle.length > 0,
+    });
+    if (no !== null) return no;
+  }
 
   let version = thing.accessVersion;
   if (changed) {
@@ -835,7 +1116,9 @@ async function applyPatch(at: Locked, input: Op<"patch">, caller: Caller): Promi
   }
   const owner = plan.owner ?? { ownerUserId: thing.ownerUserId, managedBy: thing.managedBy };
   const inherited = plan.inherits ?? thing.inherits;
-  const above = inherited && parent !== null ? [...listedPrincipals(parent, null).keys()] : [];
+  // For whom it is, also while it is at rest: they come in with the release and nobody is asked again.
+  const free = parent !== null && parent.held === true ? asReleased(parent, parentEntries) : parent;
+  const above = inherited && free !== null ? [...listedPrincipals(free, null).keys()] : [];
   await settleLocal(at, local, [...circleOf({ ...owner, entries: [...next.values()] }), ...above]);
 
   if (Object.keys(patch.slotChoices ?? {}).length > 0) {
@@ -881,7 +1164,12 @@ async function move(
   const inherits = input.toParentId === null ? false : thing.inherits;
   const before = listOf(thing, at.entries);
   // The new parent opens the thing like an entry would, and nothing of it can wait (12.2).
-  const gained = gainedThroughParent(thing, { inherits: thing.inherits, parent }, { inherits, parent: target });
+  const free = {
+    thing: atRest(thing, parent) ? asReleased(thing, at.entries) : thing,
+    parent: parent === null ? null : await loadReleased(at.tx, parent),
+    target: target === null ? null : await loadReleased(at.tx, target),
+  };
+  const gained = gainedThroughParent(free.thing, { inherits: thing.inherits, parent: free.parent }, { inherits, parent: free.target });
   let local: LocalUse[] = [];
   if (gained.length > 0) {
     const company = P.org(ref.organisationId);
@@ -897,6 +1185,10 @@ async function move(
     local = used.local;
   }
   const compared = compareLists(thing, before, { ...before, inherits }, parent, target);
+  // At rest nobody comes in now, and all of them with the release.
+  const later = compareLists(free.thing, before, { ...before, inherits }, free.parent, free.target);
+  const no = await refusedByProduct(at, { operation: "move", wider: gained.length > 0 || later.widened });
+  if (no !== null) return no;
   const version = await store(at, {
     inherits,
     moved: { parentId: input.toParentId, parent: target },
@@ -1061,6 +1353,9 @@ async function purge(
     return refuse(409, "CONFIRM_REQUIRED");
   }
 
+  const no = await refusedByProduct(at, { operation: "purge", wider: false });
+  if (no !== null) return no;
+
   const after = expired ? { reason: "expired" } : byPerson ? { byOwner: true } : {};
   for (const child of children) {
     await erase(at, child.declared, { ...ref, type: child.declared.name, id: child.id }, after);
@@ -1093,6 +1388,8 @@ async function erase(at: Save, declared: RegisteredType, ref: ThingRef, after: o
       WHERE ${quoteIdentifier(declared.columns.id)} = ${idParam(declared, "$1")} RETURNING 1`,
     [ref.id],
   );
+  // What was asked for only because this thing was made from it (24k.7).
+  if (declared.sources !== undefined) await endAllFormerSources(at.tx, at.registry, ref.organisationId, at.now);
 }
 
 function usingPrincipalOrNull(registry: AccessRegistry, ref: ThingRef): string | null {
@@ -1175,13 +1472,14 @@ async function systemWrite(at: Locked, input: Op<"system">, caller: SystemCaller
     removed.push(principal);
   }
 
-  const events = listEvents(at.entries, next, input.reason === "product" ? undefined : input.reason);
+  const mark = markOf(at);
+  const events = listEvents(at.entries, next, input.reason === "product" ? undefined : input.reason, mark);
   const publicChanged = current.get(P.public)?.level !== next.get(P.public)?.level;
   if (publicChanged) {
     events.push({
       action: "access.public_changed",
       before: { level: current.get(P.public)?.level ?? null },
-      after: { level: next.get(P.public)?.level ?? null },
+      after: { level: next.get(P.public)?.level ?? null, ...mark },
     });
   }
   const changed = events.length > 0;
@@ -1337,7 +1635,7 @@ async function replaceList(
       after: { ...change.owner },
     });
   }
-  events.push(...listEvents(at.entries, next, change.reason));
+  events.push(...listEvents(at.entries, next, change.reason, markOf(at)));
   await insertEvents(at, at.ref, events);
   const compared = compareLists(
     thing,
@@ -1357,6 +1655,16 @@ async function replaceList(
 /**
  * The emergency route (13.3). It removes `org:<org>` and says nothing: "no such thing", "no such
  * entry" and "another organisation" are one and the same answer.
+ *
+ * An entry of the company that only waits for the owner of a used thing (12.2) goes as well: nobody
+ * would share again, and it would come in by itself with the last yes.
+ *
+ * With the company goes every yes for a slot (24m.8), also on what the thing contains and what was
+ * open only through it: otherwise an agent of the whole company would go on using it. The entries of
+ * teams, persons and agents stay, and so do the consents behind them.
+ *
+ * The product is not asked (24m.7 does not name it): this only takes away, and the route answers the
+ * same for every thing.
  */
 async function emergencyUnshare(save: Save, caller: Caller): Promise<WriteAccessResult> {
   const admins = P.orgAdmins(caller.organisationId);
@@ -1369,11 +1677,354 @@ async function emergencyUnshare(save: Save, caller: Caller): Promise<WriteAccess
   const entries = await loadEntries(save.tx, save.ref);
   const org = P.org(caller.organisationId);
   const entry = entries.find((candidate) => candidate.principal === org);
-  if (entry === undefined || (thing.ownerUserId !== null && !isPersonId(thing.ownerUserId))) return nothing;
+  const waiting = (await loadWaiting(save.tx, save.ref)).find((candidate) => candidate.principal === org);
+  if ((entry === undefined && waiting === undefined) || (thing.ownerUserId !== null && !isPersonId(thing.ownerUserId))) return nothing;
   const at: Locked = { ...save, loaded: locked.loaded, thing, parent, entries };
+  await forget(at, "access_pending_entries", [org]);
+  if (entry === undefined) {
+    // The list stays as it is. The owner is told all the same: somebody undid what he had asked for.
+    const gone: EntryInput[] = [{ principal: org, level: (waiting as { level: StoredLevel }).level }];
+    await insertEvents(at, at.ref, listEvents(gone, new Map(), "emergency", { ...markOf(at), waiting: true }));
+    return done(at, thing.accessVersion, true);
+  }
   const result = await replaceList(at, { without: [org], reason: "emergency" });
   if (entry.origin === "system") await block(at, [org]);
+  const how = { actorUserId: at.actor.personUserId, now: at.now, keepEntries: true };
+  for (const ref of [at.ref, ...(await openThrough(at, org))]) await endOn(at.tx, at.registry, ref, "owner", how);
   return result;
+}
+
+/**
+ * What the thing contains and what this principal reached only through it, as far as something works
+ * with it. Locked, like every thing whose consents change.
+ */
+async function openThrough(at: Save, principal: string): Promise<ThingRef[]> {
+  const { organisationId } = at.ref;
+  const inside = (await childrenOf(at)).filter((child) => child.inherits);
+  const found: ThingRef[] = [];
+  for (const type of new Set(inside.map((child) => child.declared.name))) {
+    const ids = inside.filter((child) => child.declared.name === type).map(({ id }) => id);
+    const rows = await at.tx.query<{ id: string }>(
+      `SELECT DISTINCT c.object_id AS id FROM access_consents AS c
+        WHERE c.organisation_id = $1 AND c.object_type = $2 AND c.object_id = ANY($3::text[]) AND c.ended_at IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM access_entries AS e
+             WHERE e.organisation_id = c.organisation_id AND e.object_type = c.object_type
+               AND e.object_id = c.object_id AND e.principal = $4)
+        ORDER BY 1`,
+      [organisationId, type, ids, principal],
+    );
+    found.push(...rows.map(({ id }) => ({ type, id, organisationId })));
+  }
+  return found;
+}
+
+/* --------------------------------------------------------------- the end of consents (12.3, 24m.8) */
+
+/** Ends rows and, for `entry`, takes the entry off in the same transaction (12.3). */
+export async function finishConsents(
+  tx: SqlExecutor,
+  registry: AccessRegistry,
+  caller: Caller | SystemCaller,
+  consents: readonly AccessConsent[],
+  reason: ConsentEndReason,
+  now: Date,
+): Promise<number> {
+  const save = consentSave(tx, registry, caller, now);
+  const changes = await endConsents(tx, consents, reason, save.actor.personUserId, now);
+  await recordConsentChanges(save, changes);
+  for (const { consent } of changes) {
+    if (consent.givenAt === null) continue;
+    if (consent.slotOrKind !== ENTRY_CONSENT) {
+      // The owner took his yes back: nothing beside it keeps the slot open (12.1 rule 6).
+      await endNobodyAsked(tx, consent.ref, consent, reason, now);
+      continue;
+    }
+    if (!Object.prototype.hasOwnProperty.call(registry.types, consent.ref.type)) continue;
+    const result = await writeAccess(tx, registry, {
+      ref: consent.ref,
+      caller: {
+        system: true,
+        service: "consent",
+        organisationId: consent.ref.organisationId,
+        actorUserId: save.actor.personUserId,
+      },
+      now,
+      op: "system",
+      remove: [consent.usedBy],
+      reason: "consent",
+    });
+    if (!result.ok && result.code === "OWNER_INVALID") {
+      // The clearing list of the migration (19.1): the thing has no keys, so there are none to write
+      // again. Its entry goes with the consent all the same, or it would count once an owner is found.
+      await tx.query(
+        `DELETE FROM access_entries
+          WHERE organisation_id = $1 AND object_type = $2 AND object_id = $3 AND principal = $4 RETURNING 1`,
+        [consent.ref.organisationId, consent.ref.type, consent.ref.id, consent.usedBy],
+      );
+      continue;
+    }
+    // The thing is gone: so is its entry, and the reconcile job clears what is left.
+    if (!result.ok && result.code !== "NOT_FOUND") {
+      throw new Error(`The entry of an ended consent was not removed: ${result.code}`);
+    }
+  }
+  return changes.length;
+}
+
+const END_REASONS: readonly string[] = ["owner", "unused", "offboarded"] satisfies EndConsentsOnReason[];
+const rowPlace = (consent: AccessConsent): string => consentPlace(placeOfRow(consent));
+
+/**
+ * Things leave the slots of a using thing: their rows end, and with them what was asked for only
+ * because they were made from it. The used things have to be locked. Answers how many rows ended.
+ */
+export async function leaveSlots(
+  tx: SqlExecutor,
+  registry: AccessRegistry,
+  caller: SystemCaller,
+  input: { usedBy: string; slot?: string | undefined; ref?: { type: string; id: string } | undefined; now: Date },
+): Promise<number> {
+  const { organisationId } = caller;
+  const { usedBy, slot, ref, now } = input;
+  const wanted = (consent: AccessConsent): boolean =>
+    (slot === undefined || consent.slotOrKind === slot) &&
+    (ref === undefined || (consent.ref.type === ref.type && consent.ref.id === ref.id));
+  // Before anything is judged: what leaves now is no reason for a question any more, a no included.
+  await markLeft(tx, organisationId, usedBy, { slot, ref });
+  const all = await loadConsentsOf(tx, organisationId, usedBy);
+  const chosen = all.filter(wanted);
+  // What it is made from was asked for in the same slot. Unless something else in that slot still
+  // needs it, that yes is over as well, and an open question must not hold anybody back.
+  const over = await sourcePlaces(tx, registry, organisationId, chosen.map(placeOfRow));
+  const others = all.filter((consent) => !wanted(consent) && !over.has(rowPlace(consent)));
+  const rest = await sourcePlaces(tx, registry, organisationId, others.map(placeOfRow));
+  // A thing whose owner said no is still in the slot, and an open question goes on for it (24l.4).
+  const refused = over.size === 0 ? [] : await placesStillFilled(tx, organisationId, usedBy);
+  const waits = await sourcePlaces(tx, registry, organisationId, refused);
+  const gone = all.filter((consent) => {
+    const key = rowPlace(consent);
+    return wanted(consent) || (over.has(key) && !rest.has(key) && !(consent.givenAt === null && waits.has(key)));
+  });
+  const ended = await finishConsents(tx, registry, caller, gone, "unused", now);
+  // The used thing may be gone already, or made from something else by now (24k.7).
+  const former = await endFormerSources(tx, registry, { organisationId, usedBy, now });
+  return ended + former.size;
+}
+
+async function endOn(
+  tx: SqlExecutor,
+  registry: AccessRegistry,
+  ref: ThingRef,
+  reason: EndConsentsOnReason,
+  { actorUserId = null, now = new Date(), keepEntries = false }: RestOptions & { keepEntries?: boolean },
+): Promise<number> {
+  const { organisationId, type, id } = ref;
+  const caller: SystemCaller = { system: true, service: "consent", organisationId, actorUserId };
+  // Whoever works with it, or whose no is remembered: that no ends with the thing as well.
+  const using = await tx.query<{ name: string }>(
+    `SELECT DISTINCT used_by AS name FROM access_consents
+      WHERE organisation_id = $1 AND object_type = $2 AND object_id = $3
+        AND (ended_at IS NULL${reason === "unused" ? " OR end_reason <> 'unused'" : ""}) ORDER BY 1`,
+    [organisationId, type, id],
+  );
+  let ended = 0;
+  for (const { name: usedBy } of using) {
+    if (reason === "unused") {
+      ended += await leaveSlots(tx, registry, caller, { usedBy, ref: { type, id }, now });
+      continue;
+    }
+    const its = (await loadConsentsOf(tx, organisationId, usedBy)).filter(
+      (consent) =>
+        consent.ref.type === type && consent.ref.id === id && !(keepEntries && consent.slotOrKind === ENTRY_CONSENT),
+    );
+    // It still sits in the slot, like after a no: what it is made from is asked for as before (24l.4).
+    ended += await finishConsents(tx, registry, caller, its, reason, now);
+  }
+  return ended;
+}
+
+/**
+ * Ends every consent on one used thing, every question about it, and every row that says nobody had
+ * to be asked (24m.8), in the transaction of the change that is the reason for it. An entry that
+ * lives by such a consent goes with it. `unused` ends what `endConsentsFor` would end if every using
+ * thing took it out, and holds back the same: what something else in a slot still needs.
+ *
+ * For the product's own code only: it checks who may, and no route of this package hands a reason or
+ * a thing in here. The same call twice ends nothing. `ended` counts rows; a thing nobody works with,
+ * or of another organisation, is `0`.
+ */
+export async function endConsentsOn(
+  tx: SqlExecutor,
+  registry: AccessRegistry,
+  ref: ThingRef,
+  reason: EndConsentsOnReason,
+  options: RestOptions = {},
+): Promise<{ ended: number }> {
+  if (!END_REASONS.includes(reason)) throw notAllowed("Consents on a thing end with owner, unused or offboarded.");
+  typeOf(registry, ref.type);
+  // Like every write: the thing first, then its rows. It may be gone already.
+  await lockThing(tx, registry, ref);
+  return { ended: await endOn(tx, registry, ref, reason, options) };
+}
+
+/* ------------------------------------------------------------------- a thing at rest (24m.6) */
+
+const HOLD_REASON = /^[a-z][a-z0-9_-]{0,39}$/;
+
+function mustRest(at: Locked): void {
+  if (at.declared.heldColumn === undefined) {
+    throw notAllowed(`The type ${at.declared.name} declares no heldColumn, so nothing of it can be held.`);
+  }
+}
+
+/** The change of who is in, and what the hooks and the mirror have to hear, when a thing starts or ends its rest. */
+async function restChanged(at: Locked, now: { thing: AccessThing; parent: AccessThing | null }, events: PlannedEvent[]): Promise<void> {
+  const list = listOf(at.thing, at.entries);
+  await insertEvents(at, at.ref, events);
+  // The row was read before: its keys are those of the other state.
+  const compared = compareLists(at.thing, list, list, at.parent, now.parent, withList(now.thing, list));
+  await tellHooks(at, {
+    wider: compared.widened,
+    narrower: compared.narrowed,
+    ownerChanged: false,
+    publicChanged:
+      atRest(at.thing, at.parent) !== atRest(now.thing, now.parent) && at.entries.some((entry) => entry.principal === P.public),
+  });
+}
+
+/**
+ * Every contained thing with entries of its own: they count together with those of the container
+ * (24m.6), so its keys change as well, whether it inherits or not. One without entries has none
+ * that could change. Called after the container was written, with its row as it is now.
+ */
+async function restInside(at: Locked, above: AccessThing, eventsOf: (child: Locked) => PlannedEvent[]): Promise<void> {
+  const { tx, registry, ref } = at;
+  const children = await childrenOf(at);
+  for (const name of new Set(children.map((child) => child.declared.name))) {
+    const ids = children.filter((child) => child.declared.name === name).map(({ id }) => id);
+    const rows = await tx.query<{ id: string }>(
+      `SELECT DISTINCT object_id AS id FROM access_entries
+        WHERE organisation_id = $1 AND object_type = $2 AND object_id = ANY($3::text[]) ORDER BY 1`,
+      [ref.organisationId, name, ids],
+    );
+    const things = await loadThings(tx, registry, name, ref.organisationId, rows.map(({ id }) => id));
+    for (const [id, loaded] of things) {
+      const its = { type: name, id, organisationId: ref.organisationId };
+      const { thing } = loaded;
+      // The clearing list of the migration has no keys and gets none (19.1).
+      if (thing.ownerUserId !== null && !isPersonId(thing.ownerUserId)) continue;
+      const child: Locked = {
+        ...at,
+        declared: typeOf(registry, name),
+        ref: its,
+        loaded,
+        thing,
+        parent: above,
+        entries: await loadEntries(tx, its),
+      };
+      await store(child, { rested: true });
+      await restChanged({ ...child, parent: at.thing }, { thing, parent: above }, eventsOf(child));
+    }
+  }
+}
+
+/**
+ * The reason as an event may say it. The product can fill the column in its own INSERT with any text,
+ * and that could be a sentence with a name in it: only the short word of `hold` leaves the product.
+ */
+const saidReason = (heldAs: string): string => (HOLD_REASON.test(heldAs) ? heldAs : "other");
+
+/** Puts a thing at rest: from now on only its owner and the managers of its place count. Tells nobody. */
+async function holdThing(at: Locked, input: Op<"hold">): Promise<WriteAccessResult> {
+  mustRest(at);
+  const { reason } = input;
+  if (typeof reason !== "string" || !HOLD_REASON.test(reason)) {
+    throw notAllowed("The reason of a hold is one short word: a-z, 0-9, _ and -, at most 40 characters.");
+  }
+  const { heldAs } = at.loaded;
+  if (heldAs === reason) return done(at, at.thing.accessVersion, false);
+  const version = await store(at, { held: reason });
+  const thing: AccessThing = { ...at.thing, held: true };
+  const event = (before: string | undefined): PlannedEvent => ({
+    action: "access.paused",
+    before: before === undefined ? null : { held: true, reason: saidReason(before) },
+    after: { held: true, reason },
+  });
+  // Only the word changed: everything it contains rests already.
+  if (heldAs === undefined) await restInside(at, thing, () => [event(undefined)]);
+  await restChanged(at, { thing, parent: at.parent }, [event(heldAs)]);
+  return done(at, version, true);
+}
+
+/** The list as the first release opens it: the events of a new share, so that its people are told. */
+function firstShare(entries: readonly AccessEntry[]): PlannedEvent[] {
+  const opened = entries.find((entry) => entry.principal === P.public);
+  const first: EventMark = { first: true };
+  return [
+    ...(opened === undefined
+      ? []
+      : [{ action: "access.public_changed" as const, before: { level: null }, after: { level: opened.level, ...first } }]),
+    ...listEvents([], mapOf(entries), undefined, first),
+  ];
+}
+
+/**
+ * Ends the rest: the stored list counts again. `first` = a new thing goes out for the first time,
+ * and its people hear of it like of a new share. Every other release is silent.
+ */
+async function releaseThing(at: Locked, input: Op<"release">): Promise<WriteAccessResult> {
+  mustRest(at);
+  const { heldAs } = at.loaded;
+  if (heldAs === undefined) return done(at, at.thing.accessVersion, false);
+  const first = input.first === true;
+  const { held: _held, ...thing } = at.thing;
+  const version = await store(at, { held: null });
+  const event: PlannedEvent = {
+    action: "access.resumed",
+    before: { held: true, reason: saidReason(heldAs) },
+    after: { held: false, first },
+  };
+  // A part somebody had access to before the container was held is no news to him.
+  await restInside(at, thing, (child) => [event, ...(first && child.loaded.firstSharedAt === null ? firstShare(child.entries) : [])]);
+  await restChanged(at, { thing, parent: at.parent }, [event, ...(first ? firstShare(at.entries) : [])]);
+  return done(at, version, true);
+}
+
+/** Who did it, for the protocol, and when. */
+export interface RestOptions {
+  actorUserId?: string | null;
+  now?: Date;
+}
+
+function byProduct(ref: ThingRef, { actorUserId = null, now }: RestOptions) {
+  const caller: SystemCaller = { system: true, service: "product-sync", organisationId: ref.organisationId, actorUserId };
+  return { ref, caller, ...(now === undefined ? {} : { now }) };
+}
+
+/**
+ * Puts a thing at rest (24m.6), in the transaction of the change that is the reason for it. For the
+ * product's own code only: it checks who may, and no route of this package leads here. `reason` is
+ * what stands in the `heldColumn`. The same reason twice changes nothing.
+ */
+export async function hold(
+  tx: SqlExecutor,
+  registry: AccessRegistry,
+  ref: ThingRef,
+  reason: string,
+  options: RestOptions = {},
+): Promise<WriteAccessResult> {
+  return writeAccess(tx, registry, { ...byProduct(ref, options), op: "hold", reason });
+}
+
+/** The end of it. `first: true` for the first release of a new thing. A thing that is not held stays as it is. */
+export async function release(
+  tx: SqlExecutor,
+  registry: AccessRegistry,
+  ref: ThingRef,
+  { first = false, ...options }: RestOptions & { first?: boolean } = {},
+): Promise<WriteAccessResult> {
+  return writeAccess(tx, registry, { ...byProduct(ref, options), op: "release", first });
 }
 
 /* ----------------------------------------------------------------------------- migration */
@@ -1427,7 +2078,7 @@ async function migrate(at: Locked, input: Op<"migrate">): Promise<WriteAccessRes
     owner: { ownerUserId: state.ownerUserId, managedBy: state.managedBy },
     inherits: state.inherits,
     migrated: {
-      firstSharedAt: state.firstSharedAt ?? (hasPeople([...entries.values()]) ? at.now : null),
+      firstSharedAt: state.firstSharedAt ?? (hasPeople([...entries.values()]) && !atRest(thing, at.parent) ? at.now : null),
       privateHistory: state.privateHistory,
     },
   });
@@ -1474,7 +2125,7 @@ export async function reconcileAccess(input: ReconcileAccessInput): Promise<Reco
     let after: string | null = null;
     for (;;) {
       const batch: { last: string | null; rows: number } = await input.transaction((tx) =>
-        reconcileBatch(tx, declared, after, size, result),
+        reconcileBatch(tx, input.registry, declared, after, size, result),
       );
       if (batch.last === null || batch.rows < size) break;
       after = batch.last;
@@ -1511,10 +2162,25 @@ interface ReconcileRow {
   inherits: boolean;
   parent: string | null;
   keys: string[];
+  held?: boolean;
+}
+
+/** Which of these containers are at rest, now. */
+async function heldAmong(tx: SqlExecutor, above: RegisteredType, ids: readonly string[]): Promise<ReadonlySet<string>> {
+  if (above.heldColumn === undefined || ids.length === 0) return new Set();
+  const id = quoteIdentifier(above.columns.id);
+  const cast = above.idType === "uuid" ? "$1::text[]::uuid[]" : "$1::text[]";
+  const rows = await tx.query<{ id: string }>(
+    `SELECT ${id}::text AS id FROM ${quoteIdentifier(above.table)}
+      WHERE ${id} = ANY(${cast}) AND ${quoteIdentifier(above.heldColumn)} IS NOT NULL`,
+    [[...new Set(ids)]],
+  );
+  return new Set(rows.map((row) => row.id));
 }
 
 async function reconcileBatch(
   tx: SqlExecutor,
+  registry: AccessRegistry,
   declared: RegisteredType,
   after: string | null,
   size: number,
@@ -1527,13 +2193,19 @@ async function reconcileBatch(
   const rows = await tx.query<ReconcileRow>(
     `SELECT ${id}::text AS id, ${org} AS org, ${quoteIdentifier(columns.ownerUserId)}::text AS owner,
             ${quoteIdentifier(columns.managedBy)} AS managed, ${quoteIdentifier(columns.inherits)} AS inherits,
-            ${parent} AS parent, ${quoteIdentifier(columns.accessKeys)} AS keys
+            ${parent} AS parent, ${quoteIdentifier(columns.accessKeys)} AS keys${
+              declared.heldColumn === undefined ? "" : `, ${quoteIdentifier(declared.heldColumn)} IS NOT NULL AS held`
+            }
        FROM ${quoteIdentifier(declared.table)}
       ${after === null ? "" : `WHERE ${id} > ${idParam(declared, "$1")}`}
       ORDER BY ${id} LIMIT ${size} FOR UPDATE SKIP LOCKED`,
     after === null ? [] : [after],
   );
   if (rows.length === 0) return { last: null, rows: 0 };
+  // Asked only now that the rows are locked. A hold writes the container first and its parts after:
+  // read together with the parts, the container could still look free, and they would be opened again.
+  const parentIds = rows.map((row) => row.parent).filter((one): one is string => one !== null);
+  const resting = declared.parent === undefined ? new Set<string>() : await heldAmong(tx, typeOf(registry, declared.parent.type), parentIds);
   const entries = await tx.query<{ org: string; id: string; principal: string; level: StoredLevel }>(
     `SELECT organisation_id::text AS org, object_id AS id, principal, level FROM access_entries
       WHERE object_type = $1 AND object_id = ANY($2::text[])`,
@@ -1562,7 +2234,8 @@ async function reconcileBatch(
       result.ownerProblems.push({ type: declared.name, id: row.id });
       continue;
     }
-    const keys = accessKeysOf({ ownerUserId: owner, managedBy, entries: its });
+    const held = row.held === true || (row.parent !== null && resting.has(row.parent));
+    const keys = accessKeysOf({ ownerUserId: owner, managedBy, entries: its, held });
     if (keys.length === row.keys.length && keys.every((key, index) => key === row.keys[index])) continue;
     await tx.query(
       `UPDATE ${quoteIdentifier(declared.table)} SET ${quoteIdentifier(columns.accessKeys)} = $2::text[]

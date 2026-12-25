@@ -10,11 +10,19 @@ import {
   ENTRY_CONSENT,
   asLive,
   askConsent,
-  consentNeeded,
-  endConsents as endRows,
+  consentGaps,
+  consentPlace,
   giveConsent,
+  isAsked,
+  isNobodyAsked,
   loadConsent,
   loadConsentsOf,
+  noteNobodyAsked,
+  placeOfRow,
+  wholeCircleMayUse,
+  worksAlone,
+  type ConsentGap,
+  type Place,
 } from "./consents";
 import { isThingId, loadEntries, loadThings, lockThing, type LoadedThing } from "./executor";
 import { can, levelOf, requireHuman } from "./levels";
@@ -24,18 +32,20 @@ import type {
   AccessConsent,
   AccessRegistry,
   Caller,
-  ConsentEndReason,
   ConsentsCheckAnswer,
   ConsentsCheckBody,
   ConsentsEndAnswer,
   ConsentsRegisterAnswer,
   ConsentsRegisterBody,
   ConsentsUsedAnswer,
+  JudgedThing,
   SqlExecutor,
   StoredLevel,
   ThingRef,
 } from "./types";
-import { consentSave, recordConsentChanges, writeAccess } from "./write";
+import { consentSave, endFormerSources, finishConsents, leaveSlots, recordConsentChanges, refusedByProduct, writeAccess } from "./write";
+
+export { consentPlace, type Place };
 
 /** 13.7 */
 export const CONSENT_ITEMS_MAX = 100;
@@ -98,31 +108,33 @@ function knows(registry: AccessRegistry, type: unknown): type is string {
   return typeof type === "string" && Object.prototype.hasOwnProperty.call(registry.types, type);
 }
 
-const ownerOf = ({ thing }: LoadedThing): ItemOwner => ({
+const ownerOf = ({ thing }: JudgedThing): ItemOwner => ({
   ownerUserId: thing.ownerUserId,
   managedBy: thing.managedBy ?? null,
 });
 
 /** The person an inherited thing belongs to is the owner of its parent (5.3). */
-function askedOwner(loaded: LoadedThing): ItemOwner {
+function askedOwner(loaded: JudgedThing): ItemOwner {
   const own = ownerOf(loaded);
-  if (own.ownerUserId !== null || own.managedBy !== null || loaded.parent === null) return own;
+  if (own.ownerUserId !== null || own.managedBy !== null || !loaded.parent) return own;
   return { ownerUserId: loaded.parent.ownerUserId, managedBy: loaded.parent.managedBy };
 }
 
 /* --------------------------------------------------------------------------------- check */
 
-interface Place {
-  type: string;
-  id: string;
-  slot: string;
-}
-const placeKey = ({ type, id, slot }: Place): string => `${type}\n${id}\n${slot}`;
+/** The place a gap is about: what a used thing is made from is asked for in the slot of that thing. */
+const placeOfGap = ({ thing }: ConsentGap, slot: string): Place => ({ type: thing.type, id: thing.id, slot });
 
 /**
  * `consents/check`: what is missing before `circle` may use what `usedBy` works with. `refs` has
  * to name EVERY slot of the using thing: a slot whose question is still open, or was declined,
  * has no live consent by which it could be found.
+ *
+ * A source that keeps somebody out is an item of its own (24j.4), and so is one whose yes only a
+ * run without a starter needs: that one names no principal and holds nobody back. `sourceOf`, item by item, names
+ * the places it was found behind, for a caller that asked about one of them.
+ *
+ * An open question about a source nothing in the slot is made from any more ends here (24k.7).
  */
 export async function checkConsents(
   tx: SqlExecutor,
@@ -133,8 +145,14 @@ export async function checkConsents(
     /** The person of `actorUserId`, with the principals of this product. */
     actor: Caller;
     body: unknown;
+    /**
+     * 24u.1: the product itself read `refs` from the using thing, so nothing in it is new. Only for the
+     * check of waiting entries, never for what came in from outside: it says of any id whether it is there.
+     */
+    builtIn?: boolean;
+    now?: Date;
   },
-): Promise<ServiceAnswer<{ answer: ConsentsCheckAnswer; owners: ItemOwner[] }>> {
+): Promise<ServiceAnswer<{ answer: ConsentsCheckAnswer; owners: ItemOwner[]; sourceOf: ReadonlyArray<ReadonlySet<string>> }>> {
   const { organisationId, actor } = input;
   if (!isRecord(input.body) || !only(input.body, ["usedBy", "circle", "actorUserId", "refs"])) return VALIDATION();
   const body = input.body as unknown as ConsentsCheckBody;
@@ -151,13 +169,16 @@ export async function checkConsents(
   if (!sameActor || actor.organisationId !== organisationId) return refuse(403, "CALLER_NOT_ALLOWED");
   if (refs.some((ref) => !knows(registry, ref.type))) return NOT_FOUND();
 
-  const present = await loadConsentsOf(tx, organisationId, body.usedBy);
+  const usedBy = body.usedBy;
+  const rows = await loadConsentsOf(tx, organisationId, usedBy);
+  const over = await endFormerSources(tx, registry, { organisationId, usedBy, named: refs, present: rows, now: input.now });
+  const present = rows.filter(({ id }) => !over.has(id));
   const places = new Map<string, Place>();
   for (const consent of present) {
     // A `cap:` entry that is only asked for is not there yet and holds nobody back.
     if (consent.givenAt === null && consent.slotOrKind === ENTRY_CONSENT) continue;
-    const place = { type: consent.ref.type, id: consent.ref.id, slot: consent.slotOrKind };
-    places.set(placeKey(place), place);
+    const place = placeOfRow(consent);
+    places.set(consentPlace(place), place);
   }
   const entries = await tx.query<{ type: string; id: string }>(
     `SELECT object_type AS type, object_id AS id FROM access_entries
@@ -166,10 +187,17 @@ export async function checkConsents(
   );
   for (const entry of entries) {
     const place = { type: entry.type, id: entry.id, slot: ENTRY_CONSENT };
-    places.set(placeKey(place), place);
+    places.set(consentPlace(place), place);
   }
   const known = new Set([...places.values()].map(({ type, id }) => `${type}\n${id}`));
-  for (const ref of refs) places.set(placeKey(ref), { type: ref.type, id: ref.id, slot: ref.slot });
+  const declined = await tx.query<{ type: string; id: string; slot: string; circle: string[]; at: Date | string }>(
+    `SELECT object_type AS type, object_id AS id, slot_or_kind AS slot, circle, ended_at AS at FROM access_consents
+      WHERE organisation_id = $1 AND used_by = $2 AND end_reason = 'declined' ORDER BY ended_at DESC, id`,
+    [organisationId, body.usedBy],
+  );
+  // Asked for, agreed to or refused before: this place belongs to the using thing, whoever looks (24k.6).
+  const settled = new Set([...places.keys(), ...declined.map(consentPlace)]);
+  for (const ref of refs) places.set(consentPlace(ref), { type: ref.type, id: ref.id, slot: ref.slot });
 
   const things = new Map<string, LoadedThing>();
   for (const type of new Set([...places.values()].map((place) => place.type))) {
@@ -183,49 +211,69 @@ export async function checkConsents(
     const key = `${ref.type}\n${ref.id}`;
     const found = things.get(key);
     // Something new needs `use` now. What is built in already stays askable while it is hidden.
-    const ask = found === undefined ? null : known.has(key) ? live(found) : found;
-    if (ask === null || !can(ask.thing, organisationId, actor, "use", ask.parent)) return NOT_FOUND();
+    if (found === undefined) return NOT_FOUND();
+    if (input.builtIn === true || settled.has(consentPlace(ref))) continue;
+    const ask = known.has(key) ? live(found) : found;
+    if (!can(ask.thing, organisationId, actor, "use", ask.parent)) return NOT_FOUND();
   }
-
-  const declined = await tx.query<{ type: string; id: string; slot: string; circle: string[]; at: Date | string }>(
-    `SELECT object_type AS type, object_id AS id, slot_or_kind AS slot, circle, ended_at AS at FROM access_consents
-      WHERE organisation_id = $1 AND used_by = $2 AND end_reason = 'declined' ORDER BY ended_at DESC, id`,
-    [organisationId, body.usedBy],
-  );
-  const answer: ConsentsCheckAnswer = { items: [] };
-  const owners: ItemOwner[] = [];
+  const asked = new Map<string, { place: Place; one: JudgedThing; kept: Set<string>; ask: Set<string>; behind: Set<string>; run: boolean }>();
+  const at = (place: Place, one: JudgedThing) => {
+    const key = consentPlace(place);
+    const there = asked.get(key) ?? { place, one, kept: new Set<string>(), ask: new Set<string>(), behind: new Set<string>(), run: false };
+    asked.set(key, there);
+    return there;
+  };
+  const rowsAt = (place: Place): AccessConsent[] =>
+    present.filter((row) => !isNobodyAsked(row)).filter(({ ref, slotOrKind }) => ref.type === place.type && ref.id === place.id && slotOrKind === place.slot);
+  // The places that were asked about first, then the sources behind them that nobody named.
   for (const place of places.values()) {
     const loaded = things.get(`${place.type}\n${place.id}`);
-    if (loaded === undefined) continue;
-    const { thing, parent } = live(loaded);
-    const its = present.filter(
-      ({ ref, slotOrKind }) => ref.type === place.type && ref.id === place.id && slotOrKind === place.slot,
-    );
-    const question = {
-      used: thing,
-      usedParent: parent,
+    if (loaded !== undefined) at(place, live(loaded));
+  }
+  for (const { place, one } of [...asked.values()]) {
+    const entry = place.slot === ENTRY_CONSENT;
+    // Whether anything is missing does not depend on who clicks: the owner still has to register.
+    const gaps = consentGaps({
+      used: one.thing,
+      usedParent: one.parent,
       usedBy: body.usedBy,
       circle: body.circle,
-      live: its.find((consent) => consent.givenAt !== null) ?? null,
-      min: place.slot === ENTRY_CONSENT ? ("see" as const) : ("use" as const),
-    };
-    const actorIsOwner = levelOf(thing, organisationId, actor, parent) === "owner";
-    // Whether anything is missing does not depend on who clicks: the owner still has to register.
-    const need = consentNeeded({ ...question, actor: { ...actor, principals: [], personUserId: null } });
+      live: rowsAt(place).find((consent) => consent.givenAt !== null) ?? null,
+      consents: present,
+      min: entry ? "see" : "use",
+      entry,
+    });
+    for (const gap of gaps) {
+      const found = at(gap.source ? placeOfGap(gap, place.slot) : place, gap);
+      for (const principal of gap.kept) found.kept.add(principal);
+      for (const principal of gap.ask) found.ask.add(principal);
+      found.run ||= gap.run;
+      if (gap.source) found.behind.add(consentPlace(place));
+    }
+  }
+
+  const answer: ConsentsCheckAnswer = { items: [] };
+  const owners: ItemOwner[] = [];
+  const sourceOf: Array<ReadonlySet<string>> = [];
+  for (const { place, one, kept, ask, behind, run } of asked.values()) {
+    const { thing, parent } = live(one);
     const item = {
       ref: { product: registry.productKey, type: place.type, id: place.id },
       slot: place.slot,
       ownerName: null,
-      actorIsOwner,
+      actorIsOwner: levelOf(thing, organisationId, actor, parent) === "owner",
     };
-    owners.push(askedOwner(loaded));
-    if (!need.needed) {
+    owners.push(askedOwner(one));
+    sourceOf.push(behind);
+    const missing = [...kept].sort();
+    if (missing.length === 0 && !run) {
       answer.items.push({ ...item, status: "covered", principals: [] });
       continue;
     }
+    const its = rowsAt(place);
     const open = its.find((consent) => consent.givenAt === null);
-    if (open !== undefined && need.missing.every((principal) => open.circle.includes(principal))) {
-      answer.items.push({ ...item, status: "asked", principals: need.missing });
+    if (open !== undefined && missing.every((principal) => open.circle.includes(principal))) {
+      answer.items.push({ ...item, status: "asked", principals: missing });
       continue;
     }
     const no = declined.find(
@@ -233,24 +281,24 @@ export async function checkConsents(
         type === place.type &&
         id === place.id &&
         slot === place.slot &&
-        circle.some((principal) => need.missing.includes(principal)),
+        (run || circle.some((principal) => ask.has(principal))),
     );
     answer.items.push(
       no === undefined
-        ? { ...item, status: "missing", principals: need.missing }
+        ? { ...item, status: "missing", principals: missing }
         : {
             ...item,
             status: "declined",
-            principals: need.missing,
+            principals: missing,
             declinedAt: new Date(no.at).toISOString(),
           },
     );
   }
-  return { ok: true, answer, owners };
+  return { ok: true, answer, owners, sourceOf };
 }
 
-function live(loaded: LoadedThing): LoadedThing {
-  return { ...loaded, thing: asLive(loaded.thing), parent: asLive(loaded.parent) };
+function live<T extends JudgedThing>(loaded: T): T {
+  return { ...loaded, thing: asLive(loaded.thing), parent: asLive(loaded.parent ?? null) };
 }
 
 /* ------------------------------------------------------------------------------ register */
@@ -259,6 +307,14 @@ function live(loaded: LoadedThing): LoadedThing {
  * `consents/register`: the owner of the used thing gives, everybody else asks. The token names
  * the person; it is the one place where a product takes another product's word for a click (3.3).
  * All items or none.
+ *
+ * What an item is made from has owners of its own (24j.4). Each source that keeps somebody of the
+ * circle out is asked for by the same call, in the same slot, and is an item of the answer. So is
+ * each source without a consent when `usedBy` can work without a starter, who could stand in.
+ *
+ * Where nobody has to be asked, because the whole circle may use the thing already, that is what is
+ * stored, together with the circle (24k.5) and the scope of the slot (24l.2): a run without a starter
+ * lives on it. `covered` stays the answer.
  */
 export async function registerConsents(
   tx: SqlExecutor,
@@ -292,7 +348,7 @@ export async function registerConsents(
           ? typeof item.requestedLevel === "string" && LEVELS.includes(item.requestedLevel)
           : item.requestedLevel === undefined),
     ) &&
-    new Set(items.map((item) => placeKey(item))).size === items.length;
+    new Set(items.map((item) => consentPlace(item))).size === items.length;
   if (!fits) return VALIDATION();
   if (items.some((item) => !knows(registry, item.type))) return NOT_FOUND();
 
@@ -304,7 +360,7 @@ export async function registerConsents(
   // First every check, so that a refusal leaves nothing behind. Locked in one order.
   const locked = new Map<string, LoadedThing>();
   const askOnly = new Set<string>();
-  const order = [...items].sort((a, b) => (placeKey(a) < placeKey(b) ? -1 : 1));
+  const order = [...items].sort((a, b) => (consentPlace(a) < consentPlace(b) ? -1 : 1));
   for (const item of order) {
     const key = `${item.type}\n${item.id}`;
     let loaded = locked.get(key);
@@ -324,7 +380,7 @@ export async function registerConsents(
       if (!(await holds(tx, present, org, body.usedBy, item))) {
         return level === null ? NOT_FOUND() : refuse(403, "FORBIDDEN");
       }
-      askOnly.add(placeKey(item));
+      askOnly.add(consentPlace(item));
     }
     if (item.slot === ENTRY_CONSENT) {
       const wanted = item.requestedLevel as StoredLevel;
@@ -336,6 +392,41 @@ export async function registerConsents(
     }
   }
 
+  const gapsOf = (item: Item, consents: readonly AccessConsent[]): ConsentGap[] => {
+    const { thing, parent } = live(locked.get(`${item.type}\n${item.id}`) as LoadedThing);
+    const mine = ({ ref, slotOrKind, givenAt }: AccessConsent): boolean =>
+      givenAt !== null && ref.type === item.type && ref.id === item.id && slotOrKind === item.slot;
+    const entry = item.slot === ENTRY_CONSENT;
+    return consentGaps({
+      used: thing,
+      usedParent: parent,
+      usedBy: body.usedBy,
+      circle: body.circle,
+      live: consents.find(mine) ?? null,
+      consents,
+      min: entry ? "see" : "use",
+      entry,
+    });
+  };
+  const owned = (item: Item): boolean => {
+    const { thing, parent } = live(locked.get(`${item.type}\n${item.id}`) as LoadedThing);
+    return levelOf(thing, org, caller, parent) === "owner";
+  };
+  /** For whom the owner of the thing has to be asked. Nobody, when he is the one who calls. */
+  const toAsk = (item: Item): readonly string[] =>
+    owned(item) ? [] : (gapsOf(item, present).find((gap) => !gap.source)?.ask ?? []);
+
+  // The last checks, still before the first write: an entry that is about to be given changes a list,
+  // so the product may refuse it like a share in the dialog (24m.7).
+  for (const item of order) {
+    if (item.slot !== ENTRY_CONSENT || askOnly.has(consentPlace(item))) continue;
+    if (toAsk(item).length > 0) continue;
+    const ref: ThingRef = { type: item.type, id: item.id, organisationId: org };
+    if (await stands(tx, present, ref, body.usedBy, body.circle, item.requestedLevel as StoredLevel)) continue;
+    const no = await refusedByProduct({ tx, ref, registry }, { operation: "patch", wider: true });
+    if (no !== null) return no;
+  }
+
   const save = consentSave(tx, registry, caller, now);
   const results = new Map<string, "given" | "asked" | "covered">();
   const asked: AskedConsent[] = [];
@@ -345,21 +436,19 @@ export async function registerConsents(
     const ref: ThingRef = { type: item.type, id: item.id, organisationId: org };
     const isEntry = item.slot === ENTRY_CONSENT;
     const key = { ref, usedBy: body.usedBy, slotOrKind: item.slot };
-    const its = present.filter(
-      (consent) => consent.ref.type === item.type && consent.ref.id === item.id && consent.slotOrKind === item.slot,
-    );
-    const need = consentNeeded({
-      used: thing,
-      usedParent: parent,
-      usedBy: body.usedBy,
-      actor: caller,
-      circle: body.circle,
-      live: its.find((consent) => consent.givenAt !== null) ?? null,
-      min: isEntry ? "see" : "use",
-    });
-    if (need.needed) {
+    const byOwner = owned(item);
+    const ask = toAsk(item);
+    const its = present.filter((row) => consentPlace(placeOfRow(row)) === consentPlace(item));
+    const noted = its.some(isNobodyAsked);
+    if (!isEntry && worksAlone(body.usedBy) && (noted || (!byOwner && !its.some((row) => row.givenAt !== null)))) {
+      // Who may not use the thing himself opens nothing: his scope goes into the question alone, and the
+      // run keeps the stored one until the owner agreed.
+      const scope = askOnly.has(consentPlace(item)) ? undefined : item.scope;
+      await noteNobodyAsked(tx, key, wholeCircleMayUse({ thing, parent }, body.circle) ? body.circle : null, scope, now);
+    }
+    if (ask.length > 0) {
       const question = await askConsent(tx, key, {
-        circle: isEntry ? body.circle : need.missing,
+        circle: isEntry ? body.circle : ask,
         scope: item.scope,
         requestedLevel: isEntry ? (item.requestedLevel as StoredLevel) : null,
         requestedBy: person,
@@ -367,11 +456,11 @@ export async function registerConsents(
       });
       await recordConsentChanges(save, question.changes);
       for (const { consent } of question.changes) asked.push({ consent, owner: askedOwner(loaded) });
-      results.set(placeKey(item), "asked");
+      results.set(consentPlace(item), "asked");
       continue;
     }
-    if (askOnly.has(placeKey(item)) || (!isEntry && need.reason !== "owner")) {
-      results.set(placeKey(item), "covered");
+    if (askOnly.has(consentPlace(item)) || (!isEntry && !byOwner)) {
+      results.set(consentPlace(item), "covered");
       continue;
     }
     const changes = await giveConsent(tx, key, {
@@ -388,22 +477,59 @@ export async function registerConsents(
       const level = item.requestedLevel as StoredLevel;
       changed = (await writeEntry(tx, registry, ref, body.usedBy, level, person, now)) || changed;
     }
-    results.set(placeKey(item), changed ? "given" : "covered");
+    results.set(consentPlace(item), changed ? "given" : "covered");
   }
+
+  // Now what the items are made from, with the rows as they are after the items themselves.
+  const after = await loadConsentsOf(tx, org, body.usedBy);
+  const sent = new Set(items.map(consentPlace));
+  const behind = new Map<string, { place: Place; one: JudgedThing; ask: Set<string> }>();
+  for (const item of order) {
+    for (const gap of gapsOf(item, after)) {
+      const place = placeOfGap(gap, item.slot);
+      const key = consentPlace(place);
+      if (!gap.source || (gap.ask.length === 0 && !gap.run)) continue;
+      // Sent as well: "covered" was said of the circle, and a run still needs the yes.
+      if (sent.has(key) && !(gap.run && results.get(key) === "covered")) continue;
+      const found = behind.get(key) ?? { place, one: live<JudgedThing>(gap), ask: new Set<string>() };
+      behind.set(key, found);
+      for (const principal of gap.ask) found.ask.add(principal);
+    }
+  }
+  for (const [name, { place, one, ask }] of behind) {
+    const key = { ref: { type: place.type, id: place.id, organisationId: org }, usedBy: body.usedBy, slotOrKind: place.slot };
+    // The scope of an item is in the words of that thing, so it says nothing about a source.
+    if (levelOf(one.thing, org, caller, one.parent) === "owner") {
+      const given = { circle: body.circle, givenBy: person, requestedBy: person, origin: "person" as const, now };
+      await recordConsentChanges(save, await giveConsent(tx, key, given));
+      results.set(name, "given");
+      continue;
+    }
+    results.set(name, "asked");
+    // Only a run waits: one open question is enough, for whomever it was asked.
+    if (ask.size === 0 && isAsked(after, key)) continue;
+    const circle = ask.size === 0 ? body.circle : [...ask];
+    const question = await askConsent(tx, key, { circle, requestedLevel: null, requestedBy: person, now, asSource: !sent.has(name) });
+    await recordConsentChanges(save, question.changes);
+    for (const { consent } of question.changes) asked.push({ consent, owner: askedOwner(one) });
+  }
+  await endFormerSources(tx, registry, { organisationId: org, usedBy: body.usedBy, named: items, now });
   return {
     ok: true,
     asked,
     answer: {
-      items: items.map((item) => ({
+      items: [...items, ...[...behind.values()].map(({ place }) => place).filter((place) => !sent.has(consentPlace(place)))].map((item) => ({
         ref: { product: registry.productKey, type: item.type, id: item.id },
         slot: item.slot,
-        result: results.get(placeKey(item)) as "given" | "asked" | "covered",
+        result: results.get(consentPlace(item)) as "given" | "asked" | "covered",
       })),
     },
   };
 }
 
-/** Is this place live already for the using thing, with at least the level that is asked for? */
+type Item = ConsentsRegisterBody["items"][number];
+
+/** Is this place filled already for the using thing, with at least the level that is asked for? */
 async function holds(
   tx: SqlExecutor,
   present: readonly AccessConsent[],
@@ -412,13 +538,29 @@ async function holds(
   item: ConsentsRegisterBody["items"][number],
 ): Promise<boolean> {
   const live = present.some(
-    ({ ref, slotOrKind, givenAt }) =>
-      givenAt !== null && ref.type === item.type && ref.id === item.id && slotOrKind === item.slot,
+    (row) => (row.givenAt !== null || isNobodyAsked(row)) && consentPlace(placeOfRow(row)) === consentPlace(item),
   );
   if (!live || item.requestedLevel === undefined) return live;
   const entries = await loadEntries(tx, { type: item.type, id: item.id, organisationId });
   const has = entries.find((entry) => entry.principal === usedBy);
   return has !== undefined && RANK[has.level] >= RANK[item.requestedLevel];
+}
+
+/** Is the entry there with this level already, agreed to for all of the circle? Then giving it changes nothing. */
+async function stands(
+  tx: SqlExecutor,
+  present: readonly AccessConsent[],
+  ref: ThingRef,
+  usedBy: string,
+  circle: readonly string[],
+  level: StoredLevel,
+): Promise<boolean> {
+  const live = present.find(
+    (row) => row.givenAt !== null && row.slotOrKind === ENTRY_CONSENT && row.ref.type === ref.type && row.ref.id === ref.id,
+  );
+  if (live === undefined || !circle.every((principal) => live.circle.includes(principal))) return false;
+  const has = (await loadEntries(tx, ref)).find((entry) => entry.principal === usedBy);
+  return has !== undefined && RANK[has.level] >= RANK[level];
 }
 
 /** A new question, for the message to the owner (`usedByLabel` goes into it and is not stored). */
@@ -451,42 +593,6 @@ async function writeEntry(
 
 /* ----------------------------------------------------------------------------------- end */
 
-/** Ends rows and, for `entry`, takes the entry off in the same transaction (12.3). */
-async function finish(
-  tx: SqlExecutor,
-  registry: AccessRegistry,
-  caller: Caller | { system: true; service: "consent"; organisationId: string },
-  consents: readonly AccessConsent[],
-  reason: ConsentEndReason,
-  now: Date,
-): Promise<number> {
-  const save = consentSave(tx, registry, caller, now);
-  const changes = await endRows(tx, consents, reason, save.actor.personUserId, now);
-  await recordConsentChanges(save, changes);
-  for (const { consent } of changes) {
-    if (consent.slotOrKind !== ENTRY_CONSENT || consent.givenAt === null) continue;
-    if (!knows(registry, consent.ref.type)) continue;
-    const result = await writeAccess(tx, registry, {
-      ref: consent.ref,
-      caller: {
-        system: true,
-        service: "consent",
-        organisationId: consent.ref.organisationId,
-        actorUserId: save.actor.personUserId,
-      },
-      now,
-      op: "system",
-      remove: [consent.usedBy],
-      reason: "consent",
-    });
-    // The thing is gone: so is its entry, and the reconcile job clears what is left.
-    if (!result.ok && result.code !== "NOT_FOUND") {
-      throw new Error(`The entry of an ended consent was not removed: ${result.code}`);
-    }
-  }
-  return changes.length;
-}
-
 /** `consents/end`: the using thing, one slot, or one used thing is gone. The same call twice ends nothing. */
 export async function endConsentsFor(
   tx: SqlExecutor,
@@ -513,9 +619,8 @@ export async function endConsentsFor(
     const [type, id] = key.split("\n") as [string, string];
     if (knows(registry, type)) await lockThing(tx, registry, { type, id, organisationId });
   }
-  const now = (await loadConsentsOf(tx, organisationId, body.usedBy as string)).filter(wanted);
   const system = { system: true, service: "consent", organisationId } as const;
-  const ended = await finish(tx, registry, system, now, "unused", input.now ?? new Date());
+  const ended = await leaveSlots(tx, registry, system, { usedBy: body.usedBy as string, slot, ref: about, now: input.now ?? new Date() });
   return { ok: true, answer: { ended } };
 }
 
@@ -612,8 +717,12 @@ export async function decideConsent(
   if (consent.givenAt !== null || consent.endedAt !== null) return refuse(409, "ALREADY_DECIDED");
   const now = input.now ?? new Date();
   if (!input.approve) {
-    await finish(tx, registry, caller, [consent], "declined", now);
+    await finishConsents(tx, registry, caller, [consent], "declined", now);
     return { ok: true, consent: { ...consent, endedAt: now }, changed: true };
+  }
+  if (consent.slotOrKind === ENTRY_CONSENT) {
+    const no = await refusedByProduct({ tx, ref: consent.ref, registry }, { operation: "decide-request", wider: true });
+    if (no !== null) return no;
   }
   const changes = await giveConsent(tx, consent, {
     circle: consent.circle,
@@ -644,6 +753,6 @@ export async function endConsent(
   if ("ok" in consent) return consent;
   if (consent.endedAt !== null) return { ok: true, consent, changed: false };
   const now = input.now ?? new Date();
-  await finish(tx, registry, caller, [consent], "owner", now);
+  await finishConsents(tx, registry, caller, [consent], "owner", now);
   return { ok: true, consent: { ...consent, endedAt: now }, changed: true };
 }

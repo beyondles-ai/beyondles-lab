@@ -39,6 +39,10 @@ export interface AccessThing {
   deletedBy: string | null;
   lockedAt: Date | null;
   purgeAfter: Date | null;
+  /** 5.4: only for a type that declares `sources`. `null` = not loaded, and then the rule throws. */
+  sources?: ReadonlyArray<{ thing: AccessThing; parent?: AccessThing | null } | null> | null;
+  /** 24m.6: at rest. Only its owner and the managers of its place get in, whatever its list says. */
+  held?: true;
 }
 
 export interface EntryInput {
@@ -91,6 +95,27 @@ export interface RegisteredType {
   readonly idType: "text" | "uuid";
   readonly usable: boolean;
   readonly parent?: { type: string; column: string; required: boolean };
+  /** 5.4: set for a type that is made from other things. The kit only asks whether it is there. */
+  readonly sources?: unknown;
+  /** 24m.6: the product's own column that says a thing is at rest. Any text in it does. */
+  readonly heldColumn?: string;
+  /** 24b.3. The kit tells a type about a consent it wrote, like the package does. */
+  readonly hooks?: { onConsentChanged?(tx: SqlExecutor, consent: SlotConsent): Promise<void> };
+}
+/** `AccessConsent` of the package. */
+export interface SlotConsent {
+  id: string;
+  ref: ThingRef;
+  usedBy: string;
+  slotOrKind: string;
+  scope: Record<string, unknown>;
+  circle: readonly string[];
+  requestedLevel: StoredLevel | null;
+  requestedBy: string | null;
+  givenBy: string | null;
+  givenAt: Date | null;
+  origin: EntryOrigin;
+  endedAt: Date | null;
 }
 export interface AccessRegistry {
   readonly productKey: string;
@@ -137,7 +162,13 @@ export interface AccessRule {
   parsePrincipal(value: unknown): { principal: string; kind: string; organisationId: string | null } | null;
   placeOf(registry: AccessRegistry, orgId: string): string;
   circleOf(thing: { ownerUserId: string | null; managedBy: string | null; entries: readonly EntryInput[] }): string[];
-  accessKeysOf(input: { ownerUserId: string | null; managedBy: string | null; entries: readonly AccessEntry[] }): string[];
+  accessKeysOf(input: {
+    ownerUserId: string | null;
+    managedBy: string | null;
+    entries: readonly AccessEntry[];
+    /** 24m.6: at rest itself, or inside a container that is. */
+    held?: boolean;
+  }): string[];
   levelOf(thing: AccessThing, orgId: string, caller: Caller, parent?: AccessThing | null): Level | null;
   inTrashView(thing: AccessThing, orgId: string, caller: Caller, parent?: AccessThing | null): boolean;
   isPublic(
@@ -169,6 +200,7 @@ export interface AccessRule {
       labPrincipals?: LabPrincipals;
       adminLikeGroups?: readonly string[];
       coveredCapability?(orgId: string, capabilityId: string, starter: readonly string[]): Promise<boolean>;
+      oldSightWithoutPerson?: boolean;
     },
   ): Promise<Caller>;
   coveredCapability(
@@ -222,13 +254,30 @@ export interface AccessAlso {
 }
 export type AccessRequirement =
   | { kind: "thing"; type: string; level: MinLevel; idParam: string; also?: readonly AccessAlso[] }
-  | { kind: "list"; type: string; level: StoredLevel }
+  | { kind: "list"; type: string; level: StoredLevel; inside?: AccessAlso }
   | { kind: "create"; type: string; inside?: AccessAlso }
   | { kind: "role"; needs: "org-admin" | "product-admin" | "team-manager" | "lab-group"; group?: string }
   | { kind: "person" }
   | { kind: "public"; type: string; level: "see" | "use" }
   | { kind: "service"; callers: readonly string[] }
   | { kind: "open"; reason: string };
+
+/**
+ * What a function names an id for: its thing, or the thing it creates or lists something IN.
+ * `null` for everything else.
+ */
+export function askedAbout(access: AccessRequirement): { type: string; level: MinLevel; idParam: string } | null {
+  if (access.kind === "thing") return access;
+  return (access.kind === "create" || access.kind === "list") && access.inside !== undefined ? access.inside : null;
+}
+
+/** `ScopeFallback` of the module `doors`: what a token without scopes may do in this product. */
+export interface ScopeFallback {
+  /** A person stands behind it. */
+  all: readonly string[];
+  /** Nobody does: an agent of a team or of the company, a service. */
+  withoutPerson: readonly string[];
+}
 
 /** `FunctionEntry` of the module `doors`, as far as the kit reads it. */
 export interface ManifestEntry {
@@ -278,6 +327,14 @@ export async function readThing(
     thing,
     parent: above === null ? null : rule.thingFromRow(registry, declared.parent.type, above, ref.organisationId),
   };
+}
+
+/** The columns the rule reads of a type, and no others: no title is ever read with them. */
+export function columnsOf({ columns, parent, heldColumn }: RegisteredType): string[] {
+  const names = new Set(Object.values(columns).filter((name): name is string => name !== null));
+  if (parent !== undefined) names.add(parent.column);
+  if (heldColumn !== undefined) names.add(heldColumn);
+  return [...names];
 }
 
 export function typeOf(registry: AccessRegistry, type: string): RegisteredType {

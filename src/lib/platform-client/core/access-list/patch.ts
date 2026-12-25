@@ -15,7 +15,7 @@ import {
   needsEntryConsent,
   sortedCircle,
 } from "./consents";
-import { accessKeysOf, levelOf } from "./levels";
+import { accessKeysOf, asReleased, atRest, levelOf } from "./levels";
 import { P, parsePrincipal } from "./principals";
 import { allowedLevel, levelsOffered, placeOf, typeOf } from "./registry";
 import {
@@ -182,6 +182,13 @@ export interface EntryChange {
   reason?: string;
 }
 
+/**
+ * 24m.6, in `after` of every event about a list. `held`: written while the thing was at rest, so it
+ * gave nobody anything and nobody hears of it. `first`: the list as the first release opened it.
+ * `waiting`: the entry was only waiting for a yes (12.2) and never on the list.
+ */
+export type EventMark = { held?: true; first?: true; waiting?: true };
+
 function bytes(value: unknown): number {
   return value === null ? 0 : new TextEncoder().encode(JSON.stringify(value)).length;
 }
@@ -211,7 +218,7 @@ export function packed<T>(items: readonly T[], build: (part: T[]) => PlannedEven
  * The events of the changed entries of one save (16.5): one per entry, from 20 entries on
  * packed by action into events of at most 4 KB. Every principal is named in both forms.
  */
-export function entryEvents(changes: readonly EntryChange[]): PlannedEvent[] {
+export function entryEvents(changes: readonly EntryChange[], mark: EventMark = {}): PlannedEvent[] {
   const groups = new Map<string, { action: AccessEventAction; reason?: string; changes: EntryChange[] }>();
   for (const change of changes) {
     if (change.before === change.after) continue;
@@ -232,7 +239,7 @@ export function entryEvents(changes: readonly EntryChange[]): PlannedEvent[] {
   }
   const pack = changes.length >= PACK_FROM;
   return [...groups.values()].flatMap(({ action, reason, changes: group }): PlannedEvent[] => {
-    const why = reason === undefined ? {} : { reason };
+    const why = { ...mark, ...(reason === undefined ? {} : { reason }) };
     if (pack) {
       const items = group.map((change) => ({
         principal: change.principal,
@@ -305,21 +312,24 @@ export function withList(thing: AccessThing, state: ListState): AccessThing {
   };
 }
 
-/** Who gained and who lost something, inherited entries and `public` included. */
+/** Who gained and who lost something, inherited entries and `public` included. `changed`: the thing with the list `after`, when it is there already. */
 export function compareLists(
   thing: AccessThing,
   before: ListState,
   after: ListState,
   parentBefore: AccessThing | null,
   parentAfter: AccessThing | null = parentBefore,
+  changed: AccessThing = withList(thing, after),
 ): { widened: boolean; narrowed: boolean } {
-  const ranks = (state: ListState, parent: AccessThing | null): Map<string, number> => {
-    const list = listedPrincipals(withList(thing, state), parent);
+  const ranks = (state: ListState, parent: AccessThing | null, listed: AccessThing): Map<string, number> => {
+    const list = listedPrincipals(listed, parent);
+    // At rest it is not on the internet either (24m.6).
+    if (atRest(listed, parent)) return list;
     for (const entry of state.entries) if (entry.principal === P.public) list.set(P.public, RANK[entry.level]);
     return list;
   };
-  const old = ranks(before, parentBefore);
-  const now = ranks(after, parentAfter);
+  const old = ranks(before, parentBefore, withList(thing, before));
+  const now = ranks(after, parentAfter, changed);
   let widened = false;
   let narrowed = false;
   for (const principal of new Set([...old.keys(), ...now.keys()])) {
@@ -353,12 +363,17 @@ export function holdsBack(item: UsedByAnswer, principals: ReadonlySet<string>): 
   return item.status !== "covered" && !item.actorIsOwner && item.principals.some((name) => principals.has(name));
 }
 
-/** `details` of `409 CONSENT_REQUIRED`: whose yes is missing, never for whom. */
-export function consentRequired(items: readonly UsedByAnswer[]): Record<string, unknown> {
-  const waitingFor = new Map(
+/** The things whose owners have to agree, each once: one source may stand behind several slots. */
+function waitingOn(items: readonly UsedByAnswer[]): PendingConsent["waitingFor"] {
+  const things = new Map(
     items.map((item) => [`${item.ref.product}/${item.ref.type}/${item.ref.id}`, { ref: item.ref, ownerName: item.ownerName }]),
   );
-  return { waitingFor: [...waitingFor.values()] };
+  return [...things.values()];
+}
+
+/** `details` of `409 CONSENT_REQUIRED`: whose yes is missing, never for whom. */
+export function consentRequired(items: readonly UsedByAnswer[]): Record<string, unknown> {
+  return { waitingFor: waitingOn(items) };
 }
 
 /** The warnings of 13.8 the person has not confirmed. */
@@ -389,6 +404,19 @@ export function checkRefusal(
     return { status: 400, code: "PRINCIPAL_UNKNOWN", details: { principal } };
   }
   return null;
+}
+
+/** The thing and its parent as they are once nothing is at rest any more (24m.6). Otherwise as they came. */
+export function releasedPair({ thing, entries, parent }: Pick<PlanAccessChangeInput, "thing" | "entries" | "parent">): {
+  thing: AccessThing;
+  parent: AccessThing | null;
+} {
+  const above = parent?.thing ?? null;
+  if (!atRest(thing, above)) return { thing, parent: above };
+  return {
+    thing: asReleased(thing, entries),
+    parent: parent !== null && parent.thing.held === true ? asReleased(parent.thing, parent.entries) : above,
+  };
 }
 
 /* ------------------------------------------------------------------------------ the plan */
@@ -432,6 +460,11 @@ export function planAccessChange(input: PlanAccessChangeInput): PlanAccessChange
     return refuse(400, "VALIDATION", { member: "slotChoices" });
   }
 
+  // At rest the list is stored and gives nobody anything (24m.6). Everything is checked for the day
+  // it is released: whoever comes in then was checked and agreed to like anybody else.
+  const mark: EventMark = atRest(thing, parent) ? { held: true } : {};
+  const { thing: free, parent: freeParent } = releasedPair(input);
+
   const current = new Map(input.entries.map((entry) => [entry.principal, entry]));
   const next = new Map<string, EntryInput>(
     input.entries.map(({ principal, level: has }) => [principal, { principal, level: has }]),
@@ -474,7 +507,7 @@ export function planAccessChange(input: PlanAccessChangeInput): PlanAccessChange
   if (patch.inherits === true && !thing.inherits && parent !== null) {
     inherits = true;
     const keep = new Set(patch.keep);
-    const above = listedPrincipals(parent, null);
+    const above = listedPrincipals(freeParent as AccessThing, null);
     for (const principal of [...next.keys()]) {
       if (principal === P.public || keep.has(principal)) continue;
       next.delete(principal);
@@ -486,8 +519,9 @@ export function planAccessChange(input: PlanAccessChangeInput): PlanAccessChange
     }
   }
   const ownerPrincipal = owner.ownerUserId === null ? null : P.user(owner.ownerUserId);
-  // The owner needs no entry beside his ownership.
-  if (ownerPrincipal !== null && owner.ownerUserId !== thing.ownerUserId && next.delete(ownerPrincipal)) {
+  // The owner needs no entry beside his ownership, also not as the owner of the parent (24u.2).
+  const ownEntry = owner.ownerUserId !== thing.ownerUserId || !current.has(ownerPrincipal ?? "");
+  if (ownerPrincipal !== null && ownEntry && next.delete(ownerPrincipal)) {
     reasons.set(ownerPrincipal, "owner");
   }
 
@@ -535,7 +569,7 @@ export function planAccessChange(input: PlanAccessChangeInput): PlanAccessChange
   }
 
   // 6. The platform knows them. Lowering and removing never asks.
-  const inherited = gainedThroughParent(thing, { inherits: thing.inherits, parent }, { inherits, parent });
+  const inherited = gainedThroughParent(free, { inherits: thing.inherits, parent: freeParent }, { inherits, parent: freeParent });
   // Whoever stands on the parent was checked there. Only the setting of the company is about THIS
   // thing: who may not share with the whole company may not do it by a switch either.
   const company = inherited.filter((principal) => principal === P.org(thing.organisationId));
@@ -560,9 +594,7 @@ export function planAccessChange(input: PlanAccessChangeInput): PlanAccessChange
   const pendingEntries: EntryInput[] = [];
   const pending: PendingConsent[] = [];
   const waitsFor = (principal: string): PendingConsent["waitingFor"] =>
-    (input.used ?? [])
-      .filter((item) => item.by === undefined && holdsBack(item, new Set([principal])))
-      .map((item) => ({ ref: item.ref, ownerName: item.ownerName }));
+    waitingOn((input.used ?? []).filter((item) => item.by === undefined && holdsBack(item, new Set([principal]))));
   const waits = (entry: EntryInput): boolean => {
     const waitingFor = waitsFor(entry.principal);
     if (waitingFor.length === 0) return false;
@@ -588,10 +620,10 @@ export function planAccessChange(input: PlanAccessChangeInput): PlanAccessChange
       ...(known?.circle ?? []),
       ...(known?.ownerUserId ? [P.user(known.ownerUserId)] : []),
     ]);
-    const now = withList(thing, { ...owner, inherits, entries: [...next.values()] });
+    const now = withList(free, { ...owner, inherits, entries: [...next.values()] });
     const need = consentNeeded({
       used: now,
-      usedParent: parent,
+      usedParent: freeParent,
       usedBy: entry.principal,
       actor: caller,
       circle,
@@ -634,7 +666,7 @@ export function planAccessChange(input: PlanAccessChangeInput): PlanAccessChange
       if (next.delete(target.principal)) reasons.set(target.principal, "owner");
       newInCircle.push(target.principal);
       const its = (input.used ?? []).filter((item) => holdsBack(item, new Set([target.principal])));
-      const waitingFor = its.map((item) => ({ ref: item.ref, ownerName: item.ownerName }));
+      const waitingFor = waitingOn(its);
       // An owner cannot wait. Until the answer the second gate refuses him the used thing (12.4).
       if (waitingFor.length > 0) pending.push({ principal: target.principal, level: "change", waitingFor });
     }
@@ -646,7 +678,8 @@ export function planAccessChange(input: PlanAccessChangeInput): PlanAccessChange
   // 8. What the person has to confirm.
   const after: ListState = { ...owner, inherits, entries: [...next.values()] };
   const warnings: PreviewWarning[] = [...(input.warnings ?? [])];
-  if (levelOf(withList(thing, after), thing.organisationId, caller, parent) === null) {
+  const changed = withList(thing, after);
+  if (levelOf(changed, thing.organisationId, caller, parent) === null) {
     warnings.push({ kind: "loses_access", needsConfirm: true });
   }
   const adds = raised.length > 0 || publicRaised || inherited.length > 0;
@@ -695,7 +728,7 @@ export function planAccessChange(input: PlanAccessChangeInput): PlanAccessChange
   }
 
   const ownerChanged = owner.ownerUserId !== thing.ownerUserId || owner.managedBy !== thing.managedBy;
-  const { widened, narrowed } = compareLists(thing, before, after, parent);
+  const { widened, narrowed } = compareLists(thing, before, after, parent, parent, changed);
   const events: PlannedEvent[] = [];
   if (inherits !== thing.inherits) {
     events.push({
@@ -713,7 +746,7 @@ export function planAccessChange(input: PlanAccessChangeInput): PlanAccessChange
   }
   const publicNow = (next.get(P.public)?.level ?? null) as "see" | "use" | null;
   if (publicNow !== publicBefore) {
-    events.push({ action: "access.public_changed", before: { level: publicBefore }, after: { level: publicNow } });
+    events.push({ action: "access.public_changed", before: { level: publicBefore }, after: { level: publicNow, ...mark } });
   }
   const principals = [...new Set([...current.keys(), ...next.keys()])].filter((name) => name !== P.public);
   events.push(
@@ -726,6 +759,7 @@ export function planAccessChange(input: PlanAccessChangeInput): PlanAccessChange
           ...(reasons.has(principal) ? { reason: reasons.get(principal) as string } : {}),
         }))
         .filter((change) => change.before !== change.after),
+      mark,
     ),
   );
 
@@ -814,7 +848,8 @@ export function ownershipForCreate(
     throw noRule("Only a job of a product creates something for a named person.");
   }
 
-  const company: EntryInput[] = input.companyWideToday === true ? [{ principal: P.org(org), level: "change" }] : [];
+  const everybody: EntryInput = { principal: P.org(org), level: declared.companyLevelAtCreate ?? "change" };
+  const company: EntryInput[] = input.companyWideToday === true ? [everybody] : [];
   switch (caller.callerKind) {
     case "human":
     case "via":
@@ -822,7 +857,7 @@ export function ownershipForCreate(
       return make({ person: caller.personUserId }, []);
 
     case "run":
-      return forRun(caller, input, place, make);
+      return forRun(caller, input, place, everybody, make);
 
     case "service": {
       const job = caller.principals.map(parsePrincipal).find((principal) => principal?.kind === "svc");
@@ -858,6 +893,7 @@ function forRun(
   caller: Caller,
   input: OwnershipInput,
   place: string,
+  everybody: EntryInput,
   make: (who: { person: string | null } | { group: string }, entries: EntryInput[]) => Ownership,
 ): Ownership {
   const org = caller.organisationId;
@@ -873,7 +909,7 @@ function forRun(
     if (!team || team.id === null) throw noRule("This old agent has no team.");
     return make({ group: P.teamManagers(team.id) }, [{ principal: team.principal, level: "change" }]);
   }
-  if (reach === "agt:organisation") return make({ group: place }, [{ principal: P.org(org), level: "change" }]);
+  if (reach === "agt:organisation") return make({ group: place }, [everybody]);
 
   if (caller.capabilityId === null) throw noRule("This run has no capability.");
   const capability: EntryInput = { principal: P.cap(caller.capabilityId), level: "change" };
@@ -898,7 +934,7 @@ function forRun(
   }
   if (input.circle === null) return make(who, [capability]);
   if (owner === null || input.circle.companyShare === true) {
-    return make(who, [capability, { principal: P.org(org), level: "change" }]);
+    return make(who, [capability, everybody]);
   }
   // Results are never visible to more people than the capability itself.
   const own = input.circle.entries.filter((entry) => {

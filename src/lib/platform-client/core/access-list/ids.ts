@@ -1,8 +1,11 @@
 /**
  * Lists that stay fast (SPEC-access-core 9.5). The ids are an ADDITION to `whereAccess`: a
- * mistake here can hide something, but never show it.
+ * mistake here can hide something, but never show it. For a type that declares `sources` they are
+ * the only list that is right: `whereAccess` and `sqlAccess` do not know what a thing is made from.
  */
+import { loadThings } from "./executor";
 import { quoteIdentifier, sqlAccess } from "./filters";
+import { levelJudge, reaches } from "./levels";
 import { typeOf } from "./registry";
 import {
   AccessUsageError,
@@ -15,11 +18,45 @@ import {
 } from "./types";
 
 const DEFAULT_CAP = 2_000;
+/** Things judged with their sources in one go, so that a long list does not lie in memory whole. */
+const JUDGED_AT_ONCE = 1_000;
+
+/**
+ * Of these ids the ones this caller has at least `min` on, in the order they came in. Every thing
+ * is loaded with its parent and its sources and judged by the rule of `can`, so the answer is that of a single
+ * read. For ids that come from somewhere else: a search store, or a query of the product.
+ */
+export async function judgedIds(
+  tx: SqlExecutor,
+  registry: AccessRegistry,
+  type: string,
+  orgId: string,
+  caller: Caller,
+  min: MinLevel,
+  ids: readonly string[],
+): Promise<string[]> {
+  const right: string[] = [];
+  for (let from = 0; from < ids.length; from += JUDGED_AT_ONCE) {
+    const some = ids.slice(from, from + JUDGED_AT_ONCE);
+    const things = await loadThings(tx, registry, type, orgId, some);
+    // One judge for the things loaded together: a source many of them share is judged once.
+    const judge = levelJudge(orgId, caller);
+    for (const id of some) {
+      const loaded = things.get(id);
+      if (loaded !== undefined && reaches(judge(loaded.thing, loaded.parent), min)) right.push(id);
+    }
+  }
+  return right;
+}
 
 /**
  * The ids this caller has at least `min` on, or `null` when there are more than `cap`. Two
  * branches: a key on the thing itself, and a key on the parent of a thing that inherits. An
  * empty list is an empty list, never "no filter".
+ *
+ * Of a type that declares `sources` every id found is judged once more, with them (5.4). `cap`
+ * does not count there and the answer is never `null`: `null` sends the list to the filter alone,
+ * and the filter would show what the sources forbid.
  */
 export async function accessIds(
   tx: SqlExecutor,
@@ -74,6 +111,10 @@ export async function accessIds(
       ` UNION SELECT ${id} FROM ${parentTable} JOIN ${table} ON ${on}` +
       ` WHERE ${inherited.text} AND "t".${quoteIdentifier(declared.columns.inherits)} AND ${live("t", declared.columns, orgParam)}`;
   }
+  if (declared.sources !== undefined) {
+    const found = await tx.query<{ id: string }>(text, params);
+    return judgedIds(tx, registry, type, orgId, caller, min, found.map((row) => row.id));
+  }
   const rows = await tx.query<{ id: string }>(`${text} LIMIT ${cap + 1}`, params);
   return rows.length > cap ? null : rows.map((row) => row.id);
 }
@@ -82,7 +123,8 @@ export async function accessIds(
  * `accessIds` in a short transaction of its own, with the two settings that make Postgres use
  * the index over the keys. They end with the transaction, so no other query ever sees them.
  *
- * `ids`: add `id: { in: ids }` to `whereAccess`. `filter`: `whereAccess` alone.
+ * `ids`: add `id: { in: ids }` to `whereAccess`. `filter`: `whereAccess` alone. A type that
+ * declares `sources` always gets `ids`, however many there are.
  */
 export async function listPlan(
   run: RunInTransaction,

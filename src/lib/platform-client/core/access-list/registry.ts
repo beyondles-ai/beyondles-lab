@@ -17,6 +17,7 @@ import {
   type PrincipalKind,
   type RegisteredType,
   type StoredLevel,
+  type ThingRef,
   type ThingType,
 } from "./types";
 
@@ -130,12 +131,111 @@ function checkCompanyKeys(keys: CompanyKeys | null | undefined): void {
   }
 }
 
+/** 24m.6. A column of the rule itself in its place would be read as "at rest", or be overwritten by `hold`. */
+function checkHeld(name: string, type: ThingType, columns: Readonly<ColumnMap>): void {
+  if (type.heldColumn === undefined) return;
+  if (!isText(type.heldColumn)) throw wrong(`Type ${name}: heldColumn is the name of a column.`);
+  if (Object.values(columns).includes(type.heldColumn)) {
+    throw wrong(`Type ${name}: heldColumn has to be a column of its own.`);
+  }
+  // Every filter reads the keys of the parent while a thing inherits. They cannot say that this
+  // one part of it is at rest, so a list would show what the rule refuses.
+  if (type.parent !== undefined) {
+    throw wrong(`Type ${name}: a contained thing is held with its ${type.parent.type}, so it has no heldColumn.`);
+  }
+}
+
+/** 24m.7, 24m.8 */
+function checkChanges(name: string, type: ThingType): void {
+  if (type.beforeChange !== undefined && typeof type.beforeChange !== "function") {
+    throw wrong(`Type ${name}: beforeChange is a function.`);
+  }
+  const level = type.companyLevelAtCreate;
+  if (level === undefined) return;
+  if (!LEVELS.includes(level)) throw wrong(`Type ${name}: companyLevelAtCreate is no level.`);
+  if (level === "use" && !type.usable) throw wrong(`Type ${name}: nobody can use it, so companyLevelAtCreate is "see" or "change".`);
+}
+
+/* --------------------------------------------------------------------------- the link (24m.8) */
+
+function parsed(address: string, base?: string): URL | null {
+  try {
+    return new URL(address, base);
+  } catch {
+    return null;
+  }
+}
+
+/** `undefined` stays `undefined`; everything else is an origin or an error. */
+function suiteOriginOf(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  const url = typeof value === "string" ? parsed(value) : null;
+  const local = url !== null && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  const safe = url?.protocol === "https:" || (url?.protocol === "http:" && local);
+  // Nothing beside the origin: a path or a login in it would be dropped without a word.
+  if (url === null || !safe || (value !== url.origin && value !== `${url.origin}/`)) {
+    throw wrong("suiteOrigin is the origin of the Beyondles Suite, https://… without a path.");
+  }
+  return url.origin;
+}
+
+/** Where a `link` leads, read as a browser reads it. `null` = to an origin nobody configured. */
+function placeOfLink(link: string, suiteOrigin: string | undefined): "product" | "suite" | null {
+  if (/^https?:\/\/[^\s\\]+$/i.test(link)) {
+    const url = parsed(link);
+    const itself = url !== null && url.username === "" && url.password === "";
+    return itself && suiteOrigin !== undefined && url.origin === suiteOrigin ? "suite" : null;
+  }
+  const inside = "https://inside.invalid";
+  if (/^[\s\u0000-\u001f]*[a-z][a-z0-9+.-]*:/i.test(link)) return null;
+  return parsed(link, inside)?.origin === inside ? "product" : null;
+}
+
+/** Asked with an id nobody has. A link that cannot answer for it is judged by `addressOf` later. */
+function checkLink(name: string, type: ThingType, suiteOrigin: string | undefined): void {
+  let link: unknown;
+  try {
+    link = type.link(type.idType === "uuid" ? "00000000-0000-0000-0000-000000000000" : "id");
+  } catch {
+    return;
+  }
+  if (typeof link !== "string" || placeOfLink(link, suiteOrigin) !== null) return;
+  throw wrong(
+    `Type ${name}: link is a path inside the product, or an address on the origin of the Suite (${
+      suiteOrigin ?? "suiteOrigin is not set"
+    }).`,
+  );
+}
+
+/**
+ * The full address of a thing: `appUrl` before a path, an address of the Suite as it is. `null` =
+ * no link: the type cannot say one, or this id would lead to an origin nobody configured.
+ */
+export function addressOf(registry: AccessRegistry, ref: ThingRef, appUrl: string): string | null {
+  if (!has(registry.types, ref.type)) return null;
+  let link: unknown;
+  try {
+    link = typeOf(registry, ref.type).link(ref.id);
+  } catch {
+    return null;
+  }
+  const place = typeof link === "string" ? placeOfLink(link, registry.suiteOrigin) : null;
+  if (place === null) return null;
+  if (place === "suite") return link as string;
+  const address = `${appUrl.replace(/\/+$/, "")}${link as string}`;
+  const [here, there] = [parsed(appUrl), parsed(address)];
+  // Without a slash in front, a path would become a part of the host name.
+  const same = here !== null && there !== null && /^https?:$/.test(here.protocol) && here.origin === there.origin;
+  return same && there.username === here.username ? address : null;
+}
+
 /** Checks and completes the declaration of a product. Called once, at module scope. */
 export function defineAccessRegistry(input: AccessRegistryInput): AccessRegistry {
   if (!isProductKey(input.productKey)) {
     throw new AccessUsageError("PRODUCT_KEY_INVALID", "The product key is malformed or reserved.");
   }
   checkCompanyKeys(input.companyKeys);
+  const suiteOrigin = suiteOriginOf(input.suiteOrigin);
 
   // Without a prototype: a type name is looked up with input from outside.
   const types: Record<string, RegisteredType> = Object.create(null) as Record<string, RegisteredType>;
@@ -147,6 +247,13 @@ export function defineAccessRegistry(input: AccessRegistryInput): AccessRegistry
       throw wrong(`Type ${name}: retention is "keep", "deletable" or { expires: true }.`);
     }
     checkAllowed(name, type);
+    checkChanges(name, type);
+    checkLink(name, type, suiteOrigin);
+    if (type.sources !== undefined) {
+      if (typeof type.sources !== "function") throw wrong(`Type ${name}: sources is a function.`);
+      // Every reader is capped by his own levels on the sources, and the internet has none (24h.3).
+      if (type.allowed?.public !== undefined) throw wrong(`Type ${name}: what is made from sources is never public.`);
+    }
     if (type.parent !== undefined) {
       const parent = type.parent;
       if (!isText(parent.column) || !isText(parent.relation) || typeof parent.required !== "boolean") {
@@ -159,11 +266,17 @@ export function defineAccessRegistry(input: AccessRegistryInput): AccessRegistry
       if (above.parent !== undefined) {
         throw wrong(`Type ${name}: its parent ${parent.type} is contained itself. One level is allowed.`);
       }
+      // What it inherits would come from the parent's list alone, past the sources of the parent.
+      if (above.sources !== undefined) {
+        throw wrong(`Type ${name}: its parent ${parent.type} is made from sources and can contain nothing.`);
+      }
     }
+    const columns = columnsOf(name, type);
+    checkHeld(name, type, columns);
     types[name] = Object.freeze({
       ...type,
       name,
-      columns: columnsOf(name, type),
+      columns,
       idType: type.idType ?? "text",
     });
   }
@@ -173,6 +286,7 @@ export function defineAccessRegistry(input: AccessRegistryInput): AccessRegistry
     adminLikeGroups: Object.freeze([...(input.adminLikeGroups ?? [])]),
     types: Object.freeze(types),
     companyKeys: input.companyKeys,
+    ...(suiteOrigin === undefined ? {} : { suiteOrigin }),
   });
 }
 
@@ -276,6 +390,14 @@ export function thingFromRow(
     throw invalid(columns.accessKeys);
   }
 
+  let held = false;
+  if (declared.heldColumn !== undefined) {
+    const value = read(declared.heldColumn);
+    if (value !== null && typeof value !== "string") throw invalid(declared.heldColumn);
+    // An empty text is a reason nobody wrote down. It is not "free".
+    held = value !== null;
+  }
+
   return {
     organisationId: columns.organisationId === null ? orgId : id(columns.organisationId),
     type,
@@ -290,6 +412,9 @@ export function thingFromRow(
     deletedBy: textOrNull(columns.deletedBy),
     lockedAt: date(columns.lockedAt),
     purgeAfter: date(columns.purgeAfter),
+    // Loading them is a question to the database: `loadThing` asks it, a row alone does not know.
+    ...(declared.sources === undefined ? {} : { sources: null }),
+    ...(held ? { held: true } : {}),
   };
 }
 

@@ -5,7 +5,7 @@
  * and its token verifier, exactly as in real life. Every caller below is built by the injected
  * rule, never by hand.
  */
-import type { AccessContext, AccessRule, Caller, LabPrincipals, TokenClaims } from "./rule";
+import type { AccessContext, AccessRule, Caller, LabPrincipals, ScopeFallback, TokenClaims } from "./rule";
 
 const id = (head: string, last: number) => `${head}000000-0000-4000-8000-${String(last).padStart(12, "0")}`;
 
@@ -68,6 +68,7 @@ export const PERSONAL_KEY_ID = id("e1", 101);
 export const PERSONAL_READ_KEY_ID = id("e2", 102);
 export const COMPANY_KEY_ID = id("e3", 103);
 export const COMPANY_READ_KEY_ID = id("e4", 104);
+export const WORKER_KEY_ID = id("e6", 106);
 export const AGENT_ID = id("e5", 105);
 /** The product that calls as a service. */
 export const CALLING_PRODUCT = "suite";
@@ -107,6 +108,7 @@ export type SignIn =
 export type MachineKind =
   | "personal-key"
   | "company-key"
+  | "worker-key"
   | "via-agent"
   | "via-capability"
   | "run"
@@ -134,6 +136,10 @@ export interface ActorOptions {
   readScopes: readonly string[];
   /** Type names of the product: the `thing` actor is one of them. */
   thingType: string;
+  /** The scope words of the scheduled jobs (`trigger: "worker"`). Given: there is a worker key with exactly these. */
+  workerScopes?: readonly string[];
+  /** What the product lets a classic token do, which carries no scopes. Without it nothing limits one. */
+  fallback?: ScopeFallback;
 }
 
 const MANAGER = "manager" as const;
@@ -177,7 +183,7 @@ function contextOf(name: PersonName, organisationId: string): AccessContext {
   } as AccessContext;
 }
 
-export function leakCast(options: Pick<ActorOptions, "allScopes" | "readScopes">): Cast {
+export function leakCast(options: Pick<ActorOptions, "allScopes" | "readScopes" | "workerScopes">): Cast {
   const organisationsOf = (name: PersonName) =>
     name === "cem" ? [ORG1, ORG2] : name === "dora" ? [ORG2] : [ORG1];
   return {
@@ -203,6 +209,7 @@ export function leakCast(options: Pick<ActorOptions, "allScopes" | "readScopes">
     companyKeys: [
       { id: COMPANY_KEY_ID, organisationId: ORG1, scopes: options.allScopes },
       { id: COMPANY_READ_KEY_ID, organisationId: ORG1, scopes: options.readScopes },
+      ...(options.workerScopes === undefined ? [] : [{ id: WORKER_KEY_ID, organisationId: ORG1, scopes: options.workerScopes }]),
     ],
   };
 }
@@ -232,6 +239,10 @@ export function leakActors(options: ActorOptions): Actor[] {
     machine,
     scopes: claims.scp ?? null,
   });
+  const classic = (name: string, machine: "service" | "old-agent", claims: Partial<TokenClaims>): Actor => ({
+    ...token(name, machine, { typ: "beyondles-obo+jwt", ...claims }),
+    scopes: options.fallback?.[claims.agt?.owner === undefined ? "withoutPerson" : "all"] ?? null,
+  });
   const run = (name: string, capability: (typeof CAPABILITIES)[keyof typeof CAPABILITIES]) =>
     token(name, "run", {
       typ: "beyondles-obo-cap+jwt",
@@ -255,12 +266,17 @@ export function leakActors(options: ActorOptions): Actor[] {
     machine: "personal-key",
     scopes,
   });
-  const companyKey = (name: string, keyId: string, scopes: readonly string[]): Actor => ({
+  const companyKey = (
+    name: string,
+    keyId: string,
+    scopes: readonly string[],
+    machine: "company-key" | "worker-key" = "company-key",
+  ): Actor => ({
     name,
     signIn: { kind: "company-key", keyId, organisationId: ORG1, scopes },
     organisationId: ORG1,
     userId: null,
-    machine: "company-key",
+    machine,
     scopes,
   });
   const agent = { kind: "agent" as const, id: AGENT_ID };
@@ -280,6 +296,7 @@ export function leakActors(options: ActorOptions): Actor[] {
     personalKey("read-only personal key of anna", PERSONAL_READ_KEY_ID, readScopes),
     companyKey("company key", COMPANY_KEY_ID, allScopes),
     companyKey("read-only company key", COMPANY_READ_KEY_ID, readScopes),
+    ...(options.workerScopes === undefined ? [] : [companyKey("worker key", WORKER_KEY_ID, options.workerScopes, "worker-key")]),
     via("ben through an agent", "ben", agent),
     via("anna through C1", "anna", capability(CAPABILITIES.c1)),
     via("anna through C4", "anna", capability(CAPABILITIES.c4)),
@@ -287,23 +304,20 @@ export function leakActors(options: ActorOptions): Actor[] {
     run("run of C1, reach person", CAPABILITIES.c1),
     run("run of C2, reach organisation", CAPABILITIES.c2),
     run("run of C3, reach team", CAPABILITIES.c3),
-    token("service", "service", { typ: "beyondles-obo+jwt", cp: CALLING_PRODUCT }),
+    classic("service", "service", { cp: CALLING_PRODUCT }),
     token("thing", "thing", {
       typ: "beyondles-obo-thing+jwt",
       cp: productKey,
       thing: `${productKey}/${options.thingType}/leak-actor`,
       scp: allScopes,
     }),
-    token("old agent, private", "old-agent", {
-      typ: "beyondles-obo+jwt",
+    classic("old agent, private", "old-agent", {
       agt: { id: AGENT_ID, level: "private", owner: PEOPLE.anna },
     }),
-    token("old agent, team", "old-agent", {
-      typ: "beyondles-obo+jwt",
+    classic("old agent, team", "old-agent", {
       agt: { id: AGENT_ID, level: "collection", col: T2 },
     }),
-    token("old agent, organisation", "old-agent", {
-      typ: "beyondles-obo+jwt",
+    classic("old agent, organisation", "old-agent", {
       agt: { id: AGENT_ID, level: "organisation" },
     }),
     { name: "nobody", signIn: { kind: "none" }, organisationId: ORG1, userId: null, machine: null, scopes: null },
@@ -314,6 +328,8 @@ export interface CallerOptions {
   productKey: string;
   labPrincipals?: LabPrincipals;
   adminLikeGroups?: readonly string[];
+  /** The same value the product gives `runPrincipals`. Until the last step of the access lists. */
+  oldSightWithoutPerson?: boolean;
   /** The live second gate, asked per call: a consent that ended works at the next access. */
   coveredCapability(orgId: string, capabilityId: string, starter: readonly string[]): Promise<boolean>;
 }
@@ -365,7 +381,13 @@ export async function callerOf(
           person: async (organisationId, userId) => context(userId, organisationId),
           organisationHasProduct: async () => true,
         },
-        { productKey, labPrincipals, adminLikeGroups, coveredCapability: options.coveredCapability },
+        {
+          productKey,
+          labPrincipals,
+          adminLikeGroups,
+          coveredCapability: options.coveredCapability,
+          oldSightWithoutPerson: options.oldSightWithoutPerson,
+        },
       );
   }
 }

@@ -347,11 +347,15 @@ export async function deleteDeliveredEvents(input: {
   }
 }
 
-/** The outbox part of the health answer (13.7), and whether the product reports `delayed` (11.1). */
+/**
+ * The outbox part of the health answer (13.7), and whether the product reports `delayed` (11.1).
+ * `oldestWaitingSeconds` is the age of the oldest event that was not delivered, and missing when
+ * nothing waits: a product that wants to be `delayed` by age compares it, never the last run.
+ */
 export async function accessOutboxHealth(
   tx: SqlExecutor,
   now: Date = new Date(),
-): Promise<Pick<AccessHealth, "outboxDue" | "oldestDueSeconds"> & { delayed: boolean }> {
+): Promise<Pick<AccessHealth, "outboxDue" | "oldestDueSeconds"> & { delayed: boolean; oldestWaitingSeconds?: number }> {
   const rows = await tx.query<{ due: number; oldest: Date | string | null; delayed: boolean | null }>(
     `SELECT count(*)::int AS due, min(created_at) AS oldest,
             bool_or(attempts >= ${DELAYED_ATTEMPTS} AND last_error IS NOT NULL) AS delayed
@@ -359,10 +363,12 @@ export async function accessOutboxHealth(
     [],
   );
   const row = rows[0];
-  const oldest = row?.oldest ? new Date(row.oldest).getTime() : now.getTime();
+  const oldest = row?.oldest ? new Date(row.oldest).getTime() : null;
+  const age = oldest === null ? 0 : Math.max(0, Math.floor((now.getTime() - oldest) / 1_000));
   return {
     outboxDue: row?.due ?? 0,
-    oldestDueSeconds: Math.max(0, Math.floor((now.getTime() - oldest) / 1_000)),
+    oldestDueSeconds: age,
+    ...(oldest === null ? {} : { oldestWaitingSeconds: age }),
     delayed: row?.delayed === true,
   };
 }

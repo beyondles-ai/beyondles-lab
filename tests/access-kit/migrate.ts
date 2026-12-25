@@ -21,8 +21,10 @@ import {
 } from "./compare";
 import { indexOf, mapThing, personOf, type MapFacts, type Mapped, type MigrationMap, type PlatformExport, type TodayThing } from "./map";
 import {
+  columnsOf,
   quoted,
   typeOf,
+  type AccessEntry,
   type AccessRegistry,
   type AccessRule,
   type AccessThing,
@@ -55,6 +57,20 @@ export interface MigrationConfig {
   /** Default 500. */
   batch?: number;
   now?: () => Date;
+  /** Needed by `complete`: every database of this product, and who has to be ready before the switch. */
+  databases?(): Promise<readonly MigrationDatabase[]>;
+}
+
+/** One database with the organisations in it, for `complete`. */
+export interface MigrationDatabase {
+  /** EVERY organisation the new code will serve from this database. One that is not held stops all. */
+  organisations: readonly string[];
+  /**
+   * One real transaction over all of them. `at` gives the executor for one organisation. Where all lie in the
+   * same tables that is always the same one. Where each has a schema, it enters that schema first
+   * (`SET LOCAL search_path`), in the same transaction; the kit asks for it before every statement.
+   */
+  transaction<T>(work: (at: (organisationId: string) => Promise<SqlExecutor>) => Promise<T>): Promise<T>;
 }
 
 export type MigrationMode = "dry-run" | "rehearsal" | "final";
@@ -62,7 +78,15 @@ export type MigrationCode =
   | "ALREADY_COMPLETE"
   | "EXPORT_CHECKSUM"
   | "EXPORT_WRONG"
-  | "NO_EXPORT";
+  | "NO_EXPORT"
+  | "HOLD_WITHOUT_FINAL"
+  | "DATABASES_WRONG"
+  | "NOT_COMPLETE"
+  | "NO_SLOTS_FILE"
+  | "SLOTS_CHECKSUM"
+  | "SLOTS_WRONG"
+  | "SLOTS_TOO_LATE"
+  | "SLOTS_THING_UNKNOWN";
 
 export class MigrationError extends Error {
   constructor(
@@ -106,6 +130,8 @@ export interface MigrationReport {
     consents: ConsentProblem[];
   };
   completed: boolean;
+  /** Only with `hold`: the final run passed, and waits for `complete`. */
+  held?: boolean;
 }
 
 export interface ConsentProblem extends Id {
@@ -243,7 +269,12 @@ export async function migrate(
   config: MigrationConfig,
   organisationId: string,
   mode: MigrationMode,
-  options: { /** Use the export file of an earlier run. Never for the final run. */ keepExport?: boolean } = {},
+  options: {
+    /** Use the export file of an earlier run. Never for the final run. */
+    keepExport?: boolean;
+    /** Final run only: passes without completing, so that `restoreOwners` still works. `completeHeld` completes. */
+    hold?: boolean;
+  } = {},
 ): Promise<MigrationRun> {
   const run = config.transaction(organisationId);
   const clock = config.now ?? (() => new Date());
@@ -252,6 +283,9 @@ export async function migrate(
   const final = mode === "final";
   if (final && options.keepExport === true) {
     throw new MigrationError("EXPORT_WRONG", "The final run takes a fresh export, always.");
+  }
+  if (!final && options.hold === true) {
+    throw new MigrationError("HOLD_WITHOUT_FINAL", "Only a final run can be held.");
   }
   await run((tx) => refuseCompleted(tx, organisationId));
   if (final) await config.maintenance.close(organisationId);
@@ -303,14 +337,15 @@ export async function migrate(
 
   report.finishedAt = clock().toISOString();
   if (mode !== "dry-run") {
-    report.completed = final && ok;
+    report.completed = final && ok && options.hold !== true;
+    if (options.hold === true) report.held = ok;
     await run(async (tx) => {
       // The file holds every single difference; the row holds how many there were.
       const last = { ...report, comparison: { ...report.comparison, unexplained: result?.unexplained.length ?? 0 } };
       await tx.query(
         `UPDATE access_migration SET report = report || $2::jsonb${report.completed ? ", completed_at = now()" : ""}
           WHERE organisation_id = $1 AND completed_at IS NULL`,
-        [organisationId, JSON.stringify({ last })],
+        [organisationId, JSON.stringify({ last, ...(report.held === true ? { held: { at: report.finishedAt } } : {}) })],
       );
     });
   }
@@ -348,8 +383,9 @@ async function fill(
   const planned = await run(async (tx) => {
     await refuseCompleted(tx, organisationId);
     await tx.query(
+      // Whatever an earlier run held is written again from here on, so it has to pass again.
       `INSERT INTO access_migration (organisation_id, export_checksum) VALUES ($1, $2)
-       ON CONFLICT (organisation_id) DO UPDATE SET export_checksum = EXCLUDED.export_checksum
+       ON CONFLICT (organisation_id) DO UPDATE SET export_checksum = EXCLUDED.export_checksum, report = access_migration.report - 'held'
          WHERE access_migration.completed_at IS NULL`,
       [organisationId, checksum],
     );
@@ -482,6 +518,7 @@ export async function compareNow(
   for (const type of Object.keys(map)) {
     for (const thing of await thingsOf(config, tx, type, organisationId)) now.set(`${type}/${thing.id}`, thing);
   }
+  await lookPastRest(config, tx, organisationId, now);
 
   for (const type of Object.keys(map)) {
     const above = typeOf(registry, type).parent;
@@ -562,15 +599,50 @@ export async function compareNow(
 
 async function thingsOf(config: MigrationConfig, tx: SqlExecutor, type: string, organisationId: string): Promise<AccessThing[]> {
   const { registry, rule } = config;
-  const { table, columns, parent } = typeOf(registry, type);
-  const names = new Set(Object.values(columns).filter((name): name is string => name !== null));
-  if (parent !== undefined) names.add(parent.column);
+  const declared = typeOf(registry, type);
+  const { table, columns } = declared;
   const rows = await tx.query(
-    `SELECT ${[...names].map(quoted).join(", ")} FROM ${quoted(table)}${columns.organisationId === null ? "" : ` WHERE ${quoted(columns.organisationId)} = $1`}`,
+    `SELECT ${columnsOf(declared).map(quoted).join(", ")} FROM ${quoted(table)}${columns.organisationId === null ? "" : ` WHERE ${quoted(columns.organisationId)} = $1`}`,
     columns.organisationId === null ? [] : [organisationId],
   );
-  // Today's rule knows no trash and no lock. Both are new, so the comparison looks past them.
-  return rows.map((row) => ({ ...rule.thingFromRow(registry, type, row, organisationId), deletedAt: null, lockedAt: null }));
+  // Today's rule knows no trash, no lock and no cap by the sources of a thing (5.4). All three are
+  // new, so the comparison looks past them: it is about the lists. Each of them only takes away.
+  return rows.map((row) => ({
+    ...rule.thingFromRow(registry, type, row, organisationId),
+    deletedAt: null,
+    lockedAt: null,
+    sources: undefined,
+  }));
+}
+
+/**
+ * A thing at rest (24m.6) is one more mark that only takes away, so the comparison looks past it as well:
+ * its list is judged as it counts after the release. The keys of such a thing and of what it contains
+ * leave the list out, so they are made here again from the stored entries.
+ */
+async function lookPastRest(
+  { rule, registry }: MigrationConfig,
+  tx: SqlExecutor,
+  organisationId: string,
+  things: Map<string, AccessThing>,
+): Promise<void> {
+  const resting = [...things].filter(([, thing]) => {
+    const above = typeOf(registry, thing.type).parent;
+    return thing.held === true || (above !== undefined && things.get(`${above.type}/${thing.parentId}`)?.held === true);
+  });
+  if (resting.length === 0) return;
+  const rows = await tx.query<AccessEntry & { type: string; id: string }>(
+    `SELECT object_type AS type, object_id AS id, principal, level, granted_by::text AS "grantedBy", granted_at AS "grantedAt", origin
+       FROM access_entries WHERE organisation_id = $1 AND (object_type, object_id) IN (SELECT * FROM unnest($2::text[], $3::text[]))`,
+    [organisationId, resting.map(([, { type }]) => type), resting.map(([, { id }]) => id)],
+  );
+  const entries = new Map<string, AccessEntry[]>();
+  for (const { type, id, ...entry } of rows) entries.set(`${type}/${id}`, [...(entries.get(`${type}/${id}`) ?? []), entry]);
+  for (const [key, thing] of resting) {
+    // No key at all: the rehearsal has left it alone, or it takes over the list of its container.
+    const keys = thing.accessKeys.length === 0 ? thing.accessKeys : rule.accessKeysOf({ ...thing, held: undefined, entries: entries.get(key) ?? [] });
+    things.set(key, { ...thing, held: undefined, accessKeys: keys });
+  }
 }
 
 function countBy(words: readonly string[]): Record<string, number> {
@@ -621,8 +693,86 @@ export async function restoreOwners(config: MigrationConfig, organisationId: str
     }
     const left = new Set(changedSince.map((one) => `${one.type}/${one.id}`));
     await keepOwners(tx, organisationId, owners.filter((one) => left.has(`${one.type}/${one.id}`)));
+    await tx.query("UPDATE access_migration SET report = report - 'held' WHERE organisation_id = $1", [organisationId]);
     return { restored, changedSince };
   });
   await config.maintenance.open(organisationId);
   return result;
+}
+
+/* ---------------------------------------------------------------------------- complete */
+
+export interface CompleteResult {
+  ok: boolean;
+  /** Completed by this call. */
+  completed: string[];
+  /** Not held and not complete: nothing was written because of them. */
+  waiting: string[];
+}
+
+/**
+ * The second step after `final` with `hold`: completes every held organisation, all of one database in one
+ * transaction. All or none: the new code serves all of them at once, and an organisation without lists would
+ * see nothing. Every database is looked at before the first is written. When it breaks between two databases,
+ * the same call again completes the rest.
+ *
+ * The writes have to be closed since the runs were held. The kit cannot see that.
+ */
+export async function completeHeld(config: Pick<MigrationConfig, "databases">): Promise<CompleteResult> {
+  const databases = (await config.databases?.()) ?? [];
+  const named = databases.flatMap(({ organisations }) => organisations);
+  const whole =
+    databases.every(({ organisations }) => organisations.length > 0) &&
+    named.length > 0 &&
+    named.every((one) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(one)) &&
+    new Set(named).size === named.length;
+  if (!whole) {
+    throw new MigrationError("DATABASES_WRONG", "config.databases has to name every organisation once, by its id in lower case.");
+  }
+
+  const result: CompleteResult = { ok: false, completed: [], waiting: [] };
+  for (const database of databases) {
+    result.waiting.push(...(await database.transaction((at) => stateOf(at, database, false))).waiting);
+  }
+  if (result.waiting.length > 0) return result;
+  for (const database of databases) {
+    const { held, waiting } = await database.transaction(async (at) => {
+      const state = await stateOf(at, database, true);
+      if (state.waiting.length > 0) return state;
+      for (const organisationId of state.held) {
+        const rows = await (await at(organisationId)).query(
+          `UPDATE access_migration SET completed_at = now(), report = jsonb_set(report - 'held', '{last,completed}', 'true'::jsonb)
+            WHERE organisation_id = $1 AND completed_at IS NULL RETURNING 1`,
+          [organisationId],
+        );
+        if (rows.length !== 1) throw new Error(`access-kit: the row of ${organisationId} lies in another place than config.databases says.`);
+      }
+      return state;
+    });
+    // Somebody took one back in this very moment. What other databases completed stays completed.
+    result.waiting.push(...waiting);
+    if (waiting.length > 0) return result;
+    result.completed.push(...held);
+  }
+  return { ...result, ok: true };
+}
+
+/** Who of a database is held, and who is neither held nor complete. An organisation nobody named counts as well. */
+async function stateOf(
+  at: (organisationId: string) => Promise<SqlExecutor>,
+  { organisations }: MigrationDatabase,
+  lock: boolean,
+): Promise<{ held: string[]; waiting: string[] }> {
+  const known = new Map<string, "held" | "complete" | "waiting">(organisations.map((one) => [one, "waiting"]));
+  // In one order, so that two calls at once wait for each other.
+  for (const organisationId of [...organisations].sort()) {
+    const rows = await (await at(organisationId)).query<{ org: string; completed: boolean; held: boolean }>(
+      `SELECT organisation_id::text AS org, completed_at IS NOT NULL AS completed, report -> 'held' IS NOT NULL AS held
+         FROM access_migration ORDER BY organisation_id${lock ? " FOR UPDATE" : ""}`,
+      [],
+    );
+    for (const row of rows) known.set(row.org, row.completed ? "complete" : row.held && organisations.includes(row.org) ? "held" : "waiting");
+  }
+  const all = (state: string) => [...known].filter(([, one]) => one === state).map(([org]) => org).sort();
+  return { held: all("held"), waiting: all("waiting") };
 }

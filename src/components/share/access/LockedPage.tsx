@@ -1,18 +1,20 @@
 'use client';
 
-/** The page behind a copied link for somebody without access. Stands inside the frame of the product. */
+/** The page behind a link for somebody without access. Stands inside the frame of the product. */
 import type { JSX } from 'react';
 import { Lock } from 'lucide-react';
 import { Card } from '@/components/ui/share-primitives/Card';
 import { useLocked, type LockedProps } from './LockedItem';
 
 export interface LockedPageProps extends LockedProps {
-  /** the proof from the address, `?al=` */
+  /** the proof from the address, `?al=`: he came by a copied link */
   al?: string;
+  /** `<type>/<id>[@<product>]`, `?via=`: he came from a thing he can see that works with this one */
+  via?: string;
 }
 
-export function LockedPage({ al, ...props }: LockedPageProps): JSX.Element {
-  const { sentence, request } = useLocked(props, { al });
+export function LockedPage({ al, via, ...props }: LockedPageProps): JSX.Element {
+  const { sentence, request } = useLocked(props, { al, via });
   return (
     <div className="mx-auto w-full max-w-lg py-8 min-[760px]:py-16">
       <Card variant="elevated" padding="none" className="bg-white">
