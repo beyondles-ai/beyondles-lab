@@ -23,12 +23,8 @@ import {
 import type { BrainFollower } from "@/lib/access/brain-marks";
 import { defineAccessRegistry } from "@/lib/platform-client/core/access-list";
 
-import {
-  brainFile,
-  type AccessKitConfig,
-  type PlatformExport,
-  type TodayThing,
-} from "../access-kit";
+import { brainFile, type PlatformExport, type TodayThing } from "../access-kit";
+import type { MoveConfig } from "../support/brain-after-move";
 import { testDatabaseUrl } from "./database-url";
 import { dropOrg, seedOrg, type SeededOrg } from "./seed";
 
@@ -69,7 +65,7 @@ describe.skipIf(!url)("The Brain after the move", () => {
   let org: SeededOrg;
   let folder: string;
   let said: string[];
-  let config: AccessKitConfig;
+  let config: MoveConfig;
 
   const note = async (
     visibility: string,
@@ -308,7 +304,7 @@ describe.skipIf(!url)("The Brain after the move", () => {
             }));
           },
         },
-      } as AccessKitConfig;
+      };
       await move();
       expect(await kit("open-writes"), said.join("\n")).toBe(0);
       expect(await marks()).toEqual([

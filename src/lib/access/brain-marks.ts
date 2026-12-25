@@ -1,4 +1,5 @@
 import { afterCommit } from "@/lib/access/after-commit";
+import type { AccessType } from "@/lib/access/registry";
 import type { MemoryObject, RememberInput } from "@/lib/brain-client";
 import type {
   SqlExecutor,
@@ -38,7 +39,10 @@ export interface BrainFollower {
   addressesOf(sql: SqlExecutor, ref: ThingRef): Promise<string[]>;
   /** What is worth knowing now. `[]` = only forget. Left out = this Lab writes nothing. */
   entriesOf?(sql: SqlExecutor, thing: OpenedForBrain): Promise<BrainEntry[]>;
-  /** Contained things, and things made from this one. They are marked together with it. */
+  /**
+   * Things made from this one. They are marked together with it. What lies INSIDE
+   * it as a type of the registry comes by itself, named here or not.
+   */
   alsoMark?(sql: SqlExecutor, ref: ThingRef): Promise<ThingRef[]>;
   /**
    * Only for something that is no type of the registry (a report over products):
@@ -96,9 +100,34 @@ export type Followers = Readonly<Record<string, BrainFollower>>;
 
 const keyOf = ({ type, id }: ThingRef) => `${type}\n${id}`;
 
+/** Names come from the registry in the code of the Lab, never from a request. */
+const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
+
 /**
- * A thing and everything its followers name with it, each with its addresses,
- * read while the rows still exist.
+ * What lies inside a thing, of every contained type with a follower. The registry
+ * knows it, so a Lab that forgets it in `alsoMark` leaves nothing of a trashed or
+ * narrowed container in the brain of the company.
+ */
+async function insideOf(sql: SqlExecutor, ref: ThingRef, followers: Followers) {
+  // Asked for at the call: the registry loads the hooks, and those load this file.
+  const { accessRegistry } = await import("@/lib/access/registry");
+  const inside: { type: string; id: string }[] = [];
+  for (const { name, table, columns, parent } of Object.values(
+    accessRegistry.types,
+  )) {
+    if (parent?.type !== ref.type || !Object.hasOwn(followers, name)) continue;
+    const rows = await sql.query<{ id: string }>(
+      `SELECT ${quoted(columns.id)}::text AS id FROM ${quoted(table)} WHERE ${quoted(parent.column)} = ${accessRegistry.types[parent.type as AccessType].idType === "uuid" ? "$1::uuid" : "$1"}`,
+      [ref.id],
+    );
+    for (const { id } of rows) inside.push({ type: name, id });
+  }
+  return inside;
+}
+
+/**
+ * A thing, what lies inside it, and everything its followers name with it, each
+ * with its addresses, read while the rows still exist.
  */
 export async function withAddresses(
   sql: SqlExecutor,
@@ -109,10 +138,10 @@ export async function withAddresses(
   const found = new Map<string, ThingRef>([[keyOf(ref), ref]]);
   // A Map hands out what is added while it is walked, so parts of parts come too.
   for (const one of found.values())
-    for (const { type, id } of (await followers[one.type]?.alsoMark?.(
-      sql,
-      one,
-    )) ?? []) {
+    for (const { type, id } of [
+      ...((await followers[one.type]?.alsoMark?.(sql, one)) ?? []),
+      ...(await insideOf(sql, one, followers)),
+    ]) {
       const more = { type, id, organisationId };
       if (!found.has(keyOf(more))) found.set(keyOf(more), more);
     }

@@ -454,6 +454,62 @@ describe.skipIf(!url)("marks for The Brain", () => {
       expect(written(id)).toEqual(["company Back"]);
     });
 
+    it.each(["narrowed", "put into the trash", "erased for good"])(
+      "attack: a note is %s and its follower forgot to name the sections: they leave the company all the same",
+      async (how) => {
+        const id = await seedThing(client, org, {
+          ownerUserId: anna,
+          title: "Whole",
+          entries: [[`org:${org.id}`, "see"]],
+        });
+        const part = await seedThing(client, org, {
+          noteId: id,
+          title: "Part",
+        });
+        const others = await seedThing(client, org, {
+          noteId: await seedThing(client, org, { ownerUserId: anna }),
+        });
+        delete followers.note.alsoMark;
+        await mark(part, "note_section");
+        await run();
+        expect(written(part, "note_section")).toEqual(["company Part"]);
+        requests = [];
+
+        if (how === "narrowed") await patch(id, { remove: [`org:${org.id}`] });
+        else {
+          await deleteNote(await actorOf(org.id, { userId: anna }), id);
+          if (how === "erased for good") {
+            store.set(`company note_section:${part}`, "Part");
+            await client.query(
+              `UPDATE notes SET "purgeAfter" = now() - interval '1 day' WHERE id = $1`,
+              [id],
+            );
+            const { accessPurgeJob } =
+              await import("@/server/jobs/access-purge");
+            await accessPurgeJob(new Date());
+            expect(await db.noteSection.count({ where: { id: part } })).toBe(0);
+            await run();
+          }
+        }
+        expect(written(part, "note_section")).toEqual(
+          how === "narrowed" ? [`user:${anna} Part`] : [],
+        );
+        expect(requests.map(({ body }) => body.sourceRef)).not.toContain(
+          `note_section:${others}`,
+        );
+      },
+    );
+
+    it("a contained type nobody follows is left out, and marks nothing", async () => {
+      const id = await seedThing(client, org, { ownerUserId: anna });
+      const part = await seedThing(client, org, { noteId: id });
+      delete followers.note.alsoMark;
+      delete followers.note_section;
+      await mark(id);
+      expect(await markOf(id)).toBeDefined();
+      expect(await markOf(part)).toBeUndefined();
+    });
+
     it("attack: a private section in a note of the company reaches its owner's brain only", async () => {
       const note = await seedThing(client, org, {
         ownerUserId: ben,

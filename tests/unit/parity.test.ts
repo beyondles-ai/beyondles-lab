@@ -132,6 +132,34 @@ function openingProblems(followers: Followers, source: string): string[] {
       ];
 }
 
+/**
+ * Something made from things is judged by them (`madeFrom`, or `sources` in the
+ * registry), but a change of a source marks it only when the follower of the
+ * source names it in `alsoMark`. Which one that is only the Lab knows; that
+ * nobody does it at all is a mistake for certain. What lies INSIDE a thing comes
+ * from the registry and needs no line.
+ */
+function madeFromProblems(
+  followers: Followers,
+  withSources: readonly string[],
+): string[] {
+  const names = (self: string) =>
+    Object.entries(followers).some(
+      ([name, { alsoMark }]) => name !== self && alsoMark !== undefined,
+    );
+  return Object.entries(followers)
+    .filter(
+      ([name, one]) =>
+        one.entriesOf !== undefined &&
+        (one.madeFrom !== undefined || withSources.includes(name)) &&
+        !names(name),
+    )
+    .map(
+      ([name]) =>
+        `${name} is made from other things and written into The Brain, but no follower names it in alsoMark: it would stay there when a source is narrowed`,
+    );
+}
+
 /** The access lists (Dev #453): what `src/lib/doors/door-contract.md` checks, on this Lab. */
 describe("the access checks", () => {
   const files = nodeSourceFiles(path.resolve(__dirname, "..", ".."));
@@ -260,6 +288,32 @@ describe("the access checks", () => {
         [page]: `import { whoHears } from "@/lib/access/people";\n${sources[page]}`,
       }),
     ).toEqual([expect.stringContaining(page)]);
+  });
+
+  it("what is made from things is marked with them", () => {
+    const withSources = Object.values(accessRegistry.types)
+      .filter(({ sources }) => sources !== undefined)
+      .map(({ name }) => name);
+    expect(madeFromProblems(brainFollowers, withSources)).toEqual([]);
+
+    const writes = {
+      addressesOf: async () => [],
+      entriesOf: async () => [],
+    };
+    const report = { ...writes, madeFrom: async () => [] };
+    const red = [expect.stringContaining("report is made from")];
+    expect(madeFromProblems({ note: writes, report }, [])).toEqual(red);
+    expect(
+      madeFromProblems({ note: writes, report: writes }, ["report"]),
+    ).toEqual(red);
+    const note = { ...writes, alsoMark: async () => [] };
+    expect(madeFromProblems({ note, report }, [])).toEqual([]);
+    expect(
+      madeFromProblems(
+        { note: writes, report: { ...report, entriesOf: undefined } },
+        [],
+      ),
+    ).toEqual([]);
   });
 
   it("a Lab that writes into The Brain marks what its old code wrote before the writes open", () => {
