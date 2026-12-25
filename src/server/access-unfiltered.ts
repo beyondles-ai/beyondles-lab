@@ -12,6 +12,8 @@ import type { ReasonList } from "@/lib/doors/access-checks";
 export const ACCESS_UNFILTERED: ReasonList = {
   "src/lib/access/labels.ts#noteBadges":
     "Reads the rows of ids the caller already lists and asks levelOf for each one; a row without a level is left out.",
+  "src/lib/access/hooks.ts#brainFollowers":
+    "Nobody is asking: a change of a note marks its sections for The Brain. Ids only, and the runner asks the list where each one goes.",
   "src/server/services/note-public.ts#getPublicNote":
     "The page without a sign-in has no caller: the entry for everybody with the link decides, through isPublic.",
   "src/server/services/notes.ts#expireNotes":

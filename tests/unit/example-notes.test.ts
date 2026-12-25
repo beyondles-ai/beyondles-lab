@@ -52,11 +52,11 @@ describe("example: notes delete paths", () => {
     const dir = path.join(root, "src", "server", "services");
     const files = readdirSync(dir).filter((name) => /^notes?[.-]/.test(name));
     expect(files.sort()).toEqual(["note-public.ts", "note-sections.ts", "note-summary.ts", "notes.ts"]);
-    // Trash and erasure go through the access lists, whose hooks forget in The Brain
+    // Trash and erasure go through the access lists, whose hooks mark for The Brain
     // (src/lib/access/hooks.ts, proven in tests/db/memory-follows.db.test.ts).
     for (const file of files) expect(readFileSync(path.join(dir, file), "utf8"), file).not.toMatch(/\.delete(Many)?\(/);
     for (const type of Object.values(accessRegistry.types)) {
-      expect(Object.keys(type.hooks ?? {}).sort(), type.name).toEqual(["onAccessChanged", "onHidden", "onNarrowed", "onPurge"]);
+      expect(Object.keys(type.hooks ?? {}).sort(), type.name).toEqual(["onAccessChanged", "onHidden", "onNarrowed", "onPurge", "onShown"]);
     }
   });
 
