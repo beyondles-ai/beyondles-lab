@@ -42,6 +42,8 @@ async function organisationsWithDue(
  * share guard here: nothing is due that nobody put there.
  *
  * What must be kept or holds a part of somebody else's stays and is counted.
+ * `later` stands in the counts only when something is due and what lies outside
+ * of the Lab is not gone yet (`outsideErase`): it is asked again the next night.
  * An organisation whose writes are closed waits for the next night, also when
  * they close while this job is at work: every transaction asks again.
  *
@@ -51,11 +53,17 @@ export async function accessPurgeJob(
   now: Date,
   registry: AccessRegistry = accessRegistry,
 ): Promise<JobOutcome> {
-  const counts = { purged: 0, skipped: 0, waiting: 0 };
+  const counts: Record<"purged" | "skipped" | "waiting", number> & {
+    later?: number;
+  } = { purged: 0, skipped: 0, waiting: 0 };
   for (const organisationId of await organisationsWithDue(registry, now)) {
     try {
       await assertWritesOpen(organisationId);
-      const { purged, skipped } = await purgeDue({
+      const {
+        purged,
+        skipped,
+        later = 0,
+      } = await purgeDue({
         transaction: async (work) => {
           await assertWritesOpen(organisationId);
           return withAccessTx((sql) => work(sql));
@@ -67,6 +75,7 @@ export async function accessPurgeJob(
       });
       counts.purged += purged;
       counts.skipped += skipped.length;
+      if (later > 0) counts.later = (counts.later ?? 0) + later;
     } catch (error) {
       if (!endedByPause(error)) throw error;
     }

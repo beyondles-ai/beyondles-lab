@@ -5,13 +5,22 @@ import type { Prisma } from "@prisma/client";
 import { brainFollowers } from "@/lib/access/hooks";
 import { forgetErased } from "@/lib/access/brain-follow";
 import { markThing, withAddresses } from "@/lib/access/brain-marks";
-import { eraseNeverShared, handOver, neverShared } from "@/lib/access/hand-over";
+import { eraseNeverShared, eraseOutsideFirst, handOver, neverShared } from "@/lib/access/hand-over";
 import { writesClosed } from "@/lib/access/maintenance";
 import { accessRegistry, type AccessType } from "@/lib/access/registry";
 import { db } from "@/lib/db";
 import { LAB_KEY } from "@/lib/lab";
-import { fromPrisma, isUuid, personDeletion, type SqlExecutor, type ThingRef } from "@/lib/platform-client/core/access-list";
+import {
+  askSoleUses,
+  fromPrisma,
+  hasOutsideErase,
+  isUuid,
+  personDeletion,
+  type SqlExecutor,
+  type ThingRef,
+} from "@/lib/platform-client/core/access-list";
 import { forgetMemoryMany } from "@/lib/platform/memory";
+import { accessLog, pendingSources } from "@/server/access/sources";
 import { brainDeletionItem, type DeletionItem } from "@/server/services/platform-delete";
 
 /**
@@ -46,6 +55,15 @@ import { brainDeletionItem, type DeletionItem } from "@/server/services/platform
  * whole organisation reads, and deleting the note would delete that section.
  * And it looks around it: whoever reads a note reads the sections that follow it.
  *
+ * The erasing goes through the shared package, which has the last word (contract
+ * 24z.3): what holds data of outsiders, has something planned, is kept by law, is
+ * used by something others can use, or has a history nobody knows is not erased.
+ * It goes to the successor like a shared thing. A type without `retention` or
+ * `offboardingFacts` stops the whole deletion, because nobody may guess.
+ *
+ * ONE transaction, all of it or nothing, except for a type with a step outside
+ * (`outsideErase`): its private things go before it, one by one (24y.5).
+ *
  * The access lists (contract 18.5): entries, waiting entries and blocked marks
  * of the person go, the person leaves every circle, and whoever granted, asked
  * or decided becomes nobody. The entries go through the shared
@@ -79,14 +97,14 @@ export const PERSON_PLAN: readonly PersonPlanEntry[] = [
     table: "note_sections",
     column: "ownerUserId",
     treatment: "delete_rows",
-    scope: "never shared, nor the note it follows (visible to nobody else)",
+    scope: "never shared, nor the note it follows (visible to nobody else), unless it has to stay",
   },
   {
     id: "note_sections_shared",
     table: "note_sections",
     column: "ownerUserId",
     treatment: "reassign",
-    scope: "ever shared, itself or through the note it follows, owner set to the successor",
+    scope: "ever shared, itself or through the note it follows, or has to stay, owner set to the successor",
   },
   {
     id: "note_sections_created_by",
@@ -115,14 +133,14 @@ export const PERSON_PLAN: readonly PersonPlanEntry[] = [
     table: "notes",
     column: "ownerUserId",
     treatment: "delete_rows",
-    scope: "never shared, nor anything inside (visible to nobody else), with its rows on the lists",
+    scope: "never shared, nor anything inside (visible to nobody else), unless it has to stay, with its rows on the lists",
   },
   {
     id: "notes_shared",
     table: "notes",
     column: "ownerUserId",
     treatment: "reassign",
-    scope: "ever shared, or with a section inside that was shared or is somebody else's, owner set to the successor",
+    scope: "ever shared, or with a section inside that was shared or is somebody else's, or has to stay, owner set to the successor",
   },
   {
     id: "notes_created_by",
@@ -306,6 +324,8 @@ export interface PersonScope {
   organisationId: string;
   userId: string;
   toUserId: string;
+  /** What works with his things in other products and only he can use, asked before the transaction. */
+  soleUses?: readonly string[];
 }
 
 type PersonExecutor = (
@@ -364,18 +384,18 @@ async function eraseFromLists(tx: Prisma.TransactionClient, scope: PersonScope):
  * organisation AND the person.
  */
 export const PERSON_EXECUTORS: Record<string, PersonExecutor> = {
-  notes_private: (tx, { organisationId, userId }) =>
-    eraseNeverShared(fromPrisma(tx), { organisationId, type: "note", userId }),
-  notes_shared: (tx, { organisationId, userId, toUserId }) =>
-    handOver(fromPrisma(tx), { organisationId, type: "note", fromUserId: userId, toUserId, everSharedOnly: true }),
+  notes_private: (tx, { organisationId, userId, soleUses }) =>
+    eraseNeverShared(fromPrisma(tx), { organisationId, type: "note", userId }, soleUses),
+  notes_shared: (tx, { organisationId, userId, toUserId, soleUses }) =>
+    handOver(fromPrisma(tx), { organisationId, type: "note", fromUserId: userId, toUserId, everSharedOnly: true, soleUses }),
   notes_created_by: async (tx, { organisationId, userId }) =>
     (await tx.note.updateMany({ where: { organisationId, createdBy: ci(userId) }, data: { createdBy: null } })).count,
   notes_deleted_by: async (tx, { organisationId, userId }) =>
     (await tx.note.updateMany({ where: { organisationId, deletedBy: ci(userId) }, data: { deletedBy: null } })).count,
-  note_sections_private: (tx, { organisationId, userId }) =>
-    eraseNeverShared(fromPrisma(tx), { organisationId, type: "note_section", userId }),
-  note_sections_shared: (tx, { organisationId, userId, toUserId }) =>
-    handOver(fromPrisma(tx), { organisationId, type: "note_section", fromUserId: userId, toUserId, everSharedOnly: true }),
+  note_sections_private: (tx, { organisationId, userId, soleUses }) =>
+    eraseNeverShared(fromPrisma(tx), { organisationId, type: "note_section", userId }, soleUses),
+  note_sections_shared: (tx, { organisationId, userId, toUserId, soleUses }) =>
+    handOver(fromPrisma(tx), { organisationId, type: "note_section", fromUserId: userId, toUserId, everSharedOnly: true, soleUses }),
   note_sections_created_by: async (tx, { organisationId, userId }) =>
     (await tx.noteSection.updateMany({ where: { organisationId, createdBy: ci(userId) }, data: { createdBy: null } })).count,
   note_sections_deleted_by: async (tx, { organisationId, userId }) =>
@@ -468,18 +488,84 @@ const notForgotten = (target: string, detail: string): DeletionItem => ({
   detail,
 });
 
-/** The things of one type that go with the person, for every type The Brain follows. */
-async function goingWithThePerson(
+/** What is contained before what contains it: whether anybody saw a part is asked of its container. */
+const typesInsideFirst = () =>
+  (Object.keys(accessRegistry.types) as AccessType[]).sort(
+    (a, b) => Number(accessRegistry.types[a].parent === undefined) - Number(accessRegistry.types[b].parent === undefined),
+  );
+
+const followed = (type: AccessType) => Object.hasOwn(brainFollowers, type);
+
+/** The things of these types that nobody but the person ever saw. */
+async function onlyHis(
   sql: SqlExecutor,
   { organisationId, userId }: PersonScope,
+  types: readonly AccessType[],
 ): Promise<{ type: AccessType; refs: ThingRef[] }[]> {
-  const types = (Object.keys(accessRegistry.types) as AccessType[]).filter((type) => Object.hasOwn(brainFollowers, type));
-  const going = [];
+  const his = [];
   for (const type of types) {
     const ids = await neverShared(sql, { organisationId, type, userId });
-    if (ids.length > 0) going.push({ type, refs: ids.map((id) => ({ type, id, organisationId })) });
+    if (ids.length > 0) his.push({ type, refs: ids.map((id) => ({ type, id, organisationId })) });
   }
-  return going;
+  return his;
+}
+
+/** Those The Brain follows. */
+const goingWithThePerson = (sql: SqlExecutor, scope: PersonScope) =>
+  onlyHis(sql, scope, (Object.keys(accessRegistry.types) as AccessType[]).filter(followed));
+
+/**
+ * Works a thing of another product with one of these, and can nobody but the
+ * person use it? Asks the network, so before every transaction. In a Lab without
+ * `products` (src/server/access/sources.ts) nobody can be asked, and what is
+ * used stays.
+ */
+async function askWhoUsesThem(scope: PersonScope): Promise<readonly string[] | undefined> {
+  const { products } = pendingSources;
+  if (!products) return undefined;
+  const sql = fromPrisma(db);
+  const things = (await onlyHis(sql, scope, typesInsideFirst())).flatMap(({ refs }) => refs);
+  if (things.length === 0) return undefined;
+  return askSoleUses({
+    transaction: (work) => work(sql),
+    registry: accessRegistry,
+    organisationId: scope.organisationId.toLowerCase(),
+    userId: scope.userId.toLowerCase(),
+    things,
+    products,
+    log: accessLog,
+  });
+}
+
+/** Rows of one type that went, or did not go, before the transaction. */
+const goneBefore = (type: AccessType, itemCount: number, open: string | null): DeletionItem => ({
+  store: "postgres",
+  target: `${accessRegistry.types[type].table}.ownerUserId`,
+  action: "delete_rows",
+  itemCount,
+  outcome: open === null ? "success" : "failed",
+  detail:
+    open === null
+      ? "never shared, erased one by one together with what lies outside of this Lab"
+      : `${itemCount} are erased, the rest is not (${open}), ask again in a few minutes`,
+});
+
+/**
+ * Types with a step outside, before the transaction (contract 24y.5). A failed
+ * item stops the run: nothing is handed over while something of the person that
+ * nobody else ever saw is still there. The types that went before stay erased.
+ */
+async function eraseWhatLiesOutside(scope: PersonScope): Promise<DeletionItem[]> {
+  const items: DeletionItem[] = [];
+  const { organisationId, userId, soleUses } = scope;
+  for (const type of typesInsideFirst()) {
+    if (!hasOutsideErase(accessRegistry, type)) continue;
+    const { erased, open } = await eraseOutsideFirst({ organisationId, type, userId }, { soleUses, log: accessLog });
+    const why = open.length === 0 ? null : [...new Set(open)].join(", ");
+    if (erased > 0 || why !== null) items.push(goneBefore(type, erased, why));
+    if (why !== null) break;
+  }
+  return items;
 }
 
 /**
@@ -613,20 +699,32 @@ export async function deletePerson(
 
   // While the organisation moves to the lists nothing may change under the run
   // (src/lib/access/maintenance.ts). A failed item: the platform asks again.
-  const paused: DeletionItem = {
-    store: "postgres",
-    target: "all person columns",
-    action: "delete_rows",
-    itemCount: null,
-    outcome: "failed",
-    detail: "changes are paused while the organisation moves to the access lists, nothing was erased",
-  };
-  if (await writesClosed(scope.organisationId)) return result([paused]);
+  // What went before the transaction is gone for good, so "nothing was erased" is said only when it is true.
+  let before: DeletionItem[] = [];
+  const stopped = (why: string): PersonDeletion =>
+    result([
+      ...before,
+      {
+        store: "postgres",
+        target: "all person columns",
+        action: "delete_rows",
+        itemCount: null,
+        outcome: "failed",
+        detail: `${why}, ${before.length === 0 ? "nothing was erased" : "only what is listed here was erased"}`,
+      },
+    ]);
+  const PAUSED = "changes are paused while the organisation moves to the access lists";
+  if (await writesClosed(scope.organisationId)) return stopped(PAUSED);
 
   const files = await erasePersonalFiles(scope);
   if (files.some((item) => item.outcome === "failed")) return result(files);
   // That step can take long, so the question is asked again.
-  if (await writesClosed(scope.organisationId)) return result([paused]);
+  if (await writesClosed(scope.organisationId)) return stopped(PAUSED);
+
+  scope.soleUses = await askWhoUsesThem(scope);
+  before = await eraseWhatLiesOutside(scope);
+  if (before.some((item) => item.outcome === "failed")) return result([...files, ...before]);
+  if (await writesClosed(scope.organisationId)) return stopped(PAUSED);
 
   let items: DeletionItem[];
   let marked: ThingRef[] = [];
@@ -668,17 +766,9 @@ export async function deletePerson(
     );
   } catch (error) {
     console.error("[platform/delete-member] transaction failed:", error);
-    return result([
-      {
-        store: "postgres",
-        target: "all person columns",
-        action: "delete_rows",
-        itemCount: null,
-        outcome: "failed",
-        detail: "transaction rolled back, nothing was erased",
-      },
-    ]);
+    return stopped("transaction rolled back");
   }
+  items.unshift(...before);
 
   // No `withAccessTx`, so nothing follows by itself. The erasure stands either way and the night
   // takes the rest, but until The Brain has forgotten this door does not say "done".
