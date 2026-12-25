@@ -1,10 +1,39 @@
 import { withAccessTx } from "@/lib/access/executor";
-import { writesClosed } from "@/lib/access/maintenance";
+import { endedByPause } from "@/lib/access/jobs-wait";
+import { assertWritesOpen, writesClosed } from "@/lib/access/maintenance";
 import { accessRegistry } from "@/lib/access/registry";
-import { db } from "@/lib/db";
-import { purgeDue } from "@/lib/platform-client/core/access-list";
+import {
+  purgeDue,
+  type AccessRegistry,
+} from "@/lib/platform-client/core/access-list";
 import { accessLog } from "@/server/access/sources";
 import type { JobOutcome } from "@/server/jobs/run-job";
+
+/** Names come from the registry in the code of the Lab, never from a request. */
+const quoted = (name: string): string => `"${name.replaceAll('"', '""')}"`;
+
+/** The organisations that have something due, over every type of the registry. Ids only. */
+async function organisationsWithDue(
+  registry: AccessRegistry,
+  now: Date,
+): Promise<Set<string>> {
+  const found = new Set<string>();
+  for (const { name, table, columns } of Object.values(registry.types)) {
+    // The purge works per organisation. Leaving the type out would keep its trash for ever, unseen.
+    if (columns.organisationId === null)
+      throw new Error(`The type ${name} has no organisation column.`);
+    const organisation = quoted(columns.organisationId);
+    const rows = await withAccessTx((sql) =>
+      sql.query<{ id: string }>(
+        `SELECT DISTINCT ${organisation}::text AS id FROM ${quoted(table)}
+          WHERE ${quoted(columns.purgeAfter)} < $1 AND ${organisation} IS NOT NULL`,
+        [now],
+      ),
+    );
+    for (const { id } of rows) found.add(id);
+  }
+  return found;
+}
 
 /**
  * Nightly (Dev #453, contract 14): erases for good what has been in the trash,
@@ -13,37 +42,37 @@ import type { JobOutcome } from "@/server/jobs/run-job";
  * share guard here: nothing is due that nobody put there.
  *
  * What must be kept or holds a part of somebody else's stays and is counted.
- * An organisation whose writes are closed waits for the next night.
+ * An organisation whose writes are closed waits for the next night, also when
+ * they close while this job is at work: every transaction asks again.
+ *
+ * It takes tables and columns from the registry, so it is the same in every Lab.
  */
-export async function accessPurgeJob(now: Date): Promise<JobOutcome> {
-  const due = { purgeAfter: { lt: now } };
-  const rows = [
-    ...(await db.note.findMany({
-      where: due,
-      distinct: ["organisationId"],
-      select: { organisationId: true },
-    })),
-    ...(await db.noteSection.findMany({
-      where: due,
-      distinct: ["organisationId"],
-      select: { organisationId: true },
-    })),
-  ];
+export async function accessPurgeJob(
+  now: Date,
+  registry: AccessRegistry = accessRegistry,
+): Promise<JobOutcome> {
   const counts = { purged: 0, skipped: 0, waiting: 0 };
-  for (const organisationId of new Set(rows.map((row) => row.organisationId))) {
-    if (await writesClosed(organisationId)) {
-      counts.waiting += 1;
-      continue;
+  for (const organisationId of await organisationsWithDue(registry, now)) {
+    try {
+      await assertWritesOpen(organisationId);
+      const { purged, skipped } = await purgeDue({
+        transaction: async (work) => {
+          await assertWritesOpen(organisationId);
+          return withAccessTx((sql) => work(sql));
+        },
+        registry,
+        organisationId,
+        now,
+        log: accessLog,
+      });
+      counts.purged += purged;
+      counts.skipped += skipped.length;
+    } catch (error) {
+      if (!endedByPause(error)) throw error;
     }
-    const { purged, skipped } = await purgeDue({
-      transaction: (work) => withAccessTx((sql) => work(sql)),
-      registry: accessRegistry,
-      organisationId,
-      now,
-      log: accessLog,
-    });
-    counts.purged += purged;
-    counts.skipped += skipped.length;
+    // The switch is asked, not the error: the package may log a refusal and go on. What was erased
+    // before the writes closed may be missing in `purged` then.
+    if (await writesClosed(organisationId)) counts.waiting += 1;
   }
   return { counts };
 }

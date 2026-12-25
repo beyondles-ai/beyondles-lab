@@ -1,3 +1,4 @@
+import { openOrganisationsOnly, type OpenOrganisations } from "@/lib/access/jobs-wait";
 import { accessRegistry } from "@/lib/access/registry";
 import { db } from "@/lib/db";
 import type { AccessRegistry } from "@/lib/platform-client/core/access-list";
@@ -32,22 +33,34 @@ export function retentionScope(
   return type === undefined || expires ? {} : { ownerUserId: null };
 }
 
-/** Prisma store for the retention job. One `case` per registry table. */
-export function retentionStore(registry: Pick<AccessRegistry, "types"> = accessRegistry): RetentionStore {
-  const live = (table: string) => ({ redactedAt: null, ...retentionScope(table, registry) });
+/**
+ * Prisma store for the retention job. One `case` per registry table. While the
+ * writes of an organisation are closed its rows are neither counted nor
+ * redacted; the next run after the opening finds them.
+ */
+export function retentionStore(
+  registry: Pick<AccessRegistry, "types"> = accessRegistry,
+  open: () => Promise<OpenOrganisations> = openOrganisationsOnly,
+): RetentionStore {
+  const live = async (table: string) => {
+    const rows = { redactedAt: null, ...retentionScope(table, registry) };
+    const others = await open();
+    return others.organisationId === undefined ? rows : { AND: [rows, others] };
+  };
+  const expired = async (table: string, cutoff: Date) => ({ AND: [await live(table), { createdAt: { lt: cutoff } }] });
   return {
     async countLive(table) {
-      if (table === "notes") return db.note.count({ where: live(table) });
-      if (table === "note_sections") return db.noteSection.count({ where: live(table) });
+      if (table === "notes") return db.note.count({ where: await live(table) });
+      if (table === "note_sections") return db.noteSection.count({ where: await live(table) });
       throw new Error(`no retention store for table ${table}`);
     },
     async countExpired(table, cutoff) {
-      if (table === "notes") return db.note.count({ where: { ...live(table), createdAt: { lt: cutoff } } });
-      if (table === "note_sections") return db.noteSection.count({ where: { ...live(table), createdAt: { lt: cutoff } } });
+      if (table === "notes") return db.note.count({ where: await expired(table, cutoff) });
+      if (table === "note_sections") return db.noteSection.count({ where: await expired(table, cutoff) });
       throw new Error(`no retention store for table ${table}`);
     },
     async redactExpired(entry, cutoff, at) {
-      const change = { where: { ...live(entry.table), createdAt: { lt: cutoff } }, data: { ...redactedValues(entry.personalColumns), redactedAt: at } };
+      const change = { where: await expired(entry.table, cutoff), data: { ...redactedValues(entry.personalColumns), redactedAt: at } };
       if (entry.table === "notes") return (await db.note.updateMany(change)).count;
       if (entry.table === "note_sections") return (await db.noteSection.updateMany(change)).count;
       throw new Error(`no retention store for table ${entry.table}`);
@@ -55,7 +68,10 @@ export function retentionStore(registry: Pick<AccessRegistry, "types"> = accessR
   };
 }
 
-export const prismaRetentionStore: RetentionStore = retentionStore();
+const { countLive, countExpired } = retentionStore(accessRegistry, async () => ({}));
+
+/** Counts over every organisation, closed ones too. It cannot redact: the job takes `retentionStore()`. */
+export const prismaRetentionStore: Pick<RetentionStore, "countLive" | "countExpired"> = { countLive, countExpired };
 
 export async function heartbeatJob(now: Date): Promise<JobOutcome> {
   return runHeartbeat(now, {
@@ -72,7 +88,7 @@ export async function heartbeatJob(now: Date): Promise<JobOutcome> {
 }
 
 export const JOBS: Record<string, (now: Date) => Promise<JobOutcome>> = {
-  retention: (now) => runRetention(prismaRetentionStore, process.env, now),
+  retention: (now) => runRetention(retentionStore(), process.env, now),
   "access-reconcile": accessReconcileJob,
   "access-purge": accessPurgeJob,
   heartbeat: heartbeatJob,
