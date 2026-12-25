@@ -23,7 +23,7 @@
     "scripts/support/door-use.mjs": "7015697711bb5310b20b80a264f65f7632a26d4c01c49eda7417220b2770b1d4",
     "scripts/support/doors-pin.mjs": "df817a3c185eb3ab8c9080b73ba416ac44a1a6ea7fea852b49c25cb85f4aa472",
     "scripts/support/doors-pins-generate.mjs": "3de97424bca6e983240e039653781fcd173ea8644d942654a42ac80aa88998a8",
-    "scripts/support/doors-pins.json": "ea4244861b537363b68240b067220537d747d7dfe12464765a2983afc3835cb6",
+    "scripts/support/doors-pins.json": "7ba38b5c053407e07e1045fd1d4fd8c65ef264f1f2711eabdceff2a4eb1a0c55",
     "scripts/support/driver.mjs": "3aa637e152209735892a688a2e8feffc262cfd07ee0d0fb8c73524a2a5478b20",
     "scripts/support/frame-manifest.mjs": "b0e42ab8da3072d912f4dc6f600164218ffea22151c058801dd8a38c01a83a7b",
     "scripts/support/frame-rules.mjs": "bf4a6b59b67f99d982198260566ab3dfd1f825161987992b77985fae5cfb258e",

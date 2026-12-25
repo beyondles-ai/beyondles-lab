@@ -99,7 +99,7 @@ jobs:
       # which has no release tag yet. At the hand-over this goes back to the tag
       # v1.19.0, together with scripts/support/doors-pins.json made from that tag.
       - name: Shared code is unchanged
-        uses: beyondles-ai/beyondles-shared/check@99c51cf95431f46f66363ffc81c4579428d061ba
+        uses: beyondles-ai/beyondles-shared/check@e8130e7193c10f7eae9deb49ed2044e2fb7cace5
 
   # Inside beyondles-ai only (external builders have no cards): the PR title
   # names its type and the card, e.g. "feat(#123): ..." or "fix(notes #123): ...".
