@@ -1,7 +1,7 @@
 import "server-only";
 
 import { withAccessTx } from "@/lib/access/executor";
-import { blankUnexported } from "@/lib/access/export-rows";
+import { blankUnexported, type NamingField } from "@/lib/access/export-rows";
 import { requireThing } from "@/lib/access/load";
 import { accessRegistry, type AccessType } from "@/lib/access/registry";
 import {
@@ -70,14 +70,14 @@ export function blankHidden<Row extends object, Name extends keyof Row>(
   visible: ReadonlySet<string>,
   also: readonly Name[] = [],
 ): Blanked<Row, Name>[] {
+  const fields: { [Field in keyof Row]?: NamingField<keyof Row> } = {};
+  fields[field] = { exported: visible, with: also };
   return rows.map((row) => {
     if (Array.isArray(row[field]) && also.length > 0)
       throw new TypeError(
         `"${String(field)}" holds a list of ids: words beside it cannot be emptied one by one`,
       );
-    return blankUnexported<Row>(row, {
-      [field]: { exported: visible, with: also },
-    } as Parameters<typeof blankUnexported<Row>>[1]) as Blanked<Row, Name>;
+    return blankUnexported(row, fields) as Blanked<Row, Name>;
   });
 }
 

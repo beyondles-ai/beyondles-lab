@@ -94,3 +94,13 @@ export async function runOrPutBack<T>(
   await job.putBack(WAIT_SECONDS);
   return "waits";
 }
+
+/**
+ * For the `where` of a query without the access rule: not in the trash and not
+ * locked. Put it into `AND` or spread it last. A thing that lies in another one
+ * is hidden with it, so such a query asks for the parent too:
+ * `{ AND: [NOT_HIDDEN, { note: NOT_HIDDEN }, … ] }`.
+ *
+ * `tests/unit/hidden-rows.test.ts` finds a query that says neither this nor why.
+ */
+export const NOT_HIDDEN = { deletedAt: null, lockedAt: null } as const;
