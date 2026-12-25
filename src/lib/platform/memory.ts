@@ -328,12 +328,15 @@ export async function forgetMemoryMany(
 const MAX_FAILURE_LINES = 20;
 
 /**
- * For deletions a person or a worker makes in the Lab itself: forget, and
- * write one log line per failure (ids and codes only, never content; at most
+ * For something that is no type of the access registry and is deleted in the
+ * Lab itself. What has a list never calls this: its follower sets a mark in the
+ * transaction of the change, and that is tried again until The Brain answers
+ * (src/lib/access/brain-marks.ts, docs/FRAME.md section 4a).
+ *
+ * Forget, and write one log line per failure (ids and codes only, never content; at most
  * 20 lines, then one line with the count). It waits for The Brain at most
  * the client's time limit (10 s), once per wave of calls. The
- * Lab's deletion stands either way. A Lab that WRITES to The Brain routes
- * these failures into its outbox for a retry (docs/FRAME.md, section 4a).
+ * Lab's deletion stands either way, and nothing here is tried again.
  */
 export async function forgetDeletedObjects(organisationId: string, sourceRefs: readonly string[]): Promise<ForgetManyOutcome> {
   const outcome = await forgetMemoryMany(organisationId, sourceRefs);

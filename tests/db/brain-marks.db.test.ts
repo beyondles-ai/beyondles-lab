@@ -56,6 +56,8 @@ const { resetBrainClientForTests } = await import("@/lib/platform/memory");
 const { fromPg } = await import("@/lib/platform-client/core/access-list");
 const { runJob } = await import("@/server/jobs/run-job");
 const { deleteNote } = await import("@/server/services/notes");
+const { exportOrganisation } =
+  await import("@/server/services/platform-export");
 const { deleteOrganisation } =
   await import("@/server/services/platform-delete");
 
@@ -987,6 +989,18 @@ describe.skipIf(!url)("marks for The Brain", () => {
         [gone.id],
       );
       expect(rows).toEqual([]);
+    });
+
+    it("attack: the export says nothing about the marks, not even that there are any", async () => {
+      const secret = await seedThing(client, org, {
+        ownerUserId: ben,
+        title: "Of Ben alone",
+      });
+      await mark(secret);
+      const exported = await exportOrganisation(org.id);
+      expect(await markOf(secret)).toBeDefined();
+      expect(Object.keys(exported.entities)).not.toContain("brain_marks");
+      expect(JSON.stringify(exported)).not.toContain(secret);
     });
 
     it("only a mark somebody held leaves a trace, which no run touches and time removes", async () => {
