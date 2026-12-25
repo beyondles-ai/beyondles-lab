@@ -26,6 +26,8 @@ export interface Person {
   /** Without it: a colleague who may not use this Lab. */
   noProduct?: boolean;
   gone?: boolean;
+  /** When the platform ended all sign-ins of this person. */
+  revokedAt?: string;
   teams?: string[];
   managedTeams?: string[];
 }
@@ -62,6 +64,8 @@ export function accessWorld(org: () => string) {
     /** `down`: no answer. `old`: a platform from before the access lists. */
     platform: "ok" as "ok" | "down" | "old",
     gate: true,
+    /** Does the organisation still have this Lab? */
+    released: true,
     /** Asked first for every path of the platform. */
     also: (() => undefined) as (path: string) => unknown,
     tokenOf: (userId: string) =>
@@ -92,7 +96,10 @@ export function accessWorld(org: () => string) {
       email: null,
       orgRole: person.admin ? "admin" : "member",
       ...(machine
-        ? { revokedAt: null, memberActive: person.gone !== true }
+        ? {
+            revokedAt: person.revokedAt ?? null,
+            memberActive: person.gone !== true,
+          }
         : {}),
       collections: [
         ...(person.teams ?? []).map((id) => ({
@@ -175,7 +182,7 @@ export function accessWorld(org: () => string) {
         product: "examplelab",
         kind: "lab",
         organisationStatus: "active",
-        released: true,
+        released: world.released,
       });
     }
     if (world.platform === "old")

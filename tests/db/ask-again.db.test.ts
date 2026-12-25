@@ -845,6 +845,40 @@ describe.skipIf(!url)("asked again", () => {
       ).toBeNull();
     });
 
+    it("is null for every key of an organisation that has this Lab no more", async () => {
+      const ids = [
+        await key(),
+        await key({ kind: "USER", createdByUserId: ben }),
+      ];
+      const stored = (keyId: string) =>
+        people.callerOfStored(org.id, { kind: "key", keyId });
+      for (const id of ids) expect(await stored(id), id).not.toBeNull();
+      world.released = false;
+      platform.__clearAccessCacheForTests();
+      __resetReleaseGateForTests();
+      for (const id of ids) expect(await stored(id), id).toBeNull();
+    });
+
+    it("a personal key from before the person's sign-ins were ended is dead, one made after it works", async () => {
+      const made = (minutesAgo: number) =>
+        key({
+          kind: "USER",
+          createdByUserId: ben,
+          createdAt: new Date(Date.now() - minutesAgo * 60_000),
+        });
+      const [before, after] = [await made(60), await made(1)];
+      const stored = (keyId: string) =>
+        people.callerOfStored(org.id, { kind: "key", keyId });
+      expect(await stored(before)).toMatchObject({ personUserId: ben });
+      world.people.set(ben, {
+        ...world.people.get(ben),
+        revokedAt: new Date(Date.now() - 30 * 60_000).toISOString(),
+      });
+      platform.__clearAccessCacheForTests();
+      expect(await stored(before)).toBeNull();
+      expect(await stored(after)).toMatchObject({ personUserId: ben });
+    });
+
     it("throws when nobody can tell, and is never null then", async () => {
       const ids = [await key({ kind: "USER", createdByUserId: ben })];
       world.platform = "down";

@@ -67,6 +67,7 @@ const { labPrincipals, ADMIN_LIKE_GROUPS } =
 const { db } = await import("@/lib/db");
 const { FUNCTIONS } = await import("@/server/functions.manifest");
 const { accessPurgeJob } = await import("@/server/jobs/access-purge");
+const { ACCESS_JOBS } = await import("@/server/jobs/access-jobs");
 const { accessReconcileJob } = await import("@/server/jobs/access-reconcile");
 
 const { listApiKeys, createApiKey, revokeApiKey } = FUNCTIONS;
@@ -117,6 +118,18 @@ describe.skipIf(!url)("a Lab without any listed type", () => {
       await world.close();
     }
   };
+
+  it("every nightly job the template has runs over it and answers zeros, the one for The Brain too", async () => {
+    // Of this suite alone; what an earlier file left behind is not asked about here.
+    await db.brainMark.deleteMany();
+    for (const { name, run } of ACCESS_JOBS) {
+      const { counts, ...rest } = await run(new Date());
+      expect(rest, name).toEqual({});
+      expect(Object.keys(counts).length, name).toBeGreaterThan(0);
+      expect(new Set(Object.values(counts)), name).toEqual(new Set([0]));
+    }
+    expect(ACCESS_JOBS.map(({ name }) => name)).toContain("brain-follow");
+  });
 
   it("the leak suite calls every one of its functions and finds nothing", async () => {
     const { leaks, said } = await run();

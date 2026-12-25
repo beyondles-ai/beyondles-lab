@@ -141,6 +141,18 @@ export const MANDATORY_FILES = [
 ];
 
 /**
+ * Frame files that only do something through a test of the Lab: `[file, test]`.
+ * The test may carry the Lab's own lists, so no digest holds it, and without this
+ * line a Lab could take the check and leave out what runs it. A Lab that has not
+ * taken the file yet does not need the test.
+ */
+export const RUN_BY_A_TEST = [
+  ["tests/support/pause-check.ts", "tests/unit/pause-doors.test.ts"],
+  ["tests/support/hidden-check.ts", "tests/unit/hidden-rows.test.ts"],
+  ["src/server/jobs/access-jobs.ts", "tests/unit/access-jobs.test.ts"],
+];
+
+/**
  * Owner decision D4 (2026-12-01): the scheduled caller of the example's
  * expiry job is mandatory only while the Lab still has the Notes example,
  * read from prisma/schema.prisma (a `model Note` or a table mapped to
@@ -174,6 +186,16 @@ export function mandatoryFileFindings(ctx) {
       out.push(`missing mandatory file: ${rel} (take it from the template)`);
     else if (buf.length === 0)
       out.push(`mandatory file is empty: ${rel} (take the template's file)`);
+  }
+  for (const [file, test] of RUN_BY_A_TEST) {
+    if (ctx.readBuffer(file) === null) continue;
+    const buf = ctx.readBuffer(test);
+    if (buf === null)
+      out.push(
+        `missing mandatory file: ${test} (take it from the template): it runs ${file}, which says nothing without it`,
+      );
+    else if (buf.length === 0)
+      out.push(`mandatory file is empty: ${test} (take the template's file)`);
   }
   return out;
 }

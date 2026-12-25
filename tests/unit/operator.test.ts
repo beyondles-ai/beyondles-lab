@@ -156,6 +156,12 @@ describe("a person at the screen", () => {
       token: "t",
     });
     expect(isPlatformOperator(mixed, SET)).toBe(false);
+    // The rights alone from elsewhere: he is an admin there, and nothing here.
+    const here = await admin(HOME);
+    expect(isPlatformOperator(here, SET)).toBe(true);
+    expect(isPlatformOperator({ ...here, access: elsewhere.access }, SET)).toBe(
+      false,
+    );
   });
 });
 

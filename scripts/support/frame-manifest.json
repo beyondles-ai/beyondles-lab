@@ -32,7 +32,7 @@
     "scripts/support/job-reporting.mjs": "3a42aaf2197663afc69735c38b9a56ed87217d85d52c5ce9f168cd95a0a20e64",
     "scripts/support/key-areas.mjs": "101a2da7ade381289ce5f29d7d07097e0f3628230aff1311d5cf8a7f86125c32",
     "scripts/support/lab-extensions.mjs": "51076095bb6ff581b96b4405fb525cf2074c86062681571b76604e8db16f05db",
-    "scripts/support/mandatory-files.mjs": "0315dbb98b98a7151a87c27fed309e8d8ea197dfcc5b30a384eb51f12225148b",
+    "scripts/support/mandatory-files.mjs": "80ca873be434fb726fc65fb07f4041e327ebfadc39d6102e2679b9e049672cac",
     "scripts/support/memory-door.mjs": "ce25821d1d1021e152de6117fd44d98eadb30bfbb46c983f404fe46114330649",
     "scripts/support/messages.mjs": "86efeba39e945c156e6efaf6abf45e744ba82edfd9e15b631f11127fa15fbfd9",
     "scripts/support/migrations.mjs": "e47bb3a3ba425736501f0b849c73346ab57fb5188b7ce760d4755a5228327a00",
