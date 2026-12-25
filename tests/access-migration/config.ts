@@ -95,6 +95,14 @@ export function transactions(pool: Pool): rule.RunInTransaction {
   };
 }
 
+/** Every one the new code will serve, also one without a single thing. */
+async function organisations(pool: Pool): Promise<string[]> {
+  const { rows } = await pool.query<{ id: string }>(
+    `SELECT DISTINCT lower(id) AS id FROM organisations ORDER BY 1`,
+  );
+  return rows.map(({ id }) => id);
+}
+
 export function accessKitConfig(env: Env, pool: Pool): AccessKitConfig {
   const transaction = () => transactions(pool);
   const [labUrl, askers] = [
@@ -108,6 +116,14 @@ export function accessKitConfig(env: Env, pool: Pool): AccessKitConfig {
     map: MIGRATION_MAP,
     transaction,
     fetchExport: (organisationId) => fetchExport(organisationId),
+    // For `complete`: all organisations of a Lab lie in the same tables and switch at once.
+    databases: async () => [
+      {
+        organisations: await organisations(pool),
+        transaction: (work) =>
+          transactions(pool)((sql) => work(async () => sql)),
+      },
+    ],
     maintenance: {
       close: (organisationId) => closeWrites(organisationId),
       open: openWrites,

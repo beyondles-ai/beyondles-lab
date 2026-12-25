@@ -12,8 +12,9 @@ import { ServiceError } from "@/lib/service-errors";
  * Reading goes on.
  *
  * The flag is `access_migration.report.finalRun`. A rehearsal never sets it.
- * It stays after a run that passed: the operator switches the code first and
- * opens the writes then (`npm run access:kit -- open-writes --org <id>`);
+ * It stays after a run that passed: the operator switches the code, compares
+ * the answers of the new one with those of before and opens the writes then
+ * (`npm run access:kit -- open-writes --org <id>`, docs/ACCESS-LISTS.md);
  * `restore-owners` opens them after a run that did not.
  *
  * EVERY service function that writes calls `assertWritesOpen` first, before
@@ -86,7 +87,7 @@ export async function closeWrites(
   await wait(SETTLE_MS);
 }
 
-/** For the migration script: `restore-owners`, and `open-writes` once the new code is live. */
+/** For the migration script: `restore-owners`, and `open-writes` as the last step of a move. */
 export async function openWrites(organisationId: string): Promise<void> {
   const id = organisationId.toLowerCase();
   await db.$executeRaw`UPDATE access_migration SET report = report - 'finalRun' WHERE organisation_id = ${id}`;

@@ -53,6 +53,12 @@ can decide instead of guessing. Remove entries when done.
   platform-context parsing with a fake platform. A manual run on a host
   covered them once; a Lab that changes them needs its own tests.
 
+- **The shared check runs at a commit, not at a tag (#453).**
+  `beyondles-shared` 1.19.0 has no tag yet, so `.github/workflows/ci.yml`
+  names the full commit the copies were synced from, and
+  `scripts/support/doors-pins.json` allows exactly this one. At the hand-over,
+  when the tag exists: `ci.yml` back to `@v1.19.0`, and the digest table
+  generated again without `--unreleased` (docs/FRAME.md, 5.3).
 - **Two old access columns are still in the template.** `visibility` and
   `collectionId` stay beside the access lists until the last step of the move
   removes them everywhere (`docs/ACCESS-LISTS.md`). Nothing is decided by

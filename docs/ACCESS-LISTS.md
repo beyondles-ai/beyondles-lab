@@ -123,27 +123,74 @@ Lab's own: `tests/access-migration/migration-map.ts` and `config.ts` beside it.
   key per role (`tests/access-migration/record-world.ts` shows its form).
   Revoke these keys afterwards.
 
-1. `record --as before`: what every reading route says to everybody today.
-2. `migrate --dry-run`, then `migrate`: the rehearsal. The old code goes on
-   working and does not read the lists. Repeat it as often as you like.
-3. Read the report. Every difference is either a mistake in the map or a line
-   for the accepted list, and that line is somebody's decision, not the
-   builder's.
-4. **The final run**, minutes before the switch: `migrate --final`. It closes
-   the writes of the organisation, takes a fresh export and computes
-   everything again, because the old code went on changing things since the
-   rehearsal.
-   The code switches for all organisations at once, so every one of them needs
-   a completed final run before step 5.
-5. It passes: switch the code (release 2), then `open-writes`. Until then every
-   write of the organisation answers `503 maintenance`; the command refuses
-   while no final run has completed. It stops: `restore-owners` brings the old owners back and opens the writes, and the old
+The writes stay closed from step 3 to step 7, and every write of the
+organisation answers `503 maintenance` meanwhile. Announce the pause with all of
+these steps in it.
+
+1. **Rehearse.** `migrate --dry-run`, then `migrate`: the old code goes on
+   working and does not read the lists. Repeat it as often as you like. Read the
+   report: every difference is either a mistake in the map or a line for the
+   accepted list, and that line is somebody's decision, not the builder's. When
+   nothing is unexplained any more, take the backup.
+2. **`record --as before`**, right before the final run: what every reading
+   route says to everybody. What somebody changes between the two would look like
+   a difference of the move.
+3. **The final run**, `migrate --final`. It closes the writes of the
+   organisation, takes a fresh export and computes everything again, because the
+   old code went on changing things since the rehearsal. When it stops,
+   `restore-owners` brings the old owners back and opens the writes, and the old
    code goes on as if nothing had happened.
-6. `record --as after`, then `compare`: the same ids as before, apart from the
-   accepted differences.
+4. **Switch the code** (release 2), still with closed writes.
+5. **`record --as after`, then `compare`**: the same ids as before, apart from
+   the accepted differences.
+6. When `compare` stops, find out why before anybody writes. Until here the
+   backup can be restored without losing anything a customer did.
+7. **`open-writes`**, and with that the one message each owner gets about the
+   move, if there is one: the platform knows its kind only when the new release
+   runs. The command refuses while no final run has completed.
+
+The code switches for all organisations at once. **With more than one** every
+one of them needs a final run that passed before any may be complete: run
+`migrate --final --hold` for each, then `complete` once, without `--org`. It
+completes all or none and names the ones that are missing; `config.ts` tells it
+every organisation of the database. Until `complete` each one can still go back
+with `restore-owners`, and when one stops, all of them do. Then steps 4 to 7,
+5 and 7 for each.
 
 After a completed final run the script refuses to run again for that
-organisation. The way back is then the backup, so take one before step 4.
+organisation. The way back is then the backup.
+
+The platform learns of the switch last: `products.access_model = 'lists'` for
+this Lab, when its routes are live and its entry in `EXPORT_SOURCES` has a
+reassign key of its own. From then on a departure is a case with
+`/api/platform/offboarding` and never the old hand-over call.
+
+## Things that use other things
+
+The template has none: a note can be used by an agent of another product, and
+uses nothing itself. A Lab whose things have slots for other things (a mailbox, a calendar, a
+document) follows these rules of the shared package; the whole text is
+`platform-client/HOST-CONTRACT.md` in beyondles-shared, section 9.
+
+- **Before a run touches the used thing** ask `grantThroughSlot` with the `slot`
+  it works through and the rows of `loadConsentsOf`. The answer holds the
+  `scope`, and the run stays within it. Without `slot` it throws
+  `SLOT_NOT_NAMED` when the same thing is in two slots with different limits.
+  Never read `scope` from a row yourself.
+- **A slot that is filled** is told with `registerConsents` (a thing of this Lab)
+  or `consents/register` (of another product), with the whole circle, also when
+  nobody had to be asked. **A thing that replaces another one** is registered
+  first, and then the old one is ended (`endConsentsFor` or `consents/end`).
+- **Once after the move:** register every slot that was filled before and needed
+  no question. Without its row a run without a starter gets nothing there.
+- **`usedThings` answers an empty list** for a thing that is erased, never an
+  error: the package asks right after the erasing.
+- **A list in another product** decides by itself. A person whom an owner has
+  not let in yet waits (`access_pending_entries`) and comes in as soon as the
+  owners agreed for this one person; whether the one who asked may use the thing
+  does not matter for that.
+- **A number of people** with `morePeople` set is a lower bound: "At least 12
+  people", "Mindestens 12 Personen", never "More than".
 
 ## Mistakes the template already made for you
 

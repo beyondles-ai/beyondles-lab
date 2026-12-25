@@ -3,8 +3,9 @@ import { runAccessKit, type AccessKitConfig } from "../access-kit";
 /**
  * One command more than the kit has: `open-writes --org <id>`, the last step of
  * the move. A final run that passed leaves the writes of the organisation
- * closed, because the old code may not write any more. Once the new code is
- * live the operator opens them with this command.
+ * closed, because the old code may not write any more. The operator opens them
+ * with this command when the new code is live and `compare` has passed after
+ * `record --as after`. Until then the backup loses nothing a customer did.
  *
  * It refuses before the final run has completed: then the old code still runs,
  * and `restore-owners` is the way back that opens the writes.
@@ -27,9 +28,17 @@ export async function runWithOpening(
   const org = (argv[argv.indexOf("--org") + 1] ?? "").toLowerCase();
   if (argv[0] !== "open-writes") {
     const code = await run(argv, config, say);
-    if (code === 0 && argv[0] === "migrate" && argv.includes("--final"))
+    const whose =
+      argv[0] === "complete"
+        ? "<organisation id>, once for each"
+        : argv[0] === "migrate" &&
+            argv.includes("--final") &&
+            !argv.includes("--hold")
+          ? org
+          : null;
+    if (code === 0 && whose !== null)
       say(
-        `Every write of the organisation is refused until you open them. When the new code is live: npm run access:kit -- open-writes --org ${org}`,
+        `Every write is refused until you open them, after compare has passed with the new code: npm run access:kit -- open-writes --org ${whose}`,
       );
     return code;
   }

@@ -263,6 +263,48 @@ describe.skipIf(!url)("moving an organisation to the access lists", () => {
     expect(await kit("open-writes", "--force")).toBe(2);
   });
 
+  it("a held run completes nothing until all are held; one of them alone can still go back", async () => {
+    const second = await seedOrg(client);
+    const run = (...argv: string[]) =>
+      runWithOpening(argv, config, (line) => said.push(line));
+    const final = (id: string) =>
+      run("migrate", "--final", "--hold", "--org", id);
+    try {
+      config.fetchExport = async (organisationId) => ({
+        ...exported(),
+        organisationId,
+      });
+      const [database, ...more] = (await config.databases?.()) ?? [];
+      expect(more).toEqual([]);
+      // Every organisation of this Lab, whatever it holds. The others of this database are not of this test.
+      expect(database!.organisations).toEqual(
+        expect.arrayContaining([org.id, second.id]),
+      );
+      config.databases = async () => [
+        { ...database!, organisations: [org.id, second.id] },
+      ];
+
+      expect(await final(org.id), said.join("\n")).toBe(0);
+      expect(said.join("\n")).not.toContain("open-writes");
+      expect(await run("open-writes", "--org", org.id)).toBe(1);
+      expect(await run("complete")).toBe(1);
+      expect(said.join("\n")).toContain(`not held: ${second.id}`);
+      expect(await run("restore-owners", "--org", org.id)).toBe(0);
+
+      expect(await final(org.id), said.join("\n")).toBe(0);
+      expect(await final(second.id), said.join("\n")).toBe(0);
+      expect(await run("complete"), said.join("\n")).toBe(0);
+      expect(said.at(-1)).toContain("open-writes --org <organisation id>");
+      for (const { id } of [org, second]) {
+        expect(await writesClosed(id)).toBe(true);
+        expect(await run("open-writes", "--org", id)).toBe(0);
+        expect(await writesClosed(id)).toBe(false);
+      }
+    } finally {
+      await dropOrg(client, second);
+    }
+  });
+
   it("a dry run writes nothing, a rehearsal leaves the old columns and the writes alone", async () => {
     const id = await note(anna, "COLLECTION", team);
     expect(await kit("migrate", "--dry-run"), said.join("\n")).toBe(0);
