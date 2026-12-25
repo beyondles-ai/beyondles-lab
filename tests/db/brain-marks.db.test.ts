@@ -637,6 +637,24 @@ describe.skipIf(!url)("marks for The Brain", () => {
       expect(await follow()).toEqual([]);
       from = [];
       expect(await follow()).toEqual([]);
+      // Attack: the Lab hands in a thing of the company of somebody else.
+      const other = await seedOrg(client);
+      const theirs = await seedThing(client, other, {
+        ownerUserId: anna,
+        entries: [[`org:${other.id}`, "see"]],
+      });
+      const ofThisOne = followers.report.madeFrom;
+      for (const sources of [[theirs], [one, theirs]]) {
+        followers.report.madeFrom = async () =>
+          sources.map((id) => ({
+            type: "note",
+            id,
+            organisationId: id === theirs ? other.id : org.id,
+          }));
+        expect(await follow()).toEqual([]);
+      }
+      followers.report.madeFrom = ofThisOne;
+      await dropOrg(client, other);
       from = [one];
       expect(await follow()).toEqual(["company Sum"]);
     });
@@ -891,6 +909,26 @@ describe.skipIf(!url)("marks for The Brain", () => {
       ).toEqual(ids.map((id) => `note:${id}`).sort());
     });
 
+    it("a run for one organisation leaves the marks of the others alone", async () => {
+      const other = randomUUID();
+      await markForBrain(
+        sql,
+        { type: "note", id: "theirs", organisationId: other },
+        ["note:theirs"],
+      );
+      const mine = await seedThing(client, org, { ownerUserId: anna });
+      await mark(mine);
+      expect(await run()).toMatchObject({ done: 1, waiting: 0 });
+      expect(requests.map(({ organisationId }) => organisationId)).toEqual([
+        org.id,
+        org.id,
+      ]);
+      expect(await markOf("theirs", other)).toMatchObject({
+        attempts: 0,
+        lease_token: null,
+      });
+    });
+
     it("a mark under a lease is left alone, and taken once the lease ran out", async () => {
       const id = await seedThing(client, org, { ownerUserId: anna });
       await mark(id);
@@ -1045,6 +1083,47 @@ describe.skipIf(!url)("marks for The Brain", () => {
         [gone.id],
       );
       expect(rows).toEqual([]);
+    });
+
+    it("the marks of another organisation stay, and it is told nothing", async () => {
+      const other = randomUUID();
+      const theirs = async () =>
+        (
+          await client.query(
+            `SELECT object_id, lease_token IS NOT NULL AS held FROM brain_marks WHERE organisation_id = $1 ORDER BY 1`,
+            [other],
+          )
+        ).rows;
+      for (const organisationId of [org.id, other])
+        for (const id of ["free", "held"])
+          await markForBrain(sql, { type: "note", id, organisationId }, [
+            `note:${id}`,
+          ]);
+      await client.query(
+        `UPDATE brain_marks SET lease_token = gen_random_uuid(), leased_until = now() + interval '1 minute'
+          WHERE object_id = 'held' AND organisation_id = $1`,
+        [other],
+      );
+      const before = [
+        { object_id: "free", held: false },
+        { object_id: "held", held: true },
+      ];
+      // Nobody works for this one, so nothing may still arrive for it.
+      expect(await eraseBrainMarks(sql, org.id)).toBe(2);
+      expect(await requestMayArrive(sql, org.id)).toBe(false);
+      expect(await theirs()).toEqual(before);
+
+      expect(await eraseBrainMarks(sql, other)).toBe(2);
+      expect(await requestMayArrive(sql, other)).toBe(true);
+      expect(await requestMayArrive(sql, org.id)).toBe(false);
+      await client.query(
+        `UPDATE brain_marks SET leased_until = now() - interval '1 second' WHERE organisation_id = $1`,
+        [other],
+      );
+      await forgetErasure(sql, org.id);
+      expect(await theirs()).toEqual([{ object_id: "-", held: false }]);
+      await forgetErasure(sql, other);
+      expect(await theirs()).toEqual([]);
     });
 
     it("attack: the export says nothing about the marks, not even that there are any", async () => {
