@@ -123,6 +123,8 @@ export const FRAME_FILES = [
   "src/lib/access/people.ts",
   "src/lib/access/platform.ts",
   "src/lib/access/pointing.ts",
+  "src/lib/access/public-follows.ts",
+  "src/lib/access/public-switch.ts",
   "src/lib/access/write.ts",
   "src/lib/embed-framing.ts",
   "src/lib/mcp/legacy-tools.ts",

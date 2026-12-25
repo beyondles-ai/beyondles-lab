@@ -184,7 +184,11 @@ How the example object uses it, and every Lab after it:
   the link". No entry, trash, lock and an unknown id answer the same 404, and
   the page names neither the owner nor the list. Being public is never
   inherited: a thing inside a public thing is shown only with a public entry of
-  its own, and otherwise the page does not even say that it exists.
+  its own, and otherwise the page does not even say that it exists. Two frame
+  files carry this: `src/lib/access/public-switch.ts` (`openToPublic` and
+  `publicParts` for the page, `switchPublic` for the Lab's own column) and
+  `src/lib/access/public-follows.ts` (`publicFollows` for the registry: the entry
+  goes, the column goes off). How to use both: `docs/ACCESS-LISTS.md`.
 
 - **People who are not asking right now** (`src/lib/access/people.ts`, frame
   file): `personsMay`, `principalMay`, `peopleBehind`, `whoHears`, and

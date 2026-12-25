@@ -320,6 +320,42 @@ list, in the trash and erased read the same, and shared again the id is back.
 - **The proof** is `probePointing` (`tests/support/pointing-probe.ts`), with
   `filter` and `words`. `tests/db/pointing.db.test.ts` shows it.
 
+## Open to people without an account
+
+One switch, two yeses. The entry "everybody with the link" belongs to the owner.
+The Lab's column (active, published) belongs to whoever may change the thing.
+Never decide by the column alone.
+
+- **Declare** one `PublicSwitch` per type in a file the registry can load, with
+  the types from `src/lib/access/public-follows.ts`, never from
+  `public-switch.ts`: that one is for the server only.
+- **When the entry goes, the column goes off.** Hang `publicFollows(sw)` on
+  `onAccessChanged` of the type, after the memory hook if the type has one:
+
+  ```ts
+  hooks: {
+    ...memoryHooks,
+    onAccessChanged: async (...a) => {
+      await memoryHooks.onAccessChanged?.(...a);
+      await publicFollows(sw)(...a);
+    },
+  },
+  ```
+
+- **A service that switches** asks `assertWritesOpen`, then calls `requireThing`
+  and `switchPublic` in `withAccessTx`, then `accessChanged()`. It commits on
+  `waiting` too, or nobody was asked. A screen recognises `NotPublicError` for
+  its own words.
+- **The public page** asks `openToPublic(sql, row.organisationId, row, sw)` at
+  every visit and hands out `publicParts(row, [names])`, never the row.
+- **A part needs an entry of its own.** If the thing around it has to be public
+  as well, ask `openToPublic` for that one too.
+- **After a restore from the trash** a page whose entry and column both still
+  stand is open again. A Lab that does not want that switches the column off in
+  `onHidden` and names it in `onShown`.
+
+`tests/db/public-switch.db.test.ts` shows it on two test tables.
+
 ## Things that use other things
 
 The template has none: a note can be used by an agent of another product, and
@@ -377,8 +413,8 @@ the leak suite over an empty registry.
   `note_section` allows no `public` in `src/lib/access/registry.ts`, so
   `/p/<id>` shows title and text of the note and never a section, a number of
   sections or a gap. A Lab that wants public parts gives their type
-  `public: "see"`, asks `isPublic` for every single part with its parent, and
-  shows only those with an entry of their own.
+  `public: "see"`, asks `openToPublic` for every single part, and shows only
+  those with an entry of their own.
 - The caller comes from the credential, never from a header, a form field or
   the row.
 
