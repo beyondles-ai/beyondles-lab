@@ -18,10 +18,13 @@ import { LAB_KEY, LAB_NAME } from "@/lib/lab";
  * nothing; a refused or failed call is logged once and retried a few times, then given up until the
  * next start. The Lab works either way: registration is about being listed, not about access.
  *
- * TAKING THIS FILE OVER INTO A LAB needs three files in one commit: this one,
+ * TAKING THIS FILE OVER INTO A LAB needs at least three files in one commit: this one,
  * `scripts/support/frame-manifest.json` (its digest, block 18) and
  * `tests/unit/platform-register.test.ts`. A Lab's older copy of that test expects the older rule
- * and goes red.
+ * and goes red. The template's manifest may also carry newer digests of other frame files (for
+ * example `llm.ts` and `media.ts` next to this one): copy every frame file that block 18 then
+ * names, each with its unit test (for those two `tests/unit/platform-doors.test.ts` and
+ * `tests/unit/platform-media-jobs.test.ts`), in the same commit, until it passes.
  */
 
 const TIMEOUT_MS = 10_000;
