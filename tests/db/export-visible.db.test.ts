@@ -25,6 +25,12 @@ import { dropOrg, seedOrg, type SeededOrg } from "./seed";
  * says it exists.
  */
 vi.mock("server-only", () => ({}));
+const lab = vi.hoisted(() => ({ files: null as unknown }));
+vi.mock("@/server/services/platform-export-files", () => ({
+  get EXPORT_FILES() {
+    return lab.files;
+  },
+}));
 
 const url = testDatabaseUrl();
 if (url) process.env.DATABASE_URL = url;
@@ -33,6 +39,7 @@ setWorldEnv();
 const { db } = await import("@/lib/db");
 const { __clearAccessCacheForTests } = await import("@/lib/platform/access");
 const { GET } = await import("@/app/api/platform/export/route");
+const { scopeOfExported } = await import("@/lib/access/export-scope");
 
 describe.skipIf(!url)("the tenant export and the lists", () => {
   const client = new Client({ connectionString: url });
@@ -115,6 +122,7 @@ describe.skipIf(!url)("the tenant export and the lists", () => {
       vi.spyOn(console, method).mockImplementation(() => undefined);
   });
   afterEach(() => {
+    lab.files = null;
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -213,5 +221,114 @@ describe.skipIf(!url)("the tenant export and the lists", () => {
   it("answers 503 when nobody can tell who exports, never a smaller file that looks whole", async () => {
     world.platform = "down";
     expect(await exported(admin)).toMatchObject({ status: 503, names: [] });
+  });
+
+  const omitted = (text: string) => JSON.parse(text).data.omitted as unknown;
+
+  it("says how many things it left out, one number for a table and nothing else", async () => {
+    const lines = (notes: number, sections: number) => [
+      { table: "notes", rows: notes, reason: "not-shared" },
+      { table: "note_sections", rows: sections, reason: "not-shared" },
+    ];
+    // Rows of the access tables are not counted: that would tell how a private note is shared.
+    expect(omitted((await exported()).text)).toEqual(lines(3, 3));
+    // What the exporting person sees is in the file, so it is not missing.
+    expect(omitted((await exported(admin)).text)).toEqual(lines(2, 3));
+    expect(omitted((await exported(randomUUID())).text)).toEqual(lines(3, 3));
+  });
+
+  it("has no such field when nothing is missing, nor for an organisation this Lab never saw", async () => {
+    const open = await seedOrg(client);
+    try {
+      await seedThing(client, open, { title: "open", managedBy: open.place });
+      for (const id of [open.id, randomUUID()]) {
+        const res = await GET(
+          new NextRequest(
+            `http://lab.test/api/platform/export?organisationId=${id}`,
+            { headers: { "x-api-key": KEYS.read } },
+          ),
+        );
+        expect(res.status).toBe(200);
+        expect((await res.json()).data).not.toHaveProperty("omitted");
+      }
+    } finally {
+      await dropOrg(client, open);
+    }
+  });
+
+  it("counts at the moment of the rows: a note written while the export runs is not one left out", async () => {
+    const writer = new Client({ connectionString: url });
+    await writer.connect();
+    let late: string | undefined;
+    try {
+      // The export has read its notes and waits for the sections.
+      await writer.query("BEGIN");
+      await writer.query("LOCK TABLE note_sections IN ACCESS EXCLUSIVE MODE");
+      const answer = exported();
+      await vi.waitFor(async () => {
+        const { rows } = await client.query(
+          `SELECT 1 FROM pg_locks WHERE NOT granted AND relation = 'note_sections'::regclass
+              AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+        );
+        expect(rows).toHaveLength(1);
+      });
+      late = await seedThing(client, org, { title: "late", ownerUserId: anna });
+      await writer.query("COMMIT");
+      expect(omitted((await answer).text)).toContainEqual({
+        table: "notes",
+        rows: 3,
+        reason: "not-shared",
+      });
+    } finally {
+      await writer.end();
+      await client.query(`DELETE FROM notes WHERE id = $1`, [late]);
+    }
+  });
+
+  it("packs a file only when its thing is in the export: one set for rows and files", async () => {
+    const orphan = randomUUID();
+    const sections = [
+      "partOfPrivate",
+      "partOfAll",
+      "ownPartInAll",
+      "ownPartInLab",
+      "sharedPartOfPrivate",
+    ];
+    lab.files = async function* (
+      organisationId: string,
+      data: Parameters<typeof scopeOfExported>[0],
+    ) {
+      const scope = scopeOfExported(data);
+      const stored = [
+        ...Object.entries(ids).map(([name, id]) => ({
+          name,
+          type: sections.includes(name)
+            ? ("note_section" as const)
+            : ("note" as const),
+          id,
+        })),
+        { name: "orphan", type: "note" as const, id: orphan },
+        { name: "noRow", type: "note" as const, id: null },
+      ];
+      for (const file of stored)
+        if (scope.has(file.type, file.id))
+          yield {
+            organisationId,
+            path: `${file.name}.txt`,
+            read: async () => new TextEncoder().encode(`text of ${file.name}`),
+          };
+    };
+    const packed = async (exportedBy?: string) =>
+      [
+        ...(await exported(exportedBy)).text.matchAll(
+          /text of ([A-Za-z]+?)(?=PK|[^A-Za-z])/g,
+        ),
+      ]
+        .map(([, name]) => name)
+        .sort();
+    expect(await packed()).toEqual(OF_THE_ORGANISATION);
+    expect(await packed(admin)).toEqual(
+      [...OF_THE_ORGANISATION, "forAdmin"].sort(),
+    );
   });
 });

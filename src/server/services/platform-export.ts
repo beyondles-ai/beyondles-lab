@@ -1,6 +1,7 @@
 import "server-only";
 
 import { blankUnexported, rowsOfExported } from "@/lib/access/export-rows";
+import { omittedRows, scopeOfExported, type OmittedRows } from "@/lib/access/export-scope";
 import { db } from "@/lib/db";
 import { LAB_KEY } from "@/lib/lab";
 import { omitAccessFields, whereAccess } from "@/lib/platform-client/core/access-list";
@@ -13,8 +14,9 @@ import { callerOfPerson, companyKeyCaller } from "@/lib/platform/access";
  * must not read a colleague's private note that way, so neither it nor any row
  * that says it exists leaves the Lab. When the platform names the person who
  * exports, what this one person sees by the lists is added (contract 24d.6).
- * `scope` in the answer says which of the two it is. An organisation this Lab
- * never saw yields `entities: {}`, not an error.
+ * `scope` in the answer says which of the two it is, and `omitted` how many
+ * things stayed out (24x.22). An organisation this Lab never saw yields
+ * `entities: {}`, not an error.
  *
  * TENANT_TABLES is the list the coverage test checks against the Prisma
  * schema: every model with an `organisationId` column must be here. A new
@@ -55,6 +57,13 @@ export interface TenantExport {
   /** Whose things are in it. Private things of other people never are. */
   scope: "organisation" | "organisation-and-exporter";
   entities: Record<string, unknown[]>;
+  /**
+   * What is not in here, as one number for a table. No id, no name, nothing for
+   * a single person. Left out when nothing is missing. A row of the access
+   * tables follows its thing and is NOT counted: the number would tell with how
+   * many people a private thing is shared.
+   */
+  omitted?: OmittedRows[];
 }
 
 export interface ExportOptions {
@@ -97,8 +106,10 @@ export async function exportOrganisation(
     ...(exporter === null ? [] : [exporter]),
   ];
   // Of the organisation itself, also in the trash: no person owns it. A section
-  // without a list of its own belongs where its note belongs.
-  const [notes, sections] = await Promise.all([
+  // without a list of its own belongs where its note belongs. The rows and their
+  // totals come from one moment, else a note written in between would count as left out.
+  const ofTheLab = { where: { organisationId: storedId } };
+  const [notes, sections, allNotes, allSections] = await db.$transaction([
     db.note.findMany({
       where: {
         organisationId: storedId,
@@ -119,7 +130,9 @@ export async function exportOrganisation(
       orderBy: { createdAt: "asc" },
       omit: omitAccessFields.camel,
     }),
-  ]);
+    db.note.count(ofTheLab),
+    db.noteSection.count(ofTheLab),
+  ], { isolationLevel: "RepeatableRead" });
 
   const [apiKeys, entries, events, consents, blocked, pending, offboarding, migration] = await Promise.all([
     // Keys are exported WITHOUT the hash: it is not the customer's data, it
@@ -139,16 +152,16 @@ export async function exportOrganisation(
     db.accessMigration.findMany({ ...ofLists, omit: { report: true } }),
   ]);
 
-  const noteIds = new Set(notes.map(({ id }) => id));
-  const things = new Set([...notes.map(({ id }) => `note:${id}`), ...sections.map(({ id }) => `note_section:${id}`)]);
+  // The same set EXPORT_FILES reads from the finished export: rows and files never differ.
+  const exported = scopeOfExported({ entities: { notes, note_sections: sections } });
   const withThing = <Row extends { objectType: string; objectId: string }>(rows: Row[]) =>
-    rowsOfExported(things, rows);
+    rowsOfExported(exported.things, rows);
 
   const entities: Record<(typeof TENANT_TABLES)[number], unknown[]> = {
     organisations: [organisation],
     notes,
     // As in `note-sections.ts`: the id alone would tell of a note that is not exported.
-    note_sections: sections.map((section) => blankUnexported(section, { noteId: { exported: noteIds } })),
+    note_sections: sections.map((section) => blankUnexported(section, { noteId: { exported: exported.ids("note") } })),
     api_keys: apiKeys,
     access_entries: withThing(entries),
     access_events: withThing(events),
@@ -160,5 +173,9 @@ export async function exportOrganisation(
   };
 
   const scope = exporter === null ? "organisation" : "organisation-and-exporter";
-  return { source: LAB_KEY, organisationId, exportedAt: new Date().toISOString(), scope, entities };
+  const omitted = omittedRows([
+    { table: "notes", rows: allNotes - notes.length, reason: "not-shared" },
+    { table: "note_sections", rows: allSections - sections.length, reason: "not-shared" },
+  ]);
+  return { source: LAB_KEY, organisationId, exportedAt: new Date().toISOString(), scope, entities, ...omitted };
 }

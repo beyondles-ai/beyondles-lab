@@ -17,12 +17,16 @@ import type { TenantExport } from "@/server/services/platform-export";
  * every yielded file names its `organisationId` and the route drops any file
  * of another organisation; it reads through the Lab's own storage service, never
  * `fs` or `fetch` directly in this file. A file of a thing with an access list
- * is yielded only when its row is in `exported.entities`: the rows there are
- * already without other people's private things. Example:
+ * is yielded only when that thing is in the export. `scopeOfExported`
+ * (`src/lib/access/export-scope.ts`) reads the one set for rows and files from
+ * the finished export; a file whose row is gone or names nothing stays out. Example:
  *
- *   export const EXPORT_FILES: ExportFiles = async function* (organisationId) {
+ *   export const EXPORT_FILES: ExportFiles = async function* (organisationId, exported) {
+ *     const scope = scopeOfExported(exported);
  *     const rows = await db.upload.findMany({ where: { organisationId } });
- *     for (const row of rows) yield { organisationId: row.organisationId, path: row.fileName, read: () => storage.read(row.key) };
+ *     for (const row of rows)
+ *       if (scope.has("note", row.noteId))
+ *         yield { organisationId: row.organisationId, path: row.fileName, read: () => storage.read(row.key) };
  *   };
  */
 export interface ExportFile {
