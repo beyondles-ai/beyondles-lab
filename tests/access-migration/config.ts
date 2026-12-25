@@ -10,8 +10,9 @@ import * as rule from "@/lib/platform-client/core/access-list";
 import { readDoorConfig } from "@/lib/platform/door";
 import { FUNCTIONS } from "@/server/functions.manifest";
 
-import type { AccessKitConfig, PlatformExport } from "../access-kit";
-import { MIGRATION_MAP } from "./migration-map";
+import type { PlatformExport } from "../access-kit";
+import type { MoveConfig } from "../support/brain-after-move";
+import { MADE_TODAY, MIGRATION_MAP } from "./migration-map";
 import { readAskers, recordWorld } from "./record-world";
 
 /**
@@ -103,7 +104,7 @@ async function organisations(pool: Pool): Promise<string[]> {
   return rows.map(({ id }) => id);
 }
 
-export function accessKitConfig(env: Env, pool: Pool): AccessKitConfig {
+export function accessKitConfig(env: Env, pool: Pool): MoveConfig {
   const transaction = () => transactions(pool);
   const [labUrl, askers] = [
     env.ACCESS_KIT_LAB_URL?.trim(),
@@ -114,6 +115,7 @@ export function accessKitConfig(env: Env, pool: Pool): AccessKitConfig {
     registry: accessRegistry,
     manifest: FUNCTIONS,
     map: MIGRATION_MAP,
+    madeToday: MADE_TODAY,
     transaction,
     fetchExport: (organisationId) => fetchExport(organisationId),
     // For `complete`: all organisations of a Lab lie in the same tables and switch at once.

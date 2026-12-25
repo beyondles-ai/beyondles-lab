@@ -253,6 +253,73 @@ describe.skipIf(!url)("The Brain after the move", () => {
     expect(await marks()).toEqual([...marked(mine), "report 1 report:1"]);
   });
 
+  describe("something that is no type of the registry and writes: a report made from notes", () => {
+    /** Where the old code wrote each report, and the note it is made from. */
+    let reports: { id: string; from: string }[];
+    const writesReports = () => {
+      follow({});
+      lab.followers.report = {
+        addressesOf: async (_sql, { id }) => [`report:${id}`],
+        entriesOf: async () => [],
+        madeFrom: async (_sql, { id, organisationId }) =>
+          reports
+            .filter((one) => one.id === id)
+            .map((one) => ({ type: "note", id: one.from, organisationId })),
+      } satisfies BrainFollower;
+      config = { ...config, map: MIGRATION_MAP };
+    };
+
+    it("does not say where the old code wrote it: refused, before the dry run and before the opening", async () => {
+      reports = [];
+      writesReports();
+      for (const mode of [["--dry-run"], [], ["--final"]]) {
+        expect(await kit("migrate", ...mode)).toBe(1);
+        expect(said.at(-1)).toContain("report");
+        expect(said.at(-1)).toContain("madeToday");
+        expect(await writesClosed(org.id)).toBe(false);
+      }
+      const { report } = lab.followers;
+      delete lab.followers.report;
+      await move();
+      lab.followers.report = report;
+      await stays("madeToday");
+    });
+
+    it("every report the lists now send elsewhere gets its mark, although nothing names it in alsoMark", async () => {
+      const [mine, everybodys] = [
+        await note("PRIVATE"),
+        await note("ORGANISATION"),
+      ];
+      reports = [
+        { id: "narrow", from: mine },
+        { id: "right", from: everybodys },
+        { id: "never", from: mine },
+      ];
+      writesReports();
+      const seen: unknown[] = [];
+      config = {
+        ...config,
+        madeToday: {
+          report: async (_sql, organisationId, before) => {
+            seen.push([organisationId, before("note", mine)?.ownerUserId]);
+            return reports.map(({ id }) => ({
+              id,
+              brain: { kind: id === "never" ? "none" : "company" },
+            }));
+          },
+        },
+      } as AccessKitConfig;
+      await move();
+      expect(await kit("open-writes"), said.join("\n")).toBe(0);
+      expect(await marks()).toEqual([
+        "report narrow report:narrow",
+        "report never report:never",
+      ]);
+      expect(said.join("\n")).toContain("report: 2");
+      expect(seen).toEqual([[org.id, anna]]);
+    });
+  });
+
   it("the example notes wrote nothing, so nothing is marked", async () => {
     config = { ...config, map: MIGRATION_MAP };
     follow({ alsoMark: partsOf });

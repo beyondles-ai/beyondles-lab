@@ -1,4 +1,5 @@
 import type { MigrationMap, SqlExecutor, TodayThing } from "../access-kit";
+import type { MoveConfig } from "../support/brain-after-move";
 
 /**
  * What every thing of this Lab is TODAY, read from its old columns. The kit
@@ -44,3 +45,11 @@ export const MIGRATION_MAP: MigrationMap = {
   note: { read: notes, brainToday: neverWrote },
   note_section: { read: sections, brainToday: neverWrote },
 };
+
+/**
+ * The same for what is no type of the registry and has an `entriesOf` (a report
+ * over things): by the name of its follower a function that reads all of them of
+ * one organisation and says where the old code wrote each. Without it the
+ * migration does not start either. The template has none.
+ */
+export const MADE_TODAY: NonNullable<MoveConfig["madeToday"]> = {};

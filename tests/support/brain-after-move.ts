@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 
 import type { MemoryObject } from "@/lib/brain-client";
 import { markForBrain, withAddresses } from "@/lib/access/brain-marks";
-import { brainTargetOf } from "@/lib/access/brain-target";
+import { brainTargetOf, brainTargetOfAll } from "@/lib/access/brain-target";
 import { brainFollowers } from "@/lib/access/hooks";
 import {
   loadThing,
@@ -15,6 +15,7 @@ import {
   brainFile,
   type AccessKitConfig,
   type BrainAfterMove,
+  type BrainOfList,
   type OwnerBefore,
   type TodayThing,
 } from "../access-kit";
@@ -35,6 +36,25 @@ export interface Marked {
   says: string;
 }
 
+/**
+ * Something that is no type of the registry and writes into The Brain (a report
+ * over things): all of them of one organisation, each with the place the old
+ * code wrote it to, `none` for one it never wrote. The kit knows the types of the
+ * registry only, so nobody else could find these. `before` gives a thing as it
+ * was before the final run, with the owner it had then: the columns read here
+ * are those of after the run.
+ */
+export type MadeToday = (
+  sql: SqlExecutor,
+  organisationId: string,
+  before: (type: string, id: string) => TodayThing | null,
+) => Promise<{ id: string; brain: BrainOfList }[]>;
+
+/** The settings of the kit, and by name of its follower what the Lab made from its things. */
+export interface MoveConfig extends AccessKitConfig {
+  madeToday?: Readonly<Record<string, MadeToday>>;
+}
+
 class Refused extends Error {}
 
 /**
@@ -43,8 +63,16 @@ class Refused extends Error {}
  * nobody would hear of it. Asked before every run of the migration as well.
  */
 export function brainMapProblem(
-  config: Pick<AccessKitConfig, "map" | "registry">,
+  config: Pick<MoveConfig, "map" | "registry" | "madeToday">,
 ): string | null {
+  const unsaid = Object.keys(brainFollowers).filter(
+    (name) =>
+      brainFollowers[name].entriesOf !== undefined &&
+      !Object.hasOwn(config.registry.types, name) &&
+      config.madeToday?.[name] === undefined,
+  );
+  if (unsaid.length > 0)
+    return `These write into The Brain and are no type of the registry, and tests/access-migration/migration-map.ts does not say where the old code wrote them (madeToday): ${unsaid.join(", ")}. Nothing was changed.`;
   const silent = Object.keys(config.registry.types).filter(
     (type) =>
       brainFollowers[type]?.entriesOf !== undefined &&
@@ -56,7 +84,7 @@ export function brainMapProblem(
 }
 
 export async function markAfterMove(
-  config: AccessKitConfig,
+  config: MoveConfig,
   organisationId: string,
 ): Promise<Marked> {
   const org = organisationId.toLowerCase();
@@ -66,10 +94,17 @@ export async function markAfterMove(
     const types = Object.keys(config.registry.types).filter(
       (type) => config.map[type]?.brainToday !== undefined,
     );
-    if (types.length === 0)
+    if (types.length === 0 && Object.keys(config.madeToday ?? {}).length === 0)
       return { ok: true, says: "The Brain: this Lab never wrote there." };
     const counts = await config.transaction(org)(async (sql) =>
-      markAll(sql, config, org, types, await fileOf(sql, config, org)),
+      markAll(
+        sql,
+        config,
+        org,
+        types,
+        // The kit writes the file for the types of its map, and for nothing else.
+        types.length === 0 ? null : await fileOf(sql, config, org),
+      ),
     );
     return {
       ok: true,
@@ -125,15 +160,15 @@ async function fileOf(
 
 async function markAll(
   sql: SqlExecutor,
-  config: AccessKitConfig,
+  config: MoveConfig,
   org: string,
   types: readonly string[],
-  file: BrainAfterMove,
+  file: BrainAfterMove | null,
 ): Promise<[string, number][]> {
   const today = await readToday(sql, config, org);
   const moved = new Map<string, string[]>();
   for (const type of types) {
-    const ids = file.things?.[type];
+    const ids = file?.things?.[type];
     if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string"))
       throw new Refused(
         `The file of the final run says nothing about ${type}. The migration map was changed after that run.`,
@@ -144,6 +179,13 @@ async function markAll(
         ? ids.filter((id) => mayLieThere(config, type, id, today))
         : await comparedHere(sql, config, org, type, today),
     );
+  }
+  for (const [name, read] of Object.entries(config.madeToday ?? {})) {
+    if (Object.hasOwn(config.registry.types, name))
+      throw new Refused(
+        `${name} is a type of the registry: say in the migration map where the old code wrote it (brainToday), not in madeToday.`,
+      );
+    moved.set(name, await madeElsewhere(sql, config, org, name, read, today));
   }
   const marks = new Map<string, { ref: ThingRef; addresses: string[] }>();
   for (const [type, ids] of moved)
@@ -207,13 +249,15 @@ function placeToday(
     above === undefined || parentId === null
       ? undefined
       : (today.get(above.type)?.get(parentId) ?? null);
-  const brain = map[type]?.brainToday?.(thing, parent);
-  return brain?.kind === "team"
+  return nameOf(map[type]?.brainToday?.(thing, parent));
+}
+
+const nameOf = (brain: BrainOfList | undefined): string | null =>
+  brain?.kind === "team"
     ? `team:${brain.teamId}`
     : brain?.kind === "owner"
       ? `owner:${brain.userId}`
       : (brain?.kind ?? null);
-}
 
 /**
  * A type without `entriesOf` writes nothing any more, so all there is to do is
@@ -249,6 +293,40 @@ async function comparedHere(
     const now =
       loaded === null ? null : brainTargetOf(loaded.thing, loaded.parent);
     if (placeNow(now) !== placeToday(config, type, id, today)) ids.push(id);
+  }
+  return ids;
+}
+
+/** What is made from things goes where all of its sources go: the same question the runner asks. */
+async function madeElsewhere(
+  sql: SqlExecutor,
+  config: MoveConfig,
+  org: string,
+  name: string,
+  read: MadeToday,
+  today: Today,
+): Promise<string[]> {
+  const registry = config.registry as AccessRegistry;
+  const follower = brainFollowers[name];
+  if (follower === undefined)
+    throw new Refused(
+      `madeToday names ${name}, which has no follower in src/lib/access/hooks.ts.`,
+    );
+  const ids: string[] = [];
+  const before = (type: string, id: string) => today.get(type)?.get(id) ?? null;
+  for (const { id, brain } of await read(sql, org, before)) {
+    const sources = [];
+    for (const one of (await follower.madeFrom?.(sql, {
+      type: name,
+      id,
+      organisationId: org,
+    })) ?? [])
+      sources.push(
+        one === null || one.organisationId !== org
+          ? null
+          : await loadThing(sql, registry, one),
+      );
+    if (placeNow(brainTargetOfAll(sources)) !== nameOf(brain)) ids.push(id);
   }
   return ids;
 }
