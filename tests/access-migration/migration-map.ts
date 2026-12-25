@@ -31,7 +31,16 @@ async function sections(
   );
 }
 
+/**
+ * `brainToday`: where the old code wrote a thing in The Brain, read from the old
+ * columns. The example notes never wrote anything. A Lab that did answers with
+ * the place, for example `{ kind: "company" }` for a row everybody saw, with the
+ * ids spelled as the old code sent them. Every type with an `entriesOf` in
+ * src/lib/access/hooks.ts needs it: without it the migration does not start.
+ */
+const neverWrote = () => ({ kind: "none" }) as const;
+
 export const MIGRATION_MAP: MigrationMap = {
-  note: { read: notes },
-  note_section: { read: sections },
+  note: { read: notes, brainToday: neverWrote },
+  note_section: { read: sections, brainToday: neverWrote },
 };

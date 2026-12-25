@@ -1,4 +1,5 @@
 import { runAccessKit, type AccessKitConfig } from "../access-kit";
+import { brainMapProblem, markAfterMove } from "../support/brain-after-move";
 
 /**
  * One command more than the kit has: `open-writes --org <id>`, the last step of
@@ -9,6 +10,10 @@ import { runAccessKit, type AccessKitConfig } from "../access-kit";
  *
  * It refuses before the final run has completed: then the old code still runs,
  * and `restore-owners` is the way back that opens the writes.
+ *
+ * Before it opens, everything the old code wrote into The Brain for another
+ * circle than the list names now gets its mark (../support/brain-after-move.ts).
+ * If that does not work the organisation stays closed, and the command says so.
  */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -27,6 +32,11 @@ export async function runWithOpening(
 ): Promise<number> {
   const org = (argv[argv.indexOf("--org") + 1] ?? "").toLowerCase();
   if (argv[0] !== "open-writes") {
+    const problem = argv[0] === "migrate" ? brainMapProblem(config) : null;
+    if (problem !== null) {
+      say(problem);
+      return 1;
+    }
     const code = await run(argv, config, say);
     const whose =
       argv[0] === "complete"
@@ -52,6 +62,9 @@ export async function runWithOpening(
     );
     return 1;
   }
+  const brain = await markAfterMove(config, org);
+  say(brain.says);
+  if (!brain.ok) return 1;
   await config.maintenance.open(org);
   say("Writes are open. Every process follows within five seconds.");
   return 0;

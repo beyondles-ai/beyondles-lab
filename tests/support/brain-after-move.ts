@@ -1,0 +1,260 @@
+import { readFile } from "node:fs/promises";
+
+import type { MemoryObject } from "@/lib/brain-client";
+import { markForBrain, withAddresses } from "@/lib/access/brain-marks";
+import { brainTargetOf } from "@/lib/access/brain-target";
+import { brainFollowers } from "@/lib/access/hooks";
+import {
+  loadThing,
+  type SqlExecutor,
+  type ThingRef,
+} from "@/lib/platform-client/core/access-list";
+
+import {
+  brainFile,
+  type AccessKitConfig,
+  type BrainAfterMove,
+  type OwnerBefore,
+  type TodayThing,
+} from "../access-kit";
+
+/**
+ * The Brain after the move of an organisation (Dev #453, contract 24y.6). What
+ * the old code wrote there it wrote for the circle of the old columns. The kit
+ * names every thing the list now sends elsewhere; here each of them gets its mark,
+ * in one transaction, BEFORE the writes open. The runner leaves a closed
+ * organisation alone, so nothing is sent before that.
+ *
+ * Part of the frame. `tests/access-migration/open-writes.ts` calls it. A Lab
+ * with a delivery table of its own hands the ids of the file to that table.
+ */
+export interface Marked {
+  ok: boolean;
+  /** For the operator: numbers by type, or why not. Never an id. */
+  says: string;
+}
+
+class Refused extends Error {}
+
+/**
+ * A type that writes into The Brain has to say in the migration map where the
+ * old code wrote. Without it the old, wide entries would stay for ever and
+ * nobody would hear of it. Asked before every run of the migration as well.
+ */
+export function brainMapProblem(
+  config: Pick<AccessKitConfig, "map" | "registry">,
+): string | null {
+  const silent = Object.keys(config.registry.types).filter(
+    (type) =>
+      brainFollowers[type]?.entriesOf !== undefined &&
+      config.map[type]?.brainToday === undefined,
+  );
+  return silent.length === 0
+    ? null
+    : `These types write into The Brain, and tests/access-migration/migration-map.ts does not say where the old code wrote them (brainToday): ${silent.join(", ")}. Nothing was changed.`;
+}
+
+export async function markAfterMove(
+  config: AccessKitConfig,
+  organisationId: string,
+): Promise<Marked> {
+  const org = organisationId.toLowerCase();
+  try {
+    const problem = brainMapProblem(config);
+    if (problem !== null) throw new Refused(problem);
+    const types = Object.keys(config.registry.types).filter(
+      (type) => config.map[type]?.brainToday !== undefined,
+    );
+    if (types.length === 0)
+      return { ok: true, says: "The Brain: this Lab never wrote there." };
+    const counts = await config.transaction(org)(async (sql) =>
+      markAll(sql, config, org, types, await fileOf(sql, config, org)),
+    );
+    return {
+      ok: true,
+      says: `The Brain: marked to follow the new lists, ${counts.map(([type, count]) => `${type}: ${count}`).join(", ")}.`,
+    };
+  } catch (error) {
+    // A driver error carries parameters, and they are ids. Its kind is enough.
+    const why =
+      error instanceof Refused
+        ? error.message
+        : `The marks for The Brain could not be set (${error instanceof Error ? error.name : "unknown"}). None of them stands.`;
+    return {
+      ok: false,
+      says: `${why} The writes stay closed. Start open-writes again when this is solved.`,
+    };
+  }
+}
+
+/** The file of the final run, and of no other: its checksum is the one the organisation was completed with. */
+async function fileOf(
+  sql: SqlExecutor,
+  config: AccessKitConfig,
+  org: string,
+): Promise<BrainAfterMove> {
+  const file = brainFile(config.workFolder, org);
+  const text = await readFile(file, "utf8").catch(() => {
+    throw new Refused(
+      `The file ${file} is missing. The final run wrote it: start this command with the same ACCESS_KIT_FOLDER.`,
+    );
+  });
+  let found: Partial<BrainAfterMove> | null;
+  try {
+    found = JSON.parse(text) as Partial<BrainAfterMove> | null;
+  } catch {
+    throw new Refused(`The file ${file} cannot be read.`);
+  }
+  const [row] = await sql.query<{ checksum: string }>(
+    `SELECT export_checksum AS checksum FROM access_migration WHERE organisation_id = $1`,
+    [org],
+  );
+  if (
+    found?.mode !== "final" ||
+    found.organisationId?.toLowerCase() !== org ||
+    found.product !== config.registry.productKey ||
+    row === undefined ||
+    found.exportChecksum !== row.checksum
+  )
+    throw new Refused(
+      `The file ${file} is not of the final run of this organisation.`,
+    );
+  return found as BrainAfterMove;
+}
+
+async function markAll(
+  sql: SqlExecutor,
+  config: AccessKitConfig,
+  org: string,
+  types: readonly string[],
+  file: BrainAfterMove,
+): Promise<[string, number][]> {
+  const today = await readToday(sql, config, org);
+  const moved = new Map<string, string[]>();
+  for (const type of types) {
+    const ids = file.things?.[type];
+    if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string"))
+      throw new Refused(
+        `The file of the final run says nothing about ${type}. The migration map was changed after that run.`,
+      );
+    moved.set(
+      type,
+      config.registry.types[type].sources === undefined
+        ? ids.filter((id) => mayLieThere(config, type, id, today))
+        : await comparedHere(sql, config, org, type, today),
+    );
+  }
+  const marks = new Map<string, { ref: ThingRef; addresses: string[] }>();
+  for (const [type, ids] of moved)
+    for (const id of ids) {
+      const ref = { type, id, organisationId: org };
+      for (const one of await withAddresses(sql, brainFollowers, ref)) {
+        // What lies inside is a type of the registry: it was compared itself. What is made from it was not.
+        const known = Object.hasOwn(config.registry.types, one.ref.type);
+        if (known && !(moved.get(one.ref.type) ?? []).includes(one.ref.id))
+          continue;
+        marks.set(`${one.ref.type}\n${one.ref.id}`, one);
+      }
+    }
+  for (const { ref, addresses } of marks.values())
+    await markForBrain(sql, ref, addresses);
+  return [...moved].map(([type, ids]) => [type, ids.length]);
+}
+
+type Today = ReadonlyMap<string, ReadonlyMap<string, TodayThing>>;
+
+/** The old columns are still there. The owner is the one from before the final run, as the kit reads him. */
+async function readToday(
+  sql: SqlExecutor,
+  { map }: AccessKitConfig,
+  org: string,
+): Promise<Today> {
+  const [row] = await sql.query<{ owners: OwnerBefore[] | null }>(
+    `SELECT report -> 'ownersBefore' AS owners FROM access_migration WHERE organisation_id = $1`,
+    [org],
+  );
+  const owners = new Map(
+    (row?.owners ?? []).map((one) => [`${one.type}\n${one.id}`, one.before]),
+  );
+  const today = new Map<string, Map<string, TodayThing>>();
+  for (const [type, declared] of Object.entries(map)) {
+    const things = new Map<string, TodayThing>();
+    for (const thing of await declared.read(sql, org)) {
+      const before = owners.get(`${type}\n${thing.id}`);
+      things.set(
+        thing.id,
+        before === undefined ? thing : { ...thing, ownerUserId: before },
+      );
+    }
+    today.set(type, things);
+  }
+  return today;
+}
+
+/** The answer of the map, as `kind:id`. The kit has checked in its run that it knows every one of them. */
+function placeToday(
+  { map, registry }: AccessKitConfig,
+  type: string,
+  id: string,
+  today: Today,
+): string | null {
+  const thing = today.get(type)?.get(id);
+  if (thing === undefined) return null;
+  const above = registry.types[type].parent;
+  const parentId = thing.parentId ?? null;
+  const parent =
+    above === undefined || parentId === null
+      ? undefined
+      : (today.get(above.type)?.get(parentId) ?? null);
+  const brain = map[type]?.brainToday?.(thing, parent);
+  return brain?.kind === "team"
+    ? `team:${brain.teamId}`
+    : brain?.kind === "owner"
+      ? `owner:${brain.userId}`
+      : (brain?.kind ?? null);
+}
+
+/**
+ * A type without `entriesOf` writes nothing any more, so all there is to do is
+ * to forget. Where the old code wrote nothing either, a mark would only send one
+ * useless request per thing: the example notes would do that for every note.
+ */
+function mayLieThere(
+  config: AccessKitConfig,
+  type: string,
+  id: string,
+  today: Today,
+): boolean {
+  return (
+    brainFollowers[type]?.entriesOf !== undefined ||
+    placeToday(config, type, id, today) !== "none"
+  );
+}
+
+/** The kit looks at the own list only. A type made from others is judged by its sources too. */
+async function comparedHere(
+  sql: SqlExecutor,
+  config: AccessKitConfig,
+  org: string,
+  type: string,
+  today: Today,
+): Promise<string[]> {
+  const ids: string[] = [];
+  for (const id of [...(today.get(type)?.keys() ?? [])].sort()) {
+    const ref = { type, id, organisationId: org };
+    const loaded = await loadThing(sql, config.registry, ref);
+    const now =
+      loaded === null ? null : brainTargetOf(loaded.thing, loaded.parent);
+    if (placeNow(now) !== placeToday(config, type, id, today)) ids.push(id);
+  }
+  return ids;
+}
+
+const placeNow = (target: MemoryObject | null): string =>
+  target === null
+    ? "none"
+    : target.visibility === "organisation"
+      ? "company"
+      : target.visibility === "collection"
+        ? `team:${target.collectionId}`
+        : `owner:${target.ownerUserId}`;
