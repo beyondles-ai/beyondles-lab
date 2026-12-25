@@ -128,9 +128,10 @@ describe("memory door rule (check:frame block 14)", () => {
   it("fails a writing Lab whose things leave the lists without a forget", () => {
     const writing = { [MANIFEST]: listNotesWrites };
     const wanted = /src\/lib\/access\/registry\.ts: .*forget/;
-    const noCall = real.read(HOOKS).replace(/forgetDeletedObjects\(/g, "noop(");
+    const noCall = real.read(HOOKS).replace(/brainHooks\(/g, "noop(");
+    expect(noCall).not.toBe(real.read(HOOKS));
     expect(memoryDoorFindings(repoWith({ ...writing, [HOOKS]: noCall })).join("\n")).toMatch(wanted);
-    const inComment = real.read(HOOKS).replace(/await forgetDeletedObjects\(/g, "// forgetDeletedObjects(\n void (");
+    const inComment = real.read(HOOKS).replace(/brainHooks\(/g, "// brainHooks(\n void (");
     expect(memoryDoorFindings(repoWith({ ...writing, [HOOKS]: inComment })).join("\n")).toMatch(wanted);
     const noHooks = real.read(REGISTRY).replace(/^\s*hooks: .*$/gm, "");
     expect(noHooks).not.toBe(real.read(REGISTRY));
@@ -138,6 +139,40 @@ describe("memory door rule (check:frame block 14)", () => {
     // A Lab that writes nothing owes nothing, and one without lists yet is judged by its services.
     expect(memoryDoorFindings(repoWith({ [REGISTRY]: noHooks }))).toEqual([]);
     expect(memoryDoorFindings(repoWith({ ...writing, [REGISTRY]: null, [HOOKS]: null }))).toEqual([]);
+  });
+
+  it("accepts hooks of the older form, and `brainHooks(` nowhere but in the hooks", () => {
+    const writing = { [MANIFEST]: listNotesWrites };
+    const older = "export const memoryHooks = { onHidden: async () => void (await forgetDeletedObjects(o, r)) };";
+    expect(memoryDoorFindings(repoWith({ ...writing, [HOOKS]: older }))).toEqual([]);
+    const service = "src/server/services/notes.ts";
+    const only = (call: string) =>
+      memoryDoorFindings(repoWith({ ...writing, [service]: OWN_DELETE.replace("forgetDeletedObjects(", call) })).join("\n");
+    expect(only("brainHooks(")).toMatch(/notes\.ts writes to The Brain and deletes rows, but never forgets/);
+    // The mark in the same transaction is the way of a Lab with followers.
+    expect(only("markForBrain(")).toBe("");
+  });
+
+  it("reports a direct write into The Brain in a Lab with followers, but for a file with its reason", () => {
+    const rel = "src/server/services/digest.ts";
+    const found = (text: string, more: Record<string, string> = {}) =>
+      memoryDoorFindings({ ...repoWith({ [rel]: text, ...more }), files: () => [rel, "src/lib/access/brain-follow.ts"] });
+    const direct = "export const save = async () => void (await client.remember(who, what));\n";
+    const wanted = [
+      `${rel} writes to The Brain past the list (call markForBrain in the transaction of the change and say what is worth knowing in entriesOf, ${HOOKS}; a file with a delivery of its own exports WRITES_TO_THE_BRAIN_ITSELF with the reason)`,
+    ];
+    expect(found(direct)).toEqual(wanted);
+    expect(found("export const job = enqueueRemember(what);\n")).toEqual(wanted);
+    expect(found("// never remember( here\nexport const rememberAll = 1;\n")).toEqual([]);
+    expect(found(`${direct}export const WRITES_TO_THE_BRAIN_ITSELF = "because";\n`)).toEqual(wanted);
+    const reason = "This Lab hands every write to its own delivery table, which asks brainTargetOf first.";
+    expect(found(`${direct}export const WRITES_TO_THE_BRAIN_ITSELF =\n  "${reason}";\n`)).toEqual([]);
+    // No followers: this Lab is judged by its delete paths alone, as before.
+    expect(found(direct, { [HOOKS]: "export const memoryHooks = {};" })).toEqual([]);
+  });
+
+  it("the frame check hands the files of the Lab in", () => {
+    expect(real.read("scripts/check-frame.mjs")).toMatch(/memoryDoorFindings\(\{[^}]*files: \(\) => codeFilesIn\(ctx, \["src"\]/);
   });
 
   it("a storage or map delete is no row delete; every row delete still counts", () => {

@@ -137,22 +137,24 @@ export async function followSoon(organisationId: string): Promise<void> {
   const { followMarks } = await import("@/lib/access/brain-follow");
   const time = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const run = followMarks({ organisationId, signal: time.signal });
-  try {
-    await Promise.race([
-      run,
-      new Promise<void>((resolve) => {
-        timer = setTimeout(() => {
-          time.abort();
-          resolve();
-        }, CLICK_WAITS_MS);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-    // It ends with the mark it holds. Whatever still goes wrong there is for the night as well.
-    run.catch(() => undefined);
-  }
+  // After the time is up nobody waits any more: the run ends with the mark it holds, and says so itself.
+  const run = followMarks({ organisationId, signal: time.signal }).catch(
+    (error: unknown) => {
+      console.error(
+        `[memory] follow=failed organisation=${organisationId} reason=${error instanceof Error ? error.name : "unknown"}`,
+      );
+    },
+  );
+  await Promise.race([
+    run,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        time.abort();
+        resolve();
+      }, CLICK_WAITS_MS);
+    }),
+  ]);
+  clearTimeout(timer);
 }
 
 /**
