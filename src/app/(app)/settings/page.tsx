@@ -21,12 +21,12 @@ import { createApiKeyAction, dismissNewKeyAction, revokeApiKeyAction } from "@/s
  * never stored in plaintext. Older personal keys stay in the list, marked,
  * so an admin can still revoke them; no new one is created here.
  */
-export default async function SettingsPage({ searchParams }: { searchParams?: Promise<{ error?: string }> } = {}) {
+export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const { organisationId, isAdmin } = await requireAccess();
   if (!isAdmin) redirect("/");
   const t = await getTranslations("settings");
   const tPaused = await getTranslations("paused");
-  const paused = (await searchParams)?.error === "maintenance";
+  const paused = (await searchParams).error === "maintenance";
   const created = (await cookies()).get(NEW_KEY_COOKIE)?.value;
   const keys = await listApiKeys(organisationId);
   const suite = suiteBaseUrl(platformUrl());

@@ -239,7 +239,7 @@ export function labWorld(url: string, machines: "rest" | "mcp"): LabWorld {
       case "getNoteSection":
         return section(sectionId);
       case "listApiKeys":
-        return page(SettingsPage);
+        return page(() => SettingsPage({ searchParams: search }));
       case "createNote":
         return send(() => noteActions.createNoteAction(form(params)));
       case "updateNote":
