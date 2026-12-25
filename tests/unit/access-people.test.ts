@@ -17,6 +17,12 @@ import {
   ownJobCaller,
 } from "@/lib/platform/access";
 
+import {
+  importsPeople,
+  peopleImportProblems,
+  type PeopleSources,
+} from "../support/people-check";
+
 /**
  * Work without a person (Dev #453, contract 24x.10, 24x.11 and 24x.21): who may
  * import the answers about people, what this Lab itself sees, and the switch for
@@ -27,47 +33,7 @@ const ORG = "11111111-1111-4111-8111-111111111111";
 const ANNA = "33333333-3333-4333-8333-333333333333";
 const AGENT = "44444444-4444-4444-8444-444444444444";
 
-type Sources = Readonly<Record<string, string>>;
-
-/** Comments may name the file. `//` inside an address stays. */
-const withoutComments = (text: string): string =>
-  text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
-
-const PEOPLE =
-  /(?:\bfrom|\bimport|\bimport\s*\(|\brequire\s*\()\s*["'`](?:@\/lib\/access\/people|(?:\.{1,2}\/)+(?:[\w-]+\/)*people)(?:\.[cm]?[jt]s)?["'`]/;
-const PASSED_ON =
-  /\bexport\b[^;"'`]*\bfrom\s*["'`][^"'`]*\/people(?:\.[cm]?[jt]s)?["'`]/;
-
-/** Whatever a browser can reach by itself: pages, routes, actions and what runs in it. */
-function reachable(file: string, text: string): boolean {
-  return (
-    /^src\/(app|pages|server\/actions)\//.test(file) ||
-    /^src\/middleware\.[jt]s$/.test(file) ||
-    /^\s*(?:["']use strict["'];?\s*)?["']use (client|server)["']/.test(text)
-  );
-}
-
-function importProblems(sources: Sources): string[] {
-  return Object.entries(sources).flatMap(([file, raw]) => {
-    const text = withoutComments(raw);
-    const open = reachable(file, text);
-    return [
-      ...(open && PEOPLE.test(text)
-        ? [
-            `${file} imports people.ts: it would tell a person what a colleague sees`,
-          ]
-        : []),
-      ...(open && /\bownJobCaller\b/.test(text)
-        ? [`${file} uses ownJobCaller: a request has a caller of its own`]
-        : []),
-      ...(PASSED_ON.test(text)
-        ? [`${file} passes people.ts on under another name`]
-        : []),
-    ];
-  });
-}
-
-const real = (): Sources =>
+const real = (): PeopleSources =>
   Object.fromEntries(
     readdirSync("src", { recursive: true, encoding: "utf8" })
       .map((name) => `src/${name.replaceAll("\\", "/")}`)
@@ -80,8 +46,8 @@ describe("who may ask about people who are not here", () => {
     const sources = real();
     expect(Object.keys(sources).length).toBeGreaterThan(200);
     // The rule reads the import that is right to be there.
-    expect(PEOPLE.test(sources["src/lib/access/load.ts"])).toBe(true);
-    expect(importProblems(sources)).toEqual([]);
+    expect(importsPeople(sources["src/lib/access/load.ts"])).toBe(true);
+    expect(peopleImportProblems(sources)).toEqual([]);
   });
 
   it.each([
@@ -117,12 +83,12 @@ describe("who may ask about people who are not here", () => {
       `import * as access from "@/lib/platform/access"; access.ownJobCaller(org);`,
     ],
   ])("%s with %j is red", (file, text) => {
-    expect(importProblems({ [file]: text })).toHaveLength(1);
+    expect(peopleImportProblems({ [file]: text })).toHaveLength(1);
   });
 
   it("a service and a job may, and a comment is no import", () => {
     expect(
-      importProblems({
+      peopleImportProblems({
         "src/server/services/x.ts": `import { whoHears } from "@/lib/access/people";`,
         "src/server/jobs/x.ts": `import { ownJobCaller } from "@/lib/platform/access";`,
         "src/app/x/route.ts": `/* from "@/lib/access/people" */\n// ownJobCaller\nimport { people } from "@/lib/people";`,

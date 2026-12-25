@@ -22,6 +22,8 @@ import {
 } from "@/lib/doors/catalogue";
 import { assertNoManifestProblems } from "@/lib/doors/parity";
 import { nodeSourceFiles } from "@/lib/doors/readers/node-fs";
+import type { Followers } from "@/lib/access/brain-marks";
+import { brainFollowers } from "@/lib/access/hooks";
 import { accessRegistry } from "@/lib/access/registry";
 import { TOOL_DEFINITIONS } from "@/lib/mcp/catalog";
 import { legacyToolProblems } from "@/lib/mcp/legacy-tools";
@@ -48,6 +50,11 @@ import {
   readParitySources,
   routeHandlers,
 } from "../support/parity-sources";
+import {
+  importsPeople,
+  peopleImportProblems,
+  withoutComments,
+} from "../support/people-check";
 
 /**
  * THE PARITY CHECK. Fails the build when the functions manifest and the code
@@ -106,6 +113,24 @@ describe("the template", () => {
     ]);
   });
 });
+
+/**
+ * `tests/access-migration/open-writes.ts` belongs to the Lab, so nothing but this
+ * holds it: with a type that writes, the marks come before the writes open, and
+ * the map is asked where the old code wrote.
+ */
+function openingProblems(followers: Followers, source: string): string[] {
+  if (!Object.values(followers).some((one) => one.entriesOf !== undefined))
+    return [];
+  const text = withoutComments(source);
+  const marks = text.search(/\bmarkAfterMove\s*\(/);
+  const opens = text.search(/\bmaintenance\s*\.\s*open\s*\(/);
+  return marks !== -1 && marks < opens && /\bbrainMapProblem\s*\(/.test(text)
+    ? []
+    : [
+        "a type writes into The Brain, but open-writes does not mark what the old code wrote",
+      ];
+}
 
 /** The access lists (Dev #453): what `src/lib/doors/door-contract.md` checks, on this Lab. */
 describe("the access checks", () => {
@@ -215,6 +240,54 @@ describe("the access checks", () => {
 
   it("a key that may only read opens no writing function", () => {
     expect(writingFunctionsOpenTo(FUNCTIONS, ["read"])).toEqual([]);
+  });
+
+  it("nothing a browser reaches asks who else sees a thing, or acts as the Lab itself", () => {
+    const sources = Object.fromEntries(
+      files
+        .list("src")
+        .map((file) => `src/${file.replaceAll("\\", "/")}`)
+        .filter((file) => /\.[cm]?[jt]sx?$/.test(file))
+        .map((file) => [file, files.read(file)]),
+    );
+    // The rule finds the one import that is right to be there.
+    expect(importsPeople(sources["src/lib/access/load.ts"])).toBe(true);
+    expect(peopleImportProblems(sources)).toEqual([]);
+    const page = "src/app/(app)/page.tsx";
+    expect(
+      peopleImportProblems({
+        ...sources,
+        [page]: `import { whoHears } from "@/lib/access/people";\n${sources[page]}`,
+      }),
+    ).toEqual([expect.stringContaining(page)]);
+  });
+
+  it("a Lab that writes into The Brain marks what its old code wrote before the writes open", () => {
+    const opening = files.read("tests/access-migration/open-writes.ts");
+    expect(openingProblems(brainFollowers, opening)).toEqual([]);
+
+    const writes: Followers = {
+      note: { addressesOf: async () => [], entriesOf: async () => [] },
+    };
+    expect(openingProblems(writes, opening)).toEqual([]);
+    const red = [expect.stringContaining("does not mark")];
+    for (const [call, instead] of [
+      ["await markAfterMove(config, org)", "{ ok: true, says: '' }"],
+      ["await markAfterMove(config, org)", "said; // markAfterMove(config)"],
+      ["brainMapProblem(config)", "null"],
+    ]) {
+      const without = opening.replace(call, () => instead);
+      expect(without).not.toBe(opening);
+      expect(openingProblems(writes, without)).toEqual(red);
+      expect(openingProblems({}, without)).toEqual([]);
+    }
+    const tooLate = opening
+      .replace("await config.maintenance.open(org);", "")
+      .replace(
+        "const brain = await",
+        () => "await config.maintenance.open(org);\n  const brain = await",
+      );
+    expect(openingProblems(writes, tooLate)).toEqual(red);
   });
 });
 
