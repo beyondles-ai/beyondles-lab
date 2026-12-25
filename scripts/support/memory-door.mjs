@@ -21,7 +21,8 @@
  *     access list leaves through the shared package (trash, lock, purge) and
  *     changes its circle there, so its registry carries hooks that forget.
  *  5. In a Lab with followers (`brainHooks(` in src/lib/access/hooks.ts) nothing
- *     but the runner writes into The Brain: it looks at the list first. A file
+ *     but the runner writes into The Brain (`remember`, the outbox, `share`, also
+ *     taken off the client first): it looks at the list first. A file
  *     with a delivery of its own exports `WRITES_TO_THE_BRAIN_ITSELF` with a
  *     written reason (at least 60 characters).
  *
@@ -65,6 +66,19 @@ const MARK_CALL = /\bmarkForBrain\s*\(/;
 const RUNNER = "src/lib/access/brain-follow.ts";
 /** On a client, or into the outbox of the shared client. A function of the Lab's own that is called `remember` is neither. */
 const DIRECT_WRITE = /\.\s*remember\s*\(|(?:^|[^\w$])enqueueRemember\s*\(/;
+
+/**
+ * A file that has The Brain in its hands: there `share` (which gives an entry to another brain) and a
+ * function taken off the client write as well. Elsewhere both are ordinary words.
+ */
+const HAS_THE_BRAIN = /\bfrom\s*["'][^"']*\/(?:brain-client|platform\/memory)["']|\bimport\s*\(\s*["'][^"']*\/(?:brain-client|platform\/memory)["']/;
+const TAKEN_OR_SHARED = [
+  /(?<!\bnavigator\s*\??)\.\s*share\b/,
+  /\.\s*remember\b/,
+  /\[\s*["'`](?:remember|share)["'`]\s*\]/,
+  /\{[^{}]*\b(?:remember|share)\b[^{}]*\}\s*=(?![=>])/,
+];
+const writesDirectly = (text) => DIRECT_WRITE.test(text) || (HAS_THE_BRAIN.test(text) && TAKEN_OR_SHARED.some((way) => way.test(text)));
 
 /** The one allowance of rule 5: `export const WRITES_TO_THE_BRAIN_ITSELF = "<reason>"`. */
 function writesItself(source) {
@@ -479,7 +493,7 @@ export function memoryDoorFindings(io) {
     for (const rel of io.files?.() ?? []) {
       if (rel === RUNNER || rel.startsWith(`${CLIENT_DEST}/`)) continue;
       const source = io.read(rel);
-      if (DIRECT_WRITE.test(code(source)) && !writesItself(source))
+      if (writesDirectly(code(source)) && !writesItself(source))
         fail(
           `${rel} writes to The Brain past the list (call markForBrain in the transaction of the change and say what is worth knowing in entriesOf, ${HOOKS}; a file with a delivery of its own exports WRITES_TO_THE_BRAIN_ITSELF with the reason)`,
         );

@@ -171,6 +171,25 @@ describe("memory door rule (check:frame block 14)", () => {
     expect(found(direct, { [HOOKS]: "export const memoryHooks = {};" })).toEqual([]);
   });
 
+  it("knows the other ways to write as well: a share, and a function taken off the client", () => {
+    const rel = "src/server/services/digest.ts";
+    const found = (text: string) => memoryDoorFindings({ ...repoWith({ [rel]: text }), files: () => [rel] });
+    const red = [expect.stringContaining(`${rel} writes to The Brain past the list`)];
+    for (const from of ["@/lib/platform/memory", "@/lib/brain-client"])
+      for (const line of [
+        "await brain()?.share(who, { id, brain });",
+        "const { remember } = brain()!;\nawait remember(who, what);",
+        "const { forget, share: hand } = client;\nawait hand(who, what);",
+        "const send = client.remember;",
+        'await client["share"](who, what);',
+      ])
+        expect(found(`import { brain } from "${from}";\n${line}\n`), line).toEqual(red);
+    // Without The Brain in the file these are ordinary words, and so is the share dialog of a browser.
+    expect(found("await dialog.share(note);\nconst { share } = props;\n")).toEqual([]);
+    expect(found('import { brain } from "@/lib/platform/memory";\nawait navigator.share(card);\nawait brain()?.recall(who, q);\n')).toEqual([]);
+    expect(found('import { sourceRefOf } from "@/lib/platform/memory";\nexport const share = { remember: true };\n')).toEqual([]);
+  });
+
   it("the frame check hands the files of the Lab in", () => {
     expect(real.read("scripts/check-frame.mjs")).toMatch(/memoryDoorFindings\(\{[^}]*files: \(\) => codeFilesIn\(ctx, \["src"\]/);
   });
