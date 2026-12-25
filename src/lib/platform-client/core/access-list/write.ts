@@ -59,6 +59,7 @@ import {
   circleForCreate,
   compareLists,
   consentRequired,
+  containerOf,
   entryEvents,
   gainedThroughParent,
   hasPeople,
@@ -66,6 +67,7 @@ import {
   ownershipForCreate,
   packed,
   planAccessChange,
+  releasedPair,
   unconfirmed,
   withList,
   type EntryChange,
@@ -74,7 +76,8 @@ import {
   type PlannedEvent,
 } from "./patch";
 import { P, countingPrincipals, parsePrincipal } from "./principals";
-import { placeOf, typeOf } from "./registry";
+import { hasOutsideErase, isGroupWithoutPerson, placeOf, typeOf } from "./registry";
+import { aroundThing, othersCanUseHere, ownUser, usersOf } from "./using";
 import {
   AccessUnavailableError,
   AccessUsageError,
@@ -84,12 +87,14 @@ import {
   type AccessRegistry,
   type AccessThing,
   type Caller,
+  type ChangeContext,
   type ConsentEndReason,
   type EndConsentsOnReason,
   type EntryInput,
   type EntryOrigin,
   type EventVia,
   type JudgedThing,
+  type OffboardingFacts,
   type Ownership,
   type PrincipalKind,
   type ProposedChange,
@@ -107,6 +112,7 @@ import {
 } from "./types";
 
 export { assertInTransaction, loadEntries, loadThing } from "./executor";
+export { containerOf, mayChangeList } from "./patch";
 
 /** 14: a thing its owner put into the trash, and a thing offboarding locked. */
 const PURGE_AFTER_MS = 30 * 86_400_000;
@@ -129,7 +135,7 @@ function notAllowed(message: string): AccessUsageError {
 
 /* ------------------------------------------------------------------- what one save shares */
 
-interface Actor {
+export interface Actor {
   personUserId: string | null;
   via: EventVia | null;
   keyId: string | null;
@@ -158,8 +164,11 @@ function isSystem(caller: Caller | SystemCaller): caller is SystemCaller {
   return "system" in caller && caller.system === true;
 }
 
-/** Who acted, for the protocol (6.2, columns `actor_user_id`, `via`, `key_id`). */
-function actorOf(registry: AccessRegistry, caller: Caller | SystemCaller): Actor {
+/**
+ * Who acted, for the protocol (6.2, columns `actor_user_id`, `via`, `key_id`). For the files of this
+ * folder that write events: from the verified caller only. Not in the barrel.
+ */
+export function actorOf(registry: AccessRegistry, caller: Caller | SystemCaller): Actor {
   if (isSystem(caller)) {
     return { personUserId: caller.actorUserId ?? null, via: { svc: registry.productKey }, keyId: null };
   }
@@ -355,6 +364,11 @@ async function seenThroughParent(at: Locked): Promise<boolean> {
 /** Steps 4 and 5 of 10.5: the difference of the entries, then the thing. Returns the version. */
 async function store(at: Locked, change: Change): Promise<number> {
   const { tx, declared, ref, now, thing } = at;
+  // Checked where every way to a new manager ends: creation, transfer, offboarding and the move (N26).
+  // One that stands there already is not touched, so that the thing can still be handed over.
+  if (change.owner !== undefined && isGroupWithoutPerson(at.registry, change.owner.managedBy)) {
+    throw notAllowed("Keys and runs carry this group (groupsWithoutPerson), so it cannot manage a thing.");
+  }
   const key = [ref.organisationId, ref.type, ref.id];
   const current = new Map(at.entries.map((entry) => [entry.principal, entry]));
   const next = change.entries ?? current;
@@ -595,6 +609,13 @@ async function endEntryConsents(
 
 const REFUSAL_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
 
+/** Who asks, as a copy: the product reads it and changes nothing with it. Nobody for a job (24x.15). */
+function askedBy(caller: Caller | SystemCaller | null): ChangeContext["by"] {
+  if (caller === null || isSystem(caller)) return null;
+  const { callerKind, personUserId, humanPresent, principals } = caller;
+  return { callerKind, personUserId, humanPresent, principals: [...principals] };
+}
+
 /**
  * `beforeChange` (24m.7): the last question before the first write, when the rule has said yes.
  * `null` = go on. A hook that throws, or answers something that is no answer, is never read as a
@@ -603,12 +624,14 @@ const REFUSAL_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
 export async function refusedByProduct(
   { registry, tx, ref }: Pick<Save, "registry" | "tx" | "ref">,
   change: ProposedChange,
+  context: { narrower: boolean; caller: Caller | SystemCaller | null },
 ): Promise<{ ok: false; status: number; code: string } | null> {
   const declared = typeOf(registry, ref.type);
   if (declared.beforeChange === undefined) return null;
   let answer: { code?: unknown } | null;
   try {
-    answer = await declared.beforeChange(tx, { ...ref }, change);
+    const { narrower, caller } = context;
+    answer = await declared.beforeChange(tx, { ...ref }, change, { narrower, by: askedBy(caller) });
   } catch (error) {
     const failed = new AccessUnavailableError("The product could not be asked about this change.", error);
     // Where the signal of a framework is looked for (24m.5).
@@ -633,7 +656,9 @@ function checkCaller(input: WriteAccessInput): Refusal | null {
     const { service } = caller;
     const fits =
       (input.op === "purge" &&
-        (service === "purge-job" || (service === "product-sync" && input.reason === "expired"))) ||
+        (input.reason === "person-erased"
+          ? service === "person-deletion"
+          : service === "purge-job" || (service === "product-sync" && input.reason === "expired"))) ||
       ((input.op === "hold" || input.op === "release") && service === "product-sync") ||
       (input.op === "system" && (service === "product-sync" || service === "consent")) ||
       (input.op === "offboard" &&
@@ -643,14 +668,52 @@ function checkCaller(input: WriteAccessInput): Refusal | null {
     if (caller.organisationId !== input.ref.organisationId) {
       throw notAllowed("The thing belongs to another organisation than the job.");
     }
+    if (input.op === "purge" && (input.reason === "person-erased") !== isUuid(input.userId)) {
+      throw notAllowed("The reason person-erased needs the person, and no other purge names one.");
+    }
+    if (input.op === "purge" && input.reason !== "person-erased" && input.soleUses !== undefined) {
+      throw notAllowed("Only the reason person-erased takes the uses of one person.");
+    }
     return null;
   }
   if (!CALLER_OPS.includes(op)) throw notAllowed(`"${op}" is an operation of the system.`);
-  if (input.op === "purge" && input.reason !== undefined) {
+  if (input.op === "purge" && (input.reason !== undefined || input.userId !== undefined || input.soleUses !== undefined)) {
     throw notAllowed("Only the system purges for a reason of its own.");
   }
   if (HUMAN_OPS.includes(op) && caller.humanPresent !== true) return refuse(403, "HUMAN_ONLY");
   return null;
+}
+
+function saveOf(tx: SqlExecutor, registry: AccessRegistry, { caller, ref, now }: WriteAccessInput): Save {
+  return {
+    tx,
+    registry,
+    declared: typeOf(registry, ref.type),
+    ref: { type: ref.type, id: ref.id, organisationId: ref.organisationId },
+    now: now ?? new Date(),
+    actor: actorOf(registry, caller),
+    batchId: crypto.randomUUID(),
+    eventIds: [],
+  };
+}
+
+/** Rows from before the lists may hold the id of a person in capital letters (24y.5). */
+const isTheirs = (owner: string | null, userId: string): boolean => owner !== null && owner.toLowerCase() === userId;
+
+/** Steps 1 and 2 of 10.5, and the list as it stands under the lock. */
+async function lockFor(save: Save, input: WriteAccessInput): Promise<Refusal | { at: Locked; target: AccessThing | null }> {
+  const { tx, registry, ref } = save;
+  const { caller } = input;
+  const locked = await lockThing(tx, registry, ref, input.op === "move" ? input.toParentId : null);
+  if (!locked.found) return locked.reason === "moved" ? CONFLICT() : NOT_FOUND();
+  const { thing, parent } = locked.loaded;
+  const { ownerUserId } = thing;
+  const oldSpelling = input.op === "purge" && input.reason === "person-erased" && isTheirs(ownerUserId, input.userId as string);
+  if (input.op !== "create" && input.op !== "migrate" && ownerUserId !== null && !isPersonId(ownerUserId) && !oldSpelling) {
+    // The clearing list of the migration (19.1): nobody sees it, and it stays as it is.
+    return isSystem(caller) ? refuse(409, "OWNER_INVALID") : NOT_FOUND();
+  }
+  return { at: { ...save, loaded: locked.loaded, thing, parent, entries: await loadEntries(tx, ref) }, target: locked.target };
 }
 
 /**
@@ -665,37 +728,19 @@ export async function writeAccess(
   const refused = checkCaller(input);
   if (refused !== null) return refused;
   const { caller, ref } = input;
-  const save: Save = {
-    tx,
-    registry,
-    declared: typeOf(registry, ref.type),
-    ref: { type: ref.type, id: ref.id, organisationId: ref.organisationId },
-    now: input.now ?? new Date(),
-    actor: actorOf(registry, caller),
-    batchId: crypto.randomUUID(),
-    eventIds: [],
-  };
+  if (input.op === "purge" && hasOutsideErase(registry, ref.type)) {
+    // Loud, for every caller: here the row would go and what lies outside would stay for ever (24y.5).
+    throw new AccessUsageError("OUTSIDE_STEP_MISSING", `Type ${ref.type}: something outside is erased first. Call eraseThing.`);
+  }
+  const save = saveOf(tx, registry, input);
   if (input.op === "emergency-unshare") return emergencyUnshare(save, caller as Caller);
   if (caller.organisationId !== ref.organisationId) return NOT_FOUND();
   if (input.op === "create" && countingPrincipals(caller as Caller).length === 0) {
     return refuse(403, "FORBIDDEN");
   }
-
-  const toParentId = input.op === "move" ? input.toParentId : null;
-  const locked = await lockThing(tx, registry, ref, toParentId);
-  if (!locked.found) return locked.reason === "moved" ? CONFLICT() : NOT_FOUND();
-  const { thing, parent } = locked.loaded;
-  if (input.op !== "create" && input.op !== "migrate" && thing.ownerUserId !== null && !isPersonId(thing.ownerUserId)) {
-    // The clearing list of the migration (19.1): nobody sees it, and it stays as it is.
-    return isSystem(caller) ? refuse(409, "OWNER_INVALID") : NOT_FOUND();
-  }
-  const at: Locked = {
-    ...save,
-    loaded: locked.loaded,
-    thing,
-    parent,
-    entries: await loadEntries(tx, ref),
-  };
+  const locked = await lockFor(save, input);
+  if ("ok" in locked) return locked;
+  const { at, target } = locked;
 
   switch (input.op) {
     case "create":
@@ -703,7 +748,7 @@ export async function writeAccess(
     case "patch":
       return applyPatch(at, input, caller as Caller);
     case "move":
-      return move(at, input, caller as Caller, locked.target);
+      return move(at, input, caller as Caller, target);
     case "trash":
       return trash(at, input, caller as Caller);
     case "restore":
@@ -742,8 +787,9 @@ function sameOwnership(a: Ownership, b: Ownership): boolean {
   return flat(a) === flat(b);
 }
 
-async function create(at: Locked, input: Op<"create">, caller: Caller): Promise<WriteAccessResult> {
-  const { thing, parent, registry } = at;
+async function create(locked: Locked, input: Op<"create">, caller: Caller): Promise<WriteAccessResult> {
+  const { thing, parent, registry } = locked;
+  let at = locked;
   const insideParent = thing.parentId !== null;
   if (insideParent) {
     const level = levelOf({ ...(parent as AccessThing) }, at.ref.organisationId, caller, null);
@@ -761,6 +807,10 @@ async function create(at: Locked, input: Op<"create">, caller: Caller): Promise<
   if (thing.accessKeys.length > 0 || thing.accessVersion > 1 || at.entries.length > 0) {
     return refuse(409, "ALREADY_CREATED");
   }
+
+  // Checked by `ownershipForCreate`: only the product's own service gets this far with a name (24y.4).
+  const askedBy = expected.basis?.askedBy?.toLowerCase();
+  if (askedBy !== undefined) at = { ...at, actor: { ...at.actor, personUserId: askedBy } };
 
   const entries = mapOf(expected.entries);
   const version = await store(at, {
@@ -784,7 +834,16 @@ async function create(at: Locked, input: Op<"create">, caller: Caller): Promise<
     );
     await recordConsentChanges(at, changes);
   }
-  await insertEvents(at, at.ref, listEvents([], entries, undefined, markOf(at)));
+  const events = listEvents([], entries, undefined, markOf(at));
+  if (askedBy !== undefined) {
+    // A thing without an entry would leave no line at all, and the name belongs into the protocol.
+    events.push({
+      action: "access.owner_changed",
+      before: { ownerUserId: null, managedBy: null },
+      after: { ownerUserId: expected.ownerUserId, managedBy: expected.managedBy },
+    });
+  }
+  await insertEvents(at, at.ref, events);
   await tellHooks(at, { wider: entries.size > 0 && !atRest(thing, parent), narrower: false, ownerChanged: false, publicChanged: false });
   return done(at, version, true);
 }
@@ -1047,11 +1106,23 @@ async function applyPatch(at: Locked, input: Op<"patch">, caller: Caller): Promi
     plan.dropPending.length > 0 ||
     plan.consents.length > 0 ||
     Object.keys(patch.slotChoices ?? {}).length > 0;
-  if (does) {
-    const no = await refusedByProduct(at, {
-      operation: deciding ? "decide-request" : "patch",
-      wider: plan.widened || plan.newInCircle.length > 0,
-    });
+  if (does && at.declared.beforeChange !== undefined) {
+    // At rest nobody loses anything now, and all of them with the release, which does not ask again.
+    const free = releasedPair(facts);
+    const after = {
+      ...(plan.owner ?? { ownerUserId: thing.ownerUserId, managedBy: thing.managedBy }),
+      inherits: plan.inherits ?? thing.inherits,
+      entries: [...next.values()],
+    };
+    const { narrowed } = compareLists(free.thing, listOf(thing, at.entries), after, free.parent);
+    const no = await refusedByProduct(
+      at,
+      {
+        operation: deciding ? "decide-request" : "patch",
+        wider: plan.widened || plan.newInCircle.length > 0,
+      },
+      { narrower: narrowed, caller },
+    );
     if (no !== null) return no;
   }
 
@@ -1184,12 +1255,21 @@ async function move(
     if (missing.length > 0) return refuse(409, "CONSENT_REQUIRED", consentRequired(missing));
     local = used.local;
   }
-  const compared = compareLists(thing, before, { ...before, inherits }, parent, target);
+  // What it lay in stands on its list only as its container. The owner may name the new one himself.
+  const left = containerOf(at.registry, thing, parent)?.principal;
+  const kept = at.entries.filter((entry) => entry.principal !== left);
+  const after = { ...before, inherits, entries: kept };
+  const compared = compareLists(thing, before, after, parent, target);
   // At rest nobody comes in now, and all of them with the release.
-  const later = compareLists(free.thing, before, { ...before, inherits }, free.parent, free.target);
-  const no = await refusedByProduct(at, { operation: "move", wider: gained.length > 0 || later.widened });
+  const later = compareLists(free.thing, before, after, free.parent, free.target);
+  const no = await refusedByProduct(
+    at,
+    { operation: "move", wider: gained.length > 0 || later.widened },
+    { narrower: compared.narrowed || later.narrowed, caller },
+  );
   if (no !== null) return no;
   const version = await store(at, {
+    ...(kept.length === at.entries.length ? {} : { entries: mapOf(kept) }),
     inherits,
     moved: { parentId: input.toParentId, parent: target },
     parentShared: await sharedParent(at, target),
@@ -1200,8 +1280,13 @@ async function move(
       before: { parentId: thing.parentId },
       after: { parentId: input.toParentId },
     },
+    ...listEvents(at.entries, mapOf(kept), "inherited", markOf(at)),
   ]);
-  await settleLocal(at, local, [...circleOf({ ...thing, entries: at.entries }), ...gained]);
+  if (left !== undefined) {
+    await forget(at, "access_pending_entries", [left]);
+    await endEntryConsents(at, [left], "unused");
+  }
+  await settleLocal(at, local, [...circleOf({ ...thing, entries: kept }), ...gained]);
   await tellHooks(at, {
     wider: compared.widened,
     narrower: compared.narrowed,
@@ -1232,6 +1317,15 @@ async function trash(at: Locked, input: Op<"trash">, caller: Caller): Promise<Wr
   if (again && (!byOwner || thing.purgeAfter !== null)) {
     return { ...done(at, thing.accessVersion, false), purgeAfter: thing.purgeAfter };
   }
+  // Lying there already, nothing more goes away by the owner's click: that question was answered.
+  if (declared.askBeforeTrash === true && !again) {
+    const no = await refusedByProduct(at, { operation: "trash", wider: false }, { narrower: true, caller });
+    if (no !== null) return no;
+  }
+  if (!again) {
+    const no = await partRefusesTrash(at, caller);
+    if (no !== null) return no;
+  }
   const purgeAfter = byOwner ? new Date(at.now.getTime() + PURGE_AFTER_MS) : null;
   const version = await store(at, {
     marks: {
@@ -1244,6 +1338,28 @@ async function trash(at: Locked, input: Op<"trash">, caller: Caller): Promise<Wr
   await insertEvents(at, ref, [{ action: "access.trashed", before: null, after: { byOwner } }]);
   if (!again) await declared.hooks?.onHidden?.(at.tx, ref);
   return { ...done(at, version, true), purgeAfter };
+}
+
+/** What lies in it goes out of sight with it, so a part whose type asks before the trash is asked here too. */
+async function partRefusesTrash(at: Locked, caller: Caller): Promise<Refusal | null> {
+  const types = Object.values(at.registry.types).filter(
+    (type) => type.parent?.type === at.ref.type && type.askBeforeTrash === true,
+  );
+  for (const type of types) {
+    const rows = await at.tx.query<{ id: string }>(
+      `SELECT ${quoteIdentifier(type.columns.id)}::text AS id FROM ${quoteIdentifier(type.table)}
+        WHERE ${quoteIdentifier(type.parent?.column as string)} = ${idParam(at.declared, "$1")}
+          AND ${quoteIdentifier(type.columns.deletedAt)} IS NULL
+        ORDER BY ${quoteIdentifier(type.columns.id)} FOR UPDATE`,
+      [at.ref.id],
+    );
+    for (const { id } of rows) {
+      const part = { ...at, ref: { ...at.ref, type: type.name, id } };
+      const no = await refusedByProduct(part, { operation: "trash", wider: false }, { narrower: true, caller });
+      if (no !== null) return no;
+    }
+  }
+  return null;
 }
 
 async function restore(at: Locked, caller: Caller): Promise<WriteAccessResult> {
@@ -1271,6 +1387,10 @@ interface Child {
   ownerUserId: string | null;
   managedBy: string | null;
   inherits: boolean;
+  /** Was it shared with anybody, ever (6.3)? */
+  everShared: boolean;
+  /** Nobody can tell whether it was shared before the move. */
+  unknownHistory: boolean;
 }
 
 /** Everything contained in the thing, locked, in the order `(type, id)`. */
@@ -1286,9 +1406,13 @@ async function childrenOf(at: Save): Promise<Child[]> {
       owner: string | null;
       managed: string | null;
       inherits: boolean;
+      shared: boolean;
+      unknown: boolean;
     }>(
       `SELECT ${quoteIdentifier(columns.id)}::text AS id, ${quoteIdentifier(columns.ownerUserId)}::text AS owner,
-              ${quoteIdentifier(columns.managedBy)} AS managed, ${quoteIdentifier(columns.inherits)} AS inherits
+              ${quoteIdentifier(columns.managedBy)} AS managed, ${quoteIdentifier(columns.inherits)} AS inherits,
+              ${quoteIdentifier(columns.firstSharedAt)} IS NOT NULL AS shared,
+              ${quoteIdentifier(columns.privateHistory)} = 'unknown' AS unknown
          FROM ${quoteIdentifier(declared.table)}
         WHERE ${quoteIdentifier(declared.parent?.column as string)} = ${idParam(at.declared, "$1")}
         ORDER BY ${quoteIdentifier(columns.id)} FOR UPDATE`,
@@ -1301,20 +1425,44 @@ async function childrenOf(at: Save): Promise<Child[]> {
         ownerUserId: row.owner || null,
         managedBy: row.managed || null,
         inherits: row.inherits,
+        everShared: row.shared,
+        unknownHistory: row.unknown,
       });
     }
   }
   return children;
 }
 
-async function purge(
+/** Nothing stands against the erasing: what goes, and what the protocol says about it. */
+interface Erasable {
+  children: Child[];
+  after: object;
+}
+
+async function purge(at: Locked, input: Op<"purge">, caller: Caller | SystemCaller): Promise<WriteAccessResult> {
+  const may = await mayPurge(at, input, caller, false);
+  return "ok" in may ? may : eraseAll(at, may);
+}
+
+async function eraseAll(at: Locked, { children, after }: Erasable): Promise<WriteAccessResult> {
+  for (const child of children) {
+    await erase(at, child.declared, { ...at.ref, type: child.declared.name, id: child.id }, after);
+  }
+  await erase(at, at.declared, at.ref, after);
+  return done(at, at.thing.accessVersion, true);
+}
+
+/** Every check of a purge. Reads and locks, and writes nothing. `last`: after the step outside (24y.5). */
+async function mayPurge(
   at: Locked,
   input: Op<"purge">,
   caller: Caller | SystemCaller,
-): Promise<WriteAccessResult> {
+  last: boolean,
+): Promise<Refusal | Erasable> {
   const { thing, ref, declared } = at;
   const byPerson = !isSystem(caller);
   const expired = input.reason === "expired";
+  const erased = input.reason === "person-erased" ? (input.userId as string) : null;
   const { retention } = declared;
 
   if (byPerson) {
@@ -1329,6 +1477,10 @@ async function purge(
     if (typeof retention !== "object" || retention.expires !== true) {
       throw notAllowed("Only a type that declares it is purged with the reason expired.");
     }
+  } else if (erased !== null) {
+    if (thing.managedBy !== null || !isTheirs(thing.ownerUserId, erased)) return refuse(409, "NOT_THE_PERSONS");
+    // The check put it into the trash. Whoever took it out again in between uses it.
+    if (last && thing.deletedAt === null) return refuse(409, "NOT_IN_TRASH");
   } else {
     if (thing.deletedAt === null && thing.lockedAt === null) return refuse(409, "NOT_IN_TRASH");
     if (thing.purgeAfter === null || thing.purgeAfter.getTime() >= at.now.getTime()) return refuse(409, "NOT_DUE");
@@ -1337,6 +1489,13 @@ async function purge(
   }
 
   const children = await childrenOf(at);
+  if (erased !== null) {
+    if (await seenByOthers(at, children, erased)) return refuse(409, "WAS_SHARED");
+    // Not MUST_KEEP: that hands a private thing to the successor, and only because the law says so.
+    if ([declared, ...children.map((child) => child.declared)].some((type) => type.retention === undefined)) {
+      return refuse(409, "RETENTION_MISSING");
+    }
+  }
   if (retention === "keep" || children.some((child) => child.declared.retention === "keep")) {
     return refuse(409, "MUST_KEEP");
   }
@@ -1345,23 +1504,196 @@ async function purge(
   const others = children.filter(
     (child) =>
       (!child.inherits || child.ownerUserId !== null || child.managedBy !== null) &&
-      (child.ownerUserId !== thing.ownerUserId || child.managedBy !== thing.managedBy),
+      ((erased === null ? child.ownerUserId !== thing.ownerUserId : !isTheirs(child.ownerUserId, erased)) ||
+        child.managedBy !== thing.managedBy),
   );
   if (others.length > 0) return refuse(409, "CONTAINS_OTHER_OWNERS", { count: others.length });
+  if (erased !== null) {
+    const stays = await neededByOthers(at, children, erased, input.soleUses ?? []);
+    if (stays !== null) return stays;
+  }
   const place = thing.managedBy === null ? null : parsePrincipal(thing.managedBy)?.group;
   if (byPerson && (place === "org-admins" || place === "product-admins") && input.confirm !== true) {
     return refuse(409, "CONFIRM_REQUIRED");
   }
 
-  const no = await refusedByProduct(at, { operation: "purge", wider: false });
+  const no = await refusedByProduct(at, { operation: "purge", wider: false }, { narrower: true, caller });
   if (no !== null) return no;
 
-  const after = expired ? { reason: "expired" } : byPerson ? { byOwner: true } : {};
-  for (const child of children) {
-    await erase(at, child.declared, { ...ref, type: child.declared.name, id: child.id }, after);
+  const { reason } = input;
+  return { children, after: reason !== undefined ? { reason } : byPerson ? { byOwner: true } : {} };
+}
+
+/**
+ * Did anybody but this person ever see the thing, a part of it, or what it takes its list from (24y.5)?
+ * Asked here too, although the product asked: erasing must not depend on that.
+ */
+async function seenByOthers(at: Locked, children: readonly Child[], userId: string): Promise<boolean> {
+  const { thing, parent } = at;
+  if (at.loaded.firstSharedAt !== null || children.some((child) => child.everShared)) return true;
+  // At rest nobody was let in yet (24m.6).
+  if (!atRest(thing, parent) && hasPeople(at.entries)) return true;
+  if (!thing.inherits || parent === null) return false;
+  if (parent.managedBy !== null || !isTheirs(parent.ownerUserId, userId)) return true;
+  const above = await loadThing(at.tx, at.registry, parent);
+  return above === null || above.firstSharedAt !== null;
+}
+
+/**
+ * 24z.3: what holds data of outsiders or has something planned goes to the successor with the person's
+ * shared things. Losing a customer's dealings cannot be undone. Where the product says nothing about a
+ * thing nobody may guess. His own outside account is never handed on (18.1), so nothing keeps it.
+ */
+async function neededByOthers(
+  at: Locked,
+  children: readonly Child[],
+  userId: string,
+  soleUses: readonly string[],
+): Promise<Refusal | null> {
+  const asked = new Map<RegisteredType, string[]>([[at.declared, [at.ref.id]]]);
+  for (const { declared, id } of children) asked.set(declared, [...(asked.get(declared) ?? []), id]);
+  const facts: Array<OffboardingFacts | undefined> = [];
+  const personal = new Set<string>();
+  for (const [type, ids] of asked) {
+    const answer = await type.offboardingFacts?.(at.tx, ids);
+    facts.push(...ids.map((id) => answer?.get(id)));
+    for (const id of ids) if (answer?.get(id)?.personal === true) personal.add(`${type.name}/${id}`);
   }
-  await erase(at, declared, ref, after);
-  return done(at, thing.accessVersion, true);
+  const kept = facts.filter((its) => its !== undefined && its.personal !== true);
+  if (kept.some((its) => its?.holdsOutsiderData !== false)) return refuse(409, "MUST_KEEP", { why: "outsider_data" });
+  if (kept.some((its) => its?.hasScheduled !== false)) return refuse(409, "MUST_KEEP", { why: "scheduled" });
+  if (await usedByOthers(at, personal, userId, soleUses)) return refuse(409, "MUST_KEEP", { why: "used_by_others" });
+  if (await unknownHistory(at, children, personal)) return refuse(409, "MUST_KEEP", { why: "history_unknown" });
+  return facts.includes(undefined) ? refuse(409, "FACTS_MISSING") : null;
+}
+
+/** 18.1 (c): does something that anybody else can see or start work with it, a part of it, or its container? */
+async function usedByOthers(
+  at: Locked,
+  personal: ReadonlySet<string>,
+  userId: string,
+  soleUses: readonly string[],
+): Promise<boolean> {
+  const { tx, registry, ref } = at;
+  const around = await aroundThing(tx, registry, ref);
+  if (around === null) return true;
+  const { itself, parts, container } = around;
+  const own = !personal.has(`${itself.type}/${itself.id}`);
+  const things = [
+    ...(own ? [itself] : []),
+    ...parts.filter(({ type, id }) => !personal.has(`${type}/${id}`)),
+    ...(own && container !== null ? [container] : []),
+  ];
+  for (const principal of await usersOf(tx, ref.organisationId, things)) {
+    const user = ownUser(registry, principal);
+    // Another product was asked before this transaction. What nobody said counts as a yes.
+    if (user === null) {
+      if (!soleUses.includes(principal)) return true;
+    } else if (await othersCanUseHere(tx, registry, { organisationId: ref.organisationId, userId }, user.type, user.id)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Moved rows of which nobody knows whether they were shared are not "private" (18.1). An offboarding gives
+ * them 30 locked days. This erasing has none, so they are handed over instead.
+ */
+async function unknownHistory(at: Locked, children: readonly Child[], personal: ReadonlySet<string>): Promise<boolean> {
+  const { ref, thing, parent, loaded } = at;
+  if (children.some((child) => child.unknownHistory && !personal.has(`${child.declared.name}/${child.id}`))) return true;
+  if (personal.has(`${ref.type}/${ref.id}`)) return false;
+  if (loaded.privateHistory === "unknown") return true;
+  if (!thing.inherits || parent === null) return false;
+  return (await loadThing(at.tx, at.registry, parent))?.privateHistory !== "known";
+}
+
+/* ------------------------------------------------------- the two steps around an outside (24y.5) */
+
+const outsideKey = (type: string, id: string): string => `${type}/${id}`;
+
+export type PurgeStep =
+  /** Every check, the marks, and `begin`. Erases nothing. */
+  | { step: "check" }
+  /** Every check again, then the erasing. `done`: `<type>/<id>` of what is gone outside. */
+  | { step: "final"; done: ReadonlySet<string> };
+
+export type PurgeStepResult =
+  | WriteAccessResult
+  /** After the check: what has to go outside, in this order, and since when the thing is due. */
+  | { outside: ThingRef[]; dueSince: Date | null };
+
+/**
+ * One of the two steps of an erasing with something outside. For `erase.ts` alone, which has done what it
+ * says is done: not in the barrel, and a test holds that nobody else imports it.
+ */
+export async function purgeStep(
+  tx: SqlExecutor,
+  registry: AccessRegistry,
+  input: WriteAccessInput & Op<"purge">,
+  step: PurgeStep,
+): Promise<PurgeStepResult> {
+  const refused = checkCaller(input);
+  if (refused !== null) return refused;
+  const { caller, ref } = input;
+  if (caller.organisationId !== ref.organisationId) return NOT_FOUND();
+  const locked = await lockFor(saveOf(tx, registry, input), input);
+  if ("ok" in locked) return locked;
+  const { at } = locked;
+  const may = await mayPurge(at, input, caller, step.step === "final");
+  if ("ok" in may) return may;
+  const outside = [
+    ...may.children.map((child) => ({ declared: child.declared, ref: { ...at.ref, type: child.declared.name, id: child.id } })),
+    { declared: at.declared, ref: at.ref },
+  ].filter(({ declared }) => declared.outsideErase !== undefined);
+  if (step.step === "final") {
+    // Something was added since: its outside is still there.
+    if (outside.some((one) => !step.done.has(outsideKey(one.ref.type, one.ref.id)))) return refuse(409, "ERASE_LATER");
+    return eraseAll(at, may);
+  }
+  const dueSince = await markDue(at, input, caller, may.children);
+  for (const one of outside) await one.declared.outsideErase?.begin(tx, { ...one.ref });
+  return { outside: outside.map((one) => one.ref), dueSince };
+}
+
+/**
+ * The date from which the nightly job goes on when the outside is down, and from which it counts until
+ * the alarm. The job itself comes only for what has one.
+ */
+async function markDue(at: Locked, input: Op<"purge">, caller: Caller | SystemCaller, children: readonly Child[]): Promise<Date | null> {
+  const { thing, now, tx, ref, declared } = at;
+  const erased = input.reason === "person-erased" ? (input.userId as string) : null;
+  if (isSystem(caller) && erased === null) return thing.purgeAfter;
+  const respelled = erased !== null && thing.ownerUserId !== erased;
+  if (erased !== null) await spellOwner(at, children, erased);
+  const purgeAfter = thing.purgeAfter !== null && thing.purgeAfter.getTime() <= now.getTime() ? thing.purgeAfter : now;
+  if (thing.deletedAt !== null && purgeAfter === thing.purgeAfter && !respelled) return purgeAfter;
+
+  await store(at, {
+    marks: { deletedAt: thing.deletedAt ?? now, deletedBy: thing.deletedBy, lockedAt: thing.lockedAt, purgeAfter },
+    ...(respelled ? { owner: { ownerUserId: erased, managedBy: null } } : {}),
+  });
+  if (thing.deletedAt === null) {
+    await insertEvents(at, ref, [{ action: "access.trashed", before: null, after: { byOwner: false, reason: "person-erased" } }]);
+    if (thing.lockedAt === null) await declared.hooks?.onHidden?.(tx, ref);
+  } else if (erased === null && thing.purgeAfter === null) {
+    // It waited for its owner. His click is what lets the job erase it, so it is said as with `trash`.
+    await insertEvents(at, ref, [{ action: "access.trashed", before: null, after: { byOwner: true } }]);
+  }
+  return purgeAfter;
+}
+
+/** The parts of a person who goes, in the spelling the nightly job compares with. */
+async function spellOwner(at: Locked, children: readonly Child[], userId: string): Promise<void> {
+  for (const { declared, id, ownerUserId } of children) {
+    if (ownerUserId === null || ownerUserId === userId) continue;
+    await at.tx.query(
+      `UPDATE ${quoteIdentifier(declared.table)} SET ${quoteIdentifier(declared.columns.ownerUserId)} = $2
+        WHERE ${quoteIdentifier(declared.columns.id)} = ${idParam(declared, "$1")} RETURNING 1`,
+      [id, userId],
+    );
+  }
 }
 
 /** Row, parts, entries, waiting entries, blocked marks and consents of one thing (14). */
@@ -1441,8 +1773,10 @@ async function systemWrite(at: Locked, input: Op<"system">, caller: SystemCaller
       // A yes gives what was asked. It never takes away.
       if (has !== undefined && RANK[has.level] >= RANK[level]) continue;
     } else {
-      // What a person decided about this principal stands: removed by hand, or set by hand.
-      if (blocked.has(principal) || (has !== undefined && has.origin === "person" && has.level !== level)) {
+      // What a person decided about this principal stands: removed by hand, or set by hand. And the
+      // product never lowers, whoever wrote the entry: a job that repeats itself would undo a move.
+      const lowers = has !== undefined && RANK[has.level] > RANK[level];
+      if (blocked.has(principal) || lowers || (has !== undefined && has.origin === "person" && has.level !== level)) {
         skipped.add(principal);
         continue;
       }
@@ -1580,6 +1914,11 @@ async function offboard(at: Locked, input: Op<"offboard">): Promise<WriteAccessR
     }
     case "unlock": {
       if (thing.lockedAt === null) return done(at, thing.accessVersion, false);
+      // Its outside may be gone already, so it does not come back (24y.5). Any other code is a word about
+      // a restore, and the lock was none.
+      if (hasOutsideErase(at.registry, ref.type) && (await declared.beforeRestore?.(tx, ref))?.code === "ERASING") {
+        return refuse(409, "ERASING");
+      }
       const marks = marksBeforeLock(thing);
       const inTrash = marks.deletedAt !== null;
       const version = await store(at, { marks });

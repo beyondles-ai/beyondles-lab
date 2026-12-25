@@ -17,7 +17,7 @@ import {
 } from "./consents";
 import { accessKeysOf, asReleased, atRest, levelOf } from "./levels";
 import { P, parsePrincipal } from "./principals";
-import { allowedLevel, levelsOffered, placeOf, typeOf } from "./registry";
+import { allowedLevel, levelsOffered, placeAtCreateOf, placeOf, typeOf } from "./registry";
 import {
   AccessUsageError,
   type AccessConsent,
@@ -28,15 +28,18 @@ import {
   type AccessThing,
   type Caller,
   type EntryInput,
+  type Level,
   type Ownership,
   type OwnershipInput,
   type ParsedAccessPatch,
+  type ParsedPrincipal,
   type PendingConsent,
   type PlanAccessChangeInput,
   type PlanAccessChangeResult,
   type PreviewWarning,
   type SlotChoice,
   type StoredLevel,
+  type ThingType,
   type UsedByAnswer,
 } from "./types";
 
@@ -431,6 +434,26 @@ export function warningName(warning: Pick<PreviewWarning, "kind" | "ref">): stri
   return ref === undefined ? warning.kind : `${ref.product}/${ref.type}/${ref.id}`;
 }
 
+/** Who may change the list: whoever may edit, or, where the type says so, only the owner (`listChangedBy`). */
+export function mayChangeList(declared: Pick<ThingType, "listChangedBy">, level: Level | null): boolean {
+  return level === "owner" || (level === "change" && declared.listChangedBy !== "owner");
+}
+
+/**
+ * The one `thing:` a person may put on this list, and up to which level: what the thing lies in, where
+ * its type says so (`containerEntry`). Read from the loaded parent, never from what was sent.
+ */
+export function containerOf(
+  registry: AccessRegistry,
+  thing: Pick<AccessThing, "type">,
+  parent: Pick<AccessThing, "type" | "id"> | null,
+): EntryInput | null {
+  const level = typeOf(registry, thing.type).containerEntry;
+  if (level === undefined || parent === null) return null;
+  const parsed = parsePrincipal(`thing:${registry.productKey}/${parent.type}/${parent.id}`);
+  return parsed === null ? null : { principal: parsed.principal, level };
+}
+
 /**
  * The checks of 10.3 in their order, first failure wins, then the effect. Reads nothing: what
  * it needs comes in, and what is missing never reads as a yes.
@@ -446,10 +469,21 @@ export function planAccessChange(input: PlanAccessChangeInput): PlanAccessChange
   const level = levelOf(thing, thing.organisationId, caller, parent);
   if (level === null) return refuse(404, "NOT_FOUND");
   // 3. The level.
+  const container = containerOf(registry, thing, parent);
+  const isContainer = ({ principal }: Pick<EntryInput, "principal">): boolean => principal === container?.principal;
+  // Setting or raising it is the owner's consent (12.3), so nobody else can.
+  const agrees = (patch.set ?? []).some((entry) => {
+    const has = input.entries.find(isContainer);
+    return isContainer(entry) && (has === undefined || RANK[entry.level] > RANK[has.level]);
+  });
   const forOwner =
-    patch.inherits !== undefined || patch.public !== undefined || patch.transferTo !== undefined;
+    patch.inherits !== undefined || patch.public !== undefined || patch.transferTo !== undefined || agrees;
   if (forOwner && level !== "owner") return refuse(403, "FORBIDDEN", { needs: "owner" });
-  if (level !== "owner" && level !== "change") return refuse(403, "FORBIDDEN", { needs: "change" });
+  if (!mayChangeList(declared, level)) {
+    return refuse(403, "FORBIDDEN", { needs: declared.listChangedBy === "owner" ? "owner" : "change" });
+  }
+  // Before the version: no newer one would change this answer (24x.13).
+  if (patch.transferTo !== undefined && declared.transferable === false) return refuse(409, "NOT_TRANSFERABLE");
   // 4. The version.
   if (patch.expectedVersion !== thing.accessVersion) return refuse(409, "VERSION_CONFLICT");
 
@@ -475,6 +509,12 @@ export function planAccessChange(input: PlanAccessChangeInput): PlanAccessChange
   const before: ListState = { ...thing, entries: input.entries };
   let owner = { ownerUserId: thing.ownerUserId, managedBy: thing.managedBy };
   let inherits = thing.inherits;
+  /** The owner of the thing agrees to its container: for everybody that one is for now (12.1 rule 2). */
+  const agree = (): void => {
+    if (container === null || input.parent === null) return;
+    const circle = circleOf({ ...input.parent.thing, entries: input.parent.entries });
+    consents.push({ kind: "give", usedBy: container.principal, slotOrKind: ENTRY_CONSENT, circle });
+  };
   /** Effects that are refused at step 9, found on the way. */
   let refusedEffect: PlanAccessChangeResult | null = null;
 
@@ -498,6 +538,12 @@ export function planAccessChange(input: PlanAccessChangeInput): PlanAccessChange
         const circle = given?.circle ?? circleOf({ ...above.thing, entries: [] });
         consents.push({ kind: "give", usedBy: copy.principal, slotOrKind: ENTRY_CONSENT, circle: [...circle] });
       }
+    }
+    // The container as well, where the type names one. No person gains anything. A level the owner chose stays.
+    if (container !== null && !next.has(container.principal)) {
+      next.set(container.principal, container);
+      reasons.set(container.principal, "inherited");
+      agree();
     }
     if (owner.ownerUserId === null && owner.managedBy === null) {
       if (caller.personUserId === null) refusedEffect = refuse(409, "NO_OWNER");
@@ -527,6 +573,9 @@ export function planAccessChange(input: PlanAccessChangeInput): PlanAccessChange
 
   const removed = patch.remove ?? [];
   for (const principal of removed) next.delete(principal);
+  // Copied above and taken off in the same save: there was never an entry to agree to.
+  const agreed = consents.filter((consent) => next.has(consent.usedBy));
+  consents.splice(0, consents.length, ...agreed);
 
   const publicBefore = (current.get(P.public)?.level ?? null) as "see" | "use" | null;
   const publicAfter = patch.public === undefined ? publicBefore : patch.public;
@@ -549,7 +598,11 @@ export function planAccessChange(input: PlanAccessChangeInput): PlanAccessChange
         parsed !== null &&
         ((parsed.organisationId !== null && parsed.organisationId !== thing.organisationId) ||
           (parsed.kind === "lab_group" && parsed.productKey !== registry.productKey));
-      const most = parsed === null || foreign ? null : allowedLevel(registry, thing.type, parsed.kind);
+      const most = isContainer(entry)
+        ? (container as EntryInput).level
+        : parsed === null || foreign
+          ? null
+          : allowedLevel(registry, thing.type, parsed.kind);
       if (most === null) return refuse(400, "PRINCIPAL_NOT_ALLOWED", details);
       if (RANK[entry.level] > RANK[most]) return refuse(400, "LEVEL_NOT_OFFERED", details);
     }
@@ -573,7 +626,9 @@ export function planAccessChange(input: PlanAccessChangeInput): PlanAccessChange
   // Whoever stands on the parent was checked there. Only the setting of the company is about THIS
   // thing: who may not share with the whole company may not do it by a switch either.
   const company = inherited.filter((principal) => principal === P.org(thing.organisationId));
-  for (const principal of [...raised.map((entry) => entry.principal), ...company]) {
+  // Its container is here, loaded with it. The platform knows no things.
+  const asked = raised.filter((entry) => !isContainer(entry)).map((entry) => entry.principal);
+  for (const principal of [...asked, ...company]) {
     const refusal = checkRefusal(checked, principal);
     if (refusal !== null) return refuse(refusal.status, refusal.code, refusal.details);
     // Without the circle nobody can say who would get in through the capability.
@@ -606,6 +661,7 @@ export function planAccessChange(input: PlanAccessChangeInput): PlanAccessChange
   for (const entry of changing) {
     if (raised.includes(entry) && (isCapability(entry) || waits(entry))) continue;
     next.set(entry.principal, { principal: entry.principal, level: entry.level });
+    if (raised.includes(entry) && isContainer(entry)) agree();
   }
   if (publicAfter === null) next.delete(P.public);
   else if (!publicRaised || !waits({ principal: P.public, level: publicAfter })) {
@@ -823,10 +879,7 @@ export function ownershipForCreate(
   const org = caller.organisationId;
   const place = placeOf(registry, org);
   const createdBy = caller.personUserId;
-  const make = (
-    who: { person: string | null } | { group: string },
-    entries: EntryInput[],
-  ): Ownership => {
+  const make: Make = (who, entries) => {
     const ownerUserId = "person" in who ? who.person : null;
     if (ownerUserId !== null) P.user(ownerUserId);
     return {
@@ -840,6 +893,18 @@ export function ownershipForCreate(
     };
   };
 
+  const jobs = caller.callerKind === "service" ? caller.principals.map(parsePrincipal) : [];
+  const job = jobs.find((principal) => principal?.kind === "svc") ?? null;
+  if (input.askedBy !== undefined) {
+    // Everybody else would write a foreign name into the protocol with it.
+    if (job === null || job.productKey !== registry.productKey) throw noRule("Only the product's own service says for whom it acts.");
+    if (typeof input.askedBy !== "string" || parsePrincipal(`user:${input.askedBy.toLowerCase()}`) === null) {
+      throw noRule("askedBy is the id of a person.");
+    }
+    if (input.forPersonUserId !== undefined) throw noRule("A thing for a named person belongs to him, not to the place.");
+    if (input.insideParent) throw noRule("A contained thing has no place of its own, so there is nothing to note.");
+  }
+
   if (input.insideParent) {
     if (declared.parent === undefined) throw noRule(`The type ${input.type} has no parent.`);
     return { ownerUserId: null, managedBy: null, createdBy, inherits: true, entries: [], basis };
@@ -848,26 +913,37 @@ export function ownershipForCreate(
     throw noRule("Only a job of a product creates something for a named person.");
   }
 
+  const ofType = placeAtCreateOf(registry, input.type, org);
+  if (ofType !== null) {
+    if (input.forPersonUserId !== undefined) throw noRule(`A thing of the type ${input.type} belongs to the place.`);
+    const itself = mayCreateForPlace(registry, caller, input, job, make);
+    const more = itself === null || input.askedBy !== undefined ? [] : [itself];
+    return make({ group: ofType.managedBy }, [...more, ...ofType.entries]);
+  }
+
   const everybody: EntryInput = { principal: P.org(org), level: declared.companyLevelAtCreate ?? "change" };
   const company: EntryInput[] = input.companyWideToday === true ? [everybody] : [];
   switch (caller.callerKind) {
     case "human":
     case "via":
       if (caller.personUserId === null) throw noRule("There is no person behind this caller.");
+      if (declared.noteCallingProduct === true && caller.callerKind === "human" && caller.callingProduct !== undefined) {
+        return make({ person: caller.personUserId }, [{ principal: P.svc(caller.callingProduct, org), level: "change" }]);
+      }
       return make({ person: caller.personUserId }, []);
 
     case "run":
       return forRun(caller, input, place, everybody, make);
 
     case "service": {
-      const job = caller.principals.map(parsePrincipal).find((principal) => principal?.kind === "svc");
-      if (!job) throw noRule("This job has no name.");
+      if (job === null) throw noRule("This job has no name.");
       const entry: EntryInput = { principal: job.principal, level: "change" };
       if (input.forPersonUserId !== undefined) return make({ person: input.forPersonUserId }, [entry]);
       if (job.productKey !== registry.productKey) {
         throw noRule("A job of another product creates things for a named person only.");
       }
-      return make({ group: place }, [entry, ...company]);
+      // Where a person's click is behind it, no entry for the product stays (24z.2).
+      return make({ group: place }, input.askedBy === undefined ? [entry, ...company] : company);
     }
 
     case "key":
@@ -889,12 +965,48 @@ export function ownershipForCreate(
   }
 }
 
+type Make = (who: { person: string | null } | { group: string }, entries: EntryInput[]) => Ownership;
+
+/**
+ * The type has said who holds the thing. Whoever creates nothing elsewhere creates nothing here either
+ * (4), and neither does another product or a thing that acts. Answers the entry of the product's own job.
+ */
+function mayCreateForPlace(
+  registry: AccessRegistry,
+  caller: Caller,
+  input: OwnershipInput,
+  job: ParsedPrincipal | null,
+  make: Make,
+): EntryInput | null {
+  switch (caller.callerKind) {
+    case "human":
+    case "via":
+      if (caller.personUserId === null) throw noRule("There is no person behind this caller.");
+      return null;
+    case "run": {
+      const org = caller.organisationId;
+      // For its refusals only. The circle of the capability plays no part, so no answer about it is fine.
+      forRun(caller, { ...input, circle: null }, placeOf(registry, org), { principal: P.org(org), level: "change" }, make);
+      return null;
+    }
+    case "key":
+      if (caller.keyId === null) throw noRule("This key has no id.");
+      return null;
+    case "service":
+      if (job === null) throw noRule("This job has no name.");
+      if (job.productKey !== registry.productKey) throw noRule("Another product puts nothing into the place of this one.");
+      return { principal: job.principal, level: "change" };
+    default:
+      throw noRule("This kind of caller puts nothing into the place.");
+  }
+}
+
 function forRun(
   caller: Caller,
   input: OwnershipInput,
   place: string,
   everybody: EntryInput,
-  make: (who: { person: string | null } | { group: string }, entries: EntryInput[]) => Ownership,
+  make: Make,
 ): Ownership {
   const org = caller.organisationId;
   const reach = caller.reach ?? "";

@@ -54,6 +54,8 @@ export type AccessUsageCode =
   | "CONSENT_MISSING"
   /** An operation of `writeAccess` that this caller kind can never ask for (10.5). */
   | "OPERATION_NOT_ALLOWED"
+  /** `writeAccess` with `op: "purge"` for a type with `outsideErase`, or one that contains such a type: `eraseThing`. */
+  | "OUTSIDE_STEP_MISSING"
   /** The executor is a pool: each statement ran in a transaction of its own (10.5). */
   | "NOT_IN_TRANSACTION";
 
@@ -183,6 +185,12 @@ export interface Caller {
    * such a caller as nobody, although it carries the group of the organisation admins.
    */
   readonly emergency?: true;
+  /**
+   * Addition: the other product that asked for this person, from `cp` of the verified token and from
+   * nowhere else. It is no principal and gives no right. Read only by `ownershipForCreate`, for a
+   * type with `noteCallingProduct`.
+   */
+  readonly callingProduct?: string;
 }
 
 /** `session` = the Suite's session cookie; `key` = a personal key; `token` = a verified token (8.1). */
@@ -274,6 +282,8 @@ export interface OnBehalfClaimsAny {
   thing?: string;
   /** Seconds since 1970. */
   iat: number;
+  /** The id of the token. Every verified one carries it. Nothing here reads it; a product may, for its protocol. */
+  jti?: string;
 }
 
 /* ------------------------------------------------------------------------------- reach */
@@ -454,15 +464,51 @@ export interface ProposedChange {
    * `patch` is also the entry of a capability its owner puts on the thing through `consents/register`,
    * and an entry that waited for a yes, at the moment it comes in. `decide-request`: a yes to a
    * request of 13.6, or to the question whether a capability may stand on the thing (12.3). A no
-   * changes no list and is not asked about.
+   * changes no list and is not asked about. `trash`: only for a type with `askBeforeTrash`.
    */
-  operation: "patch" | "move" | "decide-request" | "purge";
+  operation: "patch" | "move" | "decide-request" | "purge" | "trash";
   /**
    * Does the audience get wider: a new principal, a higher level, public on, a new owner, or a new
    * parent that brings people along? Also `true` for an entry that waits for a yes first, and for a
    * thing at rest whose list gets wider for the time after: its release does not ask again.
    */
   wider: boolean;
+}
+
+/** Who asks, and what the change takes away: the fourth argument of `beforeChange` (24x.15). */
+export interface ChangeContext {
+  /** Somebody loses something. For a thing at rest: judged for the list after its release, as `wider` is. */
+  narrower: boolean;
+  /** The verified caller. `null` = a job, or a waiting entry that comes in. */
+  by: Pick<Caller, "callerKind" | "personUserId" | "humanPresent" | "principals"> | null;
+}
+
+/** Who holds a thing of the place from its creation on, and who else is on its list (24y.4). */
+export interface PlaceAtCreate {
+  /** Default: the Lab place (`placeOf`). Else a group of this product in this organisation. */
+  managedBy?: string;
+  /** Exactly these. Only the company and groups of this product, each at most at its `allowed` level. */
+  entries: readonly EntryInput[];
+}
+
+/**
+ * The step outside of an erasing (24y.5). `eraseThing` and `purgeDue` go through it: check and `begin`,
+ * then `run`, then check again and erase. It can only delay: no answer of it skips a check.
+ */
+export interface OutsideErase {
+  /**
+   * In the transaction of the check, under the lock of the row, when nothing stands against the erasing.
+   * The product sets its mark here. While the mark stands, `beforeRestore` answers `{ code: "ERASING" }`,
+   * on this type and on the type it lies in, and `beforeChange` lets the operation `purge` through. Every
+   * try starts with it again, so it has to be repeatable.
+   */
+  begin(tx: SqlExecutor, ref: ThingRef): Promise<void>;
+  /**
+   * Outside of every transaction. Repeatable. Only `"done"` lets the row go. `later` is a short code for
+   * the log, `[A-Z][A-Z0-9_]*`, never a title or a name. An error, an answer that comes too late and any
+   * other answer count as later.
+   */
+  run(ref: ThingRef): Promise<"done" | { later: string }>;
 }
 
 export interface ThingType {
@@ -511,8 +557,14 @@ export interface ThingType {
   ): Promise<ReadonlyMap<string, ReadonlyArray<{ type: string; id: string } | null>>>;
   /** 24b.4: `false` = this type has no trash (`409 NOT_TRASHABLE`). */
   trashable?: boolean;
-  /** 24b.5: asked before a restore. A code refuses it with 409 and changes nothing. */
+  /**
+   * 24b.5: asked before a restore. A code refuses it with 409 and changes nothing. With `outsideErase`,
+   * here or on a type it contains, it is also asked when a person comes back from an offboarding. There
+   * only the code `ERASING` counts.
+   */
   beforeRestore?(tx: SqlExecutor, ref: ThingRef): Promise<null | { code: string }>;
+  /** Addition (24y.5): something outside this database has to be erased before the row may go. */
+  outsideErase?: OutsideErase;
   /**
    * 24m.7: the product may refuse a change the rule allows. Asked once per change, inside its
    * transaction, after every check of the rule and before anything is written. `null` lets it
@@ -520,19 +572,63 @@ export interface ThingType {
    * that throws, or answers anything else, is a `503`, and nothing is written either.
    *
    * It only reads. It is not asked for `hold` and `release`, for what `op: "system"` or offboarding
-   * writes, for a creation, for the trash, for a change that changes nothing, and for the emergency
-   * unshare, which only takes away (13.3). A purge asks whoever starts it: a person, the nightly job,
-   * or the product itself with the reason `expired`. A consent for a slot changes no list: not asked.
+   * writes, for a creation, for a change that changes nothing, and for the emergency unshare, which
+   * only takes away (13.3). The trash asks only with `askBeforeTrash`, and once: not again when the
+   * owner starts the 30 days of a thing that lies there. A purge asks whoever starts it: a person, the
+   * nightly job, or the product itself with the reason `expired`. A consent for a slot changes no list:
+   * not asked. `context` (24x.15): who asks, and does somebody lose something? A purge and the trash
+   * always take away.
    */
-  beforeChange?(tx: SqlExecutor, ref: ThingRef, change: ProposedChange): Promise<null | { code: string }>;
+  beforeChange?(
+    tx: SqlExecutor,
+    ref: ThingRef,
+    change: ProposedChange,
+    context: ChangeContext,
+  ): Promise<null | { code: string }>;
+  /**
+   * `true`: `beforeChange` is asked before the trash too. Default: it is not. Of a contained type it is
+   * also asked, once for each such part, when what it lies in goes into the trash.
+   */
+  askBeforeTrash?: true;
   /**
    * 24m.8: the level of the company entry of a thing that is created for the whole organisation.
    * Default `change`.
    */
   companyLevelAtCreate?: StoredLevel;
   /**
+   * Addition (24y.4): things of this type belong to the place, whoever creates them. The answer is the
+   * whole ownership: `companyWideToday`, `circle` and `noteCallingProduct` have no effect. Only a job of
+   * the product itself, without a person, gets its own entry beside it, so that it can go on writing.
+   *
+   * It gets nothing but the organisation, on purpose: nobody chooses the circle of a new thing by a
+   * request. It has to be pure, because it is asked again when the thing is written. WHO may create such
+   * a thing is not decided here: that is a check of the product, in its manifest and its service.
+   *
+   * Not for a contained type.
+   */
+  placeAtCreate?(organisationId: string): PlaceAtCreate;
+  /**
+   * Addition: another product that creates such a thing for a person keeps working on it: it gets
+   * `svc:<product>:<org>=change`. The owner can take that entry away like any other.
+   */
+  noteCallingProduct?: true;
+  /** Addition (24x.13): `false` = nobody can give it to another owner by hand (`409 NOT_TRANSFERABLE`). */
+  transferable?: boolean;
+  /**
+   * Addition, only with `parent`: the very thing it lies in may stand on its list as `thing:…`, up to
+   * this level. The owner of the contained thing sets it, and that is his consent (12.3).
+   */
+  containerEntry?: StoredLevel;
+  /**
+   * Addition: who may change the list. Default `change`: who may edit may share. `owner`: only the owner
+   * or the managers of the place.
+   */
+  listChangedBy?: "change" | "owner";
+  /**
    * 24b.7, for the groups of 18.1: what the lists cannot tell about these things. A type without
-   * it is reported as not declared, and offboarding sets no date of erasure for its things.
+   * it is reported as not declared, and offboarding sets no date of erasure for its things. The
+   * deletion of a person is refused with `FACTS_MISSING` for each of his private things of such a type,
+   * also when only a part of the thing is of such a type. So declare it on every type.
    */
   offboardingFacts?(tx: SqlExecutor, ids: readonly string[]): Promise<ReadonlyMap<string, OffboardingFacts>>;
   /** Addition (13.5): people without access are told "not available" and never the owner. */
@@ -575,6 +671,12 @@ export interface AccessRegistryInput {
   /** Default: true for the four core products of section 4, else false. */
   core?: boolean;
   adminLikeGroups?: readonly string[];
+  /**
+   * Addition: names of own groups that a company key and a run of a team or of the company carry, for
+   * example `["reader"]`. Default: none. Such a group can never manage a thing: every key and every run
+   * would hold it like an owner.
+   */
+  groupsWithoutPerson?: readonly string[];
   types: Record<string, ThingType>;
   /** Addition (18.1): `null` = this product has no company keys. */
   companyKeys?: CompanyKeys | null;
@@ -596,6 +698,8 @@ export interface AccessRegistry {
   readonly productKey: string;
   readonly core: boolean;
   readonly adminLikeGroups: readonly string[];
+  /** Only there when the product gave one. */
+  readonly groupsWithoutPerson?: readonly string[];
   readonly types: Readonly<Record<string, RegisteredType>>;
   /** `undefined` = the product has not declared it (18.1 reports that). */
   readonly companyKeys: Readonly<CompanyKeys> | null | undefined;
@@ -769,6 +873,12 @@ export interface OwnershipInput {
   insideParent: boolean;
   companyWideToday?: boolean;
   forPersonUserId?: string;
+  /**
+   * Addition (24y.4): the verified person whose click the product's OWN service carries out, for example
+   * an admin who puts a thing into the place. Only for the protocol: it gives no owner, no `createdBy`
+   * and no entry. Take it from the caller you verified, never from a body.
+   */
+  askedBy?: string;
   /** Run with reach `org`: the platform's answer, `null` = no answer. */
   circle?: CapabilityCircle | null;
   /** Thing caller: owner or place of the acting thing. */
@@ -845,7 +955,25 @@ export type WriteAccessOperation =
     }
   | { op: "trash"; expectedVersion?: number }
   | { op: "restore" }
-  | { op: "purge"; confirm?: true; /** 24b.6: system callers only. */ reason?: "expired" }
+  | {
+      op: "purge";
+      confirm?: true;
+      /**
+       * System callers only. `expired` (24b.6): `product-sync`. `person-erased` (addition, 24y.5):
+       * `person-deletion`, for a thing of `userId` that nobody else ever saw. It needs no trash and no
+       * date. What the law keeps, what holds data of outsiders, what has something planned, what
+       * something others can see works with (18.1 c) and what was perhaps shared before the move stays:
+       * `MUST_KEEP` (24z.3). It is handed over, whatever `details.why` says.
+       */
+      reason?: "expired" | "person-erased";
+      /** Only with `person-erased`: whose thing it has to be. */
+      userId?: string;
+      /**
+       * Only with `person-erased`: the using things of other products (`cap:…`, `thing:…`) that nobody
+       * but this person can see or start, from `askSoleUses`. One that is missing counts as used by others.
+       */
+      soleUses?: readonly string[];
+    }
   | {
       op: "system";
       set?: EntryInput[];
@@ -883,7 +1011,11 @@ export type WriteAccessResult =
       changed: boolean;
       eventIds: string[];
       pending: PendingConsent[];
-      /** Addition: `op: "system"`, principals a person removed earlier and that stay away (10.5). */
+      /**
+       * Addition: `op: "system"`, principals this write left as they are (10.5): removed or set by a
+       * person, or on the list with a higher level. The product never lowers an entry; to do it on
+       * purpose it removes the entry and sets it again with a second write.
+       */
       skipped?: string[];
       /** Addition: `op: "restore"`, what stays stopped until a person starts it again (14). */
       stopped?: string[];
@@ -918,7 +1050,11 @@ export type AccessEventAction =
   | "access.restored"
   | "access.purged"
   | "access.paused"
-  | "access.resumed";
+  | "access.resumed"
+  /** Somebody read, or an admin erased, what the thing holds about people outside (24z.1). */
+  | "access.outsider_data"
+  /** The level was gone after a slow or paid call, so its result was not handed out (24y.7). */
+  | "access.result_withheld";
 
 /** Who acted, beside the person (6.2, column `via`). */
 export type EventVia = { kind: "agent" | "capability"; id: string } | { cap: string } | { svc: string };
@@ -1422,7 +1558,11 @@ export interface GetAccessBodyFull {
     transfer: boolean;
     trash: boolean;
     purge: boolean;
+    /** Addition: may he put what the thing lies in on its list? Missing = the type does not offer it (`containerEntry`). */
+    container?: boolean;
   };
+  /** Addition, only with `actions.container`: the entry to send in `set` when he turns it on. */
+  container?: EntryInput;
   /** Only in the answer to a write that took something away (13.2). */
   namesUnavailable?: true;
 }
@@ -1739,6 +1879,8 @@ export interface OffboardingReinstateAnswer {
 export interface PurgeDueResult {
   purged: number;
   skipped: Array<{ ref: ThingRef; code: "MUST_KEEP" | "CONTAINS_OTHER_OWNERS" }>;
+  /** Addition: due, but what lies outside is not erased yet. Asked again the next night. Missing = none. */
+  later?: number;
 }
 export interface OwnedSharedAnswer {
   items: Array<{ ref: Ref; title: string | null; people: number; morePeople?: true; version: number }>;

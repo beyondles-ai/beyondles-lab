@@ -8,11 +8,12 @@
  *
  * The names of persons are in no text: whoever acted is shown behind the link.
  */
+import { ownersOf } from "./audience";
 import { asLive, loadConsent } from "./consents";
 import { isPersonId, isUuid, loadThing, type LoadedThing } from "./executor";
 import { atRest, decodeEntry, levelOf } from "./levels";
 import { logCutList, membersReader } from "./members";
-import { entriesOfEvent } from "./patch";
+import { entriesOfEvent, mayChangeList } from "./patch";
 import { parsePrincipal } from "./principals";
 import type {
   AccessConsent,
@@ -21,7 +22,6 @@ import type {
   AccessNoticeSources,
   AccessPlatformClient,
   AccessRegistry,
-  AccessThing,
   EventVia,
   Log,
   SqlExecutor,
@@ -556,11 +556,6 @@ export async function loadNoticeFacts(
 
 /* ------------------------------------------------------------------------------- recipients */
 
-/** The thing whose owner or place decides: the parent for a contained thing without its own (5.3). */
-function deciding({ thing, parent }: LoadedThing): AccessThing {
-  return thing.ownerUserId === null && thing.managedBy === null && parent !== null ? parent : thing;
-}
-
 function oneLine(text: string): string {
   const line = text.replace(/[\s\p{Cc}\p{Cf}]+/gu, " ").trim();
   if (line.length <= TITLE_CHARACTERS) return line;
@@ -617,11 +612,7 @@ export async function noticesFor(
     members.set(principal, userIds);
     return userIds;
   };
-  const owners = async (): Promise<string[]> => {
-    const { ownerUserId, managedBy } = deciding(loaded);
-    if (ownerUserId !== null) return isPersonId(ownerUserId) ? [ownerUserId] : [];
-    return managedBy === null ? [] : [...(await membersOf(managedBy))];
-  };
+  const owners = (): Promise<string[]> => ownersOf(loaded, membersOf);
 
   const people = new Map<string, Told>();
   let kind: KindName;
@@ -668,7 +659,9 @@ export async function noticesFor(
       } else {
         kind = "requested";
         for (const userId of (await owners()).slice(0, DECIDERS_MAX)) tell(userId, "requested");
-        for (const key of loaded.thing.accessKeys) {
+        // Nobody hears of a question he may not answer (`listChangedBy`).
+        const byChange = mayChangeList(registry.types[ref.type] ?? {}, "change");
+        for (const key of byChange ? loaded.thing.accessKeys : []) {
           const entry = decodeEntry(key);
           const parsed = entry?.level === "change" ? parsePrincipal(entry.principal) : null;
           if (parsed?.kind === "user" && people.size < DECIDERS_MAX) tell(parsed.id, "requested");
@@ -757,32 +750,30 @@ export async function noticesFor(
 
 /* --------------------------------------------------------------------------------- recording */
 
+interface EventToRecord {
+  actorUserId: string | null;
+  via?: EventVia;
+  before?: Record<string, unknown>;
+  after: Record<string, unknown>;
+  now?: Date;
+}
+
 /**
- * Writes one event that no operation of `writeAccess` writes: a request (16.6), a no to it, a
- * paused agent. Same transaction as what it is about. No titles, no names (16.4).
+ * One row of `access_events`, for the files of this folder that write one outside of `writeAccess`.
+ * Not in the barrel: person, `via` and key have to come from a verified caller.
  */
-export async function recordAccessEvent(
+export async function insertAccessEvent(
   tx: SqlExecutor,
   ref: ThingRef,
-  event: {
-    action: Extract<
-      AccessEventAction,
-      "access.requested" | "access.request_decided" | "access.consent_ended" | "access.paused" | "access.resumed"
-    >;
-    actorUserId: string | null;
-    via?: EventVia;
-    before?: Record<string, unknown>;
-    after: Record<string, unknown>;
-    now?: Date;
-  },
+  event: Omit<EventToRecord, "via"> & { action: AccessEventAction; via?: EventVia | null; keyId?: string | null },
 ): Promise<string> {
   const id = crypto.randomUUID() as string;
   await tx.query(
     `INSERT INTO access_events
        (id, organisation_id, object_type, object_id, action, actor_user_id, via, before, after,
-        batch_id, created_at, next_attempt_at)
+        batch_id, created_at, next_attempt_at, key_id)
      VALUES ($1::text::uuid, $2, $3, $4, $5, $6, NULLIF($7::text, 'null')::jsonb, NULLIF($8::text, 'null')::jsonb,
-             $9::text::jsonb, $10::text::uuid, $11::timestamptz, $11::timestamptz)
+             $9::text::jsonb, $10::text::uuid, $11::timestamptz, $11::timestamptz, $12)
      RETURNING 1`,
     [
       id,
@@ -796,7 +787,26 @@ export async function recordAccessEvent(
       JSON.stringify(event.after),
       crypto.randomUUID(),
       event.now ?? new Date(),
+      event.keyId ?? null,
     ],
   );
   return id;
+}
+
+/**
+ * Writes one event that no operation of `writeAccess` writes: a request (16.6), a no to it, a
+ * paused agent. Same transaction as what it is about. No titles, no names (16.4).
+ */
+export async function recordAccessEvent(
+  tx: SqlExecutor,
+  ref: ThingRef,
+  event: EventToRecord & {
+    action: Extract<
+      AccessEventAction,
+      "access.requested" | "access.request_decided" | "access.consent_ended" | "access.paused" | "access.resumed"
+    >;
+  },
+): Promise<string> {
+  const { action, actorUserId, via, before, after, now } = event;
+  return insertAccessEvent(tx, ref, { action, actorUserId, via, before, after, now });
 }

@@ -48,25 +48,70 @@ export interface AccessAlso {
 }
 
 /**
+ * What a function asks for ON TOP of the level: both have to hold. It describes and is probed by the
+ * leak suite; the check itself stands in the service of the product and gives nobody a right.
+ */
+export interface AccessStep {
+  /**
+   * `owner-or-product-admin` needs a thing (for `list` and `create` the one in `inside`).
+   * `publish-right` is the platform's right to publish; only a person at the screen has it (3.3).
+   */
+  needs: "owner-or-product-admin" | "product-admin" | "publish-right" | "lab-group";
+  /** Only with `lab-group`: its name, as in the kind `role`. */
+  group?: string;
+  /** Only a person at the screen. Needs `humanOnly`, so that the door closes and not only the text says so. */
+  present?: true;
+}
+
+/** Where the parameter `param` has the value `equals`, this higher level is needed (an export as CSV). */
+export interface AccessRaise {
+  param: string;
+  equals: string;
+  level: AccessEntryLevel;
+}
+
+/**
  * What a caller must be allowed to do for a function to answer him (access-core contract, 20.1).
  * `type` is a type of the product's access registry, `idParam` the parameter that holds the id.
  */
 export type AccessRequirement =
-  | { kind: "thing"; type: string; level: AccessEntryLevel | "own"; idParam: string; also?: readonly AccessAlso[] }
+  | {
+      kind: "thing";
+      type: string;
+      level: AccessEntryLevel | "own";
+      idParam: string;
+      also?: readonly AccessAlso[];
+      and?: AccessStep;
+      raise?: readonly AccessRaise[];
+    }
+  /**
+   * The ONE thing of this type an organisation has (its profile, its settings). The address carries
+   * no id; the organisation of the caller says which thing it is.
+   */
+  | { kind: "company-thing"; type: string; level: AccessEntryLevel | "own"; and?: AccessStep }
   /**
    * List, search, count, export, statistics. With `inside` it is asked about ONE thing (the
    * sections of a note): who has no level there gets the answer of an unknown id, and everybody
    * else the things in it that he may see.
    */
-  | { kind: "list"; type: string; level: AccessEntryLevel; inside?: AccessAlso }
-  | { kind: "create"; type: string; inside?: AccessAlso }
-  | { kind: "role"; needs: "org-admin" | "product-admin" | "team-manager" | "lab-group"; group?: string }
+  | { kind: "list"; type: string; level: AccessEntryLevel; inside?: AccessAlso; and?: AccessStep }
+  | { kind: "create"; type: string; inside?: AccessAlso; and?: AccessStep }
+  /**
+   * `platform-operator`: an admin of this product, at the screen, in the organisation that runs the
+   * platform (24x.29). Nobody else, no chat, no key and no token.
+   */
+  | { kind: "role"; needs: "org-admin" | "product-admin" | "team-manager" | "lab-group" | "platform-operator"; group?: string }
   /** Only the caller's own data. */
   | { kind: "person" }
   /** No sign-in; loads one thing by its address. */
   | { kind: "public"; type: string; level: "see" | "use" }
   /** A machine route between products; `callers` are product keys. */
   | { kind: "service"; callers: readonly string[] }
+  /**
+   * A key or token of the organisation, for example the site that sends its events. No thing is
+   * loaded and no list decides, only the scope word. The reason has at least 10 characters.
+   */
+  | { kind: "credential"; reason: string }
   /** Health, sign-in, static. The reason has at least 10 characters. */
   | { kind: "open"; reason: string };
 

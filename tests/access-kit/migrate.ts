@@ -28,6 +28,7 @@ import {
   type AccessRegistry,
   type AccessRule,
   type AccessThing,
+  type BrainOfList,
   type LabPrincipals,
   type MigratedState,
   type RunInTransaction,
@@ -45,6 +46,12 @@ export interface MigrationConfig {
   fetchExport(organisationId: string): Promise<PlatformExport>;
   /** Every writing route and job of the organisation answers `503 MAINTENANCE` while it is closed. */
   maintenance: { close(organisationId: string): Promise<void>; open(organisationId: string): Promise<void> };
+  /**
+   * Final run only: after `close`, wait until no transaction holds a registered table or `access_entries`,
+   * at most this long, else `NOT_QUIET`. Missing = go on at once. The kit sees a transaction only once it
+   * has touched one of these tables, so a slow writer locks its row in its first statement.
+   */
+  quiet?: { waitMs: number };
   /** Where the export, the records and the report are written. Never inside the repository. */
   workFolder: string;
   /** The folder this kit lies in, for the accepted list. */
@@ -79,6 +86,7 @@ export type MigrationCode =
   | "EXPORT_CHECKSUM"
   | "EXPORT_WRONG"
   | "NO_EXPORT"
+  | "NOT_QUIET"
   | "HOLD_WITHOUT_FINAL"
   | "DATABASES_WRONG"
   | "NOT_COMPLETE"
@@ -129,6 +137,8 @@ export interface MigrationReport {
     unexplained: CompareResult["unexplained"];
     consents: ConsentProblem[];
   };
+  /** How many things get another place in The Brain, by type. Only types with `brainToday`. */
+  brain?: Record<string, number>;
   completed: boolean;
   /** Only with `hold`: the final run passed, and waits for `complete`. */
   held?: boolean;
@@ -151,6 +161,7 @@ export interface MigrationRun {
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 export const exportFile = (folder: string, organisationId: string) => join(folder, `access-export.${organisationId}.json`);
 export const reportFile = (folder: string, organisationId: string) => join(folder, `access-report.${organisationId}.json`);
+export const brainFile = (folder: string, organisationId: string) => join(folder, `access-brain.${organisationId}.json`);
 
 function checkExport(exported: PlatformExport, organisationId: string, product: string): PlatformExport {
   const whole =
@@ -281,6 +292,11 @@ export async function migrate(
   const startedAt = clock();
   const accepted = loadAccepted(config.kitFolder);
   const final = mode === "final";
+  const unusable = brainProblem(config);
+  if (unusable !== null) throw new Error(`access-kit: ${unusable}`);
+  if (config.quiet !== undefined && !(Number.isFinite(config.quiet.waitMs) && config.quiet.waitMs > 0)) {
+    throw new Error("access-kit: quiet.waitMs is a number of milliseconds above zero.");
+  }
   if (final && options.keepExport === true) {
     throw new MigrationError("EXPORT_WRONG", "The final run takes a fresh export, always.");
   }
@@ -288,7 +304,10 @@ export async function migrate(
     throw new MigrationError("HOLD_WITHOUT_FINAL", "Only a final run can be held.");
   }
   await run((tx) => refuseCompleted(tx, organisationId));
-  if (final) await config.maintenance.close(organisationId);
+  if (final) {
+    await config.maintenance.close(organisationId);
+    if (config.quiet !== undefined) await waitUntilQuiet(config, run, config.quiet.waitMs);
+  }
 
   const { exported, checksum } = options.keepExport === true ? readExport(config, organisationId) : await takeExport(config, organisationId);
   const report: MigrationReport = {
@@ -308,6 +327,7 @@ export async function migrate(
 
   let compared: CompareResult | null = null;
   let consents: ConsentProblem[] = [];
+  let brain: BrainAfterMove["things"] | null = null;
   if (mode === "dry-run") {
     // The same work in one transaction that never commits.
     try {
@@ -315,6 +335,7 @@ export async function migrate(
         const nested: RunInTransaction = (work) => work(tx);
         await fill(config, nested, exported, checksum, mode, report, startedAt);
         ({ compared, consents } = await compareNow(config, tx, exported, accepted));
+        brain = await brainMoves(config, tx, exported);
         throw new RolledBack();
       });
     } catch (error) {
@@ -323,6 +344,7 @@ export async function migrate(
   } else {
     await fill(config, run, exported, checksum, mode, report, startedAt);
     ({ compared, consents } = await run((tx) => compareNow(config, tx, exported, accepted)));
+    brain = await run((tx) => brainMoves(config, tx, exported));
   }
   const result = compared as CompareResult | null;
   report.comparison = {
@@ -332,6 +354,14 @@ export async function migrate(
     unexplained: result?.unexplained ?? [],
     consents,
   };
+  if (brain !== null) {
+    const things: BrainAfterMove["things"] = brain;
+    report.brain = Object.fromEntries(Object.entries(things).map(([type, ids]) => [type, ids.length]));
+    // Before anything is completed: a completed organisation always has its file.
+    const after: BrainAfterMove = { organisationId, product: report.product, mode, exportChecksum: checksum, things };
+    mkdirSync(config.workFolder, { recursive: true });
+    writeFileSync(brainFile(config.workFolder, organisationId), `${JSON.stringify(after, null, 2)}\n`);
+  }
   const foreign = report.unusual.already_managed ?? [];
   const ok = (result?.unexplained.length ?? 0) === 0 && consents.length === 0 && (!final || foreign.length === 0);
 
@@ -355,6 +385,54 @@ export async function migrate(
 }
 
 class RolledBack extends Error {}
+
+/* ------------------------------------------------------------------------------- quiet */
+
+/** Between two tries, so that the readers of all organisations do not queue behind the lock all the time. */
+const QUIET_PAUSE_MS = 2_000;
+
+/**
+ * A write that began before the closing would come after the run has read, and be lost. A lock on the
+ * whole table is given only when nobody holds the table any more, so one after the other is asked for and
+ * let go at once. The list of sessions would not do: a plain role cannot see what others do there.
+ */
+async function waitUntilQuiet({ registry }: MigrationConfig, run: RunInTransaction, waitMs: number): Promise<void> {
+  const until = performance.now() + waitMs;
+  for (const table of [...new Set(["access_entries", ...Object.values(registry.types).map((type) => type.table)])].sort()) {
+    while (!(await freeNow(run, table))) {
+      const left = until - performance.now();
+      if (left <= 0) {
+        throw new MigrationError(
+          "NOT_QUIET",
+          `A transaction still holds "${table}" after ${waitMs / 1000} seconds. Nothing was written, and the writes stay closed. Find out what is still writing, then run it again.`,
+        );
+      }
+      await new Promise<void>((done) => setTimeout(done, Math.min(QUIET_PAUSE_MS, left)));
+    }
+  }
+}
+
+async function freeNow(run: RunInTransaction, table: string): Promise<boolean> {
+  try {
+    await run(async (tx) => {
+      await tx.query("SET LOCAL lock_timeout = '1s'", []);
+      await tx.query(`LOCK TABLE ${quoted(table)} IN ACCESS EXCLUSIVE MODE`, []);
+    });
+    return true;
+  } catch (error) {
+    if (lockNotGiven(error)) return false;
+    throw error;
+  }
+}
+
+/** Postgres says 55P03. `pg` hands it on as `code`; Prisma puts it into `meta`, at a place that depends on its version. */
+function lockNotGiven(error: unknown): boolean {
+  const { code, meta } = (error ?? {}) as {
+    code?: unknown;
+    meta?: { code?: unknown; driverAdapterError?: { cause?: { originalCode?: unknown } } };
+  };
+  return [code, meta?.code, meta?.driverAdapterError?.cause?.originalCode].includes("55P03");
+}
 
 async function refuseCompleted(tx: SqlExecutor, organisationId: string): Promise<void> {
   const rows = await tx.query<{ completed_at: unknown }>(
@@ -497,6 +575,81 @@ async function emptyThing(config: MigrationConfig, tx: SqlExecutor, organisation
   return true;
 }
 
+/* --------------------------------------------------------------------------- The Brain */
+
+/** What gets another place in The Brain through the move. Whoever opens the writes hands these on (24y.6). */
+export interface BrainAfterMove {
+  organisationId: string;
+  product: string;
+  mode: MigrationMode;
+  /** Of the export of this run. An older file does not carry the checksum in `access_migration`. */
+  exportChecksum: string;
+  /** Ids by type, every type with `brainToday`, also one where nothing changes. */
+  things: Record<string, string[]>;
+}
+
+/** A sentence when the map asks for something the handed in rule cannot answer, else `null`. */
+export function brainProblem({ map, rule }: Pick<MigrationConfig, "map" | "rule">): string | null {
+  const asked = Object.keys(map).find((type) => map[type]?.brainToday !== undefined);
+  return asked === undefined || rule.brainOfThing !== undefined
+    ? null
+    : `the type ${asked} has a brainToday, but the rule this product hands in has no brainOfThing.`;
+}
+
+/**
+ * Every thing whose brain after the move is not the place the old code wrote it to. The place after it
+ * comes from the rule, asked about the state this move writes, with the marks (trash, lock, rest) the row
+ * has. The old owners come from before the final run, or a run that broke off would hide them.
+ */
+async function brainMoves(config: MigrationConfig, tx: SqlExecutor, exported: PlatformExport): Promise<BrainAfterMove["things"] | null> {
+  const { map, registry, rule } = config;
+  const asked = Object.keys(map).filter((type) => map[type]?.brainToday !== undefined);
+  if (asked.length === 0) return null;
+  const { organisationId } = exported;
+  const planned = new Map(
+    (await plan(config, tx, exported, new Date(0), await ownersBefore(tx, organisationId))).map((one) => [`${one.type}/${one.id}`, one]),
+  );
+  const rows = new Map<string, AccessThing>();
+  for (const type of new Set(asked.flatMap((name) => [name, typeOf(registry, name).parent?.type ?? name]))) {
+    for (const row of await rowsOf(config, tx, type, organisationId)) rows.set(`${type}/${row.id}`, row);
+  }
+  /** The row with the list this move gives it. On the clearing list it has none, and belongs to nobody. */
+  const moved = (key: string): AccessThing | null => {
+    const row = rows.get(key);
+    const one = planned.get(key);
+    if (row === undefined || one === undefined) return null;
+    const { ownerUserId, managedBy, inherits, entries } = one.mapped.state ?? { ownerUserId: null, managedBy: null, inherits: false, entries: [] };
+    const given = entries.map(({ principal, level }) => ({ principal, level, grantedBy: null, grantedAt: new Date(0), origin: "migration" as const }));
+    const accessKeys = rule.accessKeysOf({ ownerUserId, managedBy, entries: given });
+    return { ...row, ownerUserId, managedBy, inherits, accessKeys, sources: undefined };
+  };
+
+  const things: BrainAfterMove["things"] = Object.fromEntries(asked.map((type) => [type, []]));
+  for (const { type, id, today } of planned.values()) {
+    const declared = map[type];
+    const thing = declared?.brainToday === undefined ? null : moved(`${type}/${id}`);
+    // Erased since the plan was read.
+    if (declared?.brainToday === undefined || thing === null) continue;
+    const above = typeOf(registry, type).parent;
+    const parentId = today.parentId ?? null;
+    const parentToday = above === undefined || parentId === null ? undefined : (planned.get(`${above.type}/${parentId}`)?.today ?? null);
+    const parent = above === undefined || thing.parentId === null ? null : moved(`${above.type}/${thing.parentId}`);
+    // Nobody has a level on a thing whose container is gone, and the rule refuses the question.
+    const after: BrainOfList = thing.parentId !== null && parent === null ? { kind: "none" } : (rule.brainOfThing as NonNullable<AccessRule["brainOfThing"]>)(thing, parent);
+    if (placeInBrain(type, declared.brainToday(today, parentToday)) !== placeInBrain(type, after)) things[type]?.push(id);
+  }
+  for (const ids of Object.values(things)) ids.sort();
+  return things;
+}
+
+/** One text per place. An answer nobody can read must not look like "nothing was written". */
+function placeInBrain(type: string, brain: BrainOfList | null | undefined): string {
+  const id = brain?.kind === "team" ? brain.teamId : brain?.kind === "owner" ? brain.userId : "";
+  const known = brain?.kind === "company" || brain?.kind === "none" || (typeof id === "string" && id !== "");
+  if (!known) throw new Error(`access-kit: brainToday of the type ${type} gave no answer the kit knows.`);
+  return `${brain?.kind}:${id}`;
+}
+
 /* ----------------------------------------------------------------------------- compare */
 
 /** The comparison of 19.3 on what stands in the database now. */
@@ -562,8 +715,9 @@ export async function compareNow(
       machines,
     });
     totals.compared += part.compared;
-    totals.differences.push(...part.differences);
-    totals.unexplained.push(...part.unexplained);
+    // One by one: a call takes about 120,000 arguments, and a wrong mapping can make more differences.
+    for (const one of part.differences) totals.differences.push(one);
+    for (const one of part.unexplained) totals.unexplained.push(one);
   }
 
   /* ---- no cap or thing entry without a live consent, and every starter of today is covered */
@@ -597,7 +751,7 @@ export async function compareNow(
   return { compared: totals, consents };
 }
 
-async function thingsOf(config: MigrationConfig, tx: SqlExecutor, type: string, organisationId: string): Promise<AccessThing[]> {
+async function rowsOf(config: MigrationConfig, tx: SqlExecutor, type: string, organisationId: string): Promise<AccessThing[]> {
   const { registry, rule } = config;
   const declared = typeOf(registry, type);
   const { table, columns } = declared;
@@ -605,10 +759,14 @@ async function thingsOf(config: MigrationConfig, tx: SqlExecutor, type: string, 
     `SELECT ${columnsOf(declared).map(quoted).join(", ")} FROM ${quoted(table)}${columns.organisationId === null ? "" : ` WHERE ${quoted(columns.organisationId)} = $1`}`,
     columns.organisationId === null ? [] : [organisationId],
   );
+  return rows.map((row) => rule.thingFromRow(registry, type, row, organisationId));
+}
+
+async function thingsOf(config: MigrationConfig, tx: SqlExecutor, type: string, organisationId: string): Promise<AccessThing[]> {
   // Today's rule knows no trash, no lock and no cap by the sources of a thing (5.4). All three are
   // new, so the comparison looks past them: it is about the lists. Each of them only takes away.
-  return rows.map((row) => ({
-    ...rule.thingFromRow(registry, type, row, organisationId),
+  return (await rowsOf(config, tx, type, organisationId)).map((thing) => ({
+    ...thing,
     deletedAt: null,
     lockedAt: null,
     sources: undefined,
@@ -710,15 +868,8 @@ export interface CompleteResult {
   waiting: string[];
 }
 
-/**
- * The second step after `final` with `hold`: completes every held organisation, all of one database in one
- * transaction. All or none: the new code serves all of them at once, and an organisation without lists would
- * see nothing. Every database is looked at before the first is written. When it breaks between two databases,
- * the same call again completes the rest.
- *
- * The writes have to be closed since the runs were held. The kit cannot see that.
- */
-export async function completeHeld(config: Pick<MigrationConfig, "databases">): Promise<CompleteResult> {
+/** Every database of the product. Stops when the list does not name every organisation exactly once. */
+export async function namedDatabases(config: Pick<MigrationConfig, "databases">): Promise<readonly MigrationDatabase[]> {
   const databases = (await config.databases?.()) ?? [];
   const named = databases.flatMap(({ organisations }) => organisations);
   const whole =
@@ -729,7 +880,19 @@ export async function completeHeld(config: Pick<MigrationConfig, "databases">): 
   if (!whole) {
     throw new MigrationError("DATABASES_WRONG", "config.databases has to name every organisation once, by its id in lower case.");
   }
+  return databases;
+}
 
+/**
+ * The second step after `final` with `hold`: completes every held organisation, all of one database in one
+ * transaction. All or none: the new code serves all of them at once, and an organisation without lists would
+ * see nothing. Every database is looked at before the first is written. When it breaks between two databases,
+ * the same call again completes the rest.
+ *
+ * The writes have to be closed since the runs were held. The kit cannot see that.
+ */
+export async function completeHeld(config: Pick<MigrationConfig, "databases">): Promise<CompleteResult> {
+  const databases = await namedDatabases(config);
   const result: CompleteResult = { ok: false, completed: [], waiting: [] };
   for (const database of databases) {
     result.waiting.push(...(await database.transaction((at) => stateOf(at, database, false))).waiting);

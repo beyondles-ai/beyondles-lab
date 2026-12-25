@@ -453,6 +453,8 @@
         "otherOwnersPlain": "Einiges hier drin gehört jemand anderem. Solange es darin ist, geht endgültiges Löschen nicht.",
         "parentInTrash": "Der Ort, zu dem das gehört, liegt auch im Papierkorb. Bitte zuerst diesen wiederherstellen.",
         "notNow": "Das lässt sich so nicht wiederherstellen. Es wurde nichts geändert.",
+        "erasing": "Das wird gerade endgültig gelöscht. Es lässt sich nicht mehr wiederherstellen.",
+        "eraseLater": "{what} wird endgültig gelöscht. Das dauert etwas länger und läuft von selbst weiter.",
         "gone": "Das liegt nicht mehr im Papierkorb.",
         "more": "Mehr anzeigen"
       },

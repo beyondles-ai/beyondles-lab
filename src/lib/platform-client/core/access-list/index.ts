@@ -30,6 +30,7 @@ export * from "./registry";
 // Named on purpose: what writes single rows stays inside. A list, an owner or a consent changes
 // through `writeAccess` and the consent functions only. A product that settles agreements of its own
 // (`askConsent`) writes their events with `recordConsentChanges(consentSave(...), changes)`.
+// `noteNobodyAsked` is the one exception (24w.5): for a move tool only, never for a request.
 export { assertInTransaction, fromPg, fromPrisma, isUuid, loadEntries, loadThing, type LoadedThing } from "./executor";
 export { accessIds, judgedIds, listPlan } from "./ids";
 export {
@@ -44,6 +45,8 @@ export {
   levelThroughSlot,
   loadConsents,
   loadConsentsOf,
+  noteNobodyAsked,
+  wholeCircleMayUse,
   type ConsentChange,
   type ConsentKey,
 } from "./consents";
@@ -109,6 +112,21 @@ export {
   type PersonDeletionResult,
   type PurgeDueInput,
 } from "./offboarding";
+export { brainOfList, brainOfThing, type BrainOfList } from "./brain-of-list";
+export { levelNow, recordWithheld, type LevelNow } from "./ask-again";
+export {
+  peopleBehind,
+  personsMay,
+  principalMay,
+  whoHears,
+  type Audience,
+  type AudienceSources,
+  type MayAnswer,
+  type PersonsMay,
+} from "./audience";
+// Without `eraseWith`: the job of this folder alone writes something of its own into the last step (24y.5).
+export { eraseThing, type EraseThingInput } from "./erase";
+export { askSoleUses, type AskSoleUsesInput } from "./using";
 export { exportableAccessRows } from "./export";
 export { accessLinks, parseVia, type AccessLinks, type HmacSha256 } from "./links";
 export {

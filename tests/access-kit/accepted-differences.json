@@ -616,6 +616,47 @@
         "after": [
           "200"
         ]
+      },
+      {
+        "layer": "route",
+        "product": "connections",
+        "fn": [
+          "listManagedConnections",
+          "listServiceConnections",
+          "listConnections"
+        ],
+        "who": [
+          "owner"
+        ],
+        "before": [
+          "not listed"
+        ],
+        "after": [
+          "listed"
+        ]
+      },
+      {
+        "layer": "route",
+        "product": "connections",
+        "fn": [
+          "mcpTools",
+          "callConnectionTool",
+          "updateConnection",
+          "issueMachineToken",
+          "replaceCredential",
+          "revokeConnection",
+          "switchTools"
+        ],
+        "who": [
+          "owner"
+        ],
+        "before": [
+          "404",
+          "403"
+        ],
+        "after": [
+          "200"
+        ]
       }
     ]
   },
@@ -648,6 +689,19 @@
         ]
       },
       {
+        "layer": "rule",
+        "cause": "ownerless_team_of_place",
+        "who": [
+          "outsider"
+        ],
+        "before": [
+          "nothing"
+        ],
+        "after": [
+          "own"
+        ]
+      },
+      {
         "layer": "route",
         "product": "bookinglab",
         "fn": [
@@ -672,6 +726,22 @@
         ],
         "who": [
           "team manager",
+          "organisation admin"
+        ],
+        "before": [
+          "403"
+        ],
+        "after": [
+          "200"
+        ]
+      },
+      {
+        "layer": "route",
+        "product": "connections",
+        "fn": [
+          "replaceCredential"
+        ],
+        "who": [
           "organisation admin"
         ],
         "before": [
@@ -1043,6 +1113,127 @@
         ],
         "after": [
           "listed"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "21",
+    "product": "connections",
+    "type": "connection",
+    "who": "company keys",
+    "before": "managed company-wide connections: name, tokens, sign-in, disconnect",
+    "after": "list and use them, and create new ones; manage none",
+    "reason": "A key nobody stands behind manages nothing that belongs to people.",
+    "status": "own_choice",
+    "source": "PLAN-connections.md section 4, Nr. 21",
+    "match": [
+      {
+        "layer": "route",
+        "fn": [
+          "updateConnection",
+          "issueMachineToken",
+          "replaceCredential",
+          "revokeConnection"
+        ],
+        "who": [
+          "key of the company"
+        ],
+        "before": [
+          "200"
+        ],
+        "after": [
+          "403"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "22",
+    "product": "connections",
+    "type": "connection",
+    "who": "team managers and organisation admins on a team's connection of somebody else",
+    "before": "could disconnect it",
+    "after": "cannot; the owner can, and an admin has the emergency way",
+    "reason": "Disconnecting is for good, and that is the owner's.",
+    "status": "own_choice",
+    "source": "PLAN-connections.md section 4, Nr. 22",
+    "match": [
+      {
+        "layer": "route",
+        "fn": [
+          "revokeConnection"
+        ],
+        "who": [
+          "team manager",
+          "organisation admin"
+        ],
+        "before": [
+          "200"
+        ],
+        "after": [
+          "403"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "71",
+    "product": "connections",
+    "type": "connection",
+    "who": "everybody who may use it",
+    "before": "a connection that has to be signed in again was still called at one door",
+    "after": "refused at every door",
+    "reason": "The provider refuses it anyway, and the answer says what to do.",
+    "status": "own_choice",
+    "source": "PLAN-connections.md section 4, Nr. 71",
+    "match": [
+      {
+        "layer": "route",
+        "fn": [
+          "callConnectionTool"
+        ],
+        "who": [
+          "owner",
+          "team member",
+          "team manager",
+          "outsider",
+          "organisation admin",
+          "key of the company",
+          "agent:organisation",
+          "agent:team"
+        ],
+        "before": [
+          "200"
+        ],
+        "after": [
+          "409"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "80",
+    "product": "connections",
+    "type": "connection",
+    "who": "members of the team a connection is shared with, and agents of that team",
+    "before": "used it and switched its functions",
+    "after": "may change it, and share it",
+    "reason": "A team works with what is shared with it.",
+    "status": "own_choice",
+    "source": "PLAN-connections.md section 4, Nr. 80",
+    "match": [
+      {
+        "layer": "rule",
+        "who": [
+          "team",
+          "agent:team"
+        ],
+        "before": [
+          "see"
+        ],
+        "after": [
+          "edit"
         ]
       }
     ]

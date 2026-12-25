@@ -453,6 +453,8 @@
         "otherOwnersPlain": "Some things in here belong to someone else. This cannot be deleted for good while they are inside.",
         "parentInTrash": "The place this belongs to is in the trash too. Please restore that first.",
         "notNow": "This cannot be restored as it is. Nothing was changed.",
+        "erasing": "This is being deleted for good. It cannot be restored any more.",
+        "eraseLater": "{what} is being deleted for good. This takes a little longer and goes on by itself.",
         "gone": "This is no longer in the trash.",
         "more": "Show more"
       },

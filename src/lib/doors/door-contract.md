@@ -294,7 +294,7 @@ kit (`access-kit`), which calls every function as every kind of caller.
 
 | Check | Function | Fails when |
 |---|---|---|
-| access 1 | `parityProblems(manifest, found, { requireAccess: true, registryTypes })` | a function has no `access`, or one of a wrong shape |
+| access 1 | `parityProblems(manifest, found, { requireAccess: true, registryTypes })` | a function has no `access`, or one of a wrong shape, or one its doors do not keep (`present` without `humanOnly`, a credential with a screen door) |
 | access 2 | the same | `effects` is not empty and level `see` is enough |
 | access 3 | `accessRouteProblems` with `readAccessRoutes` or the Express reader | a handler belongs to no function and is not in `src/server/access-exclusions.ts` |
 | access 4 | as 1 | a type is not in the registry, or a registry type has no function with level `see` (a public one does not count: its own people must see it too) |
@@ -310,6 +310,33 @@ kit (`access-kit`), which calls every function as every kind of caller.
 which thing it is asked about: `{ kind: "list", type: "note_section", level: "see", inside: { type:
 "note", level: "see", idParam: "noteId" } }`. Who has no level on that thing gets the answer of an
 unknown id, not an empty list.
+
+**A step on top of the level** (`and`, on `thing`, `company-thing`, `list` and `create`): the level and
+the step both have to hold. `{ kind: "thing", type: "post", level: "change", idParam: "postId", and:
+{ needs: "publish-right", present: true } }`. The steps are `owner-or-product-admin`, `product-admin`,
+`publish-right` and `lab-group` (with its name in `group`). `owner-or-product-admin` needs a thing, so
+a `list` or `create` can only carry it together with `inside`. The publish right belongs to a person at
+the screen: no chat, key or token has it. `present: true` needs `humanOnly`. A step is no right: the
+service of the product asks for it, the leak suite proves that it does.
+
+**A parameter that raises the level** (`raise`, only on `thing`): `{ kind: "thing", type:
+"conversation", level: "use", idParam: "id", raise: [{ param: "format", equals: "csv", level: "change" }] }`.
+It has to be above the base level. Whether the function counts as writing is decided by the base level,
+so an export stays a read.
+
+**The one thing of a company** (its profile, its settings, no id in the address): `{ kind:
+"company-thing", type: "company_profile", level: "see" }`. With level `own` it is `humanOnly`, as for
+every thing. With level `see` it is the function check 4 asks for.
+
+**A credential of the organisation, no thing:** `{ kind: "credential", reason: "the site of the
+company sends its events" }`. Only the scope word decides, so there has to be one. It is no person: no
+`humanOnly`, no screen door. No answer of such a function may name a thing that has a list.
+
+**The platform operator:** `{ kind: "role", needs: "platform-operator" }` is an admin of this product,
+at the screen, in the organisation that runs the platform. Set `humanOnly` with it.
+
+**A product without any type** says so in the guard: `unfilteredAccessProblems({ …, tables: [],
+noTables: "nothing in this Lab belongs to a person" })`. With a table in the registry the line is refused.
 
 **How check 5 recognises a function.** Every function with level `own` counts: what only the owner may
 do is exactly the list of actions reserved for people. At any other level its words decide (id, REST

@@ -35,6 +35,7 @@ import {
   decidersOf,
   emergencyCaller,
   endConsent,
+  eraseThing,
   isUuid,
   levelOf,
   levelsOffered,
@@ -497,8 +498,12 @@ export function createAccessRoutes(config: AccessRoutesConfig): AccessRoutes {
       return problem(400, "VALIDATION");
     }
     const confirm = body.confirm === true ? { confirm: true as const } : {};
-    const result = await transaction((tx) => writeAccess(tx, registry, { ref, caller, now: now(), op: "purge", ...confirm }));
-    if (!result.ok) return refusal(request, caller, ref, result);
+    const result = await eraseThing({ transaction, registry, ref, caller, now: now(), log, ...confirm });
+    if (!result.ok) {
+      // Nothing is erased yet, but the check may have written a line in the protocol (24y.5).
+      if (result.code === "ERASE_LATER") onChanged();
+      return refusal(request, caller, ref, result);
+    }
     onChanged();
     return good({ done: true });
   };
@@ -602,16 +607,18 @@ export function createAccessRoutes(config: AccessRoutesConfig): AccessRoutes {
     }
     const { organisationId } = ref;
 
+    // Whoever may not change the list does not answer who gets in, with a no as little as with a yes.
+    const [needed, needs] = registry.types[ref.type]?.listChangedBy === "owner" ? (["own", "owner"] as const) : (["change", "change"] as const);
     const look = () =>
       transaction(async (tx) => {
         const loaded = await loadThing(tx, registry, ref);
         const level = loaded === null ? null : levelOf(loaded.thing, organisationId, caller, loaded.parent);
         if (loaded === null || level === null) return null;
-        return { version: loaded.thing.accessVersion, mayDecide: can(loaded.thing, organisationId, caller, "change", loaded.parent) };
+        return { version: loaded.thing.accessVersion, mayDecide: can(loaded.thing, organisationId, caller, needed, loaded.parent) };
       });
     let seen = await look();
     if (seen === null) return notFound();
-    if (!seen.mayDecide) return problem(403, "FORBIDDEN", { needs: "change" });
+    if (!seen.mayDecide) return problem(403, "FORBIDDEN", { needs });
     if (chosen !== undefined && !levelsOffered(registry, ref.type).includes(chosen)) return problem(400, "LEVEL_NOT_OFFERED");
     const token = await personal(request);
     if (token instanceof Response) return token;

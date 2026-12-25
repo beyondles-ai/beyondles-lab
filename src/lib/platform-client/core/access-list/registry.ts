@@ -6,7 +6,7 @@
  * first use. Both are deliberate: a `select` that forgets the parent column would otherwise
  * switch the parent check off without a sign.
  */
-import { P, isProductKey } from "./principals";
+import { P, isProductKey, parsePrincipal } from "./principals";
 import {
   AccessUsageError,
   type AccessRegistry,
@@ -14,6 +14,8 @@ import {
   type AccessThing,
   type ColumnMap,
   type CompanyKeys,
+  type EntryInput,
+  type PlaceAtCreate,
   type PrincipalKind,
   type RegisteredType,
   type StoredLevel,
@@ -74,6 +76,8 @@ const DEFAULT_ALLOWED: Partial<Record<PrincipalKind, StoredLevel>> = {
 /** Kinds a product may open to a human. The others come from the system or a migration. */
 const HUMAN_KINDS: readonly string[] = ["user", "team", "org", "cap", "lab_group", "public"];
 const LEVELS: readonly string[] = ["see", "use", "change"];
+/** An id nobody has, to try the functions of a product at its start. */
+const NOBODY = "00000000-0000-0000-0000-000000000000";
 
 function has(object: object, name: string): boolean {
   return Object.prototype.hasOwnProperty.call(object, name);
@@ -145,6 +149,91 @@ function checkHeld(name: string, type: ThingType, columns: Readonly<ColumnMap>):
   }
 }
 
+/** What step 0 of the Labs added (24x, 24y). Each is off when it is not there. */
+function checkOptions(name: string, type: ThingType): void {
+  const flags = [
+    ["noteCallingProduct", type.noteCallingProduct],
+    ["askBeforeTrash", type.askBeforeTrash],
+  ] as const;
+  for (const [option, value] of flags) {
+    if (value !== undefined && value !== true) throw wrong(`Type ${name}: ${option} is true, or left out.`);
+  }
+  if (type.askBeforeTrash === true && type.beforeChange === undefined) {
+    throw wrong(`Type ${name}: askBeforeTrash needs beforeChange, or nobody is asked.`);
+  }
+  if (type.transferable !== undefined && typeof type.transferable !== "boolean") {
+    throw wrong(`Type ${name}: transferable is true or false.`);
+  }
+  if (type.listChangedBy !== undefined && type.listChangedBy !== "change" && type.listChangedBy !== "owner") {
+    throw wrong(`Type ${name}: listChangedBy is "change" or "owner".`);
+  }
+  const level = type.containerEntry;
+  if (level !== undefined) {
+    if (type.parent === undefined) throw wrong(`Type ${name}: containerEntry is for a contained type.`);
+    if (!LEVELS.includes(level)) throw wrong(`Type ${name}: containerEntry is no level.`);
+    if (level === "use" && !type.usable) throw wrong(`Type ${name}: nobody can use it, so containerEntry is "see" or "change".`);
+  }
+  if (type.placeAtCreate !== undefined) {
+    if (typeof type.placeAtCreate !== "function") throw wrong(`Type ${name}: placeAtCreate is a function.`);
+    if (type.parent !== undefined) throw wrong(`Type ${name}: a contained thing has the place of its ${type.parent.type}.`);
+  }
+}
+
+/**
+ * 24y.5. Between the check and the end somebody could get a thing back whose outside is gone, so there
+ * has to be somebody who says no. What expires is erased while it is live: everybody could go on using
+ * it between the steps, and no date would tell that it hangs.
+ */
+function checkOutsideErase(name: string, type: ThingType, above: ThingType | undefined): void {
+  const step: unknown = type.outsideErase;
+  if (step === undefined) return;
+  const { begin, run } = (step ?? {}) as { begin?: unknown; run?: unknown };
+  if (typeof begin !== "function" || typeof run !== "function") {
+    throw wrong(`Type ${name}: outsideErase needs the functions begin and run.`);
+  }
+  for (const [its, declared] of [[name, type], [type.parent?.type ?? "", above]] as const) {
+    if (declared === undefined) continue;
+    if (typeof declared.beforeRestore !== "function") {
+      throw wrong(`Type ${name}: outsideErase needs beforeRestore on ${its}, which answers ERASING while it runs.`);
+    }
+    if (typeof declared.retention === "object") {
+      throw wrong(`Type ${name}: outsideErase does not go with retention { expires: true } on ${its}.`);
+    }
+  }
+}
+
+/** Names, never principals: a name cannot point at another product or organisation. */
+function checkGroupsWithoutPerson(input: AccessRegistryInput): readonly string[] | undefined {
+  const names: unknown = input.groupsWithoutPerson;
+  if (names === undefined) return undefined;
+  if (!Array.isArray(names)) throw wrong("groupsWithoutPerson is a list of names.");
+  const platform = ["team-managers", "org-admins", "product-admins"];
+  for (const name of names as unknown[]) {
+    const whole = `group:${input.productKey}:${String(name)}:${NOBODY}`;
+    const parsed = parsePrincipal(whole);
+    if (typeof name !== "string" || platform.includes(name) || parsed?.kind !== "lab_group" || parsed.group !== name) {
+      throw wrong(`groupsWithoutPerson: "${String(name)}" is no name of a group of this product.`);
+    }
+    if (input.adminLikeGroups?.includes(name)) {
+      throw wrong(`groupsWithoutPerson: an admin role stands behind ${name}, so no machine carries it.`);
+    }
+  }
+  if (new Set(names).size !== names.length) throw wrong("groupsWithoutPerson names a group twice.");
+  return Object.freeze([...(names as string[])]);
+}
+
+/** Do machines carry this group (24x, N26)? Then it must not manage anything. */
+export function isGroupWithoutPerson(registry: AccessRegistry, principal: string | null): boolean {
+  if (registry.groupsWithoutPerson === undefined || principal === null) return false;
+  const parsed = parsePrincipal(principal);
+  return (
+    parsed?.kind === "lab_group" &&
+    parsed.productKey === registry.productKey &&
+    parsed.group !== null &&
+    registry.groupsWithoutPerson.includes(parsed.group)
+  );
+}
+
 /** 24m.7, 24m.8 */
 function checkChanges(name: string, type: ThingType): void {
   if (type.beforeChange !== undefined && typeof type.beforeChange !== "function") {
@@ -195,7 +284,7 @@ function placeOfLink(link: string, suiteOrigin: string | undefined): "product" |
 function checkLink(name: string, type: ThingType, suiteOrigin: string | undefined): void {
   let link: unknown;
   try {
-    link = type.link(type.idType === "uuid" ? "00000000-0000-0000-0000-000000000000" : "id");
+    link = type.link(type.idType === "uuid" ? NOBODY : "id");
   } catch {
     return;
   }
@@ -235,6 +324,7 @@ export function defineAccessRegistry(input: AccessRegistryInput): AccessRegistry
     throw new AccessUsageError("PRODUCT_KEY_INVALID", "The product key is malformed or reserved.");
   }
   checkCompanyKeys(input.companyKeys);
+  const groupsWithoutPerson = checkGroupsWithoutPerson(input);
   const suiteOrigin = suiteOriginOf(input.suiteOrigin);
 
   // Without a prototype: a type name is looked up with input from outside.
@@ -248,6 +338,7 @@ export function defineAccessRegistry(input: AccessRegistryInput): AccessRegistry
     }
     checkAllowed(name, type);
     checkChanges(name, type);
+    checkOptions(name, type);
     checkLink(name, type, suiteOrigin);
     if (type.sources !== undefined) {
       if (typeof type.sources !== "function") throw wrong(`Type ${name}: sources is a function.`);
@@ -271,6 +362,7 @@ export function defineAccessRegistry(input: AccessRegistryInput): AccessRegistry
         throw wrong(`Type ${name}: its parent ${parent.type} is made from sources and can contain nothing.`);
       }
     }
+    checkOutsideErase(name, type, type.parent === undefined ? undefined : input.types[type.parent.type]);
     const columns = columnsOf(name, type);
     checkHeld(name, type, columns);
     types[name] = Object.freeze({
@@ -280,14 +372,17 @@ export function defineAccessRegistry(input: AccessRegistryInput): AccessRegistry
       idType: type.idType ?? "text",
     });
   }
-  return Object.freeze({
+  const registry: AccessRegistry = Object.freeze({
     productKey: input.productKey,
     core: input.core ?? CORE_PRODUCTS.includes(input.productKey),
     adminLikeGroups: Object.freeze([...(input.adminLikeGroups ?? [])]),
     types: Object.freeze(types),
     companyKeys: input.companyKeys,
     ...(suiteOrigin === undefined ? {} : { suiteOrigin }),
+    ...(groupsWithoutPerson === undefined ? {} : { groupsWithoutPerson }),
   });
+  for (const name of Object.keys(types)) placeAtCreateOf(registry, name, NOBODY);
+  return registry;
 }
 
 /** The declared type, or `AccessUsageError`. A route turns an unknown type into its `404` first. */
@@ -297,6 +392,17 @@ export function typeOf(registry: AccessRegistry, type: string): RegisteredType {
     throw new AccessUsageError("TYPE_UNKNOWN", "This type is not in the access registry.");
   }
   return found;
+}
+
+/**
+ * Does erasing such a thing need the step outside: for itself, or for a type it contains (24y.5)? Then
+ * `eraseThing` erases it, never `writeAccess`, and never inside another transaction.
+ */
+export function hasOutsideErase(registry: AccessRegistry, type: string): boolean {
+  return (
+    typeOf(registry, type).outsideErase !== undefined ||
+    Object.values(registry.types).some((inside) => inside.parent?.type === type && inside.outsideErase !== undefined)
+  );
 }
 
 /** The levels the dialog offers (9.8). */
@@ -320,6 +426,58 @@ export function allowedLevel(
 /** "The Lab place" (4): who manages what a machine created without an owner. */
 export function placeOf(registry: AccessRegistry, orgId: string): string {
   return registry.core ? P.orgAdmins(orgId) : P.productAdmins(registry.productKey, orgId);
+}
+
+/**
+ * Who holds a new thing of this type, and its first list (24y.4), or `null` when the type leaves that
+ * to the creator. Checked at every call: the function of the product may answer something else for a
+ * real organisation than for the one it was tried with.
+ */
+export function placeAtCreateOf(registry: AccessRegistry, type: string, orgId: string): Required<PlaceAtCreate> | null {
+  const declared = typeOf(registry, type);
+  if (declared.placeAtCreate === undefined) return null;
+  const refused = (why: string): AccessUsageError => wrong(`Type ${type}: placeAtCreate ${why}`);
+  let answer: { managedBy?: unknown; entries?: unknown } | null | undefined;
+  try {
+    answer = declared.placeAtCreate(orgId);
+  } catch (error) {
+    throw Object.assign(refused("threw."), { cause: error });
+  }
+  if (!Array.isArray(answer?.entries)) throw refused("answers { managedBy?, entries }.");
+
+  const org = P.org(orgId);
+  const here = org.slice("org:".length);
+  const ownGroup = (principal: unknown): boolean => {
+    const parsed = parsePrincipal(principal);
+    return parsed?.kind === "lab_group" && parsed.productKey === registry.productKey && parsed.organisationId === here;
+  };
+  const place = placeOf(registry, orgId);
+  const managedBy = answer.managedBy === undefined ? place : answer.managedBy;
+  if (typeof managedBy !== "string" || (managedBy !== place && !ownGroup(managedBy))) {
+    throw refused("names a manager that is neither the Lab place nor a group of this product in this organisation.");
+  }
+  if (isGroupWithoutPerson(registry, managedBy)) throw refused("names a manager that machines carry (groupsWithoutPerson).");
+
+  const entries: EntryInput[] = [];
+  const named = new Set([managedBy]);
+  for (const entry of answer.entries as Array<Partial<EntryInput> | null>) {
+    const { principal, level } = entry ?? {};
+    if (typeof principal !== "string" || (principal !== org && !ownGroup(principal))) {
+      throw refused("names somebody who is neither the company nor a group of this product in this organisation.");
+    }
+    if (named.has(principal)) throw refused("names one principal twice.");
+    named.add(principal);
+    // What nobody could put back by hand must not stand there from the start (24x.13).
+    const highest = allowedLevel(registry, type, principal === org ? "org" : "lab_group");
+    const fits =
+      level !== undefined &&
+      levelsOffered(registry, type).includes(level) &&
+      highest !== null &&
+      LEVELS.indexOf(level) <= LEVELS.indexOf(highest);
+    if (!fits) throw refused("gives a level the type does not offer, or one above its `allowed`.");
+    entries.push({ principal, level });
+  }
+  return { managedBy, entries };
 }
 
 /* -------------------------------------------------------------------------------- rows */

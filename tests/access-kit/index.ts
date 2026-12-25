@@ -4,8 +4,9 @@
  */
 export { LEAK_CHECKS, defineLeakSuite, runLeakSuite, type Leak, type LeakCheck, type LeakSuiteOptions, type TestRunner } from "./leak-suite";
 export { storeState, type LeakWorld, type StateConsent, type ThingState } from "./world";
+export { ORG1, ORG2 } from "./actors";
 export type { Actor, Cast, CastPerson, CastTeam, MachineKind, SignIn } from "./actors";
-export type { AccessRequirement, AccessRule, LeakFunction, Manifest, SqlExecutor, ThingRef } from "./rule";
+export type { AccessRaise, AccessRequirement, AccessRule, AccessStep, BrainOfList, LeakFunction, Manifest, SqlExecutor, ThingRef } from "./rule";
 export {
   compareRoutes,
   compareRules,
@@ -27,9 +28,11 @@ export { RECORD_ROLES, recordAnswers, type RecordRole, type RecordWorld, type Re
 export { mapThing, personOf, type MapFacts, type Mapped, type MigrationMap, type PlatformExport, type TodayThing, type TypeMap } from "./map";
 export {
   MigrationError,
+  brainFile,
   completeHeld,
   migrate,
   restoreOwners,
+  type BrainAfterMove,
   type CompleteResult,
   type MigrationConfig,
   type MigrationDatabase,
@@ -37,6 +40,7 @@ export {
   type MigrationRun,
   type OwnerBefore,
 } from "./migrate";
+export { nothingToMove, nothingToMoveFile, type NothingToMove, type NothingToMoveOptions, type TableCount } from "./nothing-to-move";
 export {
   importSlots,
   writeSlotFile,

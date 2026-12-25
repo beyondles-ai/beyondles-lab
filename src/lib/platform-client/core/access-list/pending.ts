@@ -9,6 +9,7 @@
 import {
   ENTRY_CONSENT,
   askConsent,
+  circleOf,
   consentNeeded,
   loadConsents,
   needsEntryConsent,
@@ -16,7 +17,7 @@ import {
   usingPrincipal,
 } from "./consents";
 import { checkConsents } from "./consent-service";
-import { isPersonId, loadThing, loadWaiting, lockThing } from "./executor";
+import { isPersonId, loadEntries, loadThing, loadWaiting, lockThing } from "./executor";
 import { levelOf } from "./levels";
 import { recordAccessEvent } from "./notices";
 import { P, parsePrincipal } from "./principals";
@@ -35,9 +36,10 @@ import type {
   StoredLevel,
   ThingRef,
 } from "./types";
-import { consentSave, noteFreeSlots, recordConsentChanges, refusedByProduct, writeAccess } from "./write";
+import { consentSave, containerOf, mayChangeList, noteFreeSlots, recordConsentChanges, refusedByProduct, writeAccess } from "./write";
 
 const PAGE = 100;
+const RANK: Readonly<Record<StoredLevel, number>> = { see: 1, use: 2, change: 3 };
 
 export interface RecheckPendingInput {
   transaction: RunInTransaction;
@@ -122,12 +124,12 @@ function judge(answers: readonly ConsentsCheckAnswer[], entry: Waiting): Verdict
   return no ? "declined" : open.length > 0 ? "waiting" : "covered";
 }
 
-/** Does the person who asked still stand behind it? A share in his name needs his `change` now. */
+/** Does the person who asked still stand behind it? A share in his name needs that he may change the list now. */
 async function mayShare(tx: SqlExecutor, registry: AccessRegistry, ref: ThingRef, asker: Caller): Promise<boolean> {
   const found = await loadThing(tx, registry, ref);
-  if (found === null) return false;
-  const level = levelOf(found.thing, ref.organisationId, asker, found.parent);
-  return level === "change" || level === "owner";
+  const type = registry.types[ref.type];
+  if (found === null || type === undefined) return false;
+  return mayChangeList(type, levelOf(found.thing, ref.organisationId, asker, found.parent));
 }
 
 async function verdictOf(input: RecheckPendingInput, entry: Waiting, asker: Caller): Promise<Verdict> {
@@ -196,6 +198,8 @@ async function release(input: RecheckPendingInput, entry: Waiting, asker: Caller
   const { registry } = input;
   const { ref, principal, level } = entry;
   let circle: string[] | null = null;
+  // The only `thing:` that can wait is what the thing lies in. Judged below, on the locked rows.
+  const container = parsePrincipal(principal)?.kind === "thing";
   if (parsePrincipal(principal)?.kind === "cap") {
     // Everything it works with agreed. Whether the capability may stand on THIS thing is its own question.
     const checked = await input.platform?.checkPrincipals({
@@ -206,7 +210,7 @@ async function release(input: RecheckPendingInput, entry: Waiting, asker: Caller
     const answer = checked?.get(principal);
     if (answer?.ok !== true || answer.circle === undefined) return false;
     circle = sortedCircle([...answer.circle, ...(answer.ownerUserId ? [P.user(answer.ownerUserId)] : [])]);
-  } else if (needsEntryConsent(principal)) {
+  } else if (needsEntryConsent(principal) && !container) {
     return false;
   }
   // He joins the circle where nobody had to be asked (24k.5). Said before he comes in: when the
@@ -220,7 +224,13 @@ async function release(input: RecheckPendingInput, entry: Waiting, asker: Caller
     const locked = await lockThing(tx, registry, ref);
     if (!locked.found || !(await stillThere(tx, entry)) || !(await mayShare(tx, registry, ref, asker))) return false;
     const { thing, parent } = locked.loaded;
-    if (circle !== null) {
+    if (container) {
+      // Whoever asked agreed as the owner. He has to be it still, and it has to lie there still.
+      const offered = containerOf(registry, thing, parent);
+      const owns = levelOf(thing, ref.organisationId, asker, parent) === "owner";
+      if (parent === null || offered?.principal !== principal || !owns || RANK[level] > RANK[offered.level]) return false;
+      circle = circleOf({ ...parent, entries: await loadEntries(tx, parent) });
+    } else if (circle !== null) {
       const key = { ref, usedBy: principal, slotOrKind: ENTRY_CONSENT };
       const live = (await loadConsents(tx, ref, key)).find((consent) => consent.givenAt !== null) ?? null;
       const need = consentNeeded({ used: thing, usedParent: parent, usedBy: principal, actor: asker, circle, live, min: "see" });
@@ -232,7 +242,9 @@ async function release(input: RecheckPendingInput, entry: Waiting, asker: Caller
       }
     }
     // It was asked about when it was shared. That is a while ago, and now somebody really comes in.
-    if ((await refusedByProduct({ tx, ref, registry }, { operation: "patch", wider: true })) !== null) return false;
+    // Whoever asked then does not ask now: nobody is there.
+    const change = { operation: "patch", wider: true } as const;
+    if ((await refusedByProduct({ tx, ref, registry }, change, { narrower: false, caller: null })) !== null) return false;
     const written = await writeAccess(tx, registry, {
       ref,
       caller: { system: true, service: "consent", organisationId: ref.organisationId, actorUserId: entry.askedBy },

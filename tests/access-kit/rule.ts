@@ -157,6 +157,13 @@ export interface MigratedState {
   consents: Array<{ usedBy: string; slotOrKind: string; scope: Record<string, unknown>; circle: readonly string[] }>;
 }
 
+/** Where a thing lies in The Brain (24y.1). `none`: nothing of it belongs there. */
+export type BrainOfList =
+  | { kind: "company" }
+  | { kind: "team"; teamId: string }
+  | { kind: "owner"; userId: string }
+  | { kind: "none" };
+
 /** The part of `core/access-list` this kit asks. The module itself fits. */
 export interface AccessRule {
   parsePrincipal(value: unknown): { principal: string; kind: string; organisationId: string | null } | null;
@@ -170,6 +177,8 @@ export interface AccessRule {
     held?: boolean;
   }): string[];
   levelOf(thing: AccessThing, orgId: string, caller: Caller, parent?: AccessThing | null): Level | null;
+  /** Needed only by a map with `brainToday`. */
+  brainOfThing?(thing: AccessThing, parent?: AccessThing | null): BrainOfList;
   inTrashView(thing: AccessThing, orgId: string, caller: Caller, parent?: AccessThing | null): boolean;
   isPublic(
     thing: AccessThing,
@@ -252,11 +261,33 @@ export interface AccessAlso {
   level: StoredLevel;
   idParam: string;
 }
+/** What has to hold on top of the level. */
+export interface AccessStep {
+  needs: "owner-or-product-admin" | "product-admin" | "publish-right" | "lab-group";
+  group?: string;
+  present?: true;
+}
+/** Where `param` has the value `equals`, the higher `level` is needed. */
+export interface AccessRaise {
+  param: string;
+  equals: string;
+  level: StoredLevel;
+}
 export type AccessRequirement =
-  | { kind: "thing"; type: string; level: MinLevel; idParam: string; also?: readonly AccessAlso[] }
-  | { kind: "list"; type: string; level: StoredLevel; inside?: AccessAlso }
-  | { kind: "create"; type: string; inside?: AccessAlso }
-  | { kind: "role"; needs: "org-admin" | "product-admin" | "team-manager" | "lab-group"; group?: string }
+  | {
+      kind: "thing";
+      type: string;
+      level: MinLevel;
+      idParam: string;
+      also?: readonly AccessAlso[];
+      and?: AccessStep;
+      raise?: readonly AccessRaise[];
+    }
+  | { kind: "company-thing"; type: string; level: MinLevel; and?: AccessStep }
+  | { kind: "list"; type: string; level: StoredLevel; inside?: AccessAlso; and?: AccessStep }
+  | { kind: "create"; type: string; inside?: AccessAlso; and?: AccessStep }
+  | { kind: "role"; needs: "org-admin" | "product-admin" | "team-manager" | "lab-group" | "platform-operator"; group?: string }
+  | { kind: "credential"; reason: string }
   | { kind: "person" }
   | { kind: "public"; type: string; level: "see" | "use" }
   | { kind: "service"; callers: readonly string[] }
@@ -269,6 +300,27 @@ export type AccessRequirement =
 export function askedAbout(access: AccessRequirement): { type: string; level: MinLevel; idParam: string } | null {
   if (access.kind === "thing") return access;
   return (access.kind === "create" || access.kind === "list") && access.inside !== undefined ? access.inside : null;
+}
+
+/** The step on top of the level, or `null`. */
+export function stepOf(access: AccessRequirement): AccessStep | null {
+  return "and" in access ? (access.and ?? null) : null;
+}
+
+const KINDS = ["thing", "company-thing", "list", "create", "role", "credential", "person", "public", "service", "open"];
+const ROLES = ["org-admin", "product-admin", "team-manager", "lab-group", "platform-operator"];
+const STEPS = ["owner-or-product-admin", "product-admin", "publish-right", "lab-group"];
+
+/**
+ * A word of the manifest this copy of the kit does not know, or `null`. `doors` can be newer than the
+ * kit beside it: a word nobody here can judge must not look like a function that was tested.
+ */
+export function unknownWord(access: AccessRequirement): string | null {
+  const said = JSON.stringify;
+  if (!KINDS.includes(access.kind)) return `the kind ${said(access.kind)}`;
+  if (access.kind === "role" && !ROLES.includes(access.needs)) return `the role ${said(access.needs)}`;
+  const step = stepOf(access);
+  return step !== null && !STEPS.includes(step.needs) ? `the step ${said(step.needs)}` : null;
 }
 
 /** `ScopeFallback` of the module `doors`: what a token without scopes may do in this product. */

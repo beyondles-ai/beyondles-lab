@@ -5,7 +5,7 @@
  */
 import { normaliseVisibility } from "./legacy-rule/rules";
 import type { LegacyJudge } from "./compare";
-import type { AccessRegistry, AccessRule, EntryInput, MigratedState, SqlExecutor, StoredLevel } from "./rule";
+import type { AccessRegistry, AccessRule, BrainOfList, EntryInput, MigratedState, SqlExecutor, StoredLevel } from "./rule";
 
 /* ---------------------------------------------------------------- export of the platform */
 
@@ -82,6 +82,12 @@ export interface TypeMap {
   exception?: (thing: TodayThing, general: Mapped, facts: MapFacts) => MigratedState | null | undefined;
   /** What a person sees today, when that is not the container rule on the thing's own columns. */
   legacy?: LegacyJudge;
+  /**
+   * Where the old code wrote this thing in The Brain, read from the old columns; `{ kind: "none" }` = it
+   * wrote nothing. `parent` as in `mapThing`. Ids exactly as the old code sent them: another spelling is
+   * another place. The kit names every thing the rule now sends elsewhere (24y.6).
+   */
+  brainToday?(thing: TodayThing, parent?: TodayThing | null): BrainOfList;
 }
 export type MigrationMap = Readonly<Record<string, TypeMap>>;
 

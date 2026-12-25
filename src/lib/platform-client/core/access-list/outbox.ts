@@ -82,10 +82,14 @@ export function backoffMs(attempts: number, chance: number): number {
 /** Takes due rows for a minute. Another worker skips them, before the commit and after it. */
 async function lease(tx: SqlExecutor, size: number, now: Date): Promise<Leased[]> {
   const rows = await tx.query<Row>(
-    `UPDATE access_events AS e SET next_attempt_at = $2::timestamptz
-       FROM (SELECT id FROM access_events
-              WHERE delivered_at IS NULL AND next_attempt_at <= $1::timestamptz
-              ORDER BY next_attempt_at, id LIMIT ${size} FOR UPDATE SKIP LOCKED) AS due
+    // The rows are picked once, before the update: as a sub-select in FROM the LIMIT is read again for
+    // every row of a nested loop, and each reading takes other rows than the first.
+    `WITH due AS MATERIALIZED (
+       SELECT id FROM access_events
+        WHERE delivered_at IS NULL AND next_attempt_at <= $1::timestamptz
+        ORDER BY next_attempt_at, id LIMIT ${size} FOR UPDATE SKIP LOCKED)
+     UPDATE access_events AS e SET next_attempt_at = $2::timestamptz
+       FROM due
       WHERE e.id = due.id
       RETURNING e.id::text AS id, e.organisation_id::text AS org, e.object_type AS type, e.object_id AS object,
                 e.action, e.actor_user_id::text AS actor, e.via, e.key_id, e.before, e.after,
@@ -336,9 +340,9 @@ export async function deleteDeliveredEvents(input: {
   for (;;) {
     const rows = await input.transaction((tx) =>
       tx.query(
-        `DELETE FROM access_events WHERE id IN (
-           SELECT id FROM access_events WHERE delivered_at < $1::timestamptz LIMIT ${DELETE_BATCH} FOR UPDATE SKIP LOCKED
-         ) RETURNING 1`,
+        `WITH old AS MATERIALIZED (
+           SELECT id FROM access_events WHERE delivered_at < $1::timestamptz LIMIT ${DELETE_BATCH} FOR UPDATE SKIP LOCKED)
+         DELETE FROM access_events WHERE id IN (SELECT id FROM old) RETURNING 1`,
         [before],
       ),
     );

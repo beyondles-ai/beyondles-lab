@@ -150,6 +150,8 @@ export function TrashView({ endpoint, types, onChanged, refusals }: TrashViewPro
     switch (codeOf(error)) {
       case 'PARENT_IN_TRASH':
         return t('access.trash.parentInTrash');
+      case 'ERASING':
+        return t('access.trash.erasing');
       case 'MUST_KEEP':
         return t('access.trash.mustKeep');
       case 'CONTAINS_OTHER_OWNERS':
@@ -188,6 +190,7 @@ export function TrashView({ endpoint, types, onChanged, refusals }: TrashViewPro
     if (working.current.has(key)) return;
     working.current.add(key);
     const mine = round.current;
+    let readAgain = false;
     setBusy((current) => [...current, key]);
     setNotice(null);
     setGoneNotice(false);
@@ -218,6 +221,12 @@ export function TrashView({ endpoint, types, onChanged, refusals }: TrashViewPro
         setGoneNotice(true);
       } else if (code === 'CONFIRM_REQUIRED') {
         setQuestion({ key, step: 'company' });
+      } else if (code === 'ERASE_LATER') {
+        // Nothing went wrong: it is due now, and the nightly job goes on until it is gone.
+        setQuestion((current) => (current?.key === key ? null : current));
+        setNotice(t('access.trash.eraseLater', { what: quoted(item) }));
+        boxRef.current?.focus();
+        readAgain = true;
       } else {
         setQuestion((current) => (current?.key === key ? null : current));
         setProblems((current) => ({ ...current, [key]: refusal(error, restoring) }));
@@ -226,6 +235,7 @@ export function TrashView({ endpoint, types, onChanged, refusals }: TrashViewPro
       working.current.delete(key);
       if (mine === round.current) setBusy((current) => current.filter((one) => one !== key));
     }
+    if (readAgain) await loadAll();
   }
 
   const refOf = ({ ref }: TrashItem): { type: string; id: string } => ({ type: ref.type, id: ref.id });

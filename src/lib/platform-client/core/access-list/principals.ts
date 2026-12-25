@@ -835,12 +835,15 @@ async function classicCaller(
   }
 
   if (claims.cp !== "horaizon") {
-    return principalsOf(context, {
+    const caller = await principalsOf(context, {
       productKey: options.productKey,
       mode: "token",
       labPrincipals: options.labPrincipals,
       log: options.log,
     });
+    // Only a real name of another product. Anything else is left out here, not refused at a creation.
+    const named = isProductKey(claims.cp) && claims.cp !== options.productKey;
+    return named ? { ...caller, callingProduct: claims.cp } : caller;
   }
   // From Beyondles HorAIzon a chat could ask for this old type to get the admin roles back that
   // `via` takes away. So it gets exactly the principals of `via`, and stays a person otherwise.

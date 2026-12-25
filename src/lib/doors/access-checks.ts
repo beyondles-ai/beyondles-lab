@@ -76,7 +76,10 @@ export const READING_SCOPE_WORDS: readonly string[] = ["read", "list", "view", "
 
 const TYPE_NAME = /^[a-z_]{2,40}$/;
 const ENTRY_LEVELS: readonly unknown[] = ["see", "use", "change"];
-const ROLES: readonly unknown[] = ["org-admin", "product-admin", "team-manager", "lab-group"];
+const ROLES: readonly unknown[] = ["org-admin", "product-admin", "team-manager", "lab-group", "platform-operator"];
+const STEPS: readonly unknown[] = ["owner-or-product-admin", "product-admin", "publish-right", "lab-group"];
+/** The kinds a step (`and`) belongs to. Anywhere else it would be a promise nobody reads. */
+const KINDS_WITH_STEP: readonly unknown[] = ["thing", "company-thing", "list", "create"];
 const EFFECTS: readonly unknown[] = ["cost", "outward"];
 
 const isText = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
@@ -89,11 +92,63 @@ function thingRefProblem(ref: unknown, levels: readonly unknown[], where: string
   return null;
 }
 
+function stepProblem(access: Readonly<Record<string, unknown>>): string | null {
+  const step = access["and"] as Record<string, unknown> | null | undefined;
+  if (step === undefined) return null;
+  if (!KINDS_WITH_STEP.includes(access["kind"])) return `access.and does not belong to the kind ${JSON.stringify(access["kind"])}`;
+  if (typeof step !== "object" || step === null) return "access.and must be an object";
+  if (!STEPS.includes(step["needs"])) return `access.and needs the unknown step ${JSON.stringify(step["needs"])}`;
+  if (step["needs"] === "lab-group" && !isText(step["group"])) return "access.and needs a lab-group without naming it (group)";
+  if (step["present"] !== undefined && step["present"] !== true) return "access.and.present can only be true";
+  const aboutNothing = (access["kind"] === "list" || access["kind"] === "create") && access["inside"] === undefined;
+  return step["needs"] === "owner-or-product-admin" && aboutNothing
+    ? "access.and asks for the owner, but the function names no thing"
+    : null;
+}
+
+function raiseProblem(access: Readonly<Record<string, unknown>>): string | null {
+  const raise = access["raise"];
+  if (raise === undefined) return null;
+  if (access["kind"] !== "thing") return `access.raise does not belong to the kind ${JSON.stringify(access["kind"])}`;
+  if (!Array.isArray(raise) || raise.length === 0) return "access.raise must be a list with at least one line";
+  for (const line of raise as unknown[]) {
+    const { param, equals, level } = (line ?? {}) as Record<string, unknown>;
+    if (!isText(param)) return "access.raise has a line without a parameter (param)";
+    if (!isText(equals)) return "access.raise has a line without a value (equals)";
+    if (!ENTRY_LEVELS.includes(level)) return `access.raise has the unknown level ${JSON.stringify(level)}`;
+    const base = access["level"];
+    if (base === "own" || ENTRY_LEVELS.indexOf(level) <= ENTRY_LEVELS.indexOf(base)) {
+      return `access.raise to ${JSON.stringify(level)} is not above the level ${JSON.stringify(base)}`;
+    }
+  }
+  return null;
+}
+
+/** What is wrong with `access` beside the rest of its function: a word the doors would not keep. */
+function doorProblem(access: AccessRequirement, entry: AnyEntry): string | null {
+  if ("and" in access && access.and?.present === true && entry.humanOnly !== true) {
+    return "access.and asks for a person at the screen (present), but the function is not humanOnly";
+  }
+  if (access.kind !== "credential") return null;
+  if (!entry.scopes.some(isText)) return "access is a credential without a scope word; nothing else would decide";
+  if (entry.humanOnly === true) return "access is a credential, and that is no person; it cannot be humanOnly";
+  const { screen } = entry;
+  return screen && ("action" in screen || "page" in screen) ? "access is a credential, but the function has a screen door" : null;
+}
+
 /** What is wrong with the shape itself. The types say it too; JavaScript products have no compiler. */
 function shapeProblem(access: AccessRequirement): string | null {
   const value = access as unknown as Record<string, unknown> | null;
   if (typeof value !== "object" || value === null) return "access must be an object";
+  return kindProblem(access, value) ?? stepProblem(value) ?? raiseProblem(value);
+}
+
+function kindProblem(access: AccessRequirement, value: Readonly<Record<string, unknown>>): string | null {
   switch (access.kind) {
+    case "company-thing":
+      return thingRefProblem({ ...access, idParam: "-" }, [...ENTRY_LEVELS, "own"], "access");
+    case "credential":
+      return goodReason(access.reason) ? null : `access is a credential; the reason needs at least ${ACCESS_REASON_MIN_LENGTH} characters`;
     case "thing": {
       const main = thingRefProblem(access, [...ENTRY_LEVELS, "own"], "access");
       if (main) return main;
@@ -135,6 +190,7 @@ function typesOf(access: AccessRequirement): string[] {
     case "list":
       return [access.type, ...(access.inside ? [access.inside.type] : [])];
     case "public":
+    case "company-thing":
       return [access.type];
     default:
       return [];
@@ -237,7 +293,7 @@ export function accessManifestProblems(functions: AccessFunctions, options: Acce
     if (access === undefined) {
       if (options.requireAccess) problems.push(`(access 1) ${id} does not say what access it needs`);
     } else {
-      const broken = shapeProblem(access);
+      const broken = shapeProblem(access) ?? doorProblem(access, entry);
       if (broken) {
         problems.push(`(access 1) ${id}: ${broken}`);
         continue;
@@ -1078,6 +1134,19 @@ export interface UnfilteredAccessOptions extends AccessScanOptions {
    * reason. The function is the declaration at the top of the file; `(module)` for code outside.
    */
   allowed: ReasonList;
+  /**
+   * Only for a product without any type: why nothing in it has an access list, in at least 10
+   * characters. Refused when `tables` is not empty, so it never switches the guard off.
+   */
+  noTables?: string;
+}
+
+/** An empty registry is a mistake, unless the product says in writing that it has no list. */
+function emptyRegistryProblem({ tables, noTables }: UnfilteredAccessOptions): string | null {
+  if (noTables !== undefined && tables.length > 0) return `noTables says that there is no table, but the registry has ${tables.length}; remove it`;
+  if (tables.length > 0) return null;
+  if (noTables === undefined) return "the registry has no tables; nothing was checked";
+  return goodReason(noTables) ? null : `noTables: the reason needs at least ${ACCESS_REASON_MIN_LENGTH} characters`;
 }
 
 const QUERY_METHODS = new Set([
@@ -1117,7 +1186,8 @@ function sqlQueries(text: string, table: string): boolean {
 export function unfilteredAccessProblems(options: UnfilteredAccessOptions): string[] {
   const problems: string[] = [];
   const used = new Set<string>();
-  if (options.tables.length === 0) problems.push("(guard unfiltered) the registry has no tables; nothing was checked");
+  const empty = emptyRegistryProblem(options);
+  if (empty !== null) problems.push(`(guard unfiltered) ${empty}`);
 
   for (const source of scan(options, "(guard unfiltered)", problems)) {
     const declarations = declarationsOf(source);

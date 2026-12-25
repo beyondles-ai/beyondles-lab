@@ -22,7 +22,7 @@ import { isUuid, loadEntries, loadThing, loadThings, loadWaiting, type LoadedThi
 import { quoteIdentifier, sqlAccess } from "./filters";
 import { asReleased, atRest, canPurge, canRestore, decodeEntry, inTrashView, levelOf, levelOfOwn } from "./levels";
 import { countPeople, each, logCutList, membersReader, type PeopleCount } from "./members";
-import { checkRefusal, gainedThroughParent, holdsBack, planAccessChange, releasedPair, unconfirmed, warningName } from "./patch";
+import { checkRefusal, containerOf, gainedThroughParent, holdsBack, mayChangeList, planAccessChange, releasedPair, unconfirmed, warningName } from "./patch";
 import { recheckPendingEntries } from "./pending";
 import { P, parsePrincipal } from "./principals";
 import { allowedLevel, levelsOffered, typeOf } from "./registry";
@@ -606,10 +606,12 @@ async function bodyOf(
   const shown = rows.filter((row) => !isHidden(caller, row.principal));
   const hidden = unique(rows.filter((row) => isHidden(caller, row.principal)).map((row) => row.principal)).length;
   const mayDecide = level === "owner";
+  const mayShare = mayChangeList(typeOf(registry, ref.type), level as Level);
   const consents = mayDecide ? full.consents : [];
   const asking = full.consents.filter((consent) => consent.givenAt === null && consent.slotOrKind === ENTRY_CONSENT);
 
-  const requests = ask ? await sources.platform.openRequests(org, ref) : [];
+  // Who is asked is who can answer.
+  const requests = ask && mayShare ? await sources.platform.openRequests(org, ref) : [];
   const users = ask ? await usersOf(sources, facts, caller, language) : null;
   const waits = ask ? await waitingFor(sources, facts, caller) : { items: [], owners: [] };
   const usedThings = await usedView(sources, facts, caller, ask);
@@ -633,8 +635,10 @@ async function bodyOf(
   const beyond = above === null ? new Map<string, number>() : listedPrincipals(above.held === true ? asReleased(above, full.parentEntries) : above, null);
   const present = caller.humanPresent;
   const owns = level === "owner" && present;
-  const view = (row: Row): AccessEntryView => entryView(row, facts, names, notes, present, labelOf(row.principal));
-  const { parent: contained } = typeOf(registry, ref.type);
+  const edits = present && mayShare;
+  const view = (row: Row): AccessEntryView => entryView(row, facts, names, notes, edits, labelOf(row.principal));
+  const container = containerOf(registry, thing, above);
+  const { parent: contained, transferable } = typeOf(registry, ref.type);
   return {
     ...base(names),
     myLevel: level as "change" | "owner",
@@ -681,15 +685,17 @@ async function bodyOf(
     requests: requests.map((request): RequestView => ({ ...request, name: names.person(request.userId) })),
     derived: full.derived,
     actions: {
-      share: present,
+      share: edits,
       public: owns && allowedLevel(registry, ref.type, "public") !== null,
       inherits: owns && contained !== undefined && above !== null,
       // A thing that belongs to its parent's owner has nobody to transfer it from (10.3).
-      transfer: owns && (thing.ownerUserId !== null || thing.managedBy !== null),
+      transfer: owns && transferable !== false && (thing.ownerUserId !== null || thing.managedBy !== null),
       trash: present && typeOf(registry, ref.type).trashable !== false,
       // Out of the trash only, and a thing in the trash has no dialog.
       purge: false,
+      ...(container === null ? {} : { container: owns }),
     },
+    ...(container === null || !owns ? {} : { container }),
     ...(names.complete ? {} : { namesUnavailable: true as const }),
   };
 }
@@ -812,7 +818,7 @@ function entryView(
   facts: DialogFacts,
   names: AccessNames,
   notes: ReadonlyMap<string, { level: Level; principal: string }>,
-  present: boolean,
+  edits: boolean,
   label: string | null,
 ): AccessEntryView {
   const parsed = parsePrincipal(row.principal);
@@ -835,7 +841,7 @@ function entryView(
     noProductAccess: named?.hasProduct === false,
     archived: named?.archived === true,
     origin: row.origin,
-    canEdit: row.from === "own" && present,
+    canEdit: row.from === "own" && edits,
   };
 }
 
@@ -1031,7 +1037,7 @@ export async function myRequestFor(
 export interface LockedFacts {
   ref: ThingRef;
   owner: ItemOwner;
-  /** Persons with an own `change` (13.6). At a place they come after its managers. */
+  /** Persons with an own `change` (13.6), unless only the owner changes the list. At a place they come after its managers. */
   changers: string[];
 }
 
@@ -1052,7 +1058,8 @@ export async function loadLockedFacts(tx: SqlExecutor, registry: AccessRegistry,
   if (none || (owner.ownerUserId !== null && !isUuid(owner.ownerUserId))) return null;
   const from = thing.ownerUserId === null && thing.managedBy === null && parent !== null ? [thing, parent] : [thing];
   const changers: string[] = [];
-  for (const one of from) {
+  const byChange = mayChangeList(typeOf(registry, ref.type), "change");
+  for (const one of byChange ? from : []) {
     for (const { principal, level } of await loadEntries(tx, one)) {
       const id = parsePrincipal(principal)?.kind === "user" ? principal.slice("user:".length) : null;
       if (id !== null && level === "change") changers.push(id);
@@ -1222,7 +1229,11 @@ function raising(patch: AccessPatch, entries: readonly EntryInput[]): AccessPatc
 /** Every new or higher entry, the new owner, and the company when the parent brings it in. */
 function principalsToAsk(input: PlanFacts["input"], patch: AccessPatch): string[] {
   const { thing, entries } = input;
-  const wanted = (patch.set ?? []).filter((entry) => higherThan(entries, entry)).map((entry) => entry.principal);
+  // Its container is loaded with it, and the platform knows no things.
+  const container = containerOf(input.registry, thing, input.parent?.thing ?? null)?.principal;
+  const wanted = (patch.set ?? [])
+    .filter((entry) => entry.principal !== container && higherThan(entries, entry))
+    .map((entry) => entry.principal);
   if (patch.transferTo !== undefined) wanted.push(patch.transferTo);
   const { thing: free, parent } = releasedPair(input);
   const now = { inherits: thing.inherits, parent };
@@ -1458,7 +1469,10 @@ export async function applyMove(
   const refusal = moveRefusal(checked, gained, company, asked, more);
   let sent = false;
   if (!refusal) {
-    const circle = unique([...circleOf({ ...facts.input.thing, entries: facts.input.entries }), ...listedPrincipals(target, null).keys()]);
+    // What it lay in goes off its list with the move.
+    const left = containerOf(registry, facts.input.thing, facts.input.parent?.thing ?? null)?.principal;
+    const entries = facts.input.entries.filter((entry) => entry.principal !== left);
+    const circle = unique([...circleOf({ ...facts.input.thing, entries }), ...listedPrincipals(target, null).keys()]);
     const told = await askOwners(sources, caller, ref, facts, asked.foreign, () => ({ circle, now: circle }));
     if (!told.ok) return told;
     sent = told.sent;

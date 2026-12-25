@@ -1450,6 +1450,78 @@
   background: var(--by-app-card);
 }
 
+/* The body of a panel that holds a form field instead of a table (ModelChoice) */
+.by-app-panel-body {
+  display: grid;
+  gap: 14px;
+  padding: 18px 22px 22px;
+}
+
+.by-app-field {
+  display: grid;
+  gap: 6px;
+}
+
+.by-app-field-label {
+  color: var(--by-app-text-heading);
+  font-size: var(--by-app-fs-body);
+  font-weight: 500;
+}
+
+/* The native select with its own arrow; 16 px, so a phone does not zoom in on focus */
+.by-app-select {
+  width: 100%;
+  max-width: 560px;
+  height: 44px;
+  margin: 0;
+  padding: 0 12px;
+  border: 1px solid var(--by-app-line);
+  border-radius: var(--by-app-radius-sm);
+  background: var(--by-app-card);
+  color: var(--by-app-text-heading);
+  font: var(--by-app-fs-lead) var(--by-app-ff);
+  text-overflow: ellipsis;
+}
+
+.by-app-select:focus {
+  outline: 2px solid var(--by-app-purple);
+  outline-offset: 1px;
+}
+
+.by-app-select:disabled {
+  background: var(--by-app-canvas);
+  color: var(--by-app-text-muted);
+  opacity: 1;
+}
+
+.by-app-hint {
+  margin: 0;
+  color: var(--by-app-text-muted);
+  font-size: var(--by-app-fs-body);
+}
+
+.by-app-note {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: var(--by-app-radius-sm);
+  font-size: var(--by-app-fs-body);
+}
+
+.by-app-note[data-tone="ok"] {
+  background: var(--by-app-status-ok-bg);
+  color: var(--by-app-status-ok);
+}
+
+.by-app-note[data-tone="wait"] {
+  background: var(--by-app-status-wait-bg);
+  color: var(--by-app-status-wait);
+}
+
+.by-app-note[data-tone="err"] {
+  background: var(--by-app-status-err-bg);
+  color: var(--by-app-status-err);
+}
+
 /* Table: products put .by-app-table on their table */
 .by-app-table {
   width: 100%;

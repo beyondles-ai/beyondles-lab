@@ -13,21 +13,24 @@ import { compareRoutes, forProduct, loadAccepted, type AcceptedDifference, type 
 import { importSlots, momentOf } from "./import-slots";
 import {
   MigrationError,
+  brainProblem,
   compareNow,
   completeHeld,
   exportFile,
   migrate,
+  namedDatabases,
   readExport,
   reportFile,
   restoreOwners,
   type MigrationConfig,
   type MigrationRun,
 } from "./migrate";
+import { nothingToMove, nothingToMoveFile, nothingToMoveProblem, type NothingToMoveOptions } from "./nothing-to-move";
 import { recordAnswers, type Recorded, type RecordWorld } from "./record";
 import type { Manifest } from "./rule";
 import { measure, seed, seedProblem, type SeedOptions } from "./seed";
 
-export interface AccessKitConfig extends MigrationConfig {
+export interface AccessKitConfig extends MigrationConfig, NothingToMoveOptions {
   manifest: Manifest;
   /** Needed by `record`. */
   record?: RecordWorld;
@@ -46,6 +49,8 @@ export const USAGE = `access-kit <command> --org <organisation id>
   import-slots <file> --switched <moment with its zone>
                                 slots of a product that moved later; says what it would do
           [--apply]             writes it
+  nothing-to-move               is there no row of the old way at all? Then one release is enough
+          --all                 instead of --org: every organisation of config.databases
   compare                       today's rule against the new one, and before against after
   restore-owners                takes the final run back and opens the writes
   seed [--measure]              the data of the load test, only in a database with _h1 in its name`;
@@ -55,6 +60,7 @@ const FLAGS: Record<string, readonly string[]> = {
   migrate: ["--dry-run", "--final", "--hold", "--keep-export"],
   complete: [],
   "import-slots": ["--switched", "--apply"],
+  "nothing-to-move": ["--all"],
   compare: [],
   "restore-owners": [],
   seed: ["--measure"],
@@ -80,7 +86,9 @@ export async function runAccessKit(
     values.set(name, WITH_VALUE.includes(name) ? (rest[at] ?? "") : "yes");
   }
   const org = (values.get("--org") ?? "").toLowerCase();
-  if (allowed === undefined || (command !== "complete" && !/^[0-9a-f-]{36}$/.test(org))) return usage(say);
+  const all = values.has("--all");
+  if (allowed === undefined || (all && values.has("--org"))) return usage(say);
+  if (command !== "complete" && !all && !/^[0-9a-f-]{36}$/.test(org)) return usage(say);
   if (values.has("--final") && (values.has("--dry-run") || values.has("--keep-export"))) return usage(say);
   const switched = momentOf(values.get("--switched"));
   if (command === "import-slots" && (file === undefined || switched === null)) return usage(say);
@@ -91,6 +99,11 @@ export async function runAccessKit(
       case "record":
         return await record(config, org, values.get("--as"), say);
       case "migrate": {
+        const problem = brainProblem(config);
+        if (problem !== null) {
+          say(problem);
+          return 2;
+        }
         const mode = values.has("--final") ? "final" : values.has("--dry-run") ? "dry-run" : "rehearsal";
         const run = await migrate(config, org, mode, { keepExport: values.has("--keep-export"), hold: values.has("--hold") });
         return tell(run, config, org, say);
@@ -99,6 +112,8 @@ export async function runAccessKit(
         return await complete(config, say);
       case "import-slots":
         return await takeSlots(config, org, file as string, switched as Date, values.has("--apply"), say);
+      case "nothing-to-move":
+        return await proveNothing(config, all ? "all" : org, say);
       case "compare":
         return await compare(config, org, say);
       case "restore-owners": {
@@ -141,6 +156,47 @@ async function complete(config: AccessKitConfig, say: Say): Promise<number> {
     ok
       ? `Completed ${completed.length} organisations. Switch the code now and keep the writes closed. Run record --as after and compare, then open the writes.`
       : `STOPPED. ${waiting.length} organisations have no final run that passed. Hold them as well, or run restore-owners for all.`,
+  );
+  return ok ? 0 : 1;
+}
+
+async function proveNothing(config: AccessKitConfig, of: string, say: Say): Promise<number> {
+  const problem = nothingToMoveProblem(config);
+  if (problem !== null || (of === "all" && config.databases === undefined)) {
+    say(problem ?? "This product has not said which organisations its databases hold (config.databases).");
+    return 2;
+  }
+  // An organisation that is not there has no rows either.
+  if (of !== "all" && config.databases !== undefined && !(await namedDatabases(config)).some(({ organisations }) => organisations.includes(of))) {
+    say("config.databases does not name this organisation. Nothing was counted.");
+    return 2;
+  }
+  const { ok, organisations, unnamed } = await nothingToMove(config, of);
+  const others = unnamed.map(({ table, rows }) => `${table} ${rows}`).join(", ");
+  const full: string[] = [];
+  for (const { organisationId, tables } of organisations) {
+    const rows = tables.filter((one) => one.rows > 0);
+    if (rows.length > 0) full.push(of === "all" ? organisationId : rows.map(({ table }) => table).join(", "));
+    if (of === "all") {
+      say(`  ${organisationId}: ${rows.length === 0 ? `0 in ${tables.length} tables` : rows.map((one) => `${one.table} ${one.rows}`).join(", ")}`);
+      continue;
+    }
+    for (const one of tables) {
+      say(`  ${one.table}: ${one.rows}${one.withoutOrganisation === 0 ? "" : ` (and ${one.withoutOrganisation} without an organisation, which nobody moves)`}`);
+    }
+  }
+  if (config.noTables !== undefined) say(`  no type: ${config.noTables}`);
+  if (of !== "all" && full.length === 0 && unnamed.length > 0) {
+    say(
+      `This proves nothing: the organisation has no row, but others have (${others}). A mistyped id looks the same. Name the organisations in config.databases and run it again.`,
+    );
+    return 2;
+  }
+  if (of === "all" && unnamed.length > 0) full.push(`organisations nobody named (${others})`);
+  say(
+    ok
+      ? `Nothing to move, see ${nothingToMoveFile(config.workFolder, of)}. When the writes are closed run it again: only that count is the proof.`
+      : `STOP. There are rows of the old way: ${full.join("; ")}. Two releases are needed.`,
   );
   return ok ? 0 : 1;
 }
@@ -188,6 +244,7 @@ function tell({ report, ok, ownChoice }: MigrationRun, config: AccessKitConfig, 
     for (const [name, count] of Object.entries(cases)) say(`  ${type}: ${name}: ${count}`);
   }
   for (const [word, ids] of Object.entries(report.unusual)) say(`  unusual, ${word}: ${ids.length}`);
+  for (const [type, count] of Object.entries(report.brain ?? {})) say(`  The Brain, ${type}: ${count} get another place`);
   const { comparison } = report;
   if (comparison !== null) {
     say(`compared ${comparison.compared} answers, ${comparison.differences} differ.`);

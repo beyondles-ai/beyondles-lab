@@ -9,12 +9,14 @@
  * Every step is a transaction of at most 200 things. A run that was cut off is simply started
  * again. Other products are asked between the transactions, never inside one.
  */
-import { ENTRY_CONSENT, endConsents, endNobodyAsked, listedPrincipals, loadConsents, needsEntryConsent } from "./consents";
+import { ENTRY_CONSENT, endConsents, endNobodyAsked, listedPrincipals, loadConsents } from "./consents";
+import { OVERDUE_MS, eraseWith } from "./erase";
 import { idParam, isThingId, isUuid, loadThing, loadThings, lockThing, type LoadedThing } from "./executor";
 import { quoteIdentifier } from "./filters";
 import { atRest, levelOf } from "./levels";
 import { countPeople, membersReader, type MembersSource } from "./members";
 import { P, parsePrincipal } from "./principals";
+import { hasOutsideErase } from "./registry";
 import {
   AccessUsageError,
   type AccessConsent,
@@ -40,6 +42,7 @@ import {
   type ThingRef,
   type WriteAccessResult,
 } from "./types";
+import { Users, meansOthers, namesOf, type OthersCanUse } from "./using";
 import { consentSave, recordConsentChanges, writeAccess } from "./write";
 
 /** 18.1: things per transaction. */
@@ -127,47 +130,6 @@ interface Looked {
   /** `false` = no date of erasure, because nobody said that it may go. */
   erasable: boolean;
   facts: OffboardingFacts | null;
-}
-type OthersCanUse = (usingPrincipal: string) => boolean;
-
-/** Kinds that mean people. A job, a key, a run or a thing says nothing about them (18.1). */
-const PEOPLE = ["user", "team", "org", "platform_group", "lab_group", "public"];
-
-function meansOthers(principal: string, userId: string): boolean {
-  const kind = parsePrincipal(principal)?.kind;
-  // Unreadable is a doubt, too.
-  return kind === undefined || (PEOPLE.includes(kind) && principal !== P.user(userId));
-}
-
-async function namesOf(
-  tx: SqlExecutor,
-  organisationId: string,
-  type: string,
-  ids: readonly string[],
-): Promise<{ entries: Map<string, string[]>; using: Map<string, string[]> }> {
-  const entries = new Map<string, string[]>();
-  const using = new Map<string, string[]>();
-  if (ids.length === 0) return { entries, using };
-  const add = (map: Map<string, string[]>, id: string, name: string): void => {
-    map.set(id, [...(map.get(id) ?? []), name]);
-  };
-  const params = [organisationId, type, [...ids]];
-  const where = "organisation_id = $1 AND object_type = $2 AND object_id = ANY($3::text[])";
-  for (const row of await tx.query<{ id: string; name: string }>(
-    `SELECT object_id AS id, principal AS name FROM access_entries WHERE ${where}`,
-    params,
-  )) {
-    add(entries, row.id, row.name);
-    if (needsEntryConsent(row.name)) add(using, row.id, row.name);
-  }
-  for (const row of await tx.query<{ id: string; name: string }>(
-    `SELECT DISTINCT object_id AS id, used_by AS name FROM access_consents
-      WHERE ${where} AND given_at IS NOT NULL AND ended_at IS NULL`,
-    params,
-  )) {
-    add(using, row.id, row.name);
-  }
-  return { entries, using };
 }
 
 async function factsOf(
@@ -276,86 +238,6 @@ function groupOf(type: RegisteredType, looked: Looked, othersCanUse: OthersCanUs
     looked.facts?.personal === true ? looked.listed : looked.shared || [...looked.using].some(othersCanUse);
   if (shared) return "shared";
   return looked.loaded.privateHistory === "unknown" ? "unknown" : "private";
-}
-
-/** (c) for using things of this product: can anybody but the person see or start it? */
-async function othersCanUseHere(
-  tx: SqlExecutor,
-  registry: AccessRegistry,
-  person: Pick<CaseBody, "organisationId" | "userId">,
-  type: string,
-  id: string,
-): Promise<boolean> {
-  if (!Object.prototype.hasOwnProperty.call(registry.types, type)) return true;
-  const found = await loadThing(tx, registry, { type, id, organisationId: person.organisationId });
-  if (found === null) return true;
-  const { thing, parent } = found;
-  const inherited = thing.inherits ? parent : null;
-  const owned = thing.ownerUserId === null && thing.managedBy === null && parent !== null ? parent : thing;
-  if (owned.ownerUserId !== person.userId || (inherited !== null && inherited.ownerUserId !== person.userId)) return true;
-  const its = await namesOf(tx, person.organisationId, type, [id]);
-  const above =
-    inherited === null ? null : await namesOf(tx, person.organisationId, inherited.type, [inherited.id]);
-  // Used by something itself: who stands behind that is one question too far, so it counts.
-  if (its.using.size > 0 || (above?.using.size ?? 0) > 0) return true;
-  return [...(its.entries.get(id) ?? []), ...(above?.entries.values() ?? [])]
-    .flat()
-    .some((principal) => meansOthers(principal, person.userId));
-}
-
-/** Answers of (c), kept for one run. Nobody asked and no answer both read as `true`. */
-class Users {
-  private readonly answers = new Map<string, boolean>();
-
-  constructor(
-    private readonly registry: AccessRegistry,
-    private readonly person: Pick<CaseBody, "organisationId" | "userId">,
-    private readonly askedFor: string,
-    private readonly products: AccessProductClient | null,
-    private readonly log: Log,
-  ) {}
-
-  readonly othersCanUse: OthersCanUse = (principal) => this.answers.get(principal) ?? true;
-
-  async ask(transaction: RunInTransaction, principals: Iterable<string>): Promise<void> {
-    const here: Array<{ principal: string; type: string; id: string }> = [];
-    const elsewhere = new Map<string, string[]>();
-    for (const principal of new Set(principals)) {
-      if (this.answers.has(principal)) continue;
-      const parsed = parsePrincipal(principal);
-      const product = parsed?.kind === "cap" ? "horaizon" : parsed?.kind === "thing" ? parsed.productKey : null;
-      const type = parsed?.kind === "cap" ? "capability" : parsed?.type;
-      if (product === null || !parsed?.id || !type) continue;
-      if (product === this.registry.productKey) here.push({ principal, type, id: parsed.id });
-      else elsewhere.set(product, [...(elsewhere.get(product) ?? []), principal]);
-    }
-    if (here.length > 0) {
-      await transaction(async (tx) => {
-        for (const { principal, type, id } of here) {
-          this.answers.set(principal, await othersCanUseHere(tx, this.registry, this.person, type, id));
-        }
-      });
-    }
-    for (const [product, usedBy] of elsewhere) {
-      try {
-        const answer = await this.products?.thingsSummary(product, this.person.organisationId, {
-          userId: this.askedFor,
-          usedBy,
-          soleUserId: this.person.userId,
-        });
-        for (const item of answer?.items ?? []) {
-          if (usedBy.includes(item.usedBy)) this.answers.set(item.usedBy, item.othersCanUse !== false);
-        }
-      } catch (error) {
-        this.log({
-          level: "warn",
-          code: "ACCESS_OFFBOARDING_USERS_UNKNOWN",
-          message: "A product did not say who else can use its things. The things they use count as shared.",
-          detail: { product, count: usedBy.length, error: error instanceof Error ? error.name : "unknown" },
-        });
-      }
-    }
-  }
 }
 
 async function ownedPage(
@@ -965,7 +847,9 @@ export async function offboardingReinstate(input: OffboardingReinstateInput): Pr
         const written = Object.prototype.hasOwnProperty.call(registry.types, item.type)
           ? await writeAccess(tx, registry, { ref, caller, now: now(), op: "offboard", caseId, action: "unlock" })
           : null;
-        if (written !== null && !written.ok && written.status !== 404) {
+        // Its erasing has begun, so he came too late for this one. It stays locked, and the others open (24y.5).
+        const erasing = written !== null && !written.ok && written.code === "ERASING";
+        if (written !== null && !written.ok && written.status !== 404 && !erasing) {
           throw new Error(`Offboarding could not unlock a thing (${written.code}).`);
         }
         await setState(tx, body, item, written?.ok === true ? "reinstated" : "purged");
@@ -1021,6 +905,8 @@ export async function ownedSharedThings(input: {
         // What the law keeps is offered as well when others work with it.
         if (groupOf({ ...type, retention: undefined }, one, users.othersCanUse) !== "shared") continue;
         sharedInside.add(`${type.name}/${id}`);
+        // Offered here it would only be refused there (24x.13). What contains it is offered as before.
+        if (type.transferable === false) continue;
         if (items.length === LIST_MAX) break;
         const shown = await transaction(async (tx) => {
           const found = await loadThing(tx, registry, { type: type.name, id, organisationId }, { title: true });
@@ -1052,6 +938,15 @@ export interface PurgeDueInput {
   log: Log;
 }
 
+/**
+ * One outside that hangs must not hold up the night for everybody else (24y.5: it can only delay, and
+ * only its own). So many time-outs in a row for one type and organisation, or so much time for them
+ * altogether, and the rest of them waits for the next night.
+ */
+const TIMEOUTS_MAX = 3;
+const OUTSIDE_MS = 600_000;
+const DAY_MS = 86_400_000;
+
 /** Refusals of the write that only mean: this thing is not due any more. */
 const PASSING: readonly string[] = ["NOT_FOUND", "VERSION_CONFLICT", "NOT_IN_TRASH", "NOT_DUE", "OWNER_INVALID"];
 
@@ -1061,23 +956,38 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
   const now = input.now ?? new Date();
   const result: PurgeDueResult = { purged: 0, skipped: [] };
 
-  const purgeOne = async (tx: SqlExecutor, ref: ThingRef): Promise<PurgeDueResult["skipped"][number] | boolean> => {
-    const written = await writeAccess(tx, registry, { ref, caller: systemCaller("purge-job", ref.organisationId), now, op: "purge" });
-    if (!written.ok) {
-      const { code } = written;
-      if (code === "MUST_KEEP" || code === "CONTAINS_OTHER_OWNERS") return { ref, code };
-      // Everything else means that it was restored, moved or erased a moment ago, or that the
-      // product said no (24m.7). Then it comes up every night, and somebody has to know why.
-      if (!PASSING.includes(code)) {
-        log({
-          level: "warn",
-          code: "ACCESS_PURGE_REFUSED",
-          message: "The product does not let a thing go that is due. It is asked again tomorrow.",
-          detail: { type: ref.type, id: ref.id, refusal: code },
-        });
-      }
-      return false;
+  type Outcome = PurgeDueResult["skipped"][number] | "later" | boolean;
+  type Due = { ref: ThingRef; since: Date };
+  const judged = (ref: ThingRef, written: WriteAccessResult): Outcome => {
+    if (written.ok) return true;
+    const { code } = written;
+    if (code === "MUST_KEEP" || code === "CONTAINS_OTHER_OWNERS") return { ref, code };
+    if (code === "ERASE_LATER") return "later";
+    // Everything else means that it was restored, moved or erased a moment ago, or that the
+    // product said no (24m.7). Then it comes up every night, and somebody has to know why.
+    if (!PASSING.includes(code)) {
+      log({
+        level: "warn",
+        code: "ACCESS_PURGE_REFUSED",
+        message: "The product does not let a thing go that is due. It is asked again tomorrow.",
+        detail: { type: ref.type, id: ref.id, refusal: code },
+      });
     }
+    return false;
+  };
+  const purgeOne = async (tx: SqlExecutor, ref: ThingRef): Promise<Outcome> => {
+    const written = await writeAccess(tx, registry, { ref, caller: systemCaller("purge-job", ref.organisationId), now, op: "purge" });
+    if (written.ok) await closeItems(tx, ref);
+    return judged(ref, written);
+  };
+  /** With something outside: one thing at a time, in transactions of its own (24y.5). */
+  const purgeOutside = async (ref: ThingRef, onLater: (why: string) => void): Promise<Outcome> => {
+    const caller = systemCaller("purge-job", ref.organisationId);
+    const alongside = (tx: SqlExecutor): Promise<void> => closeItems(tx, ref);
+    return judged(ref, await eraseWith({ transaction, registry, ref, caller, now, log }, { alongside, onLater }));
+  };
+  /** The case of an offboarding does not wait for what is gone. */
+  const closeItems = async (tx: SqlExecutor, ref: ThingRef): Promise<void> => {
     await tx.query(
       `UPDATE access_offboarding_items SET state = 'purged'
         WHERE organisation_id = $1 AND object_type = $2 AND object_id = $3 AND state = 'locked' RETURNING 1`,
@@ -1094,22 +1004,81 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
         [ref.organisationId, child.name],
       );
     }
-    return true;
   };
-  const note = (outcome: PurgeDueResult["skipped"][number] | boolean): void => {
+  const note = (outcome: Outcome): void => {
     if (outcome === true) result.purged += 1;
+    else if (outcome === "later") result.later = (result.later ?? 0) + 1;
     else if (outcome !== false) result.skipped.push(outcome);
   };
 
-  for (const type of typesInOrder(registry)) {
+  /** The things of one type and one organisation, whose outside is asked no longer than the budget allows. */
+  const outsideOf = async (type: string, due: readonly Due[]): Promise<void> => {
+    // The next night begins somewhere else, so that a few that always hang do not hide the rest for ever.
+    const first = due.length <= TIMEOUTS_MAX ? 0 : (Math.floor(now.getTime() / DAY_MS) * TIMEOUTS_MAX) % due.length;
+    const inTurn = [...due.slice(first), ...due.slice(0, first)];
+    let spent = false;
+    const budget = setTimeout(() => void (spent = true), OUTSIDE_MS);
+    let timeouts = 0;
+    let done = 0;
+    try {
+      for (const { ref } of inTurn) {
+        if (spent || timeouts >= TIMEOUTS_MAX) break;
+        done += 1;
+        let hung = false;
+        await attempt(ref, () => purgeOutside(ref, (why) => void (hung = why === "TIMEOUT")));
+        timeouts = hung ? timeouts + 1 : 0;
+      }
+    } finally {
+      clearTimeout(budget);
+    }
+    const left = inTurn.slice(done);
+    if (left.length === 0) return;
+    result.later = (result.later ?? 0) + left.length;
+    log({
+      level: "warn",
+      code: "ACCESS_ERASE_LATER",
+      message: "What lies outside of the product answers too slowly. The rest of this type and organisation is asked the next night.",
+      detail: { type, why: "NOT_ASKED", count: left.length },
+    });
+    const overdue = left.filter((one) => now.getTime() - one.since.getTime() >= OVERDUE_MS).length;
+    if (overdue > 0) {
+      log({
+        level: "error",
+        code: "ACCESS_ERASE_OVERDUE",
+        message: "Things should be gone for days, and what lies outside of the product is still not erased.",
+        detail: { type, why: "NOT_ASKED", count: overdue },
+      });
+    }
+  };
+  const attempt = async (ref: ThingRef, work: () => Promise<Outcome>): Promise<void> => {
+    try {
+      note(await work());
+    } catch (error) {
+      log({
+        level: "error",
+        code: "ACCESS_PURGE_FAILED",
+        message: "A thing that is due could not be erased. It is tried again tomorrow.",
+        detail: { type: ref.type, id: ref.id, error: error instanceof Error ? error.name : "unknown" },
+      });
+    }
+  };
+
+  // What needs nobody outside goes first and never waits. A part still comes before what contains it:
+  // a type that contains one with an outside has the outside as well.
+  const inOrder = typesInOrder(registry).sort(
+    (a, b) => Number(hasOutsideErase(registry, a.name)) - Number(hasOutsideErase(registry, b.name)),
+  );
+  for (const type of inOrder) {
     const { columns } = type;
     if (columns.organisationId === null && input.organisationId === undefined) {
       throw new AccessUsageError("OPERATION_NOT_ALLOWED", `Type ${type.name} has no organisation column: name the organisation.`);
     }
     const id = quoteIdentifier(columns.id);
+    const outside = hasOutsideErase(registry, type.name);
+    const waiting = new Map<string, Due[]>();
     let after: string | null = null;
     for (;;) {
-      const page: ThingRef[] = await transaction(async (tx) => {
+      const page: Due[] = await transaction(async (tx) => {
         const params: unknown[] = [now];
         let where = `${quoteIdentifier(columns.purgeAfter)} < $1`;
         if (columns.organisationId !== null && input.organisationId !== undefined) {
@@ -1117,39 +1086,40 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
         }
         if (after !== null) where += ` AND ${id} > ${idParam(type, `$${params.push(after)}`)}`;
         const org = columns.organisationId === null ? "NULL" : `${quoteIdentifier(columns.organisationId)}::text`;
-        const rows = await tx.query<{ id: string; org: string | null }>(
-          `SELECT ${id}::text AS id, ${org} AS org FROM ${quoteIdentifier(type.table)} WHERE ${where} ORDER BY ${id} LIMIT ${PAGE}`,
+        const rows = await tx.query<{ id: string; org: string | null; since: Date }>(
+          `SELECT ${id}::text AS id, ${org} AS org, ${quoteIdentifier(columns.purgeAfter)} AS since FROM ${quoteIdentifier(type.table)} WHERE ${where} ORDER BY ${id} LIMIT ${PAGE}`,
           params,
         );
         return rows
           .filter((row) => isThingId(type, row.id))
-          .map((row) => ({ type: type.name, id: row.id, organisationId: row.org ?? (input.organisationId as string) }));
+          .map((row) => ({
+            ref: { type: type.name, id: row.id, organisationId: row.org ?? (input.organisationId as string) },
+            since: new Date(row.since),
+          }));
       });
-      try {
-        const outcomes = await transaction(async (tx) => {
-          const made: Array<Awaited<ReturnType<typeof purgeOne>>> = [];
-          for (const ref of page) made.push(await purgeOne(tx, ref));
-          return made;
-        });
-        outcomes.forEach(note);
-      } catch {
-        // One thing that cannot be erased must not keep the other 199 for ever.
-        for (const ref of page) {
-          try {
-            note(await transaction((tx) => purgeOne(tx, ref)));
-          } catch (error) {
-            log({
-              level: "error",
-              code: "ACCESS_PURGE_FAILED",
-              message: "A thing that is due could not be erased. It is tried again tomorrow.",
-              detail: { type: ref.type, id: ref.id, error: error instanceof Error ? error.name : "unknown" },
-            });
-          }
+      if (outside) {
+        for (const one of page) {
+          const its = waiting.get(one.ref.organisationId);
+          if (its === undefined) waiting.set(one.ref.organisationId, [one]);
+          else its.push(one);
+        }
+      } else {
+        try {
+          const outcomes = await transaction(async (tx) => {
+            const made: Outcome[] = [];
+            for (const { ref } of page) made.push(await purgeOne(tx, ref));
+            return made;
+          });
+          outcomes.forEach(note);
+        } catch {
+          // One thing that cannot be erased must not keep the other 199 for ever.
+          for (const { ref } of page) await attempt(ref, () => transaction((tx) => purgeOne(tx, ref)));
         }
       }
       if (page.length < PAGE) break;
-      after = (page[page.length - 1] as ThingRef).id;
+      after = (page[page.length - 1] as Due).ref.id;
     }
+    for (const due of waiting.values()) await outsideOf(type.name, due);
   }
   if (result.skipped.length > 0) {
     log({

@@ -59,6 +59,8 @@ export interface LeakWorld {
   /**
    * Insert one row of the product, with its parent if `state.parent` names one. `marker` is a
    * text that stands in the row and nowhere else, best the title. The kit writes the access state.
+   * A type a function of the kind `company-thing` names is asked for once per organisation: then the
+   * kit changes the state of that one row, and asks for a new one only after a function removed it.
    */
   create(type: string, owner: Actor, state: ThingState): Promise<{ id: string; marker: string }>;
   /** Call a function through the door the actor uses in real life. The body parsed, not cut. */
@@ -66,10 +68,18 @@ export interface LeakWorld {
   /**
    * Valid parameters for this call. For a function on a thing `ref` names it. For `create` and
    * `list` with `inside` it names the parent; without one, and for all other kinds, its id is empty.
+   * So it is for `company-thing`: the organisation of the actor says which thing is meant. Leave out
+   * what a function names in `raise`: the kit calls it without that parameter and with it.
    */
   params(fn: LeakFunction, ref: ThingRef): Record<string, string>;
   /** An id nobody has, in the form of this type. Default: a random UUID. */
   unknownId?(type: string): string;
+  /**
+   * The organisation the product takes for the one that runs the platform: one of the two in
+   * `Cast.organisations`, read after `prepare`. Then its Lab admins at the screen pass a function
+   * with the role `platform-operator`. Without it that function has to refuse everybody.
+   */
+  operatorOrganisation?: string;
 }
 
 export interface Placed {
@@ -188,6 +198,30 @@ export function topStates(productKey: string, usable: boolean, rests = false): R
         }
       : {}),
   };
+}
+
+/** The one thing of a company (`company-thing`): nobody owns it, its place holds it. */
+export function companyThing(place: string, organisationId: string, level: EntryInput["level"] | null): ThingState {
+  return base({
+    organisationId,
+    ownerUserId: null,
+    managedBy: place,
+    entries: level === null ? [] : [{ principal: `org:${organisationId}`, level }],
+  });
+}
+
+/** The states it is asked in, one after the other. The first is the one it rests in. */
+export const COMPANY_STATES: ReadonlyArray<[string, EntryInput["level"] | null]> = [
+  ["company, may change (the only one)", "change"],
+  ["company, may see (the only one)", "see"],
+  ["its place only (the only one)", null],
+];
+export const COMPANY_OF_ORG2 = "company of organisation 2 (the only one)";
+
+/** Is the row still there? A permitted call may have removed the one thing of a company. */
+export async function isThere(tx: SqlExecutor, registry: AccessRegistry, ref: ThingRef): Promise<boolean> {
+  const { table, columns } = typeOf(registry, ref.type);
+  return (await tx.query(`SELECT 1 FROM ${quoted(table)} WHERE ${quoted(columns.id)}::text = $1`, [ref.id])).length > 0;
 }
 
 /** A contained thing: the state of its parent, and its own access or none. `parentRests`: the type of the parent has a `heldColumn`. */

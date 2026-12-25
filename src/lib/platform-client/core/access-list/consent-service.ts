@@ -43,7 +43,7 @@ import type {
   StoredLevel,
   ThingRef,
 } from "./types";
-import { consentSave, endFormerSources, finishConsents, leaveSlots, recordConsentChanges, refusedByProduct, writeAccess } from "./write";
+import { consentSave, endFormerSources, finishConsents, leaveSlots, mayChangeList, recordConsentChanges, refusedByProduct, writeAccess } from "./write";
 
 export { consentPlace, type Place };
 
@@ -373,8 +373,9 @@ export async function registerConsents(
     const builtIn = present.some(({ ref }) => ref.type === item.type && ref.id === item.id);
     const { thing, parent } = builtIn ? live(loaded) : loaded;
     const level = levelOf(thing, org, caller, parent);
-    const min: StoredLevel = item.slot === ENTRY_CONSENT ? "change" : "use";
-    if (level === null || (level !== "owner" && RANK[level] < RANK[min])) {
+    // An entry is on the list, a slot is not.
+    const enough = item.slot === ENTRY_CONSENT ? mayChangeList(typeOf(registry, item.type), level) : level !== null && level !== "see";
+    if (level === null || !enough) {
       // Example 4 of 12.5: Cem shares a capability that works with a lead he cannot see. He may
       // ask its owner about what the capability holds already. He never gives and never raises.
       if (!(await holds(tx, present, org, body.usedBy, item))) {
@@ -423,7 +424,7 @@ export async function registerConsents(
     if (toAsk(item).length > 0) continue;
     const ref: ThingRef = { type: item.type, id: item.id, organisationId: org };
     if (await stands(tx, present, ref, body.usedBy, body.circle, item.requestedLevel as StoredLevel)) continue;
-    const no = await refusedByProduct({ tx, ref, registry }, { operation: "patch", wider: true });
+    const no = await refusedByProduct({ tx, ref, registry }, { operation: "patch", wider: true }, { narrower: false, caller });
     if (no !== null) return no;
   }
 
@@ -721,7 +722,11 @@ export async function decideConsent(
     return { ok: true, consent: { ...consent, endedAt: now }, changed: true };
   }
   if (consent.slotOrKind === ENTRY_CONSENT) {
-    const no = await refusedByProduct({ tx, ref: consent.ref, registry }, { operation: "decide-request", wider: true });
+    const no = await refusedByProduct(
+      { tx, ref: consent.ref, registry },
+      { operation: "decide-request", wider: true },
+      { narrower: false, caller },
+    );
     if (no !== null) return no;
   }
   const changes = await giveConsent(tx, consent, {

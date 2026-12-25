@@ -23,14 +23,29 @@ const STATUSES: readonly string[] = ["decided", "follows", "own_choice"];
  * - `owner_spelling`: the person is the owner, but today's column holds the id in upper case.
  * - `ownerless`: today's owner is no person and a team or the company has it; the person is one of
  *   the managers the contract names.
+ * - `ownerless_team_of_place`: today's owner is no person and a team has it, in one of the products of
+ *   the platform itself, where the organisation admins may be its place (24z.8a); the person is one of them.
  * - `ownerless_shared_by_name`: today's owner is no person, no team or company has it, and active
  *   people were let in by name; the person is one of the admins of the place.
  * - `clearing`: no owner and nobody to manage it, so nobody sees it.
  * - `inherits_parent`: the person owns the parent, the thing inherits from it, and its own list
  *   alone would not make him the owner.
  */
-export type DifferenceCause = "owner_spelling" | "ownerless" | "ownerless_shared_by_name" | "clearing" | "inherits_parent";
-const CAUSES: readonly string[] = ["owner_spelling", "ownerless", "ownerless_shared_by_name", "clearing", "inherits_parent"];
+export type DifferenceCause =
+  | "owner_spelling"
+  | "ownerless"
+  | "ownerless_team_of_place"
+  | "ownerless_shared_by_name"
+  | "clearing"
+  | "inherits_parent";
+const CAUSES: readonly string[] = [
+  "owner_spelling",
+  "ownerless",
+  "ownerless_team_of_place",
+  "ownerless_shared_by_name",
+  "clearing",
+  "inherits_parent",
+];
 
 /** Which computed differences an entry covers. Without it the entry only documents. */
 export type DifferenceMatch =
@@ -356,7 +371,10 @@ function causeOf(
   const team = (asked.collectionId ?? "").toLowerCase();
   if (circle === "ORGANISATION") return places.includes(decides.managedBy) ? "ownerless" : undefined;
   if (circle === "COLLECTION" && exported.teams.some((known) => known.id.toLowerCase() === team)) {
-    return decides.managedBy === `group:team-managers:${team}` ? "ownerless" : undefined;
+    if (decides.managedBy === `group:team-managers:${team}`) return "ownerless";
+    // Only in Connections (24z.8a). Everywhere else it belongs to the managers of the team (19.1), and
+    // the admins would be a wrong mapping.
+    return productKey === "connections" && decides.managedBy === `group:org-admins:${org}` ? "ownerless_team_of_place" : undefined;
   }
   const active = new Set(exported.members.filter((member) => member.active).map((member) => member.userId.toLowerCase()));
   const named = exported.grants.some(
