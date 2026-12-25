@@ -402,6 +402,11 @@ describe.skipIf(!url)("note sections on the access lists", () => {
       vi.stubGlobal(
         "fetch",
         vi.fn(async (input: string | URL, init?: RequestInit) => {
+          // After the paid call the platform is asked whether the person is still there.
+          const asked = /\/api\/access\/orgs\/[^/]+\/users\/([^/]+)\//.exec(
+            String(input),
+          );
+          if (asked) return stillThere(asked[1]);
           calls.push({
             url: String(input),
             body: JSON.parse(String(init?.body)) as Record<string, unknown>,
@@ -410,6 +415,34 @@ describe.skipIf(!url)("note sections on the access lists", () => {
         }),
       );
     };
+    const stillThere = (userId: string) =>
+      Response.json({
+        success: true,
+        data: {
+          userId,
+          organisationId: org.id,
+          email: null,
+          orgRole: "member",
+          revokedAt: null,
+          memberActive: true,
+          collections: [],
+          settings: {
+            membersMayShareOrg: true,
+            membersMayCreateCollections: true,
+          },
+          product: {
+            key: "examplelab",
+            productRole: "user",
+            mayPublish: false,
+            releaseStep: null,
+            accessMode: "assigned",
+            personalAllowed: true,
+            governed: true,
+          },
+          grantedObjects: {},
+          grantedLevels: {},
+        },
+      });
     const ok = () =>
       Response.json({
         success: true,

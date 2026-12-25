@@ -1,15 +1,25 @@
 import "server-only";
 
+import type { Prisma } from "@prisma/client";
+
+import { withAccessTx } from "@/lib/access/executor";
+import { accessChanged } from "@/lib/access/loop";
+import { assertWritesOpen } from "@/lib/access/maintenance";
+import { askedAgain } from "@/lib/access/people";
 import { accessRegistry, type AccessType } from "@/lib/access/registry";
+import type { Actor } from "@/lib/actor";
 import {
   can,
+  levelNow,
   levelOf,
   loadThing,
+  recordWithheld,
   type Caller,
   type Level,
   type LoadedThing,
   type MinLevel,
   type SqlExecutor,
+  type ThingRef,
 } from "@/lib/platform-client/core/access-list";
 import { ServiceError } from "@/lib/service-errors";
 
@@ -63,4 +73,170 @@ export async function requireThing(
     throw new ServiceError("forbidden", `This needs the level "${min}" on it.`);
   }
   return opened;
+}
+
+/* ---------------------------------------------------- after a slow or paid call */
+
+export interface SaveIfStillOptions {
+  /** `accessVersion` of the thing at the start; `listChanged` tells whether its list was touched since. */
+  seenVersion?: number;
+  /** `work` only hands out an answer. Then the pause is not asked: reading goes on. */
+  savesNothing?: boolean;
+  /** The caller came with a token of the platform: `cameByToken(actor)`. Its key id is not one of this Lab. */
+  fromToken?: boolean;
+  /** One word for the line of the protocol, like `summary`: never a part of the result. */
+  what?: string;
+  /** Everything else whose content went into the call. Judged like the first, in the same transaction. */
+  also?: readonly { type: AccessType; id: string; min: MinLevel }[];
+}
+
+/** For `fromToken`: a token of another product, or a Beyondles key, which this Lab exchanges for one. */
+export function cameByToken(
+  actor: Pick<Actor, "door" | "credentialId">,
+): boolean {
+  return actor.door === "on-behalf" || actor.credentialId.startsWith("bk:");
+}
+
+/**
+ * After a slow or paid call, before its result is saved, sent or shown (Dev
+ * #453, contract 24x.19 and 24y.7). In between somebody may have been taken off
+ * the list, or have left. One function, so that no half of it is forgotten:
+ *
+ * 1. Outside every transaction: is the person still here, is the key still
+ *    alive, and are the writes still open?
+ * 2. In one transaction, with the things locked: does the caller of the start
+ *    still reach `min`, and does he as he is now? Both have to, for the thing
+ *    and for everything in `also`.
+ * 3. Then `work`, in the same transaction. To send something, take the decision
+ *    and write "is being sent" there, and send after this function returned.
+ *
+ * Who sees the thing no more gets a 404, who lost the level a 403, and the
+ * protocol of the thing gets one line without a title. Nobody can tell, or the
+ * writes closed meanwhile: 503. In every case `work` did not run.
+ */
+export async function saveIfStill<T>(
+  caller: Caller,
+  type: AccessType,
+  id: string,
+  min: MinLevel,
+  work: (
+    sql: SqlExecutor,
+    now: { level: Level; listChanged: boolean },
+    tx: Prisma.TransactionClient,
+  ) => Promise<T>,
+  options: SaveIfStillOptions = {},
+): Promise<T> {
+  const { organisationId } = caller;
+  const now = await askedAgain(caller, options.fromToken === true);
+  if (options.savesNothing !== true) await assertWritesOpen(organisationId);
+
+  const ref: ThingRef = { type, id, organisationId };
+  const asked = [
+    { ref, min, seenVersion: options.seenVersion },
+    ...(options.also ?? []).map((one) => ({
+      ref: { type: one.type, id: one.id, organisationId },
+      min: one.min,
+      seenVersion: undefined,
+    })),
+  ];
+  let refusal: ServiceError | null = null;
+  try {
+    return await withAccessTx(async (sql, tx) => {
+      const judge = (question: (typeof asked)[number]) =>
+        levelNow(sql, accessRegistry, { ...question, caller, now });
+      for (const container of await containersOf(
+        sql,
+        asked.map((one) => one.ref),
+      ))
+        await judge({ ref: container, min: "see", seenVersion: undefined });
+
+      const answers = new Map<unknown, Awaited<ReturnType<typeof judge>>>();
+      for (const one of [...asked].sort((a, b) => lockOrder(a.ref, b.ref)))
+        answers.set(one, await judge(one));
+
+      const [first] = asked;
+      const main = answers.get(first);
+      const refused = [...answers.values()].flatMap((one) =>
+        one.ok ? [] : [one.status],
+      );
+      if (main === undefined || !main.ok || refused.length > 0) {
+        // Which of the things was the reason is said nowhere.
+        refusal = refused.includes(404)
+          ? new ServiceError("not_found", "Not found.")
+          : new ServiceError(
+              "forbidden",
+              "Your access changed in the meantime and is not enough for this any more.",
+            );
+        throw refusal;
+      }
+      return work(
+        sql,
+        { level: main.level, listChanged: main.listChanged },
+        tx,
+      );
+    });
+  } catch (error) {
+    if (refusal !== null && error === refusal)
+      await noteWithheld(ref, caller, options.what ?? "result");
+    throw error;
+  }
+}
+
+const isContained = ({ type }: ThingRef): boolean =>
+  accessRegistry.types[type]?.parent !== undefined;
+
+const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/** Containers first, then by type and id: two calls never wait for each other crosswise. */
+function lockOrder(a: ThingRef, b: ThingRef): number {
+  return (
+    Number(isContained(a)) - Number(isContained(b)) ||
+    byName(a.type, b.type) ||
+    byName(a.id, b.id)
+  );
+}
+
+/**
+ * With several things: the containers of the contained ones, to be locked before
+ * the first part of any. One thing alone is locked in the right order anyway.
+ */
+async function containersOf(
+  sql: SqlExecutor,
+  refs: readonly ThingRef[],
+): Promise<ThingRef[]> {
+  if (refs.length < 2) return [];
+  const found = new Map<string, ThingRef>();
+  for (const ref of refs) {
+    if (!isContained(ref)) {
+      found.set(`${ref.type}/${ref.id}`, ref);
+      continue;
+    }
+    const parent = (await loadThing(sql, accessRegistry, ref))?.parent;
+    if (parent)
+      found.set(`${parent.type}/${parent.id}`, {
+        type: parent.type,
+        id: parent.id,
+        organisationId: ref.organisationId,
+      });
+  }
+  return [...found.values()].sort(lockOrder);
+}
+
+/** In a transaction of its own: that of the save is rolled back. When it fails, the refusal stays as it is. */
+async function noteWithheld(
+  ref: ThingRef,
+  caller: Caller,
+  what: string,
+): Promise<void> {
+  try {
+    await withAccessTx((sql) =>
+      recordWithheld(sql, accessRegistry, { ref, caller, what }),
+    );
+    accessChanged();
+  } catch (error) {
+    console.error(
+      `[access] WITHHELD_NOT_RECORDED A result was withheld, and the protocol has no line about it. type=${ref.type} id=${ref.id}`,
+      error,
+    );
+  }
 }

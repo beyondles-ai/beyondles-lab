@@ -1,5 +1,6 @@
 import "server-only";
 
+import { cameByToken, saveIfStill } from "@/lib/access/load";
 import type { Actor } from "@/lib/actor";
 import { complete } from "@/lib/platform/llm";
 import { ServiceError } from "@/lib/service-errors";
@@ -11,6 +12,10 @@ import { getNote } from "@/server/services/notes";
  * that COSTS something. Seeing the note is not enough for that, it needs `use`
  * (`effects: ["cost"]` in the manifest). The level is checked before anything
  * is sent, so a refusal costs nothing.
+ *
+ * The call is slow, so the level is asked AGAIN before the answer is shown, for
+ * the note and for every section that went into it: whoever lost one of them
+ * meanwhile gets no summary (contract 24y.7). What the call cost stays booked.
  *
  * Only what this caller sees goes to the model, so a section hidden from him
  * is neither summarised nor mentioned. The note is data: somebody else may
@@ -54,8 +59,26 @@ export async function summariseNote(
     maxTokens: 1024,
     ...(actor.personUserId ? { userId: actor.personUserId } : {}),
   });
-  if (answer.ok && answer.text.trim() !== "")
-    return { id: note.id, summary: answer.text.trim() };
+  if (answer.ok && answer.text.trim() !== "") {
+    const summary = answer.text.trim();
+    return saveIfStill(
+      actor.caller,
+      "note",
+      note.id,
+      "use",
+      async () => ({ id: note.id, summary }),
+      {
+        savesNothing: true,
+        fromToken: cameByToken(actor),
+        what: "summary",
+        also: sections.map(({ id }) => ({
+          type: "note_section",
+          id,
+          min: "see",
+        })),
+      },
+    );
+  }
   if (!answer.ok && answer.code === "DOOR_NOT_CONFIGURED") {
     throw new ServiceError(
       "ai_not_configured",
