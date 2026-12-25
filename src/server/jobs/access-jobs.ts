@@ -1,3 +1,4 @@
+import { brainFollowJob } from "@/lib/access/brain-follow";
 import { accessPurgeJob } from "@/server/jobs/access-purge";
 import { accessReconcileJob } from "@/server/jobs/access-reconcile";
 import { realJobDeps } from "@/server/jobs/jobs";
@@ -24,7 +25,10 @@ export interface AccessJobPlan {
   run: (now: Date) => Promise<JobOutcome>;
 }
 
-/** In the order of the night: first the keys are right, then things go for good. */
+/**
+ * In the order of the night: first the keys are right, then things go for good,
+ * then The Brain forgets them too.
+ */
 export const ACCESS_JOBS: readonly AccessJobPlan[] = [
   {
     name: "access-reconcile",
@@ -37,6 +41,12 @@ export const ACCESS_JOBS: readonly AccessJobPlan[] = [
     cron: "11 2 * * *",
     key: "access-purge-cron",
     run: accessPurgeJob,
+  },
+  {
+    name: "brain-follow",
+    cron: "41 2 * * *",
+    key: "brain-follow-cron",
+    run: brainFollowJob,
   },
 ];
 

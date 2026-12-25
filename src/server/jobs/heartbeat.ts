@@ -42,21 +42,52 @@ export interface ScheduledJob {
  */
 export const SCHEDULED_JOBS: readonly ScheduledJob[] = [
   // Nightly, plus a few hours of slack for a slow run. Protects data: level 1.
-  { name: "retention", windowHours: 26, intervalMinutes: 1440, protectsData: true },
+  {
+    name: "retention",
+    windowHours: 26,
+    intervalMinutes: 1440,
+    protectsData: true,
+  },
   // Worker route, nightly through ops/cron/expire-notes.sh. Deletes old notes: level 1.
-  { name: "expire-notes", windowHours: 26, intervalMinutes: 1440, protectsData: true },
-  // The access lists (Dev #453), both nightly: through ops/cron/access-nightly.sh, or in a Lab
+  {
+    name: "expire-notes",
+    windowHours: 26,
+    intervalMinutes: 1440,
+    protectsData: true,
+  },
+  // The access lists (Dev #453), all three nightly: through ops/cron/access-nightly.sh, or in a Lab
   // with a worker through its queue or its loop (access-jobs.ts). One way, never both.
   // Wrong keys may show a thing to strangers, a missed purge breaks a promise: level 1.
-  { name: "access-reconcile", windowHours: 26, intervalMinutes: 1440, protectsData: true },
-  { name: "access-purge", windowHours: 26, intervalMinutes: 1440, protectsData: true },
+  {
+    name: "access-reconcile",
+    windowHours: 26,
+    intervalMinutes: 1440,
+    protectsData: true,
+  },
+  {
+    name: "access-purge",
+    windowHours: 26,
+    intervalMinutes: 1440,
+    protectsData: true,
+  },
+  // What The Brain still holds for a circle that got smaller: also level 1.
+  {
+    name: "brain-follow",
+    windowHours: 26,
+    intervalMinutes: 1440,
+    protectsData: true,
+  },
 ];
 
 /**
  * The heartbeat's own schedule (it is not in `SCHEDULED_JOBS`, it watches
  * them). Match the cron line that starts it.
  */
-export const HEARTBEAT_JOB: ScheduledJob = { name: "heartbeat", windowHours: 26, intervalMinutes: 1440 };
+export const HEARTBEAT_JOB: ScheduledJob = {
+  name: "heartbeat",
+  windowHours: 26,
+  intervalMinutes: 1440,
+};
 
 /**
  * `job_runs.lastStatus` of a job the heartbeat has seen but that has not run
@@ -82,9 +113,14 @@ export interface MissedJob {
   hoursSince: number | null;
 }
 
-const hoursBetween = (from: Date, to: Date) => (to.getTime() - from.getTime()) / 3_600_000;
+const hoursBetween = (from: Date, to: Date) =>
+  (to.getTime() - from.getTime()) / 3_600_000;
 
-export function findMissedJobs(jobs: readonly ScheduledJob[], states: readonly JobState[], now: Date): MissedJob[] {
+export function findMissedJobs(
+  jobs: readonly ScheduledJob[],
+  states: readonly JobState[],
+  now: Date,
+): MissedJob[] {
   const byName = new Map(states.map((s) => [s.name, s]));
   const missed: MissedJob[] = [];
   for (const job of jobs) {
@@ -97,7 +133,8 @@ export function findMissedJobs(jobs: readonly ScheduledJob[], states: readonly J
       continue;
     }
     const hours = hoursBetween(last, now);
-    if (hours > job.windowHours) missed.push({ name: job.name, hoursSince: Math.floor(hours) });
+    if (hours > job.windowHours)
+      missed.push({ name: job.name, hoursSince: Math.floor(hours) });
   }
   return missed;
 }
@@ -127,7 +164,11 @@ export interface HeartbeatDeps {
 export async function runHeartbeat(
   now: Date,
   deps: HeartbeatDeps,
-): Promise<{ counts: Record<string, number>; complete: boolean; reason?: string }> {
+): Promise<{
+  counts: Record<string, number>;
+  complete: boolean;
+  reason?: string;
+}> {
   const jobs = deps.jobs ?? SCHEDULED_JOBS;
   const states = await deps.readStates();
   const known = new Set(states.map((s) => s.name));
@@ -135,12 +176,19 @@ export async function runHeartbeat(
   if (unseen.length > 0) await deps.markPending(unseen, now);
   const all: JobState[] = [
     ...states,
-    ...unseen.map((name) => ({ name, lastSuccessAt: null, lastRunAt: now, lastStatus: PENDING_STATUS })),
+    ...unseen.map((name) => ({
+      name,
+      lastSuccessAt: null,
+      lastRunAt: now,
+      lastStatus: PENDING_STATUS,
+    })),
   ];
   const byName = new Map(all.map((s) => [s.name, s]));
   const missed = findMissedJobs(jobs, all, now);
   const missedNames = new Set(missed.map((m) => m.name));
-  const pending = all.filter((s) => s.lastStatus === PENDING_STATUS && !missedNames.has(s.name)).length;
+  const pending = all.filter(
+    (s) => s.lastStatus === PENDING_STATUS && !missedNames.has(s.name),
+  ).length;
   let failedReports = 0;
   let neverRan = 0;
   for (const miss of missed) {
@@ -150,13 +198,22 @@ export async function runHeartbeat(
     let summary: string;
     if (state?.lastStatus === PENDING_STATUS) {
       neverRan += 1;
-      const hours = state.lastRunAt ? Math.floor(hoursBetween(state.lastRunAt, now)) : null;
+      const hours = state.lastRunAt
+        ? Math.floor(hoursBetween(state.lastRunAt, now))
+        : null;
       summary = `job=${job.name} did not run: no run since the heartbeat first looked${hours === null ? "" : ` ${hours} h ago`} (window ${job.windowHours} h)`;
     } else {
       summary = `job=${job.name} missed its window: last success ${miss.hoursSince === null ? "never" : `${miss.hoursSince} h ago`} (window ${job.windowHours} h)`;
     }
     if (!(await deps.reportMissed(job, summary))) failedReports += 1;
   }
-  const counts = { watched: jobs.length, pending, missed: missed.length, never_ran: neverRan };
-  return failedReports === 0 ? { counts, complete: true } : { counts, complete: false, reason: "report_failed" };
+  const counts = {
+    watched: jobs.length,
+    pending,
+    missed: missed.length,
+    never_ran: neverRan,
+  };
+  return failedReports === 0
+    ? { counts, complete: true }
+    : { counts, complete: false, reason: "report_failed" };
 }
