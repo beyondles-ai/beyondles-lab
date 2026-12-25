@@ -157,6 +157,11 @@ the registry; nothing has to be set.
   effect and starts with a look at that mark, else it does it twice.
 - The deliverer of the access events keeps running: it settles what the move
   needs. That is why `ACCESS_JOBS` does not hold it.
+- `access-reconcile` waits for all organisations until the writes of the last one
+  are open again (`migration_open`), not only until its final run completed.
+
+The platform's erasure of a whole organisation waits as well: it answers one
+failed item and erases nothing, and the platform asks again after the opening.
 
 **Due, and nothing sent.** `playOutside()` (`tests/support/outside.ts`) plays and
 counts the mail door, the AI door and The Brain and refuses everything else.
@@ -191,7 +196,9 @@ swallowed. `due` is the job's own count, taken before the run.
    `access-brain.<organisation id>.json` in it. When the file is missing or not of
    the final run, or a mark cannot be set, the organisation stays closed and the
    command says why. A type with `entriesOf` in `src/lib/access/hooks.ts` needs
-   `brainToday` in `migration-map.ts`, else `migrate` does not start. Start no dry
+   `brainToday` in `migration-map.ts`, else `migrate` does not start. What has a
+   follower with `entriesOf` and is no type of the registry (a report over things)
+   needs its line in `MADE_TODAY` of the same file. Start no dry
    run and no rehearsal after a held final run: it overwrites that file.
 
 The code switches for all organisations at once. **With more than one** every

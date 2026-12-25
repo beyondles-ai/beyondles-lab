@@ -599,7 +599,11 @@ contact lists, drafts or e-mail addresses.
   changes, it calls `markForBrain` (`src/lib/access/brain-marks.ts`) in the
   transaction that saves it. A file with a delivery of its own exports
   `WRITES_TO_THE_BRAIN_ITSELF = "<reason, at least 60 characters>"`; block 14
-  checks it. `brain_marks` is not in the tenant export.
+  checks it. `brain_marks` is not in the tenant export. What lies inside a thing
+  is marked with it by itself: the registry knows it. What a Lab MADE from a
+  thing it does not know, so the follower of that thing names it in `alsoMark`,
+  and `tests/unit/parity.test.ts` fails a Lab that writes something made from
+  things while no follower does.
 - **Deleting an object forgets it.** The trash, a lock and the final delete set
   the same mark through the hooks of the registry. The tenant deletion erases the
   marks and forgets one prefix after the other (`MEMORY_REF_PREFIXES`, after the
@@ -607,7 +611,9 @@ contact lists, drafts or e-mail addresses.
   from before it may still arrive, it answers "failed, ask again". The person
   deletion forgets the addresses of everything nobody else ever saw, of every
   type with a follower, BEFORE its transaction, so a failure leaves the database
-  untouched and the next run still finds every id. A
+  untouched and the next run still finds every id. In a Lab that writes, it also
+  forgets what was made from those things, and answers "failed, ask again" as
+  long as a mark of an erased thing of the organisation is still open. A
   refusal for an organisation that is no longer active is a `skipped` item:
   The Brain erases that tenant itself in the platform's deletion run.
   `tests/unit/platform-delete-coverage.test.ts` fails a service file that
@@ -636,7 +642,8 @@ contact lists, drafts or e-mail addresses.
   wrapper, a manifest entry without `memory` (or with an unknown kind or an
   exclusion without a reason), and, as soon as any function writes, a delete
   path without a forget (the person deletion passes with the allowance
-  above). A `FUNCTIONS` built from spreads (`...CORE_FUNCTIONS`) is read
+  above). It finds `remember` and `share` of the client also where a file takes
+  them off it or reaches them by a string. A `FUNCTIONS` built from spreads (`...CORE_FUNCTIONS`) is read
   through them: each spread must be a constant object literal declared in
   the manifest or imported by an `@/` or relative path, and a spread the
   check cannot read fails ("cannot read the spread ..."), never passes as
@@ -691,7 +698,9 @@ the parity test fails the build when it is not.
   (`src/components/access/paused-page.tsx`): back in a few minutes, 503, nothing
   about the thing. `tests/unit/pause-doors.test.ts` finds every action and route
   that does not ask. The few exceptions stand in the Lab-owned
-  `src/server/pause-open-doors.ts`.
+  `src/server/pause-open-doors.ts`. The same test holds
+  `src/server/access/routes.ts` to its guard: each set of the shared handlers
+  passes `guarded`, each proof its wrapper from `src/server/access/maintenance.ts`.
 - **Audit**: the line (action, object, details) is identical across
   doors. It never names the title of a thing that has an access list
   (`recordAudit` drops it): organisation admins read the protocol, also about
@@ -1361,7 +1370,8 @@ it true by construction; `npm run check:frame` and the unit tests keep it so.
   `lastStatus = pending`) as `failing` under the job's own check, next to the
   desk's own dead-man.
 - **Three nightly jobs for the access lists.** `access-reconcile` computes again
-  who sees each thing and repairs a difference; `access-purge` erases what lay
+  who sees each thing and repairs a difference (not while an organisation moves,
+  until its writes are open again); `access-purge` erases what lay
   in the trash or was locked for 30 days; `brain-follow` works off the marks for
   The Brain that a click could not finish, and fails with `marks_parked` or
   `marks_failed`. The host's cron runs all three through
