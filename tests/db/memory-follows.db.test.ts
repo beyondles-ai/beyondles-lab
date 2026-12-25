@@ -190,7 +190,11 @@ describe.skipIf(!url)("The Brain and the access lists", () => {
   describe("a person is erased", () => {
     /** Somebody of his own per test: what the other tests left belongs to nobody here. */
     let carl: string;
-    beforeEach(() => void (carl = randomUUID()));
+    beforeEach(async () => {
+      carl = randomUUID();
+      // The tests above leave marks on purpose, for example while The Brain is down.
+      await db.brainMark.deleteMany({ where: { organisationId: org.id } });
+    });
     const eraseCarl = () => deletePerson(org.id, carl, ben, randomUUID());
 
     it("who owned a private section in a colleague's note: its address is forgotten, and nothing of the note", async () => {
