@@ -127,6 +127,7 @@ describe("the committed manifest", () => {
       "src/lib/access/labels.ts",
       "src/lib/access/hooks.ts",
       "src/server/access-unfiltered.ts",
+      "src/server/pause-open-doors.ts",
     ])
       expect(FRAME_FILES).not.toContain(rel);
   });

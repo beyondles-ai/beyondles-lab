@@ -36,6 +36,16 @@ them the data is moved. Do not mix a step of release 2 into release 1.
    error code `maintenance` (503), and `assertWritesOpen(organisationId)` as
    the first line of every function that writes, jobs included. Without it a
    write during the final run is lost or opens something.
+   Then fill `src/server/pause-open-doors.ts`. `PAUSE_OPEN_DOORS` knows two
+   reasons: `outsider-says-no` and `cannot-be-repeated`. Each line says under
+   `replay` how its writes are made again after a restore of the backup, and the
+   restore replays every line. A function with `access: own` or `humanOnly` can
+   never stand there. `PAUSE_SAVES_NOTHING` is for functions that only cost
+   something, `PAUSE_NO_OWN_GUARD` for handlers no outsider reaches. The check
+   reads text: it sees that the guard is asked, not that the answer is obeyed. So
+   copy `tests/db/pause.db.test.ts` too and add a call for each of your writing
+   functions. A writing function without a list counts as well: the template
+   refuses to make or revoke a worker key in the pause.
    _feat: add the maintenance guard for the move to the access lists_
 3. **The tables and fields.** Copy migration `0004_access_lists` with the names
    of your own tables. It only adds. The owner column becomes nullable, because
@@ -148,6 +158,12 @@ the registry; nothing has to be set.
 - The deliverer of the access events keeps running: it settles what the move
   needs. That is why `ACCESS_JOBS` does not hold it.
 
+**Due, and nothing sent.** `playOutside()` (`tests/support/outside.ts`) plays and
+counts the mail door, the AI door and The Brain and refuses everything else.
+`expectDueButSilent(outside, due)` is red when nothing was due, for every mail,
+and for every call that does more than ask, also one that was refused and
+swallowed. `due` is the job's own count, taken before the run.
+
 1. **Rehearse.** `migrate --dry-run`, then `migrate`: the old code goes on
    working and does not read the lists. Repeat it as often as you like. Read the
    report: every difference is either a mistake in the map or a line for the
@@ -220,6 +236,11 @@ It keeps the frame and the checks. Its `src/lib/access/registry.ts` holds
 `SHARED_BEFORE_THE_LISTS`. `noUncheckedIndexedAccess` stays off in
 `tsconfig.json`: with it the frame files would not compile over an empty
 registry. `hasTrash()` is false then, so the shell shows no trash.
+
+Write the reason once (at least 10 characters) and hand it as `noTables` to
+`unfilteredAccessProblems` and to the access kit. With a type in the registry the
+same line is a mistake. `tests/leak/no-types.test.ts` shows the nightly jobs and
+the leak suite over an empty registry.
 
 ## Mistakes the template already made for you
 

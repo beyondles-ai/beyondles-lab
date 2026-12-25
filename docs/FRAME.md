@@ -187,6 +187,16 @@ How the example object uses it, and every Lab after it:
 
 How a Lab with the three old columns gets there: `docs/ACCESS-LISTS.md`.
 
+- **The platform operator** (`src/lib/platform/operator.ts`, frame file). A
+  function that counts for all customers calls `assertPlatformOperator(actor)`:
+  an admin of this Lab, at the screen, in an organisation named in
+  `PLATFORM_OPERATOR_ORGANISATION_IDS`. Empty = nobody, no fallback. Everybody
+  else gets 404. In the manifest: `{ kind: "role", needs: "platform-operator" }`.
+  A scheduled run calls `assertOperatorJob(actor, "<scope of this job>")`: a
+  worker key of that organisation that carries the scope by name; full access
+  (`*`), `read` and `write` do not count. It opens nothing that carries an
+  access list. A Lab that needs it sets the variable on each server as a step of
+  its release.
 - **A member row is not product access** (rule R11). The Lab's own member
   mirror is for display only; who may use the Lab is the platform's answer of
   level 2, asked per request.
@@ -643,7 +653,15 @@ the parity test fails the build when it is not.
   the last step of the move.
 - **Closed writes** (`assertWritesOpen`, `src/lib/access/maintenance.ts`): the
   first line of every function that writes. While an organisation moves to the
-  lists it answers `503 maintenance`, before it looks at the thing.
+  lists it answers `503 maintenance`, before it looks at the thing. A door that
+  calls no service with that line (a form of a visitor, a server action with its
+  own write) asks `pausedCode` (`src/lib/access/action-guard.ts`) as soon as the
+  organisation is known. A visitor gets `pausedResponse`
+  (`src/lib/access/paused-response.ts`) or `PausedPage`
+  (`src/components/access/paused-page.tsx`): back in a few minutes, 503, nothing
+  about the thing. `tests/unit/pause-doors.test.ts` finds every action and route
+  that does not ask. The few exceptions stand in the Lab-owned
+  `src/server/pause-open-doors.ts`.
 - **Audit**: the line (action, object, details) is identical across
   doors. It never names the title of a thing that has an access list
   (`recordAudit` drops it): organisation admins read the protocol, also about
@@ -2463,8 +2481,9 @@ test; only the rest is review.
 - A frame file changes only by copying the template's version of it. A Lab
   that needs something else writes it into `docs/OFFEN.md`; the change is
   made in the template and reaches every Lab from there. The unit test of the
-  file comes along in the same commit: block 18 does not list tests, and the
-  Lab's older copy tests the older rule and goes red. For
+  file comes along in the same commit: block 18 lists no `*.test.ts`, only the
+  two helpers `tests/support/outside.ts` and `tests/support/pause-check.ts`, and
+  the Lab's older copy tests the older rule and goes red. For
   `src/lib/platform/register.ts` that makes three files: the file itself,
   `scripts/support/frame-manifest.json` and
   `tests/unit/platform-register.test.ts`, plus every other frame file that
@@ -2472,6 +2491,13 @@ test; only the rest is review.
   digests of them (for example `src/lib/platform/llm.ts` and
   `src/lib/platform/media.ts` when the Lab's copies are older), so copy
   those from the template in the same commit until block 18 passes.
+- Before a Lab takes the frame, run
+  `node <template>/scripts/support/frame-manifest.mjs --list --root <lab>`: one
+  line per frame file, `same`, `changed`, `missing` or `allowed edit`, by the
+  comparison of block 18. `--show <file>` prints the template's file with the
+  Lab's names, `--json` gives the list as data. It writes nothing and always ends
+  with 0, unless it is refused (1) or called wrongly (2). It does not name extra
+  files in the Lab's `scripts/support/`; block 18 does.
 - Every block prints one line: `[<id>] ok`, `[<id>] FAIL (<n>)` with its
   findings, or `[<id>] skipped: <reason>`. "Skipped" is never "passed": the
   last line is `Frame check passed.` or names every skipped block
@@ -2725,7 +2751,8 @@ test; only the rest is review.
   digest after the Lab's name is normalised (the auth, access, door, job,
   alert and erasure frame files, the frame routes and pages, the three
   workflows, the two door-contract probes `src/server/jobs/contract-edges.ts`
-  and `scripts/simulate.ts`, `scripts/rename-lab.mjs`, the frame check
+  and `scripts/simulate.ts`, the test helpers `tests/support/outside.ts` and
+  `pause-check.ts`, `scripts/rename-lab.mjs`, the frame check
   itself with every `scripts/support/*.mjs` and `doors-pins.json`, and
   `LICENSE`). Not in the list, each for a reason written in
   `scripts/support/frame-manifest.mjs`: `src/middleware.ts` and
@@ -2733,8 +2760,8 @@ test; only the rest is review.
   codes), `src/lib/scopes.ts` (the Lab's scopes),
   `src/lib/access/registry.ts`, `lab-principals.ts`, `labels.ts` and `hooks.ts`
   (the Lab's things, groups and what follows a change),
-  `src/server/access-exclusions.ts` and `access-unfiltered.ts` (the Lab's
-  exceptions, each with its reason), `src/lib/audit.ts` (the Lab's default
+  `src/server/access-exclusions.ts`, `access-unfiltered.ts` and
+  `pause-open-doors.ts` (the Lab's exceptions, each with its reason), `src/lib/audit.ts` (the Lab's default
   object type), `src/lib/platform/access.ts` (the Lab's object types),
   `src/lib/platform/memory.ts` (the Lab's memory reference prefixes),
   `src/server/jobs/heartbeat.ts` (the Lab's scheduled jobs), `docker/`,

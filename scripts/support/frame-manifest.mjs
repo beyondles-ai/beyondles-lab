@@ -28,6 +28,7 @@
  *   src/lib/access/labels.ts                   how far each thing of a list reaches, typed on the Lab's own model
  *   src/server/access-exclusions.ts            the Lab's functions without a level, each with its reason
  *   src/server/access-unfiltered.ts            the Lab's queries without the access filter, each with its reason
+ *   src/server/pause-open-doors.ts             the Lab's doors while the writes are closed, each with its reason
  *   src/lib/audit.ts                           the Lab's default object type
  *   src/lib/platform/access.ts                 OBJECT_TYPES: the Lab's own object types
  *   src/lib/platform/memory.ts                 the Lab's memory reference prefixes
@@ -96,9 +97,11 @@ export const FRAME_FILES = [
   "src/components/access/access-endpoint.ts",
   "src/components/access/access-server.ts",
   "src/components/access/error-key.ts",
+  "src/components/access/paused-page.tsx",
   "src/components/access/trash-list.tsx",
   "src/components/access/trash-types.ts",
   "src/lib/public-paths-rules.ts",
+  "src/lib/access/action-guard.ts",
   "src/lib/access/after-commit.ts",
   "src/lib/access/container.ts",
   "src/lib/access/executor.ts",
@@ -109,6 +112,7 @@ export const FRAME_FILES = [
   "src/lib/access/loop.ts",
   "src/lib/access/maintenance.ts",
   "src/lib/access/ownership.ts",
+  "src/lib/access/paused-response.ts",
   "src/lib/access/platform.ts",
   "src/lib/access/write.ts",
   "src/lib/embed-framing.ts",
@@ -134,6 +138,7 @@ export const FRAME_FILES = [
   "src/lib/platform/mail.ts",
   "src/lib/platform/media.ts",
   "src/lib/platform/on-behalf.ts",
+  "src/lib/platform/operator.ts",
   "src/lib/platform/ops.ts",
   "src/lib/platform/register.ts",
   "src/lib/platform/function-catalogue.ts",
@@ -193,6 +198,8 @@ export const FRAME_FILES = [
   "scripts/support/lab-extensions.mjs",
   "scripts/support/memory-door.mjs",
   "scripts/support/messages.mjs",
+  "tests/support/outside.ts",
+  "tests/support/pause-check.ts",
   "LICENSE",
 ];
 
