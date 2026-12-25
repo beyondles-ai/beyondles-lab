@@ -55,7 +55,7 @@ export const SCHEDULED_JOBS: readonly ScheduledJob[] = [
     intervalMinutes: 1440,
     protectsData: true,
   },
-  // The access lists (Dev #453), all three nightly: through ops/cron/access-nightly.sh, or in a Lab
+  // The access lists (Dev #453), all nightly: through ops/cron/access-nightly.sh, or in a Lab
   // with a worker through its queue or its loop (access-jobs.ts). One way, never both.
   // Wrong keys may show a thing to strangers, a missed purge breaks a promise: level 1.
   {
