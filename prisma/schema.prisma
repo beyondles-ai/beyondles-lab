@@ -292,6 +292,25 @@ model AccessMigration {
   @@map("access_migration")
 }
 
+/// What The Brain still has to forget or to be told anew (src/lib/access/brain-marks.ts).
+/// Ids and addresses only. Not in the tenant export: its rows name hidden things.
+model BrainMark {
+  organisationId String    @map("organisation_id")
+  objectType     String    @map("object_type")
+  objectId       String    @map("object_id")
+  sourceRefs     String[]  @default([]) @map("source_refs")
+  generation     BigInt    @default(1)
+  attempts       Int       @default(0)
+  nextTryAt      DateTime  @default(now()) @map("next_try_at") @db.Timestamptz(6)
+  leaseToken     String?   @map("lease_token") @db.Uuid
+  leasedUntil    DateTime? @map("leased_until") @db.Timestamptz(6)
+  parkedReason   String?   @map("parked_reason")
+
+  @@id([organisationId, objectType, objectId])
+  @@index([nextTryAt], map: "brain_marks_due_idx")
+  @@map("brain_marks")
+}
+
 /// One row per scheduled job (`src/server/jobs/schedule.ts`). Written by
 /// `runJob`; read by the heartbeat job, which alerts when `lastSuccessAt` is
 /// older than the job's window. Not tenant data: no organisation, no person.

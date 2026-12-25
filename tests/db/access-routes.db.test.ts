@@ -46,8 +46,13 @@ vi.mock("next/headers", () => ({
 }));
 vi.mock("@/lib/platform/memory", async (original) => ({
   ...(await original<typeof import("@/lib/platform/memory")>()),
-  forgetDeletedObjects: async (_org: string, refs: string[]) =>
-    void h.forgotten.push(...refs),
+  brainConfigState: () => ({ state: "ok" }),
+  brain: () => ({
+    forget: async (_who: unknown, { sourceRef }: { sourceRef: string }) => {
+      h.forgotten.push(sourceRef);
+      return { deleted: 1 };
+    },
+  }),
 }));
 
 const url = testDatabaseUrl();

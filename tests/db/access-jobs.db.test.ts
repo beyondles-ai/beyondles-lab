@@ -22,8 +22,13 @@ const forgotten = vi.hoisted(() => [] as string[]);
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/platform/memory", async (original) => ({
   ...(await original<typeof import("@/lib/platform/memory")>()),
-  forgetDeletedObjects: async (_org: string, refs: string[]) =>
-    void forgotten.push(...refs),
+  brainConfigState: () => ({ state: "ok" }),
+  brain: () => ({
+    forget: async (_who: unknown, { sourceRef }: { sourceRef: string }) => {
+      forgotten.push(sourceRef);
+      return { deleted: 1 };
+    },
+  }),
 }));
 
 const url = testDatabaseUrl();
@@ -191,12 +196,12 @@ describe.skipIf(!url)("the nightly jobs", () => {
     });
   });
 
-  it("both are watched, protect data, and are started by the host's cron script", () => {
+  it("all are watched, protect data, and are started by the host's cron script", () => {
     const script = readFileSync(
       path.resolve(__dirname, "..", "..", "ops", "cron", "access-nightly.sh"),
       "utf8",
     );
-    for (const name of ["access-reconcile", "access-purge"]) {
+    for (const name of ["access-reconcile", "access-purge", "brain-follow"]) {
       expect(SCHEDULED_JOBS.find((job) => job.name === name)).toMatchObject({
         windowHours: 26,
         intervalMinutes: 1440,

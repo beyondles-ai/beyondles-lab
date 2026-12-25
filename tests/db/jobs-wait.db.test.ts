@@ -27,7 +27,13 @@ const afterForget = vi.hoisted(() => ({
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/platform/memory", async (original) => ({
   ...(await original<typeof import("@/lib/platform/memory")>()),
-  forgetDeletedObjects: async () => afterForget.run(),
+  brainConfigState: () => ({ state: "ok" }),
+  brain: () => ({
+    forget: async () => {
+      await afterForget.run();
+      return { deleted: 0 };
+    },
+  }),
 }));
 
 const url = testDatabaseUrl();
