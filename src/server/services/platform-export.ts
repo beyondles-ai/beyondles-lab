@@ -1,6 +1,6 @@
 import "server-only";
 
-import { rowsOfExported } from "@/lib/access/export-rows";
+import { blankUnexported, rowsOfExported } from "@/lib/access/export-rows";
 import { db } from "@/lib/db";
 import { LAB_KEY } from "@/lib/lab";
 import { omitAccessFields, whereAccess } from "@/lib/platform-client/core/access-list";
@@ -130,6 +130,7 @@ export async function exportOrganisation(
     db.accessMigration.findMany({ ...ofLists, omit: { report: true } }),
   ]);
 
+  const noteIds = new Set(notes.map(({ id }) => id));
   const things = new Set([...notes.map(({ id }) => `note:${id}`), ...sections.map(({ id }) => `note_section:${id}`)]);
   const withThing = <Row extends { objectType: string; objectId: string }>(rows: Row[]) =>
     rowsOfExported(things, rows);
@@ -138,7 +139,7 @@ export async function exportOrganisation(
     organisations: [organisation],
     notes,
     // As in `note-sections.ts`: the id alone would tell of a note that is not exported.
-    note_sections: sections.map((section) => (things.has(`note:${section.noteId}`) ? section : { ...section, noteId: null })),
+    note_sections: sections.map((section) => blankUnexported(section, { noteId: { exported: noteIds } })),
     api_keys: apiKeys,
     access_entries: withThing(entries),
     access_events: withThing(events),

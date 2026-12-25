@@ -86,7 +86,21 @@ describe.skipIf(!url)("the access lists in export and deletion", () => {
     const foreign = await seedNote(client, other, { ownerUserId: person });
     await seedPersonEverywhere(client, other, person, foreign);
 
+    // The consent of `seedPersonEverywhere` names a thing of another product and stays. This one leaves.
+    const user = `thing:examplelab/note/${await seedNote(client, org, {
+      ownerUserId: person,
+      accessKeys: [`org:${org.id}=see`, `user:${person}=own`],
+    })}`;
+    await client.query(
+      `INSERT INTO access_consents (id, organisation_id, object_type, object_id, used_by, slot_or_kind, circle, requested_by)
+       VALUES (gen_random_uuid(), $1, 'note', $2, $3, 'source', '{}', $4)`,
+      [org.id, noteId, user, person],
+    );
+
     const { entities } = await exportOrganisation(org.id);
+    expect(entities.access_consents).toEqual([
+      expect.objectContaining({ objectId: noteId, usedBy: user }),
+    ]);
     for (const table of [...ACCESS_TABLES, "note_sections"])
       expect(entities[table]?.length, table).toBeGreaterThan(0);
     expect(entities.access_entries).toEqual(

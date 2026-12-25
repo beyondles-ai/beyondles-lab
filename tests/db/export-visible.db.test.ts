@@ -76,7 +76,7 @@ describe.skipIf(!url)("the tenant export and the lists", () => {
       ownerUserId: anna,
       entries: [[`org:${org.id}`, "see"]],
     });
-    // Rows about a note everybody sees. The last two name one that is not exported.
+    // Rows about a note everybody sees. All but the first name one that is not exported.
     const consent = (usedBy: string) =>
       client.query(
         `INSERT INTO access_consents (id, organisation_id, object_type, object_id, used_by, slot_or_kind, circle, requested_by)
@@ -174,7 +174,7 @@ describe.skipIf(!url)("the tenant export and the lists", () => {
         data.entities.access_events,
         data.entities.access_pending_entries,
       ].map((rows) => rows?.length),
-    ).toEqual([2, 2, 1, 1]);
+    ).toEqual([2, 1, 1, 1]);
     // Everybody reads this section, nobody else knows of the note around it.
     expect(data.entities.note_sections).toContainEqual(
       expect.objectContaining({ id: ids.sharedPartOfPrivate, noteId: null }),

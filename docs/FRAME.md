@@ -1019,10 +1019,14 @@ unknown organisation = `200` with `entities: {}`; echoes the requested id;
   sees. When nobody can say who that is, the answer is
   `503 ACCESS_UNAVAILABLE` and never a shorter export.
 - **No trace of what stays out.** A row of the access tables leaves only with
-  its thing, and not when it names another thing of this Lab that is not
-  exported (`rowsOfExported`, `src/lib/access/export-rows.ts`). The same holds
-  for a plain column that points at one: leave it empty, as the template does
-  with the `noteId` of a section whose note stays out.
+  its thing, and not when it names another thing that is not exported, of this
+  Lab or of another product (`rowsOfExported`,
+  `src/lib/access/export-rows.ts`). In every other exported row a single field
+  that names something which stays out is emptied (`blankUnexported`, same
+  file): the id of a thing or of a person who is not in the export, a list of
+  such ids, and with the id every field that speaks of the same thing in other
+  words, such as a calendar address or the text of an error. The template does
+  it with the `noteId` of a section whose note stays out.
 - **Files follow their rows.** `EXPORT_FILES` (section 7c) gets the exported
   rows as its second argument and yields a file only when its row is among
   them.
