@@ -198,7 +198,7 @@ describe.skipIf(!url)("the access lists in export and deletion", () => {
     }
     const consent = (
       await client.query(
-        `SELECT circle, requested_by FROM access_consents WHERE organisation_id = $1`,
+        `SELECT circle, requested_by FROM access_consents WHERE organisation_id = $1 AND used_by = 'thing:leadlab/lead/1'`,
         [org.id],
       )
     ).rows[0];
