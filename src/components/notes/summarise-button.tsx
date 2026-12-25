@@ -3,7 +3,7 @@
 import { useActionState } from "react";
 import { useTranslations } from "next-intl";
 
-import { errorKeyOf } from "@/components/notes/error-key";
+import { errorKeyOf } from "@/components/access/error-key";
 
 /** What the action answers: the text, or the code of a refusal. Never the message of an error. */
 export type SummaryState = { summary: string } | { error: string } | null;

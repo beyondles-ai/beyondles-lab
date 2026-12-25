@@ -4,8 +4,8 @@ import { notFound } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 
 import { PageHeader, PageState, Panel } from "@/components/app-shell";
-import { LockedThing, ThingAccessButton } from "@/components/notes/access-client";
-import { linkToCopy, linkToCopyOf, lockedThing, openForPage, type WayHere } from "@/components/notes/access-server";
+import { LockedThing, ThingAccessButton } from "@/components/access/access-client";
+import { linkToCopy, linkToCopyOf, lockedThing, openForPage, type WayHere } from "@/components/access/access-server";
 import { NoteError } from "@/components/notes/note-error";
 import { NoteSections } from "@/components/notes/note-sections";
 import { SummariseButton } from "@/components/notes/summarise-button";

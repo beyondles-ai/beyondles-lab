@@ -3,13 +3,13 @@ import { notFound, redirect } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 
 import { Panel } from "@/components/app-shell";
-import { LockedThing } from "@/components/notes/access-client";
+import { LockedThing } from "@/components/access/access-client";
 import {
   linkToCopy,
   lockedThing,
   openForPage,
   type WayHere,
-} from "@/components/notes/access-server";
+} from "@/components/access/access-server";
 import { NoteError } from "@/components/notes/note-error";
 import { NoteSection } from "@/components/notes/note-sections";
 import { uiActor } from "@/lib/actor";

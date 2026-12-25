@@ -2,7 +2,7 @@ import { unstable_rethrow } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 
 import { PageState, Panel } from "@/components/app-shell";
-import { ThingAccessButton } from "@/components/notes/access-client";
+import { ThingAccessButton } from "@/components/access/access-client";
 import {
   DANGER_BUTTON,
   FIELD,

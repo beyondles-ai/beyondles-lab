@@ -3,7 +3,7 @@ import { getFormatter, getTranslations } from "next-intl/server";
 
 import { PageHeader, PageState, Panel } from "@/components/app-shell";
 import { AccessBadge } from "@/components/share/access/AccessBadge";
-import { NoteOwner, NoteOwners } from "@/components/notes/access-client";
+import { ThingOwner, ThingOwners } from "@/components/access/access-client";
 import { NoteError } from "@/components/notes/note-error";
 import { FIELD, LABEL, TEXTAREA } from "@/components/ui/form-classes";
 import { noteBadges } from "@/lib/access/labels";
@@ -42,7 +42,7 @@ export default async function NotesPage({ searchParams }: { searchParams: Promis
       {
         note,
         created: t("created", { date: format.dateTime(note.createdAt, { dateStyle: "medium" }) }),
-        owner: note.ownerUserId === access.userId ? <span className="text-xs text-muted">{t("ownerYou")}</span> : <NoteOwner id={note.id} />,
+        owner: note.ownerUserId === access.userId ? <span className="text-xs text-muted">{t("ownerYou")}</span> : <ThingOwner type="note" id={note.id} />,
         badge: <AccessBadge state={state} />,
       },
     ];
@@ -75,7 +75,7 @@ export default async function NotesPage({ searchParams }: { searchParams: Promis
         {rows.length === 0 ? (
           <PageState variant="empty" title={t("emptyTitle")} description={t("empty")} />
         ) : (
-          <NoteOwners ids={rows.map(({ note }) => note.id)}>
+          <ThingOwners things={rows.map(({ note }) => ({ type: "note", id: note.id }))}>
             <table className="by-app-table by-app-desktop-only">
               <thead>
                 <tr>
@@ -122,7 +122,7 @@ export default async function NotesPage({ searchParams }: { searchParams: Promis
                 </div>
               ))}
             </div>
-          </NoteOwners>
+          </ThingOwners>
         )}
       </Panel>
     </div>

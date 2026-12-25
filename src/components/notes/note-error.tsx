@@ -1,6 +1,6 @@
 import { getTranslations } from "next-intl/server";
 
-import { errorKeyOf } from "@/components/notes/error-key";
+import { errorKeyOf } from "@/components/access/error-key";
 
 /** The screen's text for an error code from the one mapping (`actionErrorCode`). */
 export async function NoteError({ code }: { code?: string }) {

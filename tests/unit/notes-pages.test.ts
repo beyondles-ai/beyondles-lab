@@ -440,7 +440,7 @@ describe("the page of a section", () => {
 
 describe("the address behind Copy link", () => {
   it("is the configured one, with a proof for exactly this thing", async () => {
-    const { linkToCopyOf } = await import("@/components/notes/access-server");
+    const { linkToCopyOf } = await import("@/components/access/access-server");
     const link = new URL(
       linkToCopyOf({ type: "note", id: NOTE, organisationId: "org-1" }),
     );
