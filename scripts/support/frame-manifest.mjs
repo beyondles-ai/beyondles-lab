@@ -337,7 +337,7 @@ export const NOT_RENAMED = [
  * it, as `npm run rename` writes it. `normaliseText` of the result is
  * `normaliseText` of the text. The pinned shared check stays as it is here.
  */
-export function textForLab(text, { labKey, labName }) {
+export function textWithLabNames(text, { labKey, labName }) {
   const out = String(text).replace(/\r\n/g, "\n");
   if (labKey === TEMPLATE.key) return out;
   // Functions: a display name with a dollar sign goes in as it is written.
@@ -560,7 +560,7 @@ function listFrame(template, { root, json, show }) {
     process.stdout.write(
       NOT_RENAMED.includes(show)
         ? text.replace(/\r\n/g, "\n")
-        : textForLab(text, { labKey, labName }),
+        : textWithLabNames(text, { labKey, labName }),
     );
     return;
   }

@@ -21,7 +21,7 @@ import {
   frameIntegrityFindings,
   normaliseText,
   sha256,
-  textForLab,
+  textWithLabNames,
 } from "../../scripts/support/frame-manifest.mjs";
 import {
   TEMPLATE_KEY,
@@ -85,7 +85,7 @@ const wholeLab = (over: Record<string, string> = {}) => ({
   "package.json": '{ "name": "samplelab" }\n',
   "src/lib/lab.ts": LAB_TS,
   ...Object.fromEntries(
-    files.map((rel) => [rel, textForLab(template(rel), NAMES)]),
+    files.map((rel) => [rel, textWithLabNames(template(rel), NAMES)]),
   ),
   ...over,
 });
@@ -94,7 +94,7 @@ describe.runIf(IN_TEMPLATE)("the template's text with the Lab's names", () => {
   it("turns back into the template's text, for every frame file", () => {
     for (const rel of files)
       expect(
-        normaliseText(textForLab(template(rel), NAMES), NAMES) ===
+        normaliseText(textWithLabNames(template(rel), NAMES), NAMES) ===
           normaliseText(template(rel)),
         rel,
       ).toBe(true);
@@ -102,14 +102,17 @@ describe.runIf(IN_TEMPLATE)("the template's text with the Lab's names", () => {
 
   it("puts all three spellings in, literally, and leaves the template's own alone", () => {
     const text = `${TEMPLATE_NAME} ${TEMPLATE_KEY} ${TEMPLATE_UPPER}_URL\r\n`;
-    expect(textForLab(text, NAMES)).toBe(
+    expect(textWithLabNames(text, NAMES)).toBe(
       "Sample Lab samplelab SAMPLELAB_URL\n",
     );
     expect(
-      textForLab(TEMPLATE_NAME, { labKey: "samplelab", labName: "A$&Lab" }),
+      textWithLabNames(TEMPLATE_NAME, {
+        labKey: "samplelab",
+        labName: "A$&Lab",
+      }),
     ).toBe("A$&Lab");
     expect(
-      textForLab(text, { labKey: TEMPLATE_KEY, labName: TEMPLATE_NAME }),
+      textWithLabNames(text, { labKey: TEMPLATE_KEY, labName: TEMPLATE_NAME }),
     ).toBe(text.replace("\r\n", "\n"));
   });
 
@@ -139,7 +142,7 @@ describe.runIf(IN_TEMPLATE)("the template's text with the Lab's names", () => {
       ).replace(/\r\n/g, "\n");
       const shown = NOT_RENAMED.includes(rel)
         ? template(rel).replace(/\r\n/g, "\n")
-        : textForLab(template(rel), NAMES);
+        : textWithLabNames(template(rel), NAMES);
       expect(shown === written, rel).toBe(true);
     }
   });
@@ -175,7 +178,7 @@ describe("the state of each frame file", () => {
       };
       const ctx = ctxOf({
         "src/lib/lab.ts": LAB_TS,
-        [rel]: textForLab(without, NAMES),
+        [rel]: textWithLabNames(without, NAMES),
       });
       expect(frameFileStates(ctx, lessOne)).toEqual([
         { file: rel, state: "allowed edit" },
@@ -243,7 +246,9 @@ describe.runIf(IN_TEMPLATE)("--list", { timeout: 60_000 }, () => {
 
     const shown = run("--list", "--root", root, "--show", "src/lib/auth.ts");
     expect(shown.status).toBe(0);
-    expect(shown.out).toBe(textForLab(template("src/lib/auth.ts"), NAMES));
+    expect(shown.out).toBe(
+      textWithLabNames(template("src/lib/auth.ts"), NAMES),
+    );
     expect(snapshot(root)).toEqual(before);
   });
 
@@ -300,11 +305,12 @@ describe.runIf(IN_TEMPLATE)("--list", { timeout: 60_000 }, () => {
   });
 
   it("refuses a folder that is no Lab", () => {
-    for (const files of [
+    const folders: Record<string, string>[] = [
       { "package.json": "{}" },
       { "src/lib/lab.ts": "export const X = 1;\n" },
-    ]) {
-      const r = run("--list", "--root", lab(files as Record<string, string>));
+    ];
+    for (const folder of folders) {
+      const r = run("--list", "--root", lab(folder));
       expect(r.status).toBe(1);
       expect(r.err).toContain("src/lib/lab.ts");
       expect(r.out).toBe("");
