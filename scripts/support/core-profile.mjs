@@ -55,7 +55,11 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 
-import { doorsPinFindings } from "./doors-pin.mjs";
+import {
+  doorsPinFindings,
+  loadDoorsPins,
+  sharedCheckProblem,
+} from "./doors-pin.mjs";
 import {
   AI_PROVIDER_ENV,
   AI_PROVIDER_HOST,
@@ -825,7 +829,7 @@ export function coreProfileReport(root) {
           `no workflow runs beyondles-ai/beyondles-shared/check@v${declaredVersion}`,
         );
       for (const { rel, ref } of checks)
-        if (ref !== `v${declaredVersion}`)
+        if (sharedCheckProblem(loadDoorsPins(), declaredVersion, ref) !== null)
           out.push(
             `${rel} runs beyondles-shared/check@${ref}, the declared shared version is v${declaredVersion}`,
           );

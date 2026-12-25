@@ -4,7 +4,7 @@
  * the digest sets of the shared module `doors` that block 5d of the frame
  * check accepts.
  *
- *   node scripts/support/doors-pins-generate.mjs --shared <beyondles-shared checkout> [--out <file>]
+ *   node scripts/support/doors-pins-generate.mjs --shared <beyondles-shared checkout> [--unreleased <commit>] [--out <file>]
  *
  * It reads every release tag of beyondles-shared (`v<major>.<minor>.<patch>`)
  * that has `doors/src`, straight from git (`git ls-tree`, `git show`), so the
@@ -19,6 +19,10 @@
  * Consecutive tags with identical digests in all three flavours become one
  * set `{ from, to, ts, "ts+.js", cjs }`; the newest set has `to: null`
  * (open-ended: a later release that does not change doors passes unchanged).
+ *
+ * `--unreleased <commit>` adds one more set for a reviewed commit whose VERSION
+ * has no tag yet. The set names the full commit, so that CI can run the shared
+ * check there. Generate again without the switch as soon as the tag exists.
  *
  * Review the diff of the JSON like code: a changed digest is a changed door.
  */
@@ -99,7 +103,7 @@ async function digestsOf(shared, tag) {
   }
 }
 
-export async function generateDoorsPins(shared) {
+export async function generateDoorsPins(shared, unreleased) {
   const tags = git(shared, ["tag", "--list", "v*"])
     .split("\n")
     .map((t) => t.trim())
@@ -120,6 +124,25 @@ export async function generateDoorsPins(shared) {
   }
   if (sets.length === 0)
     throw new Error("no tag of this checkout has doors/src");
+  if (unreleased !== undefined) {
+    const commit = git(shared, [
+      "rev-parse",
+      "--verify",
+      `${unreleased}^{commit}`,
+    ]).trim();
+    const version = git(shared, ["show", `${commit}:VERSION`]).trim();
+    if (compareVersions(version, sets.at(-1).to) <= 0)
+      throw new Error(
+        `${commit} says version ${version}, which is released already: generate without --unreleased`,
+      );
+    sets.push({
+      from: version,
+      to: version,
+      commit,
+      source: `beyondles-shared commit ${commit.slice(0, 7)}, not yet the release tag v${version}: generate again from the tag`,
+      ...(await digestsOf(shared, commit)),
+    });
+  }
   sets.at(-1).to = null;
   return {
     about:
@@ -137,14 +160,17 @@ if (isMainModule(import.meta.url)) {
   const shared = value("--shared");
   if (!shared) {
     console.error(
-      "usage: node scripts/support/doors-pins-generate.mjs --shared <beyondles-shared checkout> [--out <file>]",
+      "usage: node scripts/support/doors-pins-generate.mjs --shared <beyondles-shared checkout> [--unreleased <commit>] [--out <file>]",
     );
     process.exit(2);
   }
   const out =
     value("--out") ??
     fileURLToPath(new URL("./doors-pins.json", import.meta.url));
-  const pins = await generateDoorsPins(path.resolve(shared));
+  const pins = await generateDoorsPins(
+    path.resolve(shared),
+    value("--unreleased"),
+  );
   writeFileSync(out, JSON.stringify(pins, null, 2) + "\n");
   console.log(
     `wrote ${out}: ${pins.sets.map((s) => `${s.from}..${s.to ?? "open"} (${Object.keys(s.ts).length} files)`).join(", ")}`,

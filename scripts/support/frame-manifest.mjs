@@ -268,9 +268,9 @@ const TEMPLATE = {
   name: ["Example", "Lab"].join(""),
 };
 
-/** A reference to the shared check action at one release. */
+/** A reference to the shared check action at one release, or at a full commit before its tag exists. */
 export const SHARED_CHECK_REF =
-  /(beyondles-ai\/beyondles-shared\/check@)v\d+\.\d+\.\d+\b/g;
+  /(beyondles-ai\/beyondles-shared\/check@)(?:v\d+\.\d+\.\d+|[0-9a-f]{40})\b/g;
 
 /**
  * Text with LF endings, the shared check release replaced by a placeholder (a

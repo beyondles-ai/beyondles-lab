@@ -802,7 +802,12 @@ exactly the scopes of its `scp` claim with the Lab prefix stripped
   - **Block 5e** keeps the versions consistent: every declared module's
     `.shared-version` equals the `version` in `.beyondles-shared.json`, and
     every `beyondles-ai/beyondles-shared/check@v<x>` in
-    `.github/workflows/*.yml` names that same version.
+    `.github/workflows/*.yml` names that same version. While that version has
+    no release tag, the digest set names the full commit it was made from
+    (`commit` in `doors-pins.json`), and the workflow may name exactly that
+    commit instead. Nothing else passes: no branch, no short hash, no other
+    commit. Made again from the tag, the set names none and the tag is the
+    only right answer.
 - The core products (The Brain, Beyondles HorAIzon, Beyondles Suite) carry the
   same doors. `node scripts/check-frame.mjs --profile core --root <product>`
   checks one of them: its `doors.config.json` names the manifest, the parity
@@ -810,7 +815,7 @@ exactly the scopes of its `scp` claim with the Lab prefix stripped
   the doors copy (with `variant` for the CommonJS copy); block 5d holds that
   copy to the digest set of the product's declared version, in the flavour
   the product declares (`ts`, `ts+.js` or `cjs`), and block 3 requires
-  `beyondles-shared/check@v<declared version>`. Block 4 fails a Lab-style provider key or an AI SDK; provider
+  `beyondles-shared/check@v<declared version>` (or the commit of block 5e). Block 4 fails a Lab-style provider key or an AI SDK; provider
   keys under the platform's names (`PLATFORM_LLM_*_KEY`) and calls to
   provider hosts print as a `warn` row that names them, never as `ok`
   (The Brain still holds such keys; profile lab fails them as rule 11).
@@ -2542,7 +2547,8 @@ test; only the rest is review.
   the shared drift check does not run outside the organisation; this one
   always does. Enforced by: check block 5d.
 - **5e Shared versions consistent.** Every module's `.shared-version`, the
-  manifest version and every `beyondles-shared/check@v<x>` agree, and the
+  manifest version and every `beyondles-shared/check@v<x>` agree (before the
+  release tag exists: the commit of the digest set, section 5.3), and the
   manifest declares only the known modules at their fixed destinations
   (doors, app-shell, platform-client, brain-client, share-ui,
   notifications, advisor-chat, oauth-door, standards-client; the product
@@ -2704,8 +2710,8 @@ test; only the rest is review.
   `src/lib/lab-nav.tsx` and the generated shared copies (blocks 5d, 5e).
   `scripts/support/` holds the template's files only: an extra file there
   fails (no rule checks that folder). The shared check release in `ci.yml`
-  (`beyondles-shared/check@v<x>`) is normalised before hashing, so a Lab on
-  another shared release keeps the same digest; block 5e keeps that release
+  (`beyondles-shared/check@v<x>`, or a full commit) is normalised before
+  hashing, so a Lab on another shared release keeps the same digest; block 5e keeps that release
   one version. Also not in the list: `src/lib/areas.ts`,
   `src/lib/notification-types.ts` (the Lab's own areas and types) and
   `src/server/function-catalogue.ts` (its `vocabulary`). Pinned since the
