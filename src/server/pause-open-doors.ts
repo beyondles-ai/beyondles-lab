@@ -54,6 +54,4 @@ export const PAUSE_NO_OWN_GUARD: ReasonList = {
   "DELETE /api/mcp": "Answers 405, it has nothing to end.",
   "/api/platform-notifications/{...path}":
     "Passes a click in the bell on to the platform; nothing of this Lab changes.",
-  "DELETE /api/platform/organisation":
-    "The platform erases the whole organisation, so nothing of it is left to move.",
 };

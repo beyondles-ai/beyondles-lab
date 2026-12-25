@@ -31,6 +31,8 @@ const h = vi.hoisted(() => {
     },
   );
   dbMock.$transaction = transaction;
+  // No organisation is on its way to the access lists here (tests/db/pause.db.test.ts closes one).
+  (dbMock.accessMigration as Record<string, unknown>).findUnique = vi.fn(async () => null);
   // The marks for The Brain are erased with a statement of their own (tests/db/brain-marks.db.test.ts).
   dbMock.$queryRawUnsafe = vi.fn(async () => []);
   return {

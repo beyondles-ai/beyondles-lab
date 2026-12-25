@@ -3,6 +3,7 @@ import "server-only";
 import type { Prisma } from "@prisma/client";
 
 import { eraseBrainMarks, forgetErasure, requestMayArrive } from "@/lib/access/brain-marks";
+import { writesClosed } from "@/lib/access/maintenance";
 import { db } from "@/lib/db";
 import { LAB_KEY } from "@/lib/lab";
 import { fromPrisma } from "@/lib/platform-client/core/access-list";
@@ -248,6 +249,20 @@ export async function deleteOrganisation(
     ]);
   }
   const storedId = organisation.id;
+
+  // Only a refusal of outsiders and what nobody can send again comes in during the pause
+  // (contract 24x.4). The platform can ask again, and the failed item makes it do so.
+  if (await writesClosed(storedId))
+    return result([
+      {
+        store: "postgres",
+        target: "all tenant tables",
+        action: "delete_rows",
+        itemCount: null,
+        outcome: "failed",
+        detail: "changes are paused while the organisation moves to the access lists, nothing was erased",
+      },
+    ]);
 
   let items: DeletionItem[];
   try {

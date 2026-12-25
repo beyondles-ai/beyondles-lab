@@ -77,6 +77,9 @@ const TABLES = [
   ...ACCESS_TABLES,
 ] as const;
 
+const { deleteOrganisation } =
+  await import("@/server/services/platform-delete");
+
 describe.skipIf(!url)("while the writes are closed", () => {
   const client = new Client({ connectionString: url });
   const [anna, ben] = [randomUUID(), randomUUID()];
@@ -304,6 +307,28 @@ describe.skipIf(!url)("while the writes are closed", () => {
       ),
     );
     expect(open[0]).not.toBe(open[1]);
+  });
+
+  it("the platform erases a whole organisation: not while it moves, and done when asked again after the opening", async () => {
+    const gone = await seedOrg(client);
+    const id = await seedThing(client, gone, { ownerUserId: anna });
+    const there = () => db.note.count({ where: { id } });
+    await close(gone.id);
+    // As the platform spells it, and as it asks a second time.
+    for (const asked of [gone.id, gone.id.toUpperCase()]) {
+      const answer = await deleteOrganisation(asked, randomUUID());
+      expect(answer.ok).toBe(false);
+      expect(answer.items).toEqual([
+        expect.objectContaining({
+          outcome: "failed",
+          detail: expect.stringMatching(/paused/),
+        }),
+      ]);
+    }
+    expect(await there()).toBe(1);
+    await openWrites(gone.id);
+    expect((await deleteOrganisation(gone.id, randomUUID())).ok).toBe(true);
+    expect(await there()).toBe(0);
   });
 
   /** The two doors for people without a sign-in, as a Lab builds them. The template has none. */
