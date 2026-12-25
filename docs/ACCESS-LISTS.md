@@ -133,6 +133,21 @@ Routes that only read go on answering during the pause (`readsOnly` in
 source that left, so it waits like every other write. The guard sees that from
 the registry; nothing has to be set.
 
+**Jobs in the pause** (`src/lib/access/jobs-wait.ts`, frame file):
+
+- A sweep over all organisations puts `await openOrganisationsOnly()` into the
+  `AND` of its query and finds the rows of a closed organisation on a later run.
+- A job of one organisation runs inside `runOrPutBack`. Closed at the start, or
+  ended by `assertWritesOpen`, it goes back into the queue for 2 minutes with
+  all its tries. A wait is no try in the Lab's own rows.
+- The transaction that saves asks `assertWritesOpen` again.
+- `putBack` must use a key the running job does not block: never the pg-boss
+  policy `exclusive`, never `singletonSeconds`. Else the job is lost.
+- A job that sends a mail or pays for a call commits "is being sent" BEFORE the
+  effect and starts with a look at that mark, else it does it twice.
+- The deliverer of the access events keeps running: it settles what the move
+  needs. That is why `ACCESS_JOBS` does not hold it.
+
 1. **Rehearse.** `migrate --dry-run`, then `migrate`: the old code goes on
    working and does not read the lists. Repeat it as often as you like. Read the
    report: every difference is either a mistake in the map or a line for the
@@ -197,6 +212,14 @@ document) follows these rules of the shared package; the whole text is
   does not matter for that.
 - **A number of people** with `morePeople` set is a lower bound: "At least 12
   people", "Mindestens 12 Personen", never "More than".
+
+## A Lab without any listed type
+
+It keeps the frame and the checks. Its `src/lib/access/registry.ts` holds
+`types: {}`, `export type AccessType = string;` and an empty
+`SHARED_BEFORE_THE_LISTS`. `noUncheckedIndexedAccess` stays off in
+`tsconfig.json`: with it the frame files would not compile over an empty
+registry. `hasTrash()` is false then, so the shell shows no trash.
 
 ## Mistakes the template already made for you
 

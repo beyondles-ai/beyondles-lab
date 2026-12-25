@@ -169,6 +169,12 @@ How the example object uses it, and every Lab after it:
   both cases.
 - **Deleting is the trash.** `change` moves a thing there; its owner restores
   it, erases it at once (`/trash`), or the nightly job does after 30 days.
+- **The screens** stand in `src/components/access/` (frame files): the button
+  "Access", owner names in lists, the locked page and the trash, for every type
+  of the Lab. The trash page passes `trashTypes()` to `TrashList`, and
+  `lab-nav.tsx` shows the trash only when `hasTrash()` says so. The Lab's own
+  refusal codes go in as `extra` of `errorKeyOf` and as `refusals` of the button
+  and the trash.
 - **The locked page** says that a thing exists only to somebody whose way
   there proves it: a signed link or a thing he may see. Everybody else gets
   the not-found page, the same as for an unknown address. Title, owner and
@@ -1298,7 +1304,13 @@ it true by construction; `npm run check:frame` and the unit tests keep it so.
   who sees each thing and repairs a difference; `access-purge` erases what lay
   in the trash or was locked for 30 days. The host's cron runs both through
   `ops/cron/access-nightly.sh`, one after the other; a failed first one never
-  keeps the second from running.
+  keeps the second from running. A Lab with a worker calls
+  `registerAccessJobs(queue)` (`src/server/jobs/access-jobs.ts`) at its start,
+  one with a loop of its own uses `dueAccessJobs(since, now)` with `runJob`, and
+  both then drop `ops/cron/access-nightly.sh`. One way, never two:
+  `tests/unit/access-jobs.test.ts` checks it. The deliverer of the access events
+  is not on that list: it runs all day in the web process. The list and the two
+  jobs are frame files; they take tables and columns from the registry.
 - **Deletion guards.** `src/server/jobs/deletion-guard.ts`: empty input
   stops, more than 10 % of a table in one run stops (`*_MAX_SHARE`; for
   retention, 10 % of the rows not yet redacted), and a
