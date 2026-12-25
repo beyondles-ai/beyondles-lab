@@ -842,6 +842,62 @@ describe.skipIf(!url)("marks for The Brain", () => {
       },
     );
 
+    it("four organisations over their budget do not cost the fifth its night, and are not asked for every thing", async () => {
+      const over = Array.from({ length: 4 }, () => randomUUID());
+      for (const organisationId of over)
+        for (let n = 0; n < 5; n += 1)
+          await markForBrain(
+            sql,
+            { type: "note", id: `n${n}`, organisationId },
+            [`note:n${n}`],
+          );
+      const id = await shared();
+      await mark(id);
+      // The last one in the queue.
+      await client.query(
+        `UPDATE brain_marks SET next_try_at = now() - interval '1 hour' WHERE organisation_id = ANY($1)`,
+        [over],
+      );
+      onRequest = ({ organisationId }, apply) =>
+        organisationId === org.id
+          ? apply()
+          : failed(402, "USAGE_LIMIT_REACHED");
+      const { counts } = await brainFollowJob(new Date());
+      expect(counts).toMatchObject({ done: 1, failed: 12, parked: 12 });
+      expect(written(id)).toEqual(["company Text"]);
+    });
+
+    it("three things The Brain refuses do not hold up the rest of their organisation", async () => {
+      const bad = [await shared("a"), await shared("b"), await shared("c")];
+      const good = await shared("Good");
+      for (const id of [...bad, good]) await mark(id);
+      await client.query(
+        `UPDATE brain_marks SET next_try_at = now() - interval '1 hour' WHERE object_id = ANY($1)`,
+        [bad],
+      );
+      onRequest = ({ path, body }, apply) =>
+        path === "remember" && body.content !== "Good"
+          ? failed(422, "VALIDATION")
+          : apply();
+      expect(await run()).toMatchObject({ done: 1, parked: 3 });
+      expect(written(good)).toEqual(["company Good"]);
+    });
+
+    it("an edge that answers nobody ends the night after ten tries, over all organisations", async () => {
+      for (let n = 0; n < 6; n += 1) {
+        const organisationId = randomUUID();
+        for (const id of ["a", "b", "c"])
+          await markForBrain(sql, { type: "note", id, organisationId }, [
+            `note:${id}`,
+          ]);
+      }
+      onRequest = () => failed(503, "DOWN");
+      expect((await brainFollowJob(new Date())).counts).toMatchObject({
+        failed: 10,
+        waiting: 18,
+      });
+    });
+
     it("a wrong address or key keeps the mark, and the rest of the night is not spent on it", async () => {
       const ids = [];
       for (let n = 0; n < 6; n += 1) {

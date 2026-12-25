@@ -61,9 +61,22 @@ const WRITE_LIMIT_MS = 10_000;
 const HOUR_MS = 3_600_000;
 /** What The Brain refused is asked again the next night: a raised budget heals by itself, the rest stays red. */
 const PARKED_FOR_MS = 20 * HOUR_MS;
-/** After so many failures in a row the rest of the organisation waits: it is the edge, not the thing. */
+/** After so many failures the rest of the organisation waits for the next run: its budget, its key. */
 const FAILURES_PER_ORGANISATION = 3;
+/** After so many in a row, over all organisations, the run ends: nobody answers. */
 const FAILURES_IN_A_ROW = 10;
+/** Codes that say something about the way to The Brain, and nothing about one organisation or thing. */
+const OF_THE_EDGE: readonly string[] = [
+  "UNREACHABLE",
+  "UNAUTHORIZED",
+  "BRAIN_NOT_FOUND",
+  "BAD_RESPONSE",
+  "RATE_LIMITED",
+  "NOT_CONFIGURED",
+];
+/** Refused for this one thing. The next thing of the same organisation may well pass. */
+const ofOneThing = ({ parked, code }: Failure) =>
+  parked && code !== "USAGE_LIMIT_REACHED";
 
 interface Mark {
   ref: ThingRef;
@@ -445,7 +458,7 @@ function report({ ref }: Mark, { step, code, address }: Failure): void {
   );
 }
 
-type End = "done" | "failed" | "gone";
+type End = "done" | "gone" | Failure;
 
 async function handle(marks: Marks, first: Mark): Promise<End> {
   let mark: Mark | null = first;
@@ -457,9 +470,9 @@ async function handle(marks: Marks, first: Mark): Promise<End> {
     } catch (error) {
       if (error instanceof Failure) {
         report(mark, error);
-        if (await marks.later(mark, error)) return "failed";
+        if (await marks.later(mark, error)) return error;
         // Changed meanwhile, but a write of before may still arrive: not now.
-        if (error.mayArrive) return "failed";
+        if (error.mayArrive) return error;
       } else if (!(error instanceof Moved)) {
         await marks.free(mark);
         throw error;
@@ -518,13 +531,14 @@ export async function followMarks(
       count.done += 1;
       failures.delete(mark.ref.organisationId);
       inARow = 0;
-    } else if (end === "failed") {
+    } else if (end !== "gone") {
       count.failed += 1;
-      failures.set(
-        mark.ref.organisationId,
-        (failures.get(mark.ref.organisationId) ?? 0) + 1,
-      );
-      inARow += 1;
+      if (!ofOneThing(end))
+        failures.set(
+          mark.ref.organisationId,
+          (failures.get(mark.ref.organisationId) ?? 0) + 1,
+        );
+      inARow = OF_THE_EDGE.includes(end.code) ? inARow + 1 : 0;
     }
   }
   return { ...count, ...(await marks.left(organisationId)) };
