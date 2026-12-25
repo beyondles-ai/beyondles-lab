@@ -243,7 +243,7 @@ function failureOf(
     ? PARKED_FOR_MS
     : advice.action === "edge_broken"
       ? HOUR_MS
-      : advice.delayMs;
+      : (advice.delayMs ?? HOUR_MS);
   return new Failure(step, code, delayMs, parked, address, mayArrive);
 }
 

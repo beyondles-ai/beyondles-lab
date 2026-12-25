@@ -35,7 +35,7 @@ const h = vi.hoisted(() => {
   // Ownership moves through the shared package: tests/db/hand-over.db.test.ts proves it on real rows.
   const handOver = vi.fn(async (_sql: unknown, move: { type: string }) => (move.type === "note" ? 3 : 0));
   const erase = vi.fn(async (_sql: unknown, whose: { type: string }) => (whose.type === "note" ? 2 : 0));
-  const neverShared = vi.fn(async (_sql: unknown, _whose: { type: string }): Promise<string[]> => []);
+  const neverShared = vi.fn<(sql: unknown, whose: { type: string }) => Promise<string[]>>(async () => []);
   return { note, apiKey, organisationFindFirst, dbMock, transaction, handOver, erase, neverShared };
 });
 const { note, apiKey, organisationFindFirst, transaction, handOver, erase, neverShared } = h;

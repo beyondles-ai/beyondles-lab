@@ -6,6 +6,7 @@ import { brainTargetOf } from "@/lib/access/brain-target";
 import { brainFollowers } from "@/lib/access/hooks";
 import {
   loadThing,
+  type AccessRegistry,
   type SqlExecutor,
   type ThingRef,
 } from "@/lib/platform-client/core/access-list";
@@ -240,9 +241,11 @@ async function comparedHere(
   today: Today,
 ): Promise<string[]> {
   const ids: string[] = [];
+  // The kit types only what it reads itself. What it was handed is the registry of the Lab.
+  const registry = config.registry as AccessRegistry;
   for (const id of [...(today.get(type)?.keys() ?? [])].sort()) {
     const ref = { type, id, organisationId: org };
-    const loaded = await loadThing(sql, config.registry, ref);
+    const loaded = await loadThing(sql, registry, ref);
     const now =
       loaded === null ? null : brainTargetOf(loaded.thing, loaded.parent);
     if (placeNow(now) !== placeToday(config, type, id, today)) ids.push(id);
