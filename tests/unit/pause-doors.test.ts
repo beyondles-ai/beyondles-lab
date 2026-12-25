@@ -56,11 +56,12 @@ describe("the doors of this Lab", () => {
   });
 
   it("each of them is found when its line is missing", () => {
-    const line = /await assertWritesOpen\((actor\.)?organisationId\);/g;
+    const line = /await assertWritesOpen\((actor\.|input\.)?organisationId\);/g;
     const services = [
       "src/server/services/notes.ts",
       "src/server/services/note-sections.ts",
       "src/server/services/platform-reassign.ts",
+      "src/server/services/api-keys.ts",
     ];
     const without: PauseCheckInput["files"] = {
       list: (dir) => files.list(dir),
@@ -79,6 +80,8 @@ describe("the doors of this Lab", () => {
         "createNoteSection",
         "updateNoteSection",
         "deleteNoteSection",
+        "createApiKey",
+        "revokeApiKey",
       ].map((fn) => `(pause) ${fn} writes`),
       "the route POST /api/platform/reassign-owner",
     ])

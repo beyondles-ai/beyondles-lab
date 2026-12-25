@@ -21,10 +21,12 @@ import { createApiKeyAction, dismissNewKeyAction, revokeApiKeyAction } from "@/s
  * never stored in plaintext. Older personal keys stay in the list, marked,
  * so an admin can still revoke them; no new one is created here.
  */
-export default async function SettingsPage() {
+export default async function SettingsPage({ searchParams }: { searchParams?: Promise<{ error?: string }> } = {}) {
   const { organisationId, isAdmin } = await requireAccess();
   if (!isAdmin) redirect("/");
   const t = await getTranslations("settings");
+  const tPaused = await getTranslations("paused");
+  const paused = (await searchParams)?.error === "maintenance";
   const created = (await cookies()).get(NEW_KEY_COOKIE)?.value;
   const keys = await listApiKeys(organisationId);
   const suite = suiteBaseUrl(platformUrl());
@@ -50,6 +52,12 @@ export default async function SettingsPage() {
   return (
     <div className="space-y-6">
       <PageHeader kicker={t("kicker")} title={t("title")} titleMuted={t("titleMuted")} description={t("intro")} />
+
+      {paused ? (
+        <p role="alert" className="rounded-md bg-err-soft px-4 py-3 text-sm text-err">
+          {tPaused("body")}
+        </p>
+      ) : null}
 
       <Panel title={t("programKeysTitle")}>
         <div className="space-y-3 p-5 md:px-[22px]">
