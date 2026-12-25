@@ -290,6 +290,16 @@ describe("the access checks", () => {
     ).toEqual([expect.stringContaining(page)]);
   });
 
+  it("every type says what happens to it when its owner is erased", () => {
+    for (const type of Object.values(accessRegistry.types)) {
+      expect(type.retention, `${type.name}: retention`).toBeDefined();
+      expect(
+        type.offboardingFacts,
+        `${type.name}: offboardingFacts`,
+      ).toBeDefined();
+    }
+  });
+
   it("what is made from things is marked with them", () => {
     const withSources = Object.values(accessRegistry.types)
       .filter(({ sources }) => sources !== undefined)
