@@ -56,6 +56,11 @@ const { resetBrainClientForTests } = await import("@/lib/platform/memory");
 const { fromPg } = await import("@/lib/platform-client/core/access-list");
 const { runJob } = await import("@/server/jobs/run-job");
 const { deleteNote } = await import("@/server/services/notes");
+const { deleteOrganisation } =
+  await import("@/server/services/platform-delete");
+
+const LATE =
+  "a write from before the erasure may still arrive at The Brain, ask again in a few minutes";
 
 type Followers = Record<string, BrainFollower>;
 const followers = lab.followers as Followers;
@@ -65,6 +70,7 @@ interface Request {
   organisationId: string;
   body: {
     sourceRef: string;
+    sourceRefPrefix?: string;
     source: string;
     content?: string;
     readersMode?: string;
@@ -220,6 +226,7 @@ describe.skipIf(!url)("marks for The Brain", () => {
     vi.stubEnv("PLATFORM_API_KEY", "lab-service-key");
     restoreAudit = __setAuditWriterForTests(async () => true);
     vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: string | URL, init?: RequestInit) => {
@@ -248,11 +255,16 @@ describe.skipIf(!url)("marks for The Brain", () => {
         return onRequest(
           request,
           () => {
-            const { sourceRef, content, object } = request.body;
+            const { sourceRef, sourceRefPrefix, content, object } =
+              request.body;
             if (path === "forget") {
               let deleted = 0;
               for (const key of [...store.keys()])
-                if (key.endsWith(` ${sourceRef}`)) {
+                if (
+                  sourceRefPrefix === undefined
+                    ? key.endsWith(` ${sourceRef}`)
+                    : key.includes(` ${sourceRefPrefix}`)
+                ) {
                   store.delete(key);
                   deleted += 1;
                 }
@@ -923,6 +935,58 @@ describe.skipIf(!url)("marks for The Brain", () => {
       await mark(id);
       expect(await run()).toMatchObject({ done: 0, failed: 0, waiting: 0 });
       expect(requests.map(({ path }) => path)).toEqual(["forget"]);
+    });
+
+    it('attack: with one write on its way the first answer is "not done", and the second run leaves nothing', async () => {
+      const gone = await seedOrg(client);
+      const id = await seedThing(client, gone, {
+        ownerUserId: anna,
+        title: "Late",
+        entries: [[`org:${gone.id}`, "see"]],
+      });
+      const erase = () => deleteOrganisation(gone.id, randomUUID());
+      const brainItems = (answer: Awaited<ReturnType<typeof erase>>) =>
+        answer.items.filter(({ store: name }) => name === "brain");
+      let first: Awaited<ReturnType<typeof erase>> | undefined;
+      onRequest = async ({ path }, apply) => {
+        if (path !== "remember") return apply();
+        // The write left before the erasure and arrives after its forgetting.
+        first = await erase();
+        return apply();
+      };
+      await markThing(sql, followers, {
+        type: "note",
+        id,
+        organisationId: gone.id,
+      });
+      await followMarks({ organisationId: gone.id });
+      expect(first?.ok).toBe(false);
+      expect(brainItems(first as never)).toEqual([
+        expect.objectContaining({ outcome: "failed", detail: LATE }),
+        expect.objectContaining({ outcome: "failed", detail: LATE }),
+      ]);
+      expect(first?.items).toContainEqual(
+        expect.objectContaining({ target: "brain_marks", itemCount: 1 }),
+      );
+      expect(written(id)).toEqual(["company Late"]);
+
+      // Asked again before the write can no longer arrive: still not done.
+      expect((await erase()).ok).toBe(false);
+      await client.query(
+        `UPDATE brain_marks SET leased_until = now() - interval '1 second' WHERE organisation_id = $1`,
+        [gone.id],
+      );
+      onRequest = () => failed(503, "DOWN");
+      expect((await erase()).ok).toBe(false);
+      onRequest = (_request, apply) => apply();
+      store.set(`company note:${id}`, "Late");
+      expect((await erase()).ok).toBe(true);
+      expect(store.size).toBe(0);
+      const { rows } = await client.query(
+        `SELECT 1 FROM brain_marks WHERE organisation_id = $1`,
+        [gone.id],
+      );
+      expect(rows).toEqual([]);
     });
 
     it("only a mark somebody held leaves a trace, which no run touches and time removes", async () => {

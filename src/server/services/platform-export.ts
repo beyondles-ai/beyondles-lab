@@ -19,7 +19,7 @@ import { callerOfPerson, companyKeyCaller } from "@/lib/platform/access";
  * TENANT_TABLES is the list the coverage test checks against the Prisma
  * schema: every model with an `organisationId` column must be here. A new
  * migration that adds a tenant table fails that test until the export
- * learns about it.
+ * learns about it, or until `LEFT_OUT_OF_THE_EXPORT` says why it does not.
  *
  * Who may see a thing travels as the rows of `access_entries`. The fields on
  * the thing that are derived from them (`omitAccessFields`) never leave the Lab:
@@ -38,6 +38,15 @@ export const TENANT_TABLES = [
   "access_offboarding_items",
   "access_migration",
 ] as const;
+
+/**
+ * Tenant tables that are NOT in the export, each with its reason. No row, no id
+ * and no count of them leaves the Lab.
+ */
+export const LEFT_OUT_OF_THE_EXPORT: Readonly<Record<string, string>> = {
+  brain_marks:
+    "A work list for The Brain: its rows name things the person who exports may not know of, and they are gone after minutes.",
+};
 
 export interface TenantExport {
   source: string;

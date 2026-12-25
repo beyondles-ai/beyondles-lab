@@ -31,6 +31,8 @@ const h = vi.hoisted(() => {
     },
   );
   dbMock.$transaction = transaction;
+  // The marks for The Brain are erased with a statement of their own (tests/db/brain-marks.db.test.ts).
+  dbMock.$queryRawUnsafe = vi.fn(async () => []);
   return {
     calls,
     MODELS,

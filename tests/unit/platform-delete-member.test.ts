@@ -20,6 +20,7 @@ const h = vi.hoisted(() => {
     // The person stands in none of the lists here; tests/db/export-access.db.test.ts proves them on real rows.
     $executeRaw: vi.fn(async () => 0),
     $queryRawUnsafe: vi.fn(async () => []),
+    $queryRaw: vi.fn(async () => []),
   };
   for (const model of ["noteSection", "accessEntry", "accessEvent", "accessConsent", "accessBlocked", "accessPendingEntry", "accessOffboardingItem"])
     dbMock[model] = { deleteMany: vi.fn(async () => ({ count: 0 })), updateMany: vi.fn(async () => ({ count: 0 })) };
@@ -34,7 +35,7 @@ const h = vi.hoisted(() => {
   // Ownership moves through the shared package: tests/db/hand-over.db.test.ts proves it on real rows.
   const handOver = vi.fn(async (_sql: unknown, move: { type: string }) => (move.type === "note" ? 3 : 0));
   const erase = vi.fn(async (_sql: unknown, whose: { type: string }) => (whose.type === "note" ? 2 : 0));
-  const neverShared = vi.fn(async (): Promise<string[]> => []);
+  const neverShared = vi.fn(async (_sql: unknown, _whose: { type: string }): Promise<string[]> => []);
   return { note, apiKey, organisationFindFirst, dbMock, transaction, handOver, erase, neverShared };
 });
 const { note, apiKey, organisationFindFirst, transaction, handOver, erase, neverShared } = h;
@@ -269,7 +270,7 @@ describe("deletePerson and the memory door", () => {
   beforeEach(() => {
     resetBrainClientForTests();
     for (const [name, value] of Object.entries(BRAIN_ENV)) vi.stubEnv(name, value);
-    neverShared.mockResolvedValue(["n1", "n2"]);
+    neverShared.mockImplementation(async (_sql, { type }) => (type === "note" ? ["n1", "n2"] : []));
   });
   afterEach(() => vi.unstubAllGlobals());
 

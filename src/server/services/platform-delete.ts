@@ -2,8 +2,10 @@ import "server-only";
 
 import type { Prisma } from "@prisma/client";
 
+import { eraseBrainMarks, forgetErasure, requestMayArrive } from "@/lib/access/brain-marks";
 import { db } from "@/lib/db";
 import { LAB_KEY } from "@/lib/lab";
+import { fromPrisma } from "@/lib/platform-client/core/access-list";
 import { forgetMemory, type ForgetOutcome, MEMORY_REF_PREFIXES } from "@/lib/platform/memory";
 
 /**
@@ -33,7 +35,9 @@ import { forgetMemory, type ForgetOutcome, MEMORY_REF_PREFIXES } from "@/lib/pla
  * per store. The template has one: what it wrote into The Brain (the memory
  * door, `src/lib/platform/memory.ts`), forgotten per object prefix. That
  * step also runs when the organisation is already gone here, so a repeated
- * run after a failed forget tries again.
+ * run after a failed forget tries again. A write that was on its way to The
+ * Brain while the rows went can still arrive after that: then the first answer
+ * is "not done", and only a run after that time says "done".
  */
 export type Treatment = "delete" | "anonymise" | "retain";
 
@@ -45,6 +49,8 @@ export interface PlanEntry {
 }
 
 export const DELETION_PLAN = [
+  // First: from here on a run of the followers waits for this transaction, and then finds nothing.
+  { table: "brain_marks", treatment: "delete" },
   { table: "access_entries", treatment: "delete" },
   { table: "access_events", treatment: "delete" },
   { table: "access_consents", treatment: "delete" },
@@ -80,6 +86,7 @@ const EXECUTORS: Record<
   PlanTable,
   (tx: Prisma.TransactionClient, organisationId: string) => Promise<number>
 > = {
+  brain_marks: (tx, organisationId) => eraseBrainMarks(fromPrisma(tx), organisationId),
   // The access tables hold the id in lower case (a check of migration 0004).
   access_entries: async (tx, organisationId) =>
     (await tx.accessEntry.deleteMany({ where: { organisationId: organisationId.toLowerCase() } })).count,
@@ -166,18 +173,34 @@ export function brainDeletionItem(
   }
 }
 
+const MAY_ARRIVE = "a write from before the erasure may still arrive at The Brain, ask again in a few minutes";
+
 /**
  * Data outside the database. Runs after the commit; never throws. The Brain:
- * one forget per object prefix this Lab writes under.
+ * one forget per object prefix this Lab writes under, as the last thing. It is
+ * no evidence while a write from before the erasure may still arrive after it:
+ * then every line is "failed", and the platform asks again.
  */
 async function eraseExternalStores(
   storedOrganisationId: string,
 ): Promise<DeletionItem[]> {
+  const sql = fromPrisma(db);
+  // Asked BEFORE the forgetting: what may arrive during it is not covered by it.
+  const mayArrive = await requestMayArrive(sql, storedOrganisationId).catch((error: unknown) => {
+    console.error(`[platform/delete] marks=unread reason=${error instanceof Error ? error.name : "unknown"}`);
+    return true;
+  });
   const items: DeletionItem[] = [];
   for (const prefix of MEMORY_REF_PREFIXES) {
     const outcome = await forgetMemory(storedOrganisationId, { sourceRefPrefix: prefix });
-    items.push(brainDeletionItem(`memory ${prefix}*`, outcome));
+    const item = brainDeletionItem(`memory ${prefix}*`, outcome);
+    items.push(mayArrive ? { ...item, itemCount: null, outcome: "failed", detail: MAY_ARRIVE } : item);
   }
+  if (items.every(({ outcome }) => outcome !== "failed"))
+    await forgetErasure(sql, storedOrganisationId).catch((error: unknown) => {
+      // One row with the id of the organisation stays. The next run of this door takes it.
+      console.error(`[platform/delete] marks=kept reason=${error instanceof Error ? error.name : "unknown"}`);
+    });
   return items;
 }
 

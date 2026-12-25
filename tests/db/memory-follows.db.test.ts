@@ -33,6 +33,9 @@ const { resetBrainClientForTests } = await import("@/lib/platform/memory");
 const { withAccessTx } = await import("@/lib/access/executor");
 const { afterCommit } = await import("@/lib/access/after-commit");
 const { writeThing } = await import("@/lib/access/write");
+const { closeWrites, openWrites } = await import("@/lib/access/maintenance");
+const { deletePerson } =
+  await import("@/server/services/platform-delete-member");
 const { deleteNote, expireNotes, updateNote } =
   await import("@/server/services/notes");
 
@@ -43,6 +46,7 @@ describe.skipIf(!url)("The Brain and the access lists", () => {
   let order: string[];
   let forgets: string[];
   let brainUp: boolean;
+  let onForget: () => Promise<void>;
   let restoreAudit: () => void;
 
   beforeAll(async () => {
@@ -54,6 +58,8 @@ describe.skipIf(!url)("The Brain and the access lists", () => {
     order = [];
     forgets = [];
     brainUp = true;
+    onForget = async () => undefined;
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
     vi.stubEnv("BRAIN_API_URL", "https://brain-api.test");
     vi.stubEnv("PLATFORM_API_URL", "https://platform.test");
     vi.stubEnv("PLATFORM_API_KEY", "lab-service-key");
@@ -80,6 +86,7 @@ describe.skipIf(!url)("The Brain and the access lists", () => {
         };
         forgets.push(`${source} ${sourceRef}`);
         order.push("forget");
+        await onForget();
         return brainUp
           ? Response.json({ success: true, data: { deleted: 1 } })
           : Response.json(
@@ -178,6 +185,91 @@ describe.skipIf(!url)("The Brain and the access lists", () => {
     expect([...forgets].sort()).toEqual(
       [`examplelab note:${id}`, `examplelab note_section:${part}`].sort(),
     );
+  });
+
+  describe("a person is erased", () => {
+    /** Somebody of his own per test: what the other tests left belongs to nobody here. */
+    let carl: string;
+    beforeEach(() => void (carl = randomUUID()));
+    const eraseCarl = () => deletePerson(org.id, carl, ben, randomUUID());
+
+    it("who owned a private section in a colleague's note: its address is forgotten, and nothing of the note", async () => {
+      const note = await seedThing(client, org, { ownerUserId: ben });
+      const part = await seedThing(client, org, {
+        noteId: note,
+        ownerUserId: carl,
+      });
+      const answer = await eraseCarl();
+      expect(answer.ok).toBe(true);
+      expect(await db.noteSection.count({ where: { id: part } })).toBe(0);
+      expect(new Set(forgets)).toEqual(
+        new Set([`examplelab note_section:${part}`]),
+      );
+      expect(answer.items).toContainEqual(
+        expect.objectContaining({
+          store: "brain",
+          target: "memory note_section:* (private note_sections)",
+          outcome: "success",
+        }),
+      );
+      // The marks of the same transaction are worked off by the deletion itself.
+      expect(
+        await db.brainMark.count({ where: { organisationId: org.id } }),
+      ).toBe(0);
+    });
+
+    it("with a note and a section in it: both addresses, before a row is gone", async () => {
+      const note = await seedThing(client, org, { ownerUserId: carl });
+      const part = await seedThing(client, org, { noteId: note });
+      onForget = async () => {
+        onForget = async () => undefined;
+        expect(await db.note.count({ where: { id: note } })).toBe(1);
+      };
+      expect((await eraseCarl()).ok).toBe(true);
+      expect(new Set(forgets)).toEqual(
+        new Set([`examplelab note:${note}`, `examplelab note_section:${part}`]),
+      );
+    });
+
+    it("The Brain is down: not one row is touched, and the platform hears it", async () => {
+      brainUp = false;
+      const note = await seedThing(client, org, { ownerUserId: carl });
+      expect((await eraseCarl()).ok).toBe(false);
+      expect(await db.note.count({ where: { id: note } })).toBe(1);
+      brainUp = true;
+      expect((await eraseCarl()).ok).toBe(true);
+      expect(await db.note.count({ where: { id: note } })).toBe(0);
+    });
+
+    it("The Brain fails after the commit: the erasure stands and the mark waits for the night", async () => {
+      const note = await seedThing(client, org, { ownerUserId: carl });
+      onForget = async () => {
+        brainUp = (await db.note.count({ where: { id: note } })) === 1;
+      };
+      expect((await eraseCarl()).ok).toBe(true);
+      expect(
+        await db.brainMark.findMany({
+          where: { organisationId: org.id },
+          select: { objectId: true, sourceRefs: true },
+        }),
+      ).toEqual([{ objectId: note, sourceRefs: [`note:${note}`] }]);
+      await db.brainMark.deleteMany({ where: { organisationId: org.id } });
+    });
+
+    it("the writes close during the step before the transaction: nothing is erased", async () => {
+      const note = await seedThing(client, org, { ownerUserId: carl });
+      onForget = async () =>
+        closeWrites(org.id, { wait: async () => undefined });
+      const answer = await eraseCarl();
+      expect(answer).toMatchObject({
+        ok: false,
+        items: [{ outcome: "failed", detail: expect.stringMatching(/paused/) }],
+      });
+      expect(await db.note.count({ where: { id: note } })).toBe(1);
+      onForget = async () => undefined;
+      await openWrites(org.id);
+      expect((await eraseCarl()).ok).toBe(true);
+    });
   });
 
   it("runs what waits for the commit after it, and never after a rollback", async () => {

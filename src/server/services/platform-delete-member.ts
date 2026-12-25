@@ -2,13 +2,15 @@ import "server-only";
 
 import type { Prisma } from "@prisma/client";
 
+import { brainFollowers } from "@/lib/access/hooks";
+import { followSoon, markThing, withAddresses } from "@/lib/access/brain-marks";
 import { eraseNeverShared, handOver, neverShared } from "@/lib/access/hand-over";
 import { writesClosed } from "@/lib/access/maintenance";
-import { accessRegistry } from "@/lib/access/registry";
+import { accessRegistry, type AccessType } from "@/lib/access/registry";
 import { db } from "@/lib/db";
 import { LAB_KEY } from "@/lib/lab";
-import { fromPrisma, isUuid, personDeletion } from "@/lib/platform-client/core/access-list";
-import { forgetMemoryMany, noteSourceRef } from "@/lib/platform/memory";
+import { fromPrisma, isUuid, personDeletion, type SqlExecutor, type ThingRef } from "@/lib/platform-client/core/access-list";
+import { forgetMemoryMany } from "@/lib/platform/memory";
 import { brainDeletionItem, type DeletionItem } from "@/server/services/platform-delete";
 
 /**
@@ -456,36 +458,59 @@ export interface PersonDeletion {
 
 const UNKNOWN = "organisation or user unknown to this Lab";
 
+/** The things of one type that go with the person, for every type The Brain follows. */
+async function goingWithThePerson(
+  sql: SqlExecutor,
+  { organisationId, userId }: PersonScope,
+): Promise<{ type: AccessType; refs: ThingRef[] }[]> {
+  const types = (Object.keys(accessRegistry.types) as AccessType[]).filter((type) => Object.hasOwn(brainFollowers, type));
+  const going = [];
+  for (const type of types) {
+    const ids = await neverShared(sql, { organisationId, type, userId });
+    if (ids.length > 0) going.push({ type, refs: ids.map((id) => ({ type, id, organisationId })) });
+  }
+  return going;
+}
+
 /**
  * Data outside the database that belongs only to this person (avatar,
  * uploads). Runs BEFORE the transaction: a failure here returns one failed
  * item and leaves the database untouched, so the platform's next run still
- * finds every id. The template has one such store: what the memory door
- * wrote into The Brain for the person's PRIVATE notes (the rows
- * `notes_private` deletes). Shared notes stay, and so do their entries.
+ * finds every id. The template has one such store: what the Lab wrote into The
+ * Brain for the things nobody but the person ever saw, of every type with a
+ * follower (src/lib/access/hooks.ts), with the parts that go with them. A mark
+ * alone would let this door answer "erased" while the text still lies there.
+ * What was shared stays, and so do its entries.
  */
 async function erasePersonalFiles(scope: PersonScope): Promise<DeletionItem[]> {
-  const privateNotes = await neverShared(fromPrisma(db), {
-    organisationId: scope.organisationId,
-    type: "note",
-    userId: scope.userId,
-  });
-  if (privateNotes.length === 0) return [];
-  const outcome = await forgetMemoryMany(
-    scope.organisationId,
-    privateNotes.map(noteSourceRef),
-  );
-  const target = "memory note:* (private notes)";
-  if (outcome.failed.length > 0) {
-    return [brainDeletionItem(target, { status: "failed", code: outcome.failed[0].code, detail: "" })];
+  const items: DeletionItem[] = [];
+  const sql = fromPrisma(db);
+  for (const { type, refs } of await goingWithThePerson(sql, scope)) {
+    const addresses = new Set<string>();
+    for (const ref of refs)
+      for (const one of await withAddresses(sql, brainFollowers, ref))
+        for (const address of one.addresses) addresses.add(address);
+    const outcome = await forgetMemoryMany(scope.organisationId, [...addresses]);
+    const target = `memory ${type}:* (private ${accessRegistry.types[type].table})`;
+    if (outcome.failed.length > 0)
+      items.push(brainDeletionItem(target, { status: "failed", code: outcome.failed[0].code, detail: "" }));
+    else if (outcome.notConfigured !== null)
+      items.push(brainDeletionItem(target, { status: "not_configured", detail: outcome.notConfigured }));
+    else if (outcome.refused.length > 0)
+      items.push(brainDeletionItem(target, { status: "refused", code: outcome.refused[0].code, detail: "" }));
+    else items.push(brainDeletionItem(target, { status: "forgotten", deleted: outcome.deleted }));
   }
-  if (outcome.notConfigured !== null) {
-    return [brainDeletionItem(target, { status: "not_configured", detail: outcome.notConfigured })];
-  }
-  if (outcome.refused.length > 0) {
-    return [brainDeletionItem(target, { status: "refused", code: outcome.refused[0].code, detail: "" })];
-  }
-  return [brainDeletionItem(target, { status: "forgotten", deleted: outcome.deleted })];
+  return items;
+}
+
+/**
+ * The same things once more, inside the transaction that erases them: something
+ * may have been written there since, and what is made from them has to follow.
+ */
+async function markWhatGoes(tx: Prisma.TransactionClient, scope: PersonScope): Promise<void> {
+  const sql = fromPrisma(tx);
+  for (const { refs } of await goingWithThePerson(sql, scope))
+    for (const ref of refs) await markThing(sql, brainFollowers, ref);
 }
 
 function planItems(outcome: "skipped", detail: string): DeletionItem[] {
@@ -552,27 +577,27 @@ export async function deletePerson(
 
   // While the organisation moves to the lists nothing may change under the run
   // (src/lib/access/maintenance.ts). A failed item: the platform asks again.
-  if (await writesClosed(scope.organisationId)) {
-    return result([
-      {
-        store: "postgres",
-        target: "all person columns",
-        action: "delete_rows",
-        itemCount: null,
-        outcome: "failed",
-        detail: "changes are paused while the organisation moves to the access lists, nothing was erased",
-      },
-    ]);
-  }
+  const paused: DeletionItem = {
+    store: "postgres",
+    target: "all person columns",
+    action: "delete_rows",
+    itemCount: null,
+    outcome: "failed",
+    detail: "changes are paused while the organisation moves to the access lists, nothing was erased",
+  };
+  if (await writesClosed(scope.organisationId)) return result([paused]);
 
   const files = await erasePersonalFiles(scope);
   if (files.some((item) => item.outcome === "failed")) return result(files);
+  // That step can take long, so the question is asked again.
+  if (await writesClosed(scope.organisationId)) return result([paused]);
 
   let items: DeletionItem[];
   try {
     items = await db.$transaction(
       async (tx) => {
         const lines: DeletionItem[] = [];
+        await markWhatGoes(tx, scope);
         for (const entry of PERSON_PLAN) {
           if (entry.treatment === "not_personal") continue;
           const count = await PERSON_EXECUTORS[entry.id](tx, scope);
@@ -617,6 +642,9 @@ export async function deletePerson(
       },
     ]);
   }
+
+  // No `withAccessTx`, so nothing follows by itself. It stands either way: the night takes the rest.
+  await followSoon(scope.organisationId.toLowerCase());
 
   // Nothing touched anywhere: this Lab never saw the person (or an earlier
   // run already erased them). Idempotent answer: everything skipped.

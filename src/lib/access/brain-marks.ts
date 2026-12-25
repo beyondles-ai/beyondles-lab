@@ -92,19 +92,19 @@ export async function markForBrain(
   );
 }
 
-type Followers = Readonly<Record<string, BrainFollower>>;
+export type Followers = Readonly<Record<string, BrainFollower>>;
 
 const keyOf = ({ type, id }: ThingRef) => `${type}\n${id}`;
 
 /**
- * Marks a thing and everything its followers name with it, with the addresses
+ * A thing and everything its followers name with it, each with its addresses,
  * read while the rows still exist.
  */
-export async function markThing(
+export async function withAddresses(
   sql: SqlExecutor,
   followers: Followers,
   ref: ThingRef,
-): Promise<void> {
+): Promise<{ ref: ThingRef; addresses: string[] }[]> {
   const { organisationId } = ref;
   const found = new Map<string, ThingRef>([[keyOf(ref), ref]]);
   // A Map hands out what is added while it is walked, so parts of parts come too.
@@ -112,12 +112,11 @@ export async function markThing(
     for (const { type, id } of (await followers[one.type]?.alsoMark?.(
       sql,
       one,
-    )) ?? [])
-      found.set(keyOf({ type, id, organisationId }), {
-        type,
-        id,
-        organisationId,
-      });
+    )) ?? []) {
+      const more = { type, id, organisationId };
+      if (!found.has(keyOf(more))) found.set(keyOf(more), more);
+    }
+  const all: { ref: ThingRef; addresses: string[] }[] = [];
   // Always in one order, so two changes at once never wait for each other in a circle.
   for (const [, one] of [...found].sort(([a], [b]) => (a < b ? -1 : 1))) {
     const follower = followers[one.type];
@@ -125,8 +124,23 @@ export async function markThing(
       throw new Error(
         `The type ${one.type} has no follower in src/lib/access/hooks.ts.`,
       );
-    await markForBrain(sql, one, await follower.addressesOf(sql, one));
+    all.push({ ref: one, addresses: await follower.addressesOf(sql, one) });
   }
+  return all;
+}
+
+/** Marks a thing with everything its followers name with it. */
+export async function markThing(
+  sql: SqlExecutor,
+  followers: Followers,
+  ref: ThingRef,
+): Promise<void> {
+  for (const { ref: one, addresses } of await withAddresses(
+    sql,
+    followers,
+    ref,
+  ))
+    await markForBrain(sql, one, addresses);
 }
 
 /** As long as this the person who clicked waits for The Brain. The rest is for the night. */
