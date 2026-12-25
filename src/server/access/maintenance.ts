@@ -29,6 +29,17 @@ const current = new AsyncLocalStorage<Note>();
 const READING =
   /^(labels|[^/]+\/[^/]+\/preview|consents\/(check|used)|things\/(summary|titles)|references\/check|owned-shared)$/;
 
+/**
+ * Does a request to this path only read? `consents/check` reads, except in a
+ * Lab that has a type made from sources: there the check also ends the open
+ * questions of a source that left (HOST-CONTRACT 9.10 step 11), and that is a
+ * write which must wait while the writes are closed.
+ */
+export function readsOnly(path: string, madeFromSources: boolean): boolean {
+  if (madeFromSources && path === "consents/check") return false;
+  return READING.test(path);
+}
+
 function maintenance(): Response {
   const message =
     "Changes are paused for a few minutes while your organisation's sharing settings are being moved. Try again in a few minutes.";
@@ -108,6 +119,8 @@ export function guarded(
   basePath: string,
   /** For routes whose proof is a key of the platform: does this request carry it? */
   bodyNamesOrganisation?: (request: Request) => boolean | Promise<boolean>,
+  /** Has the registry a type with `sources`? Then `consents/check` can write (see `readsOnly`). */
+  madeFromSources = false,
 ): RouteHandlers {
   const guard =
     (method: keyof RouteHandlers): RouteHandlers["GET"] =>
@@ -116,7 +129,7 @@ export function guarded(
         .slice(basePath.length + 1)
         .replace(/\/+$/, "");
       const note: Note = {
-        writes: method !== "GET" && !READING.test(path),
+        writes: method !== "GET" && !readsOnly(path, madeFromSources),
         closed: false,
       };
       return current.run(note, async () => {

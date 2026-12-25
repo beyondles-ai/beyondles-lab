@@ -47,7 +47,14 @@ export const accessRoutes: Record<
   RouteHandlers
 > = {
   all: guarded(routes.all, "/api/access"),
-  service: guarded(routes.service, "/api/platform/access"),
+  service: guarded(
+    routes.service,
+    "/api/platform/access",
+    undefined,
+    Object.values(accessRegistry.types).some(
+      (type) => type.sources !== undefined,
+    ),
+  ),
   offboarding: guarded(
     routes.offboarding,
     "/api/platform/offboarding",

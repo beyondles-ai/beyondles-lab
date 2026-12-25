@@ -127,6 +127,12 @@ The writes stay closed from step 3 to step 7, and every write of the
 organisation answers `503 maintenance` meanwhile. Announce the pause with all of
 these steps in it.
 
+Routes that only read go on answering during the pause (`readsOnly` in
+`src/server/access/maintenance.ts`). In a Lab with a type made from `sources`,
+`consents/check` is no such route: there it also ends the open questions of a
+source that left, so it waits like every other write. The guard sees that from
+the registry; nothing has to be set.
+
 1. **Rehearse.** `migrate --dry-run`, then `migrate`: the old code goes on
    working and does not read the lists. Repeat it as often as you like. Read the
    report: every difference is either a mistake in the map or a line for the
