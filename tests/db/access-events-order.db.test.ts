@@ -323,14 +323,18 @@ describe.skipIf(!url)(
           headers: { "x-api-key": KEYS.reassign },
           body: JSON.stringify({ ...ids, ...more }),
         });
-        return (
-          await offboarding.POST(request, {
-            params: Promise.resolve({ path: [path] }),
-          })
-        ).status;
+        const response = await offboarding.POST(request, {
+          params: Promise.resolve({ path: [path] }),
+        });
+        const { error } = (await response.json()) as {
+          error?: { code: string };
+        };
+        return error?.code ?? response.status;
       };
-      // Handing over before the list was made: there is nothing on it, so nothing is handed over, and the case stays open.
-      expect(await step("execute", { successorUserId: ben })).toBe(200);
+      // Handing over before the list was made is refused: an empty list would look like "nothing to do" (24o).
+      expect(await step("execute", { successorUserId: ben })).toBe(
+        "INVENTORY_REQUIRED",
+      );
       expect(
         (await db.note.findUniqueOrThrow({ where: { id: shared } }))
           .ownerUserId,

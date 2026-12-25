@@ -592,6 +592,38 @@ describe.skipIf(!url)("the access routes", () => {
       ).toMatchObject({ status: 503 });
     });
 
+    it("the history of the Beyondles Suite gets the titles its administrator sees himself, nobody else any", async () => {
+      const [seen, hidden] = [
+        await note({
+          title: "Seen by the admin",
+          entries: [[`user:${admin}`, "see"]],
+        }),
+        await note({ title: "Not for the admin" }),
+      ];
+      const refs = {
+        refs: [seen, hidden, randomUUID()].map((id) => ({ type: "note", id })),
+      };
+      const ask = (claims: Partial<TestClaims>) =>
+        serve("POST", "things/titles", refs, bearer(claims));
+      const answer = await ask({ cp: "suite", sub: admin });
+      expect(answer).toMatchObject({
+        status: 200,
+        data: {
+          items: [{ type: "note", id: seen, title: "Seen by the admin" }],
+        },
+      });
+      expect(answer.text).not.toContain(hidden);
+      expect(await ask({ cp: "suite", sub: anna })).toMatchObject({
+        status: 403,
+        code: "FORBIDDEN",
+      });
+      expect(await ask({ sub: admin })).toMatchObject({
+        status: 403,
+        code: "CALLER_NOT_ALLOWED",
+      });
+      expect(await ask({ cp: "suite" })).toMatchObject({ status: 401 });
+    });
+
     it("the two keys of the platform open their own routes only", async () => {
       await db.jobRun.deleteMany({
         where: { name: { startsWith: "access-" } },
@@ -828,6 +860,16 @@ describe.skipIf(!url)("the access routes", () => {
             "things/summary",
             { userId: anna, usedBy: [] },
             bearer({}),
+          )
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await serve(
+            "POST",
+            "things/titles",
+            { refs: [] },
+            bearer({ cp: "suite", sub: admin }),
           )
         ).status,
       ).toBe(200);

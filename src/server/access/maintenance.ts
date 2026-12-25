@@ -19,18 +19,6 @@ import type {
  * asked. A request without a proof gets its 401 or 403 as always and learns
  * nothing about the organisation.
  */
-/**
- * One method of a catch-all route file (`[...path]/route.ts`). Next.js always
- * hands in the context and its build refuses a handler that calls it optional,
- * as the shared one does (`next build` checks this, `npm run typecheck` alone
- * does not).
- */
-export type PathHandler = (
-  request: Request,
-  context: { params: Promise<{ path: string[] }> },
-) => Promise<Response>;
-export type PathHandlers = Record<keyof RouteHandlers, PathHandler>;
-
 interface Note {
   writes: boolean;
   closed: boolean;
@@ -39,7 +27,7 @@ const current = new AsyncLocalStorage<Note>();
 
 /** POST routes that only read. Everything else that is no GET writes. */
 const READING =
-  /^(labels|[^/]+\/[^/]+\/preview|consents\/(check|used)|things\/summary|references\/check|owned-shared)$/;
+  /^(labels|[^/]+\/[^/]+\/preview|consents\/(check|used)|things\/(summary|titles)|references\/check|owned-shared)$/;
 
 function maintenance(): Response {
   const message =
@@ -120,9 +108,9 @@ export function guarded(
   basePath: string,
   /** For routes whose proof is a key of the platform: does this request carry it? */
   bodyNamesOrganisation?: (request: Request) => boolean | Promise<boolean>,
-): PathHandlers {
+): RouteHandlers {
   const guard =
-    (method: keyof RouteHandlers): PathHandler =>
+    (method: keyof RouteHandlers): RouteHandlers["GET"] =>
     async (request, context) => {
       const path = new URL(request.url).pathname
         .slice(basePath.length + 1)
