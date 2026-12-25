@@ -1,12 +1,17 @@
 import "server-only";
 
+import { withAccessTx } from "@/lib/access/executor";
 import { writesClosed } from "@/lib/access/maintenance";
+import { accessPlatform } from "@/lib/access/platform";
+import { accessRegistry } from "@/lib/access/registry";
+import { db } from "@/lib/db";
 import {
   AccessUnavailableError,
+  type AudienceSources,
   type LogEntry,
   type PendingSources,
 } from "@/lib/platform-client/core/access-list";
-import { callerOfPerson } from "@/lib/platform/access";
+import { callerOfPerson, organisationHasProduct } from "@/lib/platform/access";
 
 /** What the access routes and the outbox loop share: the same object in both (HOST-CONTRACT 9.1, 9.6). */
 
@@ -26,4 +31,35 @@ export const pendingSources: PendingSources = {
       throw new AccessUnavailableError("Writes are closed.");
     return callerOfPerson(organisationId, userId);
   },
+};
+
+/**
+ * For "who may still see this" when nobody is asking: a mail, an assignment, a
+ * stored job (contract 24x.21). Used through `src/lib/access/people.ts` only. A
+ * Lab with groups of its own adds `membersOf`; without it nobody knows who is
+ * in them, and such an answer is "unknown".
+ */
+export const audienceSources: AudienceSources = {
+  registry: accessRegistry,
+  transaction: (work) => withAccessTx((sql) => work(sql)),
+  callerOf: (organisationId, userId) => callerOfPerson(organisationId, userId),
+  // Read at every question: the client belongs to the settings of the door.
+  get platform() {
+    return accessPlatform();
+  },
+  /** A company key only. A personal key acts as its person, so the person is asked about. */
+  async keyIsLive(organisationId, keyId) {
+    const live = await db.apiKey.count({
+      where: {
+        id: keyId,
+        organisationId,
+        kind: "WORKER",
+        revokedAt: null,
+        frozenAt: null,
+      },
+    });
+    return live > 0;
+  },
+  organisationHasProduct,
+  log: accessLog,
 };

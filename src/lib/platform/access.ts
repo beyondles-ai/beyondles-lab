@@ -7,6 +7,7 @@ import {
   callerFromClaims,
   keyPrincipals,
   principalsOf,
+  servicePrincipals,
   type Caller,
   type PersonAndProduct,
   type PrincipalsMode,
@@ -325,7 +326,20 @@ export async function getOnBehalfAccessContext(input: {
  * `Caller` with one of the three functions below, never by hand. The context
  * above and the caller stand side by side until every service reads the caller.
  */
-const CALLER_OPTIONS = { productKey: LAB_KEY, labPrincipals, adminLikeGroups: ADMIN_LIKE_GROUPS } as const;
+export const CALLER_OPTIONS: Pick<
+  RunPrincipalsOptions,
+  "productKey" | "labPrincipals" | "adminLikeGroups" | "oldSightWithoutPerson"
+> = {
+  productKey: LAB_KEY,
+  labPrincipals,
+  adminLikeGroups: ADMIN_LIKE_GROUPS,
+  // Another product that asks with a classic token and without a person sees what stands on the
+  // list for that product (`svc:<product>`), and no company things. A Lab that other products read
+  // that way today switches the old sight on here, until the last step of the access lists
+  // (contract 24m.8, 24x.11). It is code of this file: no request and no setting reaches it, and
+  // the leak suite takes the same constant.
+  //   oldSightWithoutPerson: true,
+};
 
 /**
  * A person: `session` only for the Suite cookie, `key` for a personal key,
@@ -382,6 +396,27 @@ export async function callerOfPerson(
   return null;
 }
 
+/**
+ * This product at work, with nobody behind it: a nightly job, a sweep. It sees
+ * what stands on a list for `svc:<this lab>` and no company things. It takes no
+ * person, principal or scope, so nobody can widen it, and no route, page or
+ * action may use it (tests/unit/access-people.test.ts).
+ *
+ * A job that has to read across all lists does not need a caller but a named
+ * read with its reason (`src/server/access-unfiltered.ts`, contract 24x.10).
+ */
+export function ownJobCaller(organisationId: string): Caller {
+  return servicePrincipals(LAB_KEY, organisationId);
+}
+
+/** Is this Lab released for the organisation? Remembered for a moment. Throws when nobody could tell. */
+export async function organisationHasProduct(organisationId: string): Promise<boolean> {
+  const release = await checkLabReleased(organisationId, { localMode: localFallbackAllowed() });
+  if (release.ok) return true;
+  if (release.status === 403) return false;
+  throw new AccessUnavailableError(release.message);
+}
+
 /** The two questions behind a token, both remembered for 60 s. Throws on doubt, never guesses. */
 const PERSON_AND_PRODUCT: PersonAndProduct = {
   async person(organisationId, userId, issuedAt) {
@@ -390,12 +425,7 @@ const PERSON_AND_PRODUCT: PersonAndProduct = {
     if (verdict.code === "KEY_CHECK_UNAVAILABLE") throw new AccessUnavailableError();
     throw new AccessRefusedError(verdict.code);
   },
-  async organisationHasProduct(organisationId) {
-    const release = await checkLabReleased(organisationId, { localMode: localFallbackAllowed() });
-    if (release.ok) return true;
-    if (release.status === 403) return false;
-    throw new AccessUnavailableError(release.message);
-  },
+  organisationHasProduct,
 };
 
 /** The container rule for somebody who sees nothing by it: no person, no role, no collection. */
