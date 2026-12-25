@@ -14,6 +14,12 @@ import {
  * Every table named here has the access fields of migration 0004, and only the
  * shared package writes them (`writeAccess`, `reconcileAccess`). A mistake in
  * this file throws when the module loads.
+ *
+ * A Lab WITHOUT ANY LISTED TYPE (only settings, events or counts) keeps this
+ * file and writes `types: {}`, `export type AccessType = string;` and an empty
+ * `SHARED_BEFORE_THE_LISTS`. Not `keyof` of the empty registry: that is `never`,
+ * and no value fits it. The frame files compile over this form, and the Lab
+ * shows no trash (tests/unit/no-types.test.ts).
  */
 
 /** Nothing of an outsider and nothing scheduled hangs on a note or a section. */
