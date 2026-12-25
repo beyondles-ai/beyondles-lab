@@ -4,11 +4,15 @@ import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
-const upsert = vi.hoisted(() => vi.fn(async (_args: unknown) => ({})));
+const upsert = vi.hoisted(() =>
+  vi.fn<(args: unknown) => Promise<unknown>>(async () => ({})),
+);
 vi.mock("@/lib/db", () => ({ db: { jobRun: { upsert } } }));
 const purge = vi.hoisted(() => vi.fn());
 vi.mock("@/server/jobs/access-purge", () => ({ accessPurgeJob: purge }));
-const reported = vi.hoisted(() => vi.fn(async (_result: unknown) => undefined));
+const reported = vi.hoisted(() =>
+  vi.fn<(result: unknown) => Promise<void>>(async () => undefined),
+);
 vi.mock("@/server/jobs/alert", async (original) => ({
   ...(await original<typeof import("@/server/jobs/alert")>()),
   reportJobRun: reported,
