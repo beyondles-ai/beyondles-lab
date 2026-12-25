@@ -53,8 +53,10 @@ const { ORG1, ORG2, callerOf, leakActors, leakCast } =
   await import("../access-kit/actors");
 const rule = await import("@/lib/platform-client/core/access-list");
 const { accessRegistry } = await import("@/lib/access/registry");
-const { labPrincipals, ADMIN_LIKE_GROUPS } =
-  await import("@/lib/access/lab-principals");
+// The options the doors of this Lab use, so test and product cannot differ.
+const { CALLER_OPTIONS } = await import("@/lib/platform/access");
+const { labPrincipals, adminLikeGroups, oldSightWithoutPerson } =
+  CALLER_OPTIONS;
 const { db } = await import("@/lib/db");
 const { onBehalfScopes } = await import("@/lib/scopes");
 const { FUNCTIONS } = await import("@/server/functions.manifest");
@@ -133,7 +135,8 @@ describe.skipIf(!url)("nobody learns of a thing he may not see", () => {
         exclusions: ACCESS_EXCLUSIONS,
         fallback: SCOPE_FALLBACK,
         labPrincipals: labPrincipals as never,
-        adminLikeGroups: ADMIN_LIKE_GROUPS,
+        adminLikeGroups,
+        oldSightWithoutPerson,
         skip:
           machines === "mcp"
             ? withoutTool.map((fn) => ({ fn, reason: NO_TOOL }))
@@ -188,7 +191,8 @@ describe.skipIf(!url)("nobody learns of a thing he may not see", () => {
         const caller = await callerOf(rule as never, cast, actor, {
           productKey: "examplelab",
           labPrincipals: labPrincipals as never,
-          adminLikeGroups: ADMIN_LIKE_GROUPS,
+          adminLikeGroups,
+          oldSightWithoutPerson,
           coveredCapability: (org, capability, starter) =>
             world.database(org)((tx) =>
               rule.coveredCapability(
