@@ -1,6 +1,6 @@
 import "server-only";
 
-import { cameByToken, saveIfStill } from "@/lib/access/load";
+import { cameByToken, showIfStill } from "@/lib/access/load";
 import type { Actor } from "@/lib/actor";
 import { complete } from "@/lib/platform/llm";
 import { ServiceError } from "@/lib/service-errors";
@@ -61,14 +61,13 @@ export async function summariseNote(
   });
   if (answer.ok && answer.text.trim() !== "") {
     const summary = answer.text.trim();
-    return saveIfStill(
+    return showIfStill(
       actor.caller,
       "note",
       note.id,
       "use",
-      async () => ({ id: note.id, summary }),
+      { id: note.id, summary },
       {
-        savesNothing: true,
         fromToken: cameByToken(actor),
         what: "summary",
         also: sections.map(({ id }) => ({

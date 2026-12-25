@@ -16,7 +16,6 @@ import {
   callerOfPerson,
   companyKeyCaller,
   getApiKeyAccessContext,
-  personCaller,
 } from "@/lib/platform/access";
 import { door } from "@/lib/platform/door";
 import { audienceSources } from "@/server/access/sources";
@@ -103,18 +102,14 @@ export async function callerOfStored(
   if (key.kind === "WORKER")
     return companyKeyCaller({ id, organisationId, scopes });
 
-  const access = await getApiKeyAccessContext({
-    keyId: id,
-    kind: "user",
+  if (key.createdByUserId === null) return null;
+  // As of the day the key was made: a token floor of its person above that ends the key.
+  const his = await callerOfPerson(
     organisationId,
-    createdByUserId: key.createdByUserId,
-    mintedAt: key.createdAt,
-  });
-  if (access.ok)
-    return personCaller(access.context, { mode: "key", keyId: id, scopes });
-  if (access.reason === "KEY_CHECK_UNAVAILABLE")
-    throw new AccessUnavailableError();
-  return null;
+    key.createdByUserId,
+    key.createdAt,
+  );
+  return his === null ? null : { ...his, keyId: id, scopes: [...scopes] };
 }
 
 /* ------------------------------------------------- the same caller, asked again */
@@ -167,7 +162,7 @@ async function askPlatformNow(
 }
 
 /**
- * Is whoever stood behind this caller still there? For `saveIfStill` alone. The
+ * Is whoever stood behind this caller still there? For `saveIfStill` and `showIfStill` alone. The
  * answer never replaces the old caller: built from the person it could carry the
  * admin roles a chat must not have, so both have to reach the level.
  *
@@ -200,24 +195,21 @@ export async function askedAgain(
   if (person === null)
     return (await hasProduct(organisationId)) ? caller : null;
 
-  const access = await getApiKeyAccessContext({
+  const now = await callerOfPerson(organisationId, person);
+  if (now !== null) return withPrincipals(caller, now.principals);
+  if (caller.callerKind !== "run") return null;
+  // As at the door (contract 3.4): what a capability got by name outlives its owner's access to
+  // this Lab, but not his membership.
+  const why = await getApiKeyAccessContext({
     keyId: "",
     kind: "user",
     organisationId,
     createdByUserId: person,
     mintedAt: new Date(),
   });
-  if (access.ok) {
-    const now = await personCaller(access.context, { mode: "token" });
-    return withPrincipals(caller, now.principals);
-  }
-  if (access.reason === "KEY_CHECK_UNAVAILABLE")
-    throw new AccessUnavailableError();
-  // As at the door (contract 3.4): what a capability got by name outlives its owner's access to this Lab.
-  if (caller.callerKind === "run" && access.reason === "KEY_OWNER_NO_ACCESS")
-    return {
-      ...caller,
-      principals: caller.principals.filter((one) => kindOf(one) === "cap"),
-    };
-  return null;
+  if (why.ok || why.reason !== "KEY_OWNER_NO_ACCESS") return null;
+  return {
+    ...caller,
+    principals: caller.principals.filter((one) => kindOf(one) === "cap"),
+  };
 }

@@ -16,6 +16,7 @@ import {
   recordWithheld,
   type Caller,
   type Level,
+  type LevelNow,
   type LoadedThing,
   type MinLevel,
   type SqlExecutor,
@@ -77,11 +78,7 @@ export async function requireThing(
 
 /* ---------------------------------------------------- after a slow or paid call */
 
-export interface SaveIfStillOptions {
-  /** `accessVersion` of the thing at the start; `listChanged` tells whether its list was touched since. */
-  seenVersion?: number;
-  /** `work` only hands out an answer. Then the pause is not asked: reading goes on. */
-  savesNothing?: boolean;
+export interface IfStillOptions {
   /** The caller came with a token of the platform: `cameByToken(actor)`. Its key id is not one of this Lab. */
   fromToken?: boolean;
   /** One word for the line of the protocol, like `summary`: never a part of the result. */
@@ -89,6 +86,17 @@ export interface SaveIfStillOptions {
   /** Everything else whose content went into the call. Judged like the first, in the same transaction. */
   also?: readonly { type: AccessType; id: string; min: MinLevel }[];
 }
+
+export interface SaveIfStillOptions extends IfStillOptions {
+  /** `accessVersion` of the thing at the start; `listChanged` tells whether its list was touched since. */
+  seenVersion?: number;
+}
+
+type Work<T> = (
+  sql: SqlExecutor,
+  now: { level: Level; listChanged: boolean },
+  tx: Prisma.TransactionClient,
+) => Promise<T>;
 
 /** For `fromToken`: a token of another product, or a Beyondles key, which this Lab exchanges for one. */
 export function cameByToken(
@@ -98,9 +106,9 @@ export function cameByToken(
 }
 
 /**
- * After a slow or paid call, before its result is saved, sent or shown (Dev
- * #453, contract 24x.19 and 24y.7). In between somebody may have been taken off
- * the list, or have left. One function, so that no half of it is forgotten:
+ * After a slow or paid call, before its result is saved or sent (Dev #453,
+ * contract 24x.19 and 24y.7). In between somebody may have been taken off the
+ * list, or have left. One function, so that no half of it is forgotten:
  *
  * 1. Outside every transaction: is the person still here, is the key still
  *    alive, and are the writes still open?
@@ -114,52 +122,72 @@ export function cameByToken(
  * protocol of the thing gets one line without a title. Nobody can tell, or the
  * writes closed meanwhile: 503. In every case `work` did not run.
  */
-export async function saveIfStill<T>(
+export function saveIfStill<T>(
   caller: Caller,
   type: AccessType,
   id: string,
   min: MinLevel,
-  work: (
-    sql: SqlExecutor,
-    now: { level: Level; listChanged: boolean },
-    tx: Prisma.TransactionClient,
-  ) => Promise<T>,
+  work: Work<T>,
   options: SaveIfStillOptions = {},
+): Promise<T> {
+  return ifStill(caller, { type, id, min }, work, options, assertWritesOpen);
+}
+
+/**
+ * The same before an answer that is stored nowhere is shown. Reading goes on
+ * while the writes are closed, so the pause is not asked. It takes the finished
+ * answer and no function: nothing can be written here, and the pause check
+ * (tests/support/pause-check.ts) does not take it for a guard.
+ */
+export function showIfStill<T>(
+  caller: Caller,
+  type: AccessType,
+  id: string,
+  min: MinLevel,
+  answer: T,
+  options: IfStillOptions = {},
+): Promise<T> {
+  return ifStill(caller, { type, id, min }, async () => answer, options);
+}
+
+async function ifStill<T>(
+  caller: Caller,
+  thing: { type: AccessType; id: string; min: MinLevel },
+  work: Work<T>,
+  options: SaveIfStillOptions,
+  writesOpen?: (organisationId: string) => Promise<void>,
 ): Promise<T> {
   const { organisationId } = caller;
   const now = await askedAgain(caller, options.fromToken === true);
-  if (options.savesNothing !== true) await assertWritesOpen(organisationId);
+  await writesOpen?.(organisationId);
 
-  const ref: ThingRef = { type, id, organisationId };
-  const asked = [
-    { ref, min, seenVersion: options.seenVersion },
-    ...(options.also ?? []).map((one) => ({
-      ref: { type: one.type, id: one.id, organisationId },
-      min: one.min,
-      seenVersion: undefined,
-    })),
-  ];
+  const asked = [thing, ...(options.also ?? [])].map((one, index) => ({
+    ref: { type: one.type, id: one.id, organisationId },
+    min: one.min,
+    seenVersion: index === 0 ? options.seenVersion : undefined,
+  }));
   let refusal: ServiceError | null = null;
   try {
     return await withAccessTx(async (sql, tx) => {
       const judge = (question: (typeof asked)[number]) =>
         levelNow(sql, accessRegistry, { ...question, caller, now });
-      for (const container of await containersOf(
+      const containers = await containersOf(
         sql,
         asked.map((one) => one.ref),
-      ))
-        await judge({ ref: container, min: "see", seenVersion: undefined });
+      );
+      // Only for the lock. What the answer says about a container alone is not asked here.
+      for (const ref of containers)
+        await judge({ ref, min: "see", seenVersion: undefined });
 
-      const answers = new Map<unknown, Awaited<ReturnType<typeof judge>>>();
+      const answers = new Map<object, LevelNow>();
       for (const one of [...asked].sort((a, b) => lockOrder(a.ref, b.ref)))
         answers.set(one, await judge(one));
 
-      const [first] = asked;
-      const main = answers.get(first);
+      const main = answers.get(asked[0]);
       const refused = [...answers.values()].flatMap((one) =>
         one.ok ? [] : [one.status],
       );
-      if (main === undefined || !main.ok || refused.length > 0) {
+      if (!main?.ok || refused.length > 0) {
         // Which of the things was the reason is said nowhere.
         refusal = refused.includes(404)
           ? new ServiceError("not_found", "Not found.")
@@ -177,7 +205,7 @@ export async function saveIfStill<T>(
     });
   } catch (error) {
     if (refusal !== null && error === refusal)
-      await noteWithheld(ref, caller, options.what ?? "result");
+      await noteWithheld(asked[0].ref, caller, options.what ?? "result");
     throw error;
   }
 }
