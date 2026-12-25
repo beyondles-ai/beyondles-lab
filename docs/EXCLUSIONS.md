@@ -34,6 +34,6 @@ Every function of this Lab is reachable through the screen, REST `/api/v1` and t
 | `platform-export` | Tenant export, called by the platform through /api/platform/export. |
 | `platform-delete` | Tenant deletion, called by the platform through /api/platform/organisation. |
 | `platform-delete-member` | Person deletion, called by the platform through /api/platform/member. |
-| `platform-reassign` | Owner hand-over, called by the platform through /api/platform/reassign-owner. |
+| `platform-reassign` | Owner hand-over, called by the platform through /api/platform/reassign-owner until this Lab is on access lists there. |
 | `platform-notifications` | Notification bell: same-origin proxy to the platform notification door, person token from the session cookie. |
 | `dismissNewKeyAction` | Removes the one-time cookie that shows a new key; no data changes. |

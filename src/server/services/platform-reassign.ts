@@ -9,6 +9,12 @@ import { assertWritesOpen } from "@/lib/access/maintenance";
  * organisation, the platform asks every product to hand over what that person
  * owns (`POST /api/platform/reassign-owner`).
  *
+ * The platform asks this way only while the product is not marked as moved to
+ * the access lists (`access_model = 'legacy'`). Afterwards a departure is a
+ * case with `/api/platform/offboarding`, which hands over what was shared and
+ * locks what only the person saw. This call hands over everything, so the
+ * platform never sends it to a product on lists, with or without a case.
+ *
  * In ONE transaction:
  *  - every note and every section of the organisation owned by `fromUserId`
  *    goes to `toUserId` through the shared package (`handOver`), so the derived

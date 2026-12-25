@@ -13,6 +13,10 @@ import { reassignOwner, UNCHANGED_REASSIGNED } from "@/server/services/platform-
  * and then asks EVERY product to hand over what the person owns
  * (`src/server/services/platform-reassign.ts`).
  *
+ * Only a product whose `access_model` at the platform is still `legacy` gets
+ * this call. A product on the access lists gets the steps of
+ * `/api/platform/offboarding/*` instead, with the same key, and never this one.
+ *
  * Rules:
  *  - security boundary is `X-API-Key` against `PLATFORM_REASSIGN_KEY`, constant
  *    time; its OWN key, never the export key (this route changes ownership and

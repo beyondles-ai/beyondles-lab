@@ -1452,6 +1452,18 @@ ONE fixed, named place here, used the same way by every Lab and controlled by
 `npm run check:frame`. Where a security rule is stricter, the stricter rule
 wins and the case is listed in section 8.
 
+**Which call a departure makes.** While `products.access_model` of the Lab at
+the platform is `legacy`, a departure calls `POST /api/platform/reassign-owner`.
+From `lists` on the platform never sends that call, with or without a case: it
+would hand over the private things too. It then asks
+`/api/platform/offboarding/*` (`inventory`, `execute`, `reinstate`), and the
+Lab erases by itself what was locked 30 days before.
+`execute` before a whole `inventory` answers `409 INVENTORY_REQUIRED` and does
+nothing; the platform then asks for the inventory again. Both ways use
+`PLATFORM_REASSIGN_KEY`. Without it a Lab on lists is not asked, and every
+departure stays open with `no_reassign_key`, so the key is set before the
+switch.
+
 **Hand-over with the same person.** `POST /api/platform/reassign-owner` with
 `fromUserId` equal to `toUserId` (any case) answers `200` with
 `{ reassigned: UNCHANGED_REASSIGNED, revokedApiKeys: 0, unchanged: true }`

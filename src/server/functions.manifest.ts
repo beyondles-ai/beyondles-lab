@@ -402,7 +402,7 @@ export const FRAME_SERVICES: FrameServices = {
   "platform-delete-member":
     "Person deletion, called by the platform through /api/platform/member.",
   "platform-reassign":
-    "Owner hand-over, called by the platform through /api/platform/reassign-owner.",
+    "Owner hand-over, called by the platform through /api/platform/reassign-owner until this Lab is on access lists there.",
   "platform-notifications":
     "Notification bell: same-origin proxy to the platform notification door, person token from the session cookie.",
 };
