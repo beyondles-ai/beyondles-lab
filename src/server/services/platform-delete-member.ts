@@ -3,7 +3,8 @@ import "server-only";
 import type { Prisma } from "@prisma/client";
 
 import { brainFollowers } from "@/lib/access/hooks";
-import { followSoon, markThing, withAddresses } from "@/lib/access/brain-marks";
+import { forgetErased } from "@/lib/access/brain-follow";
+import { markThing, withAddresses } from "@/lib/access/brain-marks";
 import { eraseNeverShared, handOver, neverShared } from "@/lib/access/hand-over";
 import { writesClosed } from "@/lib/access/maintenance";
 import { accessRegistry, type AccessType } from "@/lib/access/registry";
@@ -458,6 +459,15 @@ export interface PersonDeletion {
 
 const UNKNOWN = "organisation or user unknown to this Lab";
 
+const notForgotten = (target: string, detail: string): DeletionItem => ({
+  store: "brain",
+  target,
+  action: "forget",
+  itemCount: null,
+  outcome: "failed",
+  detail,
+});
+
 /** The things of one type that go with the person, for every type The Brain follows. */
 async function goingWithThePerson(
   sql: SqlExecutor,
@@ -481,19 +491,27 @@ async function goingWithThePerson(
  * follower (src/lib/access/hooks.ts), with the parts that go with them. A mark
  * alone would let this door answer "erased" while the text still lies there.
  * What was shared stays, and so do its entries.
+ *
+ * Not configured is "nothing there" only in a Lab that never writes. In one that
+ * does, a setting got lost and nobody can forget: then the item is failed.
  */
 async function erasePersonalFiles(scope: PersonScope): Promise<DeletionItem[]> {
   const items: DeletionItem[] = [];
   const sql = fromPrisma(db);
   for (const { type, refs } of await goingWithThePerson(sql, scope)) {
     const addresses = new Set<string>();
+    let writes = false;
     for (const ref of refs)
-      for (const one of await withAddresses(sql, brainFollowers, ref))
+      for (const one of await withAddresses(sql, brainFollowers, ref)) {
         for (const address of one.addresses) addresses.add(address);
+        writes ||= brainFollowers[one.ref.type]?.entriesOf !== undefined;
+      }
     const outcome = await forgetMemoryMany(scope.organisationId, [...addresses]);
     const target = `memory ${type}:* (private ${accessRegistry.types[type].table})`;
     if (outcome.failed.length > 0)
       items.push(brainDeletionItem(target, { status: "failed", code: outcome.failed[0].code, detail: "" }));
+    else if (outcome.notConfigured !== null && writes)
+      items.push(notForgotten(target, `${outcome.notConfigured} This Lab writes there, so nothing was erased.`));
     else if (outcome.notConfigured !== null)
       items.push(brainDeletionItem(target, { status: "not_configured", detail: outcome.notConfigured }));
     else if (outcome.refused.length > 0)
@@ -507,10 +525,28 @@ async function erasePersonalFiles(scope: PersonScope): Promise<DeletionItem[]> {
  * The same things once more, inside the transaction that erases them: something
  * may have been written there since, and what is made from them has to follow.
  */
-async function markWhatGoes(tx: Prisma.TransactionClient, scope: PersonScope): Promise<void> {
+async function markWhatGoes(tx: Prisma.TransactionClient, scope: PersonScope): Promise<ThingRef[]> {
   const sql = fromPrisma(tx);
+  const marked: ThingRef[] = [];
   for (const { refs } of await goingWithThePerson(sql, scope))
-    for (const ref of refs) await markThing(sql, brainFollowers, ref);
+    for (const ref of refs) marked.push(...(await markThing(sql, brainFollowers, ref)));
+  return marked;
+}
+
+/**
+ * After the commit, and in every repeated run: is something of what was erased
+ * still in The Brain? The rows are gone, so only the marks know. `null` = no.
+ */
+async function stillInTheBrain({ organisationId }: PersonScope, marked: readonly ThingRef[]): Promise<DeletionItem | null> {
+  const item = (detail: string) => notForgotten("memory of what was erased", `the rows are erased, but ${detail}, ask again in a few minutes`);
+  try {
+    const open = await forgetErased(organisationId, marked);
+    if (open === 0) return null;
+    return item(`The Brain has not forgotten ${open} of them yet`);
+  } catch (error) {
+    console.error(`[platform/delete-member] marks=unread reason=${error instanceof Error ? error.name : "unknown"}`);
+    return item("nobody could tell whether The Brain has forgotten them");
+  }
 }
 
 function planItems(outcome: "skipped", detail: string): DeletionItem[] {
@@ -593,11 +629,12 @@ export async function deletePerson(
   if (await writesClosed(scope.organisationId)) return result([paused]);
 
   let items: DeletionItem[];
+  let marked: ThingRef[] = [];
   try {
     items = await db.$transaction(
       async (tx) => {
         const lines: DeletionItem[] = [];
-        await markWhatGoes(tx, scope);
+        marked = await markWhatGoes(tx, scope);
         for (const entry of PERSON_PLAN) {
           if (entry.treatment === "not_personal") continue;
           const count = await PERSON_EXECUTORS[entry.id](tx, scope);
@@ -643,16 +680,17 @@ export async function deletePerson(
     ]);
   }
 
-  // No `withAccessTx`, so nothing follows by itself. It stands either way: the night takes the rest.
-  await followSoon(scope.organisationId.toLowerCase());
+  // No `withAccessTx`, so nothing follows by itself. The erasure stands either way and the night
+  // takes the rest, but until The Brain has forgotten this door does not say "done".
+  const left = await stillInTheBrain(scope, marked);
 
   // Nothing touched anywhere: this Lab never saw the person (or an earlier
   // run already erased them). Idempotent answer: everything skipped.
   if (items.every((item) => item.itemCount === 0)) {
-    return result(planItems("skipped", UNKNOWN));
+    return result([...planItems("skipped", UNKNOWN), ...(left === null ? [] : [left])]);
   }
 
-  items.push(...files);
+  items.push(...files, ...(left === null ? [] : [left]));
   const summary = items
     .map((item) => `${item.target}=${item.itemCount ?? "?"}`)
     .join(" ");

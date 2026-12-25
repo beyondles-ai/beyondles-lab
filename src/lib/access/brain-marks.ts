@@ -158,18 +158,16 @@ export async function withAddresses(
   return all;
 }
 
-/** Marks a thing with everything its followers name with it. */
+/** Marks a thing with everything its followers name with it, and says what that was. */
 export async function markThing(
   sql: SqlExecutor,
   followers: Followers,
   ref: ThingRef,
-): Promise<void> {
-  for (const { ref: one, addresses } of await withAddresses(
-    sql,
-    followers,
-    ref,
-  ))
+): Promise<ThingRef[]> {
+  const all = await withAddresses(sql, followers, ref);
+  for (const { ref: one, addresses } of all)
     await markForBrain(sql, one, addresses);
+  return all.map((one) => one.ref);
 }
 
 /** As long as this the person who clicked waits for The Brain. The rest is for the night. */

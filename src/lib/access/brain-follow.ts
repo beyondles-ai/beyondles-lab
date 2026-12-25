@@ -4,6 +4,8 @@ import { randomUUID } from "node:crypto";
 
 import {
   MARKS_OF_THINGS,
+  followSoon,
+  markForBrain,
   type BrainEntry,
   type BrainFollower,
 } from "@/lib/access/brain-marks";
@@ -11,7 +13,7 @@ import { brainTargetOf, brainTargetOfAll } from "@/lib/access/brain-target";
 import { withAccessTx } from "@/lib/access/executor";
 import { brainFollowers } from "@/lib/access/hooks";
 import { closedOrganisationIds } from "@/lib/access/jobs-wait";
-import { accessRegistry } from "@/lib/access/registry";
+import { accessRegistry, type AccessType } from "@/lib/access/registry";
 import {
   BrainClientError,
   brainOnBehalfCredentials,
@@ -526,6 +528,85 @@ export async function followMarks(
     }
   }
   return { ...count, ...(await marks.left(organisationId)) };
+}
+
+/**
+ * The marks of an organisation behind which nothing is any more: the thing of
+ * this Lab, or one of those something was made from, is erased. Only of what
+ * this Lab writes; of the rest there is no text in The Brain.
+ */
+async function marksOfErased(
+  sql: SqlExecutor,
+  organisationId: string,
+): Promise<ThingRef[]> {
+  const found: ThingRef[] = [];
+  const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
+  for (const [type, follower] of Object.entries(brainFollowers)) {
+    if (follower.entriesOf === undefined) continue;
+    const declared = Object.hasOwn(accessRegistry.types, type)
+      ? accessRegistry.types[type as AccessType]
+      : null;
+    const id =
+      declared?.idType === "uuid" ? "m.object_id::uuid" : "m.object_id";
+    const rows = await sql.query<{ id: string }>(
+      `SELECT m.object_id AS id FROM brain_marks AS m
+        WHERE m.organisation_id = $1 AND m.object_type = $2${
+          declared === null
+            ? ""
+            : ` AND NOT EXISTS (SELECT 1 FROM ${quoted(declared.table)} AS t WHERE t.${quoted(declared.columns.id)} = ${id})`
+        }`,
+      [organisationId, type],
+    );
+    for (const row of rows) {
+      const ref = { type, id: row.id, organisationId };
+      if (declared === null && !(await madeFromErased(sql, ref, follower)))
+        continue;
+      found.push(ref);
+    }
+  }
+  return found;
+}
+
+async function madeFromErased(
+  sql: SqlExecutor,
+  ref: ThingRef,
+  follower: BrainFollower,
+): Promise<boolean> {
+  for (const one of (await follower.madeFrom?.(sql, ref)) ?? [])
+    if (one === null || (await loadThing(sql, accessRegistry, one)) === null)
+      return true;
+  return false;
+}
+
+/**
+ * For an erasure that has to say whether it is finished: works off the marks of
+ * what is gone, and `also`, right now, and answers how many are still there. More
+ * than 0 = the text may still lie in The Brain, or a write of a run that holds a
+ * mark may still arrive. Asked again later it finds them by the marks alone,
+ * because the rows are gone.
+ */
+export async function forgetErased(
+  organisationId: string,
+  also: readonly ThingRef[] = [],
+): Promise<number> {
+  const org = organisationId.toLowerCase();
+  const sql = fromPrisma(db);
+  // Due now, also one that failed a moment ago and would wait for its next try.
+  for (const ref of await marksOfErased(sql, org))
+    await markForBrain(sql, ref, []);
+  await followSoon(org);
+  const open = new Set(
+    (await marksOfErased(sql, org)).map(({ type, id }) => `${type}\n${id}`),
+  );
+  for (const { type, id } of also) {
+    if (brainFollowers[type]?.entriesOf === undefined) continue;
+    const rows = await sql.query(
+      `SELECT 1 FROM brain_marks WHERE organisation_id = $1 AND object_type = $2 AND object_id = $3`,
+      [org, type, id],
+    );
+    if (rows.length > 0) open.add(`${type}\n${id}`);
+  }
+  return open.size;
 }
 
 /**

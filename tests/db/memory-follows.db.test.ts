@@ -14,6 +14,8 @@ import {
 
 vi.mock("server-only", () => ({}));
 
+import type { BrainFollower } from "@/lib/access/brain-marks";
+
 import { testDatabaseUrl } from "./database-url";
 import { actorOf, companyKeyActor, seedThing } from "./actors";
 import { dropOrg, seedOrg, type SeededOrg } from "./seed";
@@ -31,6 +33,7 @@ const { db } = await import("@/lib/db");
 const { __setAuditWriterForTests } = await import("@/lib/audit");
 const { resetBrainClientForTests } = await import("@/lib/platform/memory");
 const { withAccessTx } = await import("@/lib/access/executor");
+const { brainFollowers } = await import("@/lib/access/hooks");
 const { afterCommit } = await import("@/lib/access/after-commit");
 const { writeThing } = await import("@/lib/access/write");
 const { closeWrites, openWrites } = await import("@/lib/access/maintenance");
@@ -258,6 +261,119 @@ describe.skipIf(!url)("The Brain and the access lists", () => {
         }),
       ).toEqual([{ objectId: note, sourceRefs: [`note:${note}`] }]);
       await db.brainMark.deleteMany({ where: { organisationId: org.id } });
+    });
+
+    describe("in a Lab that writes into The Brain", () => {
+      // The followers of the example, for these tests with something to say.
+      const lab = brainFollowers as Record<string, BrainFollower>;
+      const example = { ...lab };
+      const notDone = (answer: Awaited<ReturnType<typeof eraseCarl>>) => {
+        expect(answer.ok).toBe(false);
+        expect(answer.items).toContainEqual(
+          expect.objectContaining({ store: "brain", outcome: "failed" }),
+        );
+      };
+      const marksLeft = () =>
+        db.brainMark.count({ where: { organisationId: org.id } });
+      beforeEach(() => {
+        for (const type of Object.keys(example))
+          lab[type] = { ...example[type], entriesOf: async () => [] };
+      });
+      afterEach(() => {
+        for (const type of Object.keys(lab)) delete lab[type];
+        Object.assign(lab, example);
+      });
+
+      it("attack: the setting is lost: nobody could forget, so not one row is touched", async () => {
+        const note = await seedThing(client, org, { ownerUserId: carl });
+        vi.stubEnv("BRAIN_API_URL", "");
+        const answer = await eraseCarl();
+        notDone(answer);
+        expect(answer.failures.join()).toContain("not configured");
+        expect(await db.note.count({ where: { id: note } })).toBe(1);
+        vi.stubEnv("BRAIN_API_URL", "https://brain-api.test");
+        expect((await eraseCarl()).ok).toBe(true);
+        expect(await db.note.count({ where: { id: note } })).toBe(0);
+      });
+
+      it("attack: The Brain fails after the commit: not done, also when asked again, until it forgot", async () => {
+        const note = await seedThing(client, org, { ownerUserId: carl });
+        onForget = async () => {
+          brainUp = (await db.note.count({ where: { id: note } })) === 1;
+        };
+        notDone(await eraseCarl());
+        expect(await db.note.count({ where: { id: note } })).toBe(0);
+        // The rows are gone. The mark alone still knows that something lies there.
+        notDone(await eraseCarl());
+        onForget = async () => undefined;
+        brainUp = true;
+        expect((await eraseCarl()).ok).toBe(true);
+        expect(forgets.at(-1)).toBe(`examplelab note:${note}`);
+        expect(await marksLeft()).toBe(0);
+      });
+
+      it("attack: a run holds one of the notes, so its write may still arrive: not done until it cannot any more", async () => {
+        const note = await seedThing(client, org, { ownerUserId: carl });
+        await db.brainMark.create({
+          data: {
+            organisationId: org.id,
+            objectType: "note",
+            objectId: note,
+            leaseToken: randomUUID(),
+            leasedUntil: new Date(Date.now() + 60_000),
+          },
+        });
+        notDone(await eraseCarl());
+        notDone(await eraseCarl());
+        await db.brainMark.updateMany({
+          where: { objectId: note },
+          data: { leasedUntil: new Date(Date.now() - 1_000) },
+        });
+        expect((await eraseCarl()).ok).toBe(true);
+        expect(await marksLeft()).toBe(0);
+      });
+
+      it("attack: a report made from a note of the person is not forgotten yet: not done, also when asked again", async () => {
+        const note = await seedThing(client, org, { ownerUserId: carl });
+        lab.note = {
+          ...lab.note,
+          alsoMark: async (_sql, { organisationId }) => [
+            { type: "report", id: "r1", organisationId },
+          ],
+        };
+        lab.report = {
+          addressesOf: async () => ["report:r1"],
+          entriesOf: async () => [],
+          madeFrom: async (_sql, { organisationId }) => [
+            { type: "note", id: note, organisationId },
+          ],
+        };
+        onForget = async () => {
+          const there = (await db.note.count({ where: { id: note } })) === 1;
+          brainUp = there || forgets.at(-1) !== "examplelab report:r1";
+        };
+        notDone(await eraseCarl());
+        notDone(await eraseCarl());
+        onForget = async () => undefined;
+        brainUp = true;
+        expect((await eraseCarl()).ok).toBe(true);
+        expect(await marksLeft()).toBe(0);
+      });
+
+      it("the marks of things that are still there say nothing about the person", async () => {
+        const bens = await seedThing(client, org, { ownerUserId: ben });
+        await db.brainMark.create({
+          data: {
+            organisationId: org.id,
+            objectType: "note",
+            objectId: bens,
+            leaseToken: randomUUID(),
+            leasedUntil: new Date(Date.now() + 60_000),
+          },
+        });
+        await seedThing(client, org, { ownerUserId: carl });
+        expect((await eraseCarl()).ok).toBe(true);
+      });
     });
 
     it("the writes close during the step before the transaction: nothing is erased", async () => {
