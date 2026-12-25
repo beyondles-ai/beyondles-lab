@@ -185,6 +185,17 @@ How the example object uses it, and every Lab after it:
   inherited: a thing inside a public thing is shown only with a public entry of
   its own, and otherwise the page does not even say that it exists.
 
+- **People who are not asking right now** (`src/lib/access/people.ts`, frame
+  file): `personsMay`, `principalMay`, `peopleBehind`, `whoHears`, and
+  `callerOfStored` for the starter of a stored job. Services and jobs only:
+  `tests/unit/parity.test.ts` refuses the import, and `ownJobCaller`, in a page,
+  a route, an action or a browser file. The Lab writes `audienceSources`
+  (`src/server/access/sources.ts`), and `CALLER_OPTIONS`, `ownJobCaller` and
+  `organisationHasProduct` (`src/lib/platform/access.ts`).
+- **After a slow or paid call** the right is asked again: `saveIfStill` before a
+  result is saved or sent, `showIfStill` before it is only shown
+  (`src/lib/access/load.ts`). How to use both: `docs/ACCESS-LISTS.md`.
+
 How a Lab with the three old columns gets there: `docs/ACCESS-LISTS.md`.
 
 - **The platform operator** (`src/lib/platform/operator.ts`, frame file). A
@@ -565,19 +576,27 @@ contact lists, drafts or e-mail addresses.
 - **Recall never widens, narrowing follows** (rule R21). What a Lab shows
   from `recall` is limited to what the acting person may see in the Lab
   itself; a recall result never lets a person see more than the Lab's own
-  access lists allow. When the list, the owner or the trash changes, the entry
-  is forgotten after the commit, and a Lab that writes results writes them
-  again under the same `sourceRef` for the new circle, so The Brain does not
-  keep serving it to the old one. The hooks of the registry do it for every
-  type and every way a list changes (Lab-owned `src/lib/access/hooks.ts`).
-- **Deleting an object forgets it.** Every delete path calls the wrapper's
-  forget: the trash, a lock and the final delete through the hooks of the
-  registry (`forgetDeletedObjects`, after the commit, never failing it, waiting at most the client's
-  10 s, failures logged with ids and codes), the tenant
-  deletion (one forget per prefix in `MEMORY_REF_PREFIXES`, after the commit
-  and again on a repeated run, reported as a `brain` item) and the person
-  deletion (the person's PRIVATE notes, BEFORE the transaction, so a failure
-  leaves the database untouched and the next run still finds every id). A
+  access lists allow.
+- **The Brain follows the list.** Every change of a list, an owner or the trash
+  sets a mark in `brain_marks`, in the same transaction
+  (`brainHooks(brainFollowers)` in the Lab-owned `src/lib/access/hooks.ts`; the
+  Lab writes `brainFollowers`). The runner (`src/lib/access/brain-follow.ts`)
+  forgets all addresses of the thing and then writes what `entriesOf` says, into
+  the brain the list names (`src/lib/access/brain-target.ts`). It runs once after
+  the commit, for at most 10 seconds, and every night (section 7a). A Lab never
+  names a brain and, with followers, never calls `remember` itself: when content
+  changes, it calls `markForBrain` (`src/lib/access/brain-marks.ts`) in the
+  transaction that saves it. A file with a delivery of its own exports
+  `WRITES_TO_THE_BRAIN_ITSELF = "<reason, at least 60 characters>"`; block 14
+  checks it. `brain_marks` is not in the tenant export.
+- **Deleting an object forgets it.** The trash, a lock and the final delete set
+  the same mark through the hooks of the registry. The tenant deletion erases the
+  marks and forgets one prefix after the other (`MEMORY_REF_PREFIXES`, after the
+  commit and again on a repeated run, reported as a `brain` item); while a write
+  from before it may still arrive, it answers "failed, ask again". The person
+  deletion forgets the addresses of everything nobody else ever saw, of every
+  type with a follower, BEFORE its transaction, so a failure leaves the database
+  untouched and the next run still finds every id. A
   refusal for an organisation that is no longer active is a `skipped` item:
   The Brain erases that tenant itself in the platform's deletion run.
   `tests/unit/platform-delete-coverage.test.ts` fails a service file that
@@ -1318,16 +1337,18 @@ it true by construction; `npm run check:frame` and the unit tests keep it so.
   window (or has never run once its first window has passed,
   `lastStatus = pending`) as `failing` under the job's own check, next to the
   desk's own dead-man.
-- **Two nightly jobs for the access lists.** `access-reconcile` computes again
+- **Three nightly jobs for the access lists.** `access-reconcile` computes again
   who sees each thing and repairs a difference; `access-purge` erases what lay
-  in the trash or was locked for 30 days. The host's cron runs both through
-  `ops/cron/access-nightly.sh`, one after the other; a failed first one never
-  keeps the second from running. A Lab with a worker calls
+  in the trash or was locked for 30 days; `brain-follow` works off the marks for
+  The Brain that a click could not finish, and fails with `marks_parked` or
+  `marks_failed`. The host's cron runs all three through
+  `ops/cron/access-nightly.sh`, one after the other; a failed one never
+  keeps the next from running. A Lab with a worker calls
   `registerAccessJobs(queue)` (`src/server/jobs/access-jobs.ts`) at its start,
   one with a loop of its own uses `dueAccessJobs(since, now)` with `runJob`, and
   both then drop `ops/cron/access-nightly.sh`. One way, never two:
   `tests/unit/access-jobs.test.ts` checks it. The deliverer of the access events
-  is not on that list: it runs all day in the web process. The list and the two
+  is not on that list: it runs all day in the web process. The list and the three
   jobs are frame files; they take tables and columns from the registry.
 - **Deletion guards.** `src/server/jobs/deletion-guard.ts`: empty input
   stops, more than 10 % of a table in one run stops (`*_MAX_SHARE`; for
@@ -2482,7 +2503,8 @@ test; only the rest is review.
   that needs something else writes it into `docs/OFFEN.md`; the change is
   made in the template and reaches every Lab from there. The unit test of the
   file comes along in the same commit: block 18 lists no `*.test.ts`, only the
-  two helpers `tests/support/outside.ts` and `tests/support/pause-check.ts`, and
+  helpers `brain-after-move.ts`, `outside.ts`, `pause-check.ts` and
+  `people-check.ts` in `tests/support/`, and
   the Lab's older copy tests the older rule and goes red. For
   `src/lib/platform/register.ts` that makes three files: the file itself,
   `scripts/support/frame-manifest.json` and
@@ -2727,8 +2749,10 @@ test; only the rest is review.
   turns a 404 into a 200. Enforced by: check block 13.
 - **14 Memory door.** The shared Brain client and the wrapper exist, every
   manifest entry declares `memory`, and once a function writes, every delete
-  path forgets, the hooks of the access registry included (section 4a). Why: a deleted record must not live on as
-  knowledge. Enforced by: check block 14.
+  path forgets, the hooks of the access registry included (section 4a). In a Lab
+  with `brainHooks(` a direct `remember(` or `enqueueRemember(` needs
+  `WRITES_TO_THE_BRAIN_ITSELF` with its reason. Why: a deleted record must not
+  live on as knowledge, and nothing is written past the list. Enforced by: check block 14.
 - **15 Customer surfaces.** No token count and no cost, euro or cents name
   tied to usage, AI, model, credit, door or platform on the three doors and
   in the messages, no message text with a token count or a euro amount of AI
@@ -2751,8 +2775,8 @@ test; only the rest is review.
   digest after the Lab's name is normalised (the auth, access, door, job,
   alert and erasure frame files, the frame routes and pages, the three
   workflows, the two door-contract probes `src/server/jobs/contract-edges.ts`
-  and `scripts/simulate.ts`, the test helpers `tests/support/outside.ts` and
-  `pause-check.ts`, `scripts/rename-lab.mjs`, the frame check
+  and `scripts/simulate.ts`, the test helpers `brain-after-move.ts`, `outside.ts`,
+  `pause-check.ts` and `people-check.ts` in `tests/support/`, `scripts/rename-lab.mjs`, the frame check
   itself with every `scripts/support/*.mjs` and `doors-pins.json`, and
   `LICENSE`). Not in the list, each for a reason written in
   `scripts/support/frame-manifest.mjs`: `src/middleware.ts` and
@@ -2760,6 +2784,8 @@ test; only the rest is review.
   codes), `src/lib/scopes.ts` (the Lab's scopes),
   `src/lib/access/registry.ts`, `lab-principals.ts`, `labels.ts` and `hooks.ts`
   (the Lab's things, groups and what follows a change),
+  `src/server/access/sources.ts` (who this Lab asks about people) and
+  `tests/access-migration/` (its own move),
   `src/server/access-exclusions.ts`, `access-unfiltered.ts` and
   `pause-open-doors.ts` (the Lab's exceptions, each with its reason), `src/lib/audit.ts` (the Lab's default
   object type), `src/lib/platform/access.ts` (the Lab's object types),

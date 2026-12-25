@@ -1,6 +1,6 @@
 # How a Lab moves to the access lists
 
-Checked on: 2026-12-24
+Checked on: 2026-12-25
 
 For a Lab that still decides with `visibility`, `ownerUserId` and
 `collectionId`. A Lab built from this template today starts with the lists and
@@ -185,6 +185,14 @@ swallowed. `due` is the job's own count, taken before the run.
 7. **`open-writes`**, and with that the one message each owner gets about the
    move, if there is one: the platform knows its kind only when the new release
    runs. The command refuses while no final run has completed.
+   Before it opens, it marks everything the old code wrote into The Brain for
+   another circle than the list names now, and prints the numbers by type. It
+   needs the same `ACCESS_KIT_FOLDER` as the final run, with
+   `access-brain.<organisation id>.json` in it. When the file is missing or not of
+   the final run, or a mark cannot be set, the organisation stays closed and the
+   command says why. A type with `entriesOf` in `src/lib/access/hooks.ts` needs
+   `brainToday` in `migration-map.ts`, else `migrate` does not start. Start no dry
+   run and no rehearsal after a held final run: it overwrites that file.
 
 The code switches for all organisations at once. **With more than one** every
 one of them needs a final run that passed before any may be complete: run
@@ -201,6 +209,50 @@ The platform learns of the switch last: `products.access_model = 'lists'` for
 this Lab, when its routes are live and its entry in `EXPORT_SOURCES` has a
 reassign key of its own. From then on a departure is a case with
 `/api/platform/offboarding` and never the old hand-over call.
+
+## Work without a person
+
+A job that reads across lists needs no caller but a **named read**: one function
+per read in the Lab's own `src/server/access/job-reads.ts`, each with a line in
+`ACCESS_UNFILTERED`.
+
+- It returns rows. It neither takes nor returns a `Caller`.
+- It never creates, shares or erases. A result for one owner is created with
+  `forPersonUserId`.
+- Before an effect outside the right is asked again, at that moment.
+
+`ownJobCaller(organisationId)` is this Lab itself. It sees what stands on a list
+for `svc:<lab>` and nothing of the company. No page, route or action may use it.
+
+Another product that asks with a classic token and no person sees only what is
+shared with `svc:<product>`. A Lab that still needs the old sight sets
+`oldSightWithoutPerson: true` in `CALLER_OPTIONS` (`src/lib/platform/access.ts`)
+until the last step. It never changes anything for an agent or a person.
+
+## People who are not here
+
+`src/lib/access/people.ts` answers `personsMay`, `principalMay`, `peopleBehind`
+and `whoHears`, and `callerOfStored` gives the caller of a stored person or key.
+`null` or "no" means gone. "unknown", `complete: false` or a thrown
+`AccessUnavailableError` means that nobody could tell: wait, and never treat it as
+a no. Only services and jobs import the file, never a page, route, action or
+browser file; `tests/unit/parity.test.ts` checks it.
+
+## After a slow or paid call
+
+In between somebody may have left or lost the thing. Save or send through
+`saveIfStill`, show through `showIfStill` (`src/lib/access/load.ts`), with
+
+- `fromToken: cameByToken(actor)`,
+- one word in `what`,
+- in `also` everything whose content went into the call.
+
+To send something, take the decision and write that it is being sent inside
+`work`, and send after the function returned.
+
+Refused is 404 or 403: `work` did not run, and the protocol gets one line
+`access.result_withheld` without a title. 503 means that nobody could tell, or
+that the writes closed (`saveIfStill` only).
 
 ## Things that use other things
 

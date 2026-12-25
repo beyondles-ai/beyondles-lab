@@ -268,7 +268,8 @@ jobs runner).
   row is among them (FRAME.md sections 6 and 7c).
 - Install both scripts of `ops/cron/` that your Lab keeps on the host.
   `access-nightly.sh` belongs to every Lab: `access-reconcile` repairs who sees
-  a thing, `access-purge` empties the trash after 30 days (FRAME.md section 7a).
+  a thing, `access-purge` empties the trash after 30 days, and `brain-follow`
+  lets The Brain follow the lists (FRAME.md section 7a).
   Without its cron line the trash never empties by itself.
 - Fill `docs/HANDOVER.md` completely. The **Not tested** section is read
   first by the reviewer; `npm run check:frame -- --release` fails while it

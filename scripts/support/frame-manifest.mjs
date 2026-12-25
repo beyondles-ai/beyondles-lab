@@ -24,9 +24,11 @@
  *   src/lib/scopes.ts                          LAB_SCOPES: the Lab's own scopes
  *   src/lib/access/registry.ts                 the Lab's own things that carry an access list (block 31)
  *   src/lib/access/lab-principals.ts           the groups only this Lab knows (block 31)
- *   src/lib/access/hooks.ts                    what this Lab does when a list changes (forget or rewrite in The Brain)
+ *   src/lib/access/hooks.ts                    what this Lab does when a list changes (its followers for The Brain)
  *   src/lib/access/labels.ts                   how far each thing of a list reaches, typed on the Lab's own model
  *   src/server/access-exclusions.ts            the Lab's functions without a level, each with its reason
+ *   src/server/access/sources.ts               who this Lab asks about people who are not here (audienceSources)
+ *   tests/access-migration/**                  the Lab's own move: its map, its settings, its open-writes
  *   src/server/access-unfiltered.ts            the Lab's queries without the access filter, each with its reason
  *   src/server/pause-open-doors.ts             the Lab's doors while the writes are closed, each with its reason
  *   src/lib/audit.ts                           the Lab's default object type
@@ -103,6 +105,9 @@ export const FRAME_FILES = [
   "src/lib/public-paths-rules.ts",
   "src/lib/access/action-guard.ts",
   "src/lib/access/after-commit.ts",
+  "src/lib/access/brain-follow.ts",
+  "src/lib/access/brain-marks.ts",
+  "src/lib/access/brain-target.ts",
   "src/lib/access/container.ts",
   "src/lib/access/executor.ts",
   "src/lib/access/export-rows.ts",
@@ -113,6 +118,7 @@ export const FRAME_FILES = [
   "src/lib/access/maintenance.ts",
   "src/lib/access/ownership.ts",
   "src/lib/access/paused-response.ts",
+  "src/lib/access/people.ts",
   "src/lib/access/platform.ts",
   "src/lib/access/write.ts",
   "src/lib/embed-framing.ts",
@@ -198,8 +204,10 @@ export const FRAME_FILES = [
   "scripts/support/lab-extensions.mjs",
   "scripts/support/memory-door.mjs",
   "scripts/support/messages.mjs",
+  "tests/support/brain-after-move.ts",
   "tests/support/outside.ts",
   "tests/support/pause-check.ts",
+  "tests/support/people-check.ts",
   "LICENSE",
 ];
 
