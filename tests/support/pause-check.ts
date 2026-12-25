@@ -207,6 +207,123 @@ function guardedAmong(
   return places.map((_, index) => reached.has(id(index)));
 }
 
+/* ----------------------------------------------------------- the access routes */
+
+const ROUTE_GUARD = "src/server/access/maintenance";
+/** What the shared handlers ask for a proof, and the wrapper that asks about the organisation it names. */
+const PROOFS: Readonly<Record<string, string>> = {
+  caller: "callerMayWrite",
+  emergency: "callerMayWrite",
+  service: "serviceMayWrite",
+};
+
+/** The names a file imports from the guard of the access routes. */
+function fromRouteGuard(file: string, source: ts.SourceFile): Set<string> {
+  const here = file.split("/").slice(0, -1).join("/");
+  const names = new Set<string>();
+  for (const one of source.statements) {
+    if (
+      !ts.isImportDeclaration(one) ||
+      !ts.isStringLiteral(one.moduleSpecifier)
+    )
+      continue;
+    const from = one.moduleSpecifier.text;
+    if (
+      from !== `@/${ROUTE_GUARD.replace(/^src\//, "")}` &&
+      !(from === "./maintenance" && `${here}/maintenance` === ROUTE_GUARD)
+    )
+      continue;
+    const bindings = one.importClause?.namedBindings;
+    if (bindings !== undefined && ts.isNamedImports(bindings))
+      for (const { name, propertyName } of bindings.elements)
+        // Only under its own name: a renamed one would hide which wrapper it is.
+        if (propertyName === undefined) names.add(name.text);
+  }
+  return names;
+}
+
+/**
+ * The shared handlers of the access routes write, and know nothing of the pause.
+ * Each set they come in has to pass `guarded`, and each proof its wrapper, or
+ * lists change while the organisation moves. The reader above cannot see it: the
+ * three sets lie in one object, and one that asks makes the whole file look good.
+ */
+function accessRouteGuardProblems(
+  file: string,
+  source: ts.SourceFile,
+): string[] {
+  const problems: string[] = [];
+  const trusted = fromRouteGuard(file, source);
+  const wrappedBy = (node: ts.Node | undefined, name: string): boolean =>
+    node !== undefined &&
+    ts.isCallExpression(node) &&
+    ts.isIdentifier(node.expression) &&
+    node.expression.text === name &&
+    trusted.has(name);
+  const made = new Set<string>();
+  const uses: ts.Identifier[] = [];
+
+  const walk = (node: ts.Node): void => {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "createAccessRoutes"
+    ) {
+      const { parent } = node;
+      if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name))
+        made.add(parent.name.text);
+      else
+        problems.push(
+          `${file} hands the shared access routes on where this check cannot follow them; keep them in one constant and wrap each set in guarded`,
+        );
+      const [config] = node.arguments;
+      const given =
+        config !== undefined && ts.isObjectLiteralExpression(config)
+          ? config.properties
+          : [];
+      for (const [name, wrapper] of Object.entries(PROOFS)) {
+        const proof = given.find((one) => one.name?.getText(source) === name);
+        const value =
+          proof !== undefined && ts.isPropertyAssignment(proof)
+            ? proof.initializer
+            : undefined;
+        if (!wrappedBy(value, wrapper))
+          problems.push(
+            `${file}: the proof "${name}" of the access routes does not pass ${wrapper} of ${ROUTE_GUARD}.ts`,
+          );
+      }
+    }
+    if (ts.isIdentifier(node)) uses.push(node);
+    ts.forEachChild(node, walk);
+  };
+  walk(source);
+
+  for (const use of uses) {
+    const { parent } = use;
+    if (
+      !made.has(use.text) ||
+      (ts.isVariableDeclaration(parent) && parent.name === use)
+    )
+      continue;
+    // `x.routes` and `{ routes: … }` are names of something else.
+    if (ts.isPropertyAccessExpression(parent) && parent.name === use) continue;
+    if (ts.isPropertyAssignment(parent) && parent.name === use) continue;
+    const set =
+      ts.isPropertyAccessExpression(parent) && parent.expression === use
+        ? parent
+        : use;
+    if (
+      wrappedBy(set.parent, "guarded") &&
+      (set.parent as ts.CallExpression).arguments[0] === set
+    )
+      continue;
+    problems.push(
+      `${file}: ${set.getText(source)} of the access routes does not pass guarded of ${ROUTE_GUARD}.ts`,
+    );
+  }
+  return problems;
+}
+
 /* ------------------------------------------------------------------- the check */
 
 interface Door {
@@ -234,6 +351,8 @@ export function pauseProblems(input: PauseCheckInput): string[] {
   for (const file of sources) {
     if (ACCESS_SHARED_DIRS.some((dir) => file.startsWith(`${dir}/`))) continue;
     const text = files.read(file);
+    if (text.includes("createAccessRoutes"))
+      accessRouteGuardProblems(file, parse(file, text)).forEach(say);
     if (!text.includes("use server")) continue;
     const source = parse(file, text);
     if (!startsAsAction(source.statements)) {

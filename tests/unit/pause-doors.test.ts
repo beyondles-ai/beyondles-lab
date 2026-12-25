@@ -89,6 +89,64 @@ describe("the doors of this Lab", () => {
   });
 });
 
+describe("the access routes, whose handlers come from the shared package", () => {
+  const ROUTES = "src/server/access/routes.ts";
+  const changed = (change: (text: string) => string): string[] => {
+    const text = change(files.read(ROUTES));
+    expect(text).not.toBe(files.read(ROUTES));
+    // Beside the small Lab below: this part of the check looks at one file at a time.
+    return lab({ [ROUTES]: text }).filter((one) => one.includes(ROUTES));
+  };
+
+  it.each([
+    ["all", 'guarded(routes.all, "/api/access")', "routes.all"],
+    ["service", "service: guarded(", "service: ((one) => one)("],
+    ["offboarding", "offboarding: guarded(", "offboarding: ((one) => one)("],
+  ])("the set %s without `guarded` is found", (set, whole, bare) => {
+    expect(changed((text) => text.replace(whole, bare))).toEqual([
+      expect.stringContaining(`routes.${set} `),
+    ]);
+  });
+
+  it.each([
+    ["caller", "callerMayWrite(requireSessionCaller)", "requireSessionCaller"],
+    [
+      "emergency",
+      "callerMayWrite(requireEmergencyCaller)",
+      "requireEmergencyCaller",
+    ],
+    ["service", "serviceMayWrite(accessService)", "accessService"],
+  ])("a proof that does not ask is found: %s", (name, whole, bare) => {
+    expect(changed((text) => text.replace(whole, bare))).toEqual([
+      expect.stringContaining(`"${name}"`),
+    ]);
+  });
+
+  it("a `guarded` of the Lab's own, and handlers handed on some other way, are found", () => {
+    expect(
+      changed((text) =>
+        text
+          .replace("  guarded,\n", "")
+          .replace(
+            "const routes =",
+            "const guarded = (one) => one;\nconst routes =",
+          ),
+      ),
+    ).toHaveLength(3);
+    expect(
+      changed((text) => `${text}\nexport const everything = routes;\n`),
+    ).toHaveLength(1);
+    expect(
+      changed((text) =>
+        text.replace(
+          "const routes = createAccessRoutes(",
+          "const { all } = createAccessRoutes(",
+        ),
+      ),
+    ).toContainEqual(expect.stringContaining("cannot follow"));
+  });
+});
+
 /* -------------------------------------------------------------- a made up Lab */
 
 type Entry = FunctionEntry<string, unknown, string>;

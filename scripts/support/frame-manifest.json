@@ -153,7 +153,7 @@
     "tests/support/brain-after-move.ts": "27e0486ee277ac911b551a857663b9e3e1acf8fb26ae7a178becc97cf0353631",
     "tests/support/hidden-check.ts": "629c1ea770a7ecd22ab74b557ba0f2e03ab316be0b44745194a4deee6404e1ed",
     "tests/support/outside.ts": "21b111f2ee6749b90f886d56c19502c33664990b190c8d8fbb73cd250915c00a",
-    "tests/support/pause-check.ts": "b07f956154a1bfa6300e5e4446f7cb13fbdd0513706f2e79ee86afb84e07e552",
+    "tests/support/pause-check.ts": "d1a33efb0e9d176597fc97227b63e4ec9108f7db806bbb9b4cada46e8a349db9",
     "tests/support/people-check.ts": "e50d09636e341f9fffac1e56420dbe9d5d514f8a186690d4bc28374e741735f7",
     "tests/support/pointing-probe.ts": "d92e7c431a253635a2229ed94b0e4a84b8c4751ae2cb5476789585ee144c4356"
   },
