@@ -10,7 +10,8 @@
 -- still lies in.
 --
 -- In doubt it stamps: then the section goes to the successor and is not
--- erased. It changes no other field, a second run finds nothing, and on a Lab
+-- erased. A note it left that is erased since can say nothing any more, so
+-- that is a doubt as well. It changes no other field, a second run finds nothing, and on a Lab
 -- that has no such section it does nothing.
 UPDATE "note_sections" AS s
    SET "firstSharedAt" = found."leftAt"
@@ -19,7 +20,7 @@ UPDATE "note_sections" AS s
       FROM access_events AS e
       JOIN "note_sections" AS part
         ON part."id" = e.object_id AND lower(part."organisationId") = e.organisation_id
-      JOIN "notes" AS around
+      LEFT JOIN "notes" AS around
         ON around."organisationId" = part."organisationId"
        AND around."id" = CASE
              WHEN e.before ? 'parentId' THEN e.before ->> 'parentId'
@@ -29,7 +30,12 @@ UPDATE "note_sections" AS s
        AND e.object_type = 'note_section'
        AND part."firstSharedAt" IS NULL
        AND (
-         around."firstSharedAt" IS NOT NULL
+         e.before ? 'parentId'
+         OR (e.before ->> 'inherits' = 'true' AND e.after ->> 'inherits' = 'false')
+       )
+       AND (
+         around."id" IS NULL
+         OR around."firstSharedAt" IS NOT NULL
          OR around."visibility" <> 'PRIVATE'
          OR lower(around."ownerUserId") IS DISTINCT FROM lower(part."ownerUserId")
          OR around."managedBy" IS DISTINCT FROM part."managedBy"

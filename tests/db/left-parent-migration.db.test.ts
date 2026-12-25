@@ -101,6 +101,9 @@ describe.skipIf(!url)("migration 0006 on a database with sections", () => {
       seen[`moved out of a note ${name}`] = await section(mine);
       await moved(seen[`moved out of a note ${name}`], around, mine);
     }
+    // The note it left is erased since: nobody can say any more who saw it.
+    seen["moved out of a note that is gone"] = await section(mine);
+    await moved(seen["moved out of a note that is gone"], randomUUID(), mine);
     const shared = await note({ sharedAt: EARLIER });
     unseen["own list in a note only Anna saw"] = await section(mine);
     await ownList(unseen["own list in a note only Anna saw"]);
@@ -124,7 +127,7 @@ describe.skipIf(!url)("migration 0006 on a database with sections", () => {
   afterAll(() => close());
 
   it("stamps what others could see through the note it left, with the day it left", async () => {
-    expect(Object.keys(seen)).toHaveLength(8);
+    expect(Object.keys(seen)).toHaveLength(9);
     for (const [name, id] of Object.entries(seen))
       expect(await stampOf(id), name).toEqual(LEFT);
   });
