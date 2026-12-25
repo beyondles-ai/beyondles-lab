@@ -1,8 +1,5 @@
 import { brainFollowJob } from "@/lib/access/brain-follow";
-import {
-  openOrganisationsOnly,
-  type OpenOrganisations,
-} from "@/lib/access/jobs-wait";
+import { openOrganisationsOnly, type OpenOrganisations } from "@/lib/access/jobs-wait";
 import { accessRegistry } from "@/lib/access/registry";
 import { db } from "@/lib/db";
 import type { AccessRegistry } from "@/lib/platform-client/core/access-list";
@@ -13,10 +10,7 @@ import { jobCheck, reportJobRun } from "@/server/jobs/alert";
 import { PENDING_STATUS, runHeartbeat } from "@/server/jobs/heartbeat";
 import type { JobDeps, JobOutcome, JobResult } from "@/server/jobs/run-job";
 import { redactedValues } from "@/server/retention/redaction";
-import {
-  runRetention,
-  type RetentionStore,
-} from "@/server/retention/retention-job";
+import { runRetention, type RetentionStore } from "@/server/retention/retention-job";
 
 /**
  * The runnable jobs of this Lab and their real (database, platform door)
@@ -36,10 +30,7 @@ export function retentionScope(
   registry: Pick<AccessRegistry, "types"> = accessRegistry,
 ): { ownerUserId?: null } {
   const type = Object.values(registry.types).find((one) => one.table === table);
-  const expires =
-    type !== undefined &&
-    typeof type.retention === "object" &&
-    type.retention.expires;
+  const expires = type !== undefined && typeof type.retention === "object" && type.retention.expires;
   return type === undefined || expires ? {} : { ownerUserId: null };
 }
 
@@ -57,72 +48,43 @@ export function retentionStore(
     const others = await open();
     return others.organisationId === undefined ? rows : { AND: [rows, others] };
   };
-  const expired = async (table: string, cutoff: Date) => ({
-    AND: [await live(table), { createdAt: { lt: cutoff } }],
-  });
+  const expired = async (table: string, cutoff: Date) => ({ AND: [await live(table), { createdAt: { lt: cutoff } }] });
   return {
     async countLive(table) {
       if (table === "notes") return db.note.count({ where: await live(table) });
-      if (table === "note_sections")
-        return db.noteSection.count({ where: await live(table) });
+      if (table === "note_sections") return db.noteSection.count({ where: await live(table) });
       throw new Error(`no retention store for table ${table}`);
     },
     async countExpired(table, cutoff) {
-      if (table === "notes")
-        return db.note.count({ where: await expired(table, cutoff) });
-      if (table === "note_sections")
-        return db.noteSection.count({ where: await expired(table, cutoff) });
+      if (table === "notes") return db.note.count({ where: await expired(table, cutoff) });
+      if (table === "note_sections") return db.noteSection.count({ where: await expired(table, cutoff) });
       throw new Error(`no retention store for table ${table}`);
     },
     async redactExpired(entry, cutoff, at) {
-      const change = {
-        where: await expired(entry.table, cutoff),
-        data: { ...redactedValues(entry.personalColumns), redactedAt: at },
-      };
-      if (entry.table === "notes")
-        return (await db.note.updateMany(change)).count;
-      if (entry.table === "note_sections")
-        return (await db.noteSection.updateMany(change)).count;
+      const change = { where: await expired(entry.table, cutoff), data: { ...redactedValues(entry.personalColumns), redactedAt: at } };
+      if (entry.table === "notes") return (await db.note.updateMany(change)).count;
+      if (entry.table === "note_sections") return (await db.noteSection.updateMany(change)).count;
       throw new Error(`no retention store for table ${entry.table}`);
     },
   };
 }
 
-const { countLive, countExpired } = retentionStore(
-  accessRegistry,
-  async () => ({}),
-);
+const { countLive, countExpired } = retentionStore(accessRegistry, async () => ({}));
 
 /** Counts over every organisation, closed ones too. It cannot redact: the job takes `retentionStore()`. */
-export const prismaRetentionStore: Pick<
-  RetentionStore,
-  "countLive" | "countExpired"
-> = { countLive, countExpired };
+export const prismaRetentionStore: Pick<RetentionStore, "countLive" | "countExpired"> = { countLive, countExpired };
 
 export async function heartbeatJob(now: Date): Promise<JobOutcome> {
   return runHeartbeat(now, {
-    readStates: () =>
-      db.jobRun.findMany({
-        select: {
-          name: true,
-          lastSuccessAt: true,
-          lastRunAt: true,
-          lastStatus: true,
-        },
-      }),
+    readStates: () => db.jobRun.findMany({ select: { name: true, lastSuccessAt: true, lastRunAt: true, lastStatus: true } }),
     markPending: async (names, at) => {
       // skipDuplicates: a job that finishes its first run right now keeps its row.
       await db.jobRun.createMany({
-        data: names.map((name) => ({
-          name,
-          lastRunAt: at,
-          lastStatus: PENDING_STATUS,
-        })),
+        data: names.map((name) => ({ name, lastRunAt: at, lastStatus: PENDING_STATUS })),
         skipDuplicates: true,
       });
     },
-    reportMissed: (job, summary) =>
-      reportOps({ ...jobCheck(job.name), state: "failing", summary }),
+    reportMissed: (job, summary) => reportOps({ ...jobCheck(job.name), state: "failing", summary }),
   });
 }
 
@@ -143,12 +105,7 @@ export function realJobDeps(): JobDeps {
       const success = result.status === "complete" ? { lastSuccessAt: at } : {};
       await db.jobRun.upsert({
         where: { name: result.name },
-        create: {
-          name: result.name,
-          lastRunAt: at,
-          lastStatus: result.status,
-          ...success,
-        },
+        create: { name: result.name, lastRunAt: at, lastStatus: result.status, ...success },
         update: { lastRunAt: at, lastStatus: result.status, ...success },
       });
     },
