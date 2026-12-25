@@ -4,7 +4,15 @@ import { createElement } from "react";
 import ts from "typescript";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { unfilteredAccessProblems } from "@/lib/doors/access-checks";
+import { memorySourceFiles } from "@/lib/doors/readers/source-files";
+import {
+  defineAccessRegistry,
+  type ThingType,
+} from "@/lib/platform-client/core/access-list";
+
 import { FRAME_FILES } from "../../scripts/support/frame-manifest.mjs";
+import { nothingToMoveProblem } from "../access-kit/nothing-to-move";
 import {
   MESSAGES,
   current,
@@ -162,4 +170,61 @@ it("a screen without lists asks for no owner", async () => {
   );
   expect(html).toContain("Counts");
   expect(asked).not.toHaveBeenCalled();
+});
+
+/** Why this Lab has no list. Written once and handed to the check and to the access kit alike. */
+const NO_TABLES =
+  "This Lab holds settings and counts, and no thing of a person.";
+
+describe("the one written reason", () => {
+  const files = memorySourceFiles({
+    "src/server/services/counts.ts":
+      'import { db } from "@/lib/db";\nexport const count = () => db.event.count({ where: { day: 1 } });',
+  });
+  const table = { type: "event", table: "events", model: "event" };
+  const checked = (tables: (typeof table)[], noTables?: string) =>
+    unfilteredAccessProblems({ files, tables, allowed: {}, noTables });
+  const counted = (types: Record<string, ThingType>, noTables?: string) =>
+    nothingToMoveProblem({
+      registry: defineAccessRegistry({ productKey: "testlab", types }) as never,
+      noTables,
+    } as Parameters<typeof nothingToMoveProblem>[0]);
+
+  it("is enough for a Lab without a type, in both places", () => {
+    expect(checked([], NO_TABLES)).toEqual([]);
+    expect(counted({}, NO_TABLES)).toBeNull();
+  });
+
+  it.each([undefined, "", "none"])(
+    "an empty registry with the reason %j is a mistake",
+    (reason) => {
+      expect(checked([], reason)).toHaveLength(1);
+      expect(counted({}, reason)).not.toBeNull();
+    },
+  );
+
+  it("switches nothing off for a Lab with a type", () => {
+    const problems = checked([table], NO_TABLES);
+    expect(problems).toContainEqual(
+      expect.stringContaining("noTables says that there is no table"),
+    );
+    // The query without the rule is found all the same.
+    expect(problems).toContainEqual(expect.stringContaining("counts.ts"));
+    expect(
+      counted(
+        {
+          event: {
+            table: "events",
+            columns: "camel",
+            titleColumn: null,
+            usable: false,
+            link: (id) => `/events/${id}`,
+            labels: { en: "Event", de: "Termin" },
+            retention: "deletable",
+          },
+        },
+        NO_TABLES,
+      ),
+    ).toContain("noTables");
+  });
 });
