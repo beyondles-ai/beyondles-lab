@@ -245,7 +245,13 @@ export const FUNCTIONS = {
     service: "note-sections",
     area: "notes",
     scopes: ["read"],
-    access: { kind: "list", type: "note_section", level: "see" },
+    // The address names the note: who does not see it gets the answer of an unknown one.
+    access: {
+      kind: "list",
+      type: "note_section",
+      level: "see",
+      inside: { type: "note", level: "see", idParam: "noteId" },
+    },
     screen: { page: "/notes/[noteId]" },
     rest: {
       method: "GET",

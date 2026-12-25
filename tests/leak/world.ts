@@ -218,6 +218,7 @@ export function labWorld(url: string, machines: "rest" | "mcp"): LabWorld {
   /** What a person does in the browser. */
   function onScreen(
     fn: string,
+    actor: Actor,
     params: Record<string, string>,
   ): Promise<Reply> {
     const search = Promise.resolve({});
@@ -257,6 +258,9 @@ export function labWorld(url: string, machines: "rest" | "mcp"): LabWorld {
         return send(() => keyActions.createApiKeyAction(form(params)));
       case "revokeApiKey":
         return send(() => keyActions.revokeApiKeyAction(form(params)));
+      case "expireNotes":
+        // No page leads there. He can still point his browser, signed in as he is, at the route.
+        return byProgram(FUNCTIONS.expireNotes, actor, params);
       default:
         throw new Error(
           `the leak suite does not know how a person calls ${fn}`,
@@ -364,7 +368,7 @@ export function labWorld(url: string, machines: "rest" | "mcp"): LabWorld {
     if (signIn.kind === "session")
       return cookie.run(
         sessionToken(signIn.userId, signIn.organisationId),
-        () => onScreen(id, params),
+        () => onScreen(id, actor, params),
       );
     if (id === "countVisibleNotes") {
       // No machine door leads to this figure. The rule behind it is asked all the same, with the caller the door builds.

@@ -84,7 +84,10 @@ file that still imports the old rule. That list is the plan for release 2.
 10. **The leak suite** (`npm run test:leak`, `tests/leak`) runs every function
     against every kind of caller and every state of a thing. It is the proof of
     the move; do not switch without it. It needs a migrated Postgres whose name
-    contains `_h1` in `TEST_DATABASE_URL` and refuses any other.
+    contains `_h1` in `TEST_DATABASE_URL` and refuses any other. A list inside
+    one thing (the sections of a note) names that thing in the manifest:
+    `access: { kind: "list", type, level, inside }`. A job of the worker key is
+    asked as well, so `params` in `tests/leak/world.ts` asks for its dry run.
 
 ## The mapping
 

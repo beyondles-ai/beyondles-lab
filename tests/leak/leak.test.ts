@@ -12,7 +12,7 @@ import {
 import { intlServer } from "../support/render-page";
 import { setWorldEnv } from "../db/access-world";
 import { testDatabaseUrl } from "../db/database-url";
-import type { Leak, Manifest } from "../access-kit";
+import type { Leak } from "../access-kit";
 import type { Call, LabWorld } from "./world";
 
 /**
@@ -56,36 +56,26 @@ const { accessRegistry } = await import("@/lib/access/registry");
 const { labPrincipals, ADMIN_LIKE_GROUPS } =
   await import("@/lib/access/lab-principals");
 const { db } = await import("@/lib/db");
+const { onBehalfScopes } = await import("@/lib/scopes");
 const { FUNCTIONS } = await import("@/server/functions.manifest");
 const { ACCESS_EXCLUSIONS } = await import("@/server/access-exclusions");
 
-/**
- * Asked with the note in the address, this list is a question about ONE note:
- * who does not see the note gets the 404 of an unknown one. So the kit asks it
- * like a function on a note, about every note, and looks through the answer for
- * sections the caller may not see. That none is missing is a test of its own.
- */
-const manifest: Manifest = {
-  ...FUNCTIONS,
-  listNoteSections: {
-    ...FUNCTIONS.listNoteSections,
-    access: { kind: "thing", type: "note", level: "see", idParam: "noteId" },
-  },
-};
-
-const EXPIRE =
-  "A worker key of this Lab is its only caller, which the kit has no actor for. It has a test of its own below.";
 const NO_TOOL = "This function has no tool. The run through /api/v1 asks it.";
 const withoutTool = Object.entries(FUNCTIONS)
   .filter(([, entry]) => "excluded" in entry.mcp)
   .map(([fn]) => fn);
 
+/** What this Lab lets a token do that carries no scopes, asked from the rule its doors use. */
+const SCOPE_FALLBACK = {
+  all: onBehalfScopes({ personUserId: "somebody", scp: undefined }),
+  withoutPerson: onBehalfScopes({ personUserId: null, scp: undefined }),
+};
+
 /**
  * A token of an old agent of a team or of the company, and of a service, names
  * no person and carries no scopes. The Lab gives it `read` and `write` and
- * nothing beyond (`onBehalfScopes`), so a function with a scope of its own
- * refuses it before it looks at anything. The kit does not know this rule: to
- * it a token without scopes is limited by none.
+ * nothing beyond, so a function with a scope of its own
+ * refuses it before it looks at anything.
  */
 const NOBODY_BEHIND_IT = [
   "service",
@@ -95,17 +85,10 @@ const NOBODY_BEHIND_IT = [
 const EXTRA_SCOPE = Object.entries(FUNCTIONS)
   .filter(([, entry]) =>
     (entry.scopes as readonly string[]).some(
-      (scope) => scope !== "read" && scope !== "write",
+      (scope) => !SCOPE_FALLBACK.withoutPerson.some((one) => one === scope),
     ),
   )
   .map(([fn]) => fn);
-const refusedByScope = ({ fn, message }: Leak): boolean =>
-  fn !== null &&
-  EXTRA_SCOPE.includes(fn) &&
-  NOBODY_BEHIND_IT.some((name) =>
-    message.startsWith(`${fn}: ${name} asks for a `),
-  ) &&
-  message.endsWith("got 403.");
 
 const words = [
   ...new Set(
@@ -143,21 +126,18 @@ describe.skipIf(!url)("nobody learns of a thing he may not see", () => {
         vi.spyOn(console, method).mockImplementation(() => undefined);
       world = labWorld(url as string, machines);
       leaks = await kit.runLeakSuite({
-        manifest,
+        manifest: FUNCTIONS,
         registry: accessRegistry,
         rule: rule as never,
         world,
         exclusions: ACCESS_EXCLUSIONS,
+        fallback: SCOPE_FALLBACK,
         labPrincipals: labPrincipals as never,
         adminLikeGroups: ADMIN_LIKE_GROUPS,
-        skip: [
-          { fn: "expireNotes", reason: EXPIRE },
-          ...(machines === "mcp"
-            ? withoutTool
-                .filter((fn) => fn !== "expireNotes")
-                .map((fn) => ({ fn, reason: NO_TOOL }))
-            : []),
-        ],
+        skip:
+          machines === "mcp"
+            ? withoutTool.map((fn) => ({ fn, reason: NO_TOOL }))
+            : [],
         read: {
           countVisibleNotes: (body) => ({
             count:
@@ -172,9 +152,7 @@ describe.skipIf(!url)("nobody learns of a thing he may not see", () => {
     afterAll(() => world.close());
 
     const none = (mine: (leak: Leak) => boolean) => {
-      const found = leaks
-        .filter((leak) => mine(leak) && !refusedByScope(leak))
-        .map((leak) => leak.message);
+      const found = leaks.filter(mine).map((leak) => leak.message);
       expect(found.slice(0, 20), `${found.length} leak(s)`).toEqual([]);
     };
     it.each(Object.entries(kit.LEAK_CHECKS))("%s: %s", (check) =>
@@ -198,6 +176,7 @@ describe.skipIf(!url)("nobody learns of a thing he may not see", () => {
       }
     });
 
+    // The kit judges this list too (`inside`). This is the second count, from the rows of the database.
     it("the sections of a note: exactly the ones the rule gives, for everybody", async () => {
       const rows = await db.noteSection.findMany({
         where: { organisationId: { in: [ORG1, ORG2] } },
