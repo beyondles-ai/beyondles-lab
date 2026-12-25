@@ -1,11 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
-import path from "node:path";
 
-import { Client } from "pg";
+import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { testDatabaseUrl } from "./database-url";
+import { migrationSql, schemaBefore } from "./own-schema";
 
 /**
  * Migration 0005 on the database of a Lab that runs already: the schema as 0001
@@ -14,14 +13,7 @@ import { testDatabaseUrl } from "./database-url";
  */
 const url = testDatabaseUrl();
 
-const FOLDER = path.resolve(__dirname, "../../prisma/migrations");
 const NAME = "0005_consents_nobody_asked";
-const sqlOf = (name: string) =>
-  readFileSync(path.join(FOLDER, name, "migration.sql"), "utf8");
-const before = readdirSync(FOLDER, { withFileTypes: true })
-  .filter((entry) => entry.isDirectory() && entry.name < NAME)
-  .map((entry) => entry.name)
-  .sort();
 
 const ORG = randomUUID();
 const OWNER = randomUUID();
@@ -40,8 +32,8 @@ interface Consent {
 }
 
 describe.skipIf(!url)("migration 0005 on a database with consents", () => {
-  const client = new Client({ connectionString: url });
-  const schema = `consents_${randomUUID().replaceAll("-", "")}`;
+  let client: Client;
+  let close: () => Promise<void> = async () => undefined;
 
   const put = (consent: Consent) =>
     client.query(
@@ -80,10 +72,7 @@ describe.skipIf(!url)("migration 0005 on a database with consents", () => {
   let once: Awaited<ReturnType<typeof shape>>;
 
   beforeAll(async () => {
-    await client.connect();
-    await client.query(`CREATE SCHEMA ${schema}`);
-    await client.query(`SET search_path TO ${schema}`);
-    for (const name of before) await client.query(sqlOf(name));
+    ({ client, close } = await schemaBefore(url as string, NAME));
     // One in every state a Lab can hold today.
     await put({ slot: "open" });
     await put({ slot: "given", givenBy: OWNER, given: true });
@@ -104,13 +93,10 @@ describe.skipIf(!url)("migration 0005 on a database with consents", () => {
       constraint: "access_consents_origin_check",
     });
     old = await all();
-    await client.query(sqlOf(NAME));
+    await client.query(migrationSql(NAME));
     once = await shape();
   });
-  afterAll(async () => {
-    await client.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
-    await client.end();
-  });
+  afterAll(() => close());
 
   it("leaves every consent as it was", async () => {
     expect(old).toHaveLength(9);
@@ -120,8 +106,8 @@ describe.skipIf(!url)("migration 0005 on a database with consents", () => {
   it("changes nothing when it is applied again, also with the new rows in the table", async () => {
     const id = randomUUID();
     await nobodyAsked({ id, slot: "again" });
-    await client.query(sqlOf(NAME));
-    await client.query(sqlOf(NAME));
+    await client.query(migrationSql(NAME));
+    await client.query(migrationSql(NAME));
     expect(await shape()).toEqual(once);
     expect((await all()).map((row) => row.id)).toEqual(
       [...old.map((row) => row.id), id].sort(),

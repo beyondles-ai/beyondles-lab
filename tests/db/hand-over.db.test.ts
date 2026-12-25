@@ -25,6 +25,9 @@ const url = testDatabaseUrl();
 if (url) process.env.DATABASE_URL = url;
 
 const { db } = await import("@/lib/db");
+const { withAccessTx } = await import("@/lib/access/executor");
+const { accessRegistry } = await import("@/lib/access/registry");
+const { writeAccess } = await import("@/lib/platform-client/core/access-list");
 const { reassignOwner } = await import("@/server/services/platform-reassign");
 const { deletePerson } =
   await import("@/server/services/platform-delete-member");
@@ -256,6 +259,48 @@ describe.skipIf(!url)("handing things over", () => {
     expect((await row("notes", own))?.owner).toBe(successor);
     for (const id of unseen)
       expect(await row("note_sections", id)).toBeUndefined();
+  });
+
+  it("keeps a section that others saw through its note before it got a list of its own, or was moved", async () => {
+    const mine = { ownerUserId: leaver, inherits: true };
+    const inNote = async (owner: string, entries: [string, "see"][] = []) =>
+      seedThing(client, org, {
+        ...mine,
+        noteId: await seedThing(client, org, { ownerUserId: owner, entries }),
+      });
+    const ofColleague = await inNote(colleague);
+    const ofReaders = await inNote(leaver, [[`user:${colleague}`, "see"]]);
+    const moved = await inNote(leaver, [[`user:${colleague}`, "see"]]);
+    const alone = await inNote(leaver);
+    const { caller } = await actorOf(org.id, { userId: leaver });
+    const write = async (id: string, change: object) => {
+      const result = await withAccessTx((sql) =>
+        writeAccess(sql, accessRegistry, {
+          ref: { type: "note_section", id, organisationId: org.id },
+          caller,
+          checked: new Map(),
+          ...change,
+        } as never),
+      );
+      expect(result).toMatchObject({ ok: true });
+    };
+    for (const id of [ofColleague, ofReaders, alone])
+      await write(id, {
+        op: "patch",
+        patch: { expectedVersion: 1, inherits: false },
+      });
+    await write(moved, {
+      op: "move",
+      expectedVersion: 1,
+      toParentId: await seedThing(client, org, { ownerUserId: leaver }),
+    });
+
+    expect(
+      (await deletePerson(org.id, leaver, successor, randomUUID())).failures,
+    ).toEqual([]);
+    for (const id of [ofColleague, ofReaders, moved])
+      expect((await row("note_sections", id))?.owner).toBe(successor);
+    expect(await row("note_sections", alone)).toBeUndefined();
   });
 
   it("erases what nobody else ever saw together with everything the lists hold about it", async () => {

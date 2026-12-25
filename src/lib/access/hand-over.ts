@@ -55,7 +55,9 @@ function everShared(type: AccessType, at = "t"): string {
  * SQL: the same question for a thing on its own, so also about what it lies
  * in. A section that follows its note is seen by whoever sees the note, and its
  * own row says nothing about that: `firstSharedAt` stays empty when the note is
- * shared later. A list of its own ends that, `inherits` is false then.
+ * shared later. When it leaves the note, or gets a list of its own, the shared
+ * package stamps the row if anybody else could see it there (contract 24u.2);
+ * migration 0006 did that for the ones that left before the package did.
  */
 function seenByOthers(type: AccessType, at = "t"): string {
   return `(${everShared(type, at)} OR ${seenThroughParent(type, at)})`;

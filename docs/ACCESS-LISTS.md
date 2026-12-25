@@ -43,6 +43,9 @@ them the data is moved. Do not mix a step of release 2 into release 1.
    Take `0005_consents_nobody_asked` with it: the row that says nobody had to
    be asked. A Lab that has the tables already adds it alone, and it runs before
    the shared code that writes such rows; it may be applied again.
+   `0006_stamp_sections_that_left` is for a Lab whose contained things ran on the
+   lists before the shared package stamped a thing that leaves its container. On
+   every other Lab it finds nothing.
    _feat: add the tables and fields of the access lists_
 4. **Export, deletion, retention, hand-over** know the new tables, and the old
    code reads, lists, exports and deletes a row whose owner is `NULL`. Access
