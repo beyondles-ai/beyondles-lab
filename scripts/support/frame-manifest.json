@@ -25,7 +25,7 @@
     "scripts/support/doors-pins-generate.mjs": "3de97424bca6e983240e039653781fcd173ea8644d942654a42ac80aa88998a8",
     "scripts/support/doors-pins.json": "7ba38b5c053407e07e1045fd1d4fd8c65ef264f1f2711eabdceff2a4eb1a0c55",
     "scripts/support/driver.mjs": "3aa637e152209735892a688a2e8feffc262cfd07ee0d0fb8c73524a2a5478b20",
-    "scripts/support/frame-manifest.mjs": "76ae61638a6d598be5603eb224c7c3edf172ffea37d80f9eef4cfa91befa1126",
+    "scripts/support/frame-manifest.mjs": "aa7a1e1b635312fa28dcc4aa1c4c4a8e6968755b7ec84cd9582f046e464ce2cd",
     "scripts/support/frame-rules.mjs": "bf4a6b59b67f99d982198260566ab3dfd1f825161987992b77985fae5cfb258e",
     "scripts/support/hygiene.mjs": "719d56a5f298f81284a2e65931bd50e6e49a475404cf4c69b097ee76ebcd7510",
     "scripts/support/informal-address.mjs": "d40bfe43a31e62b4c3787c4836bdd80c93b3de21151b0f49a4688445900505f2",
@@ -81,8 +81,9 @@
     "src/lib/access/container.ts": "1513252981cdf2e1c3b2ca0a2e4392e955e55475e1665045bca93aef09627a57",
     "src/lib/access/executor.ts": "6cb2bd5a15e682f26b494904ecae94f6df0f2605dd3fb5f007467be58f690d2c",
     "src/lib/access/export-rows.ts": "5003021336537dde52192fbbdce73062f1e6c51ae4e5af2953d02ec5f704a983",
+    "src/lib/access/export-scope.ts": "c919a857cdf68d0ee389fbdc1cf251a65b58beed73a9003ebf4533f4ff04630c",
     "src/lib/access/hand-over.ts": "b440d421ff7ca967b2799e03122104f18ed9ed962566b8273b40b2bcbed49969",
-    "src/lib/access/jobs-wait.ts": "5375a9781d3a3c48538f1a80f5ee3d6dd321eaf28ed8df311cba8c7da830ec03",
+    "src/lib/access/jobs-wait.ts": "1b35d4da31d06fc50976250e316eb8fa63decea4db80b225f160fe450033eb30",
     "src/lib/access/load.ts": "176203a6383d52e2a6d74f8e035e8f0e64efffaed8beb6dce35337225f284f89",
     "src/lib/access/loop.ts": "3af762db553e959ddbff3ca5d025579ee704214a252e4deff81182db81dcf5ab",
     "src/lib/access/maintenance.ts": "7224acee5ae7e2a20814aad45f44c47ea0e39f629a1248b8529daa0703980aa8",
@@ -90,6 +91,7 @@
     "src/lib/access/paused-response.ts": "60dee03adb422a74056f735c1faadd7a9648820f51e52305ce2f11687fe3f337",
     "src/lib/access/people.ts": "b0983aa8b15f8ff292c1f390511634e54f5ab86f0484e679d92fcf499b97ecf3",
     "src/lib/access/platform.ts": "1f2cdf6895b276272b358b8531041cc64fda5f8fe60942fce73d454c53bb0b88",
+    "src/lib/access/pointing.ts": "aafe6bbace249e9c90e9ceb6d78f0704116a74fc69bd3b165ee148f2e5e22748",
     "src/lib/access/write.ts": "0df227b425362414e806ee6aa46283f3bb32386a9add93300b795a051db0658f",
     "src/lib/actor.ts": "5114ff038bb9f614ecacb9e296a6454e4db2d51d5db8d0e46cd5992328a1db95",
     "src/lib/api-auth.ts": "00a8b7edbca3476687e5505cefc0781cd859e5aea4fd7501db2fa91d141e1873",
@@ -149,9 +151,11 @@
     "src/server/jobs/run-job.ts": "b4bb00f99a6222be8de7ee2b655634c976a302221184767b7ddcd3a92527d509",
     "src/server/machine-door.ts": "0b473bd156d04c41da1cdec3e5e6d1ba75acf1925c52d8cdca3651d061c24fae",
     "tests/support/brain-after-move.ts": "8e1c12d02eca145e6d9e4335bb707aff6350056ad72be83a066db57c0be9df27",
+    "tests/support/hidden-check.ts": "629c1ea770a7ecd22ab74b557ba0f2e03ab316be0b44745194a4deee6404e1ed",
     "tests/support/outside.ts": "21b111f2ee6749b90f886d56c19502c33664990b190c8d8fbb73cd250915c00a",
     "tests/support/pause-check.ts": "b07f956154a1bfa6300e5e4446f7cb13fbdd0513706f2e79ee86afb84e07e552",
-    "tests/support/people-check.ts": "e50d09636e341f9fffac1e56420dbe9d5d514f8a186690d4bc28374e741735f7"
+    "tests/support/people-check.ts": "e50d09636e341f9fffac1e56420dbe9d5d514f8a186690d4bc28374e741735f7",
+    "tests/support/pointing-probe.ts": "d92e7c431a253635a2229ed94b0e4a84b8c4751ae2cb5476789585ee144c4356"
   },
   "allowedEdits": {
     "src/instrumentation.ts": "ea6657c3b234ec01271b7bd73de185903ba21b365f7d8d45bc4e8bc04c7fcdd0"

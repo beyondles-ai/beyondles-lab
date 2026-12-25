@@ -229,6 +229,15 @@ shared with `svc:<product>`. A Lab that still needs the old sight sets
 `oldSightWithoutPerson: true` in `CALLER_OPTIONS` (`src/lib/platform/access.ts`)
 until the last step. It never changes anything for an agent or a person.
 
+**Jobs and the trash.** A query in `src/server/access-unfiltered.ts` leaves out
+what is in the trash or locked: `{ AND: [NOT_HIDDEN, …] }` from
+`src/lib/access/jobs-wait.ts`, in SQL both columns with `IS NULL`. For a thing
+inside another one it asks for the parent too: `{ note: NOT_HIDDEN }`. Else the
+function stands in `src/server/access/sees-hidden.ts` with a reason. A job that
+imports, mails, publishes or pays never stands there.
+`tests/unit/hidden-rows.test.ts` finds every such query. It reads text and errs
+on the side of red.
+
 ## People who are not here
 
 `src/lib/access/people.ts` answers `personsMay`, `principalMay`, `peopleBehind`
@@ -253,6 +262,23 @@ To send something, take the decision and write that it is being sent inside
 Refused is 404 or 403: `work` did not run, and the protocol gets one line
 `access.result_withheld` without a title. 503 means that nobody could tell, or
 that the writes closed (`saveIfStill` only).
+
+## Own rows that point at a thing
+
+A bookmark, a reminder or a draft may hold the id of a thing its owner loses
+sight of. The row stays and does not say that the thing exists: taken off the
+list, in the trash and erased read the same, and shared again the id is back.
+
+- **In the answer, never in the table**, the id is emptied: `visibleIds` and
+  `blankHidden` (`src/lib/access/pointing.ts`), with a copied title in `also`.
+- **A filter** goes through `filterId`. **A save** goes through
+  `requirePointable` in its own transaction; with several things ask in the order
+  of their ids.
+- **The column** gets `ON DELETE SET NULL`, in release 2, when the old code no
+  longer writes. A unique key over it then allows several empty values, and the
+  Lab must want that.
+- **The proof** is `probePointing` (`tests/support/pointing-probe.ts`), with
+  `filter` and `words`. `tests/db/pointing.db.test.ts` shows it.
 
 ## Things that use other things
 

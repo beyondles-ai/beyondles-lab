@@ -30,6 +30,7 @@
  *   src/server/access/sources.ts               who this Lab asks about people who are not here (audienceSources)
  *   tests/access-migration/**                  the Lab's own move: its map, its settings, its open-writes
  *   src/server/access-unfiltered.ts            the Lab's queries without the access filter, each with its reason
+ *   src/server/access/sees-hidden.ts           the Lab's queries that also find the trash and locked rows, each with its reason
  *   src/server/pause-open-doors.ts             the Lab's doors while the writes are closed, each with its reason
  *   src/lib/audit.ts                           the Lab's default object type
  *   src/lib/platform/access.ts                 OBJECT_TYPES: the Lab's own object types
@@ -111,6 +112,7 @@ export const FRAME_FILES = [
   "src/lib/access/container.ts",
   "src/lib/access/executor.ts",
   "src/lib/access/export-rows.ts",
+  "src/lib/access/export-scope.ts",
   "src/lib/access/hand-over.ts",
   "src/lib/access/jobs-wait.ts",
   "src/lib/access/load.ts",
@@ -120,6 +122,7 @@ export const FRAME_FILES = [
   "src/lib/access/paused-response.ts",
   "src/lib/access/people.ts",
   "src/lib/access/platform.ts",
+  "src/lib/access/pointing.ts",
   "src/lib/access/write.ts",
   "src/lib/embed-framing.ts",
   "src/lib/mcp/legacy-tools.ts",
@@ -205,9 +208,11 @@ export const FRAME_FILES = [
   "scripts/support/memory-door.mjs",
   "scripts/support/messages.mjs",
   "tests/support/brain-after-move.ts",
+  "tests/support/hidden-check.ts",
   "tests/support/outside.ts",
   "tests/support/pause-check.ts",
   "tests/support/people-check.ts",
+  "tests/support/pointing-probe.ts",
   "LICENSE",
 ];
 

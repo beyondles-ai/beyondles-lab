@@ -195,6 +195,17 @@ How the example object uses it, and every Lab after it:
 - **After a slow or paid call** the right is asked again: `saveIfStill` before a
   result is saved or sent, `showIfStill` before it is only shown
   (`src/lib/access/load.ts`). How to use both: `docs/ACCESS-LISTS.md`.
+- **Own rows that point at a thing** (a bookmark, a reminder, a draft) go through
+  `visibleIds`, `blankHidden`, `filterId` and `requirePointable`
+  (`src/lib/access/pointing.ts`, frame file): the row stays and does not say that
+  a hidden thing exists. `probePointing` (`tests/support/pointing-probe.ts`)
+  proves it.
+- **Jobs and the trash.** A query without the access rule leaves out what is in
+  the trash or locked (`NOT_HIDDEN`, `src/lib/access/jobs-wait.ts`), or its
+  function stands with a reason in `SEES_HIDDEN`
+  (`src/server/access/sees-hidden.ts`), the Lab's own list, read by the frame
+  file `tests/support/hidden-check.ts`. `tests/unit/hidden-rows.test.ts` runs the
+  check; a Lab takes this test along. How to use both: `docs/ACCESS-LISTS.md`.
 
 How a Lab with the three old columns gets there: `docs/ACCESS-LISTS.md`.
 
@@ -1070,9 +1081,21 @@ unknown organisation = `200` with `entities: {}`; echoes the requested id;
   such ids, and with the id every field that speaks of the same thing in other
   words, such as a calendar address or the text of an error. The template does
   it with the `noteId` of a section whose note stays out.
-- **Files follow their rows.** `EXPORT_FILES` (section 7c) gets the exported
-  rows as its second argument and yields a file only when its row is among
-  them.
+- **The export says what is missing.** `omitted` holds one number for a table
+  and a reason (`personal`, `not-shared`, `outside-product`), never an id, a name
+  or a number for one person. No field when nothing is missing (`omittedRows`,
+  `src/lib/access/export-scope.ts`). Read the rows and their total in one
+  `RepeatableRead` transaction. Rows of the access tables are not counted, and
+  neither is a table in `LEFT_OUT_OF_THE_EXPORT`.
+- **Personal rows without a list** (a chat, a score) leave only for the person
+  who exports: `ownRowsOnly(rows, field, exporter === null ? undefined :
+  options.exportedBy)`, where `exporter` is the answer of `callerOfPerson`. The
+  header alone does not say that somebody is still a member. Company facts stay
+  in.
+- **Files follow their rows.** `EXPORT_FILES` (section 7c) gets the finished
+  export and asks `scopeOfExported(exported).has(type, id)`: one set decides over
+  rows and files. `entities` must be keyed by the table names of the registry,
+  else the type is empty and its files stay out.
 
 `GET /api/platform/brain-status?organisationId=<uuid>` uses the same key and
 rules. It is read-only and serves the contract check (section 4a).
@@ -1640,7 +1663,8 @@ dynamic segment needs no pattern: `/unsubscribe` already opens every
 `EXPORT_FILES` in the Lab-owned `src/server/services/platform-export-files.ts`
 to an async generator of `{ organisationId, path, read }` for ONE organisation (default
 `null`). It is called with the organisation and the exported rows, and yields a
-file only when its row is among them (section 6). Then `/api/platform/export` answers with a streamed ZIP unless the
+file only when its row is among them (section 6), asked with
+`scopeOfExported`. Then `/api/platform/export` answers with a streamed ZIP unless the
 caller asks for JSON only (`application/json` named and no `application/zip`,
 `application/*` or `*/*` with a quality above 0); without `EXPORT_FILES` the
 answer is always JSON. The platform's collector sends
@@ -2503,8 +2527,9 @@ test; only the rest is review.
   that needs something else writes it into `docs/OFFEN.md`; the change is
   made in the template and reaches every Lab from there. The unit test of the
   file comes along in the same commit: block 18 lists no `*.test.ts`, only the
-  helpers `brain-after-move.ts`, `outside.ts`, `pause-check.ts` and
-  `people-check.ts` in `tests/support/`, and
+  helpers `brain-after-move.ts`, `hidden-check.ts`, `outside.ts`,
+  `pause-check.ts`, `people-check.ts` and `pointing-probe.ts` in
+  `tests/support/`, and
   the Lab's older copy tests the older rule and goes red. For
   `src/lib/platform/register.ts` that makes three files: the file itself,
   `scripts/support/frame-manifest.json` and
@@ -2775,8 +2800,9 @@ test; only the rest is review.
   digest after the Lab's name is normalised (the auth, access, door, job,
   alert and erasure frame files, the frame routes and pages, the three
   workflows, the two door-contract probes `src/server/jobs/contract-edges.ts`
-  and `scripts/simulate.ts`, the test helpers `brain-after-move.ts`, `outside.ts`,
-  `pause-check.ts` and `people-check.ts` in `tests/support/`, `scripts/rename-lab.mjs`, the frame check
+  and `scripts/simulate.ts`, the test helpers `brain-after-move.ts`,
+  `hidden-check.ts`, `outside.ts`, `pause-check.ts`, `people-check.ts` and
+  `pointing-probe.ts` in `tests/support/`, `scripts/rename-lab.mjs`, the frame check
   itself with every `scripts/support/*.mjs` and `doors-pins.json`, and
   `LICENSE`). Not in the list, each for a reason written in
   `scripts/support/frame-manifest.mjs`: `src/middleware.ts` and
@@ -2786,8 +2812,8 @@ test; only the rest is review.
   (the Lab's things, groups and what follows a change),
   `src/server/access/sources.ts` (who this Lab asks about people) and
   `tests/access-migration/` (its own move),
-  `src/server/access-exclusions.ts`, `access-unfiltered.ts` and
-  `pause-open-doors.ts` (the Lab's exceptions, each with its reason), `src/lib/audit.ts` (the Lab's default
+  `src/server/access-exclusions.ts`, `access-unfiltered.ts`,
+  `access/sees-hidden.ts` and `pause-open-doors.ts` (the Lab's exceptions, each with its reason), `src/lib/audit.ts` (the Lab's default
   object type), `src/lib/platform/access.ts` (the Lab's object types),
   `src/lib/platform/memory.ts` (the Lab's memory reference prefixes),
   `src/server/jobs/heartbeat.ts` (the Lab's scheduled jobs), `docker/`,
