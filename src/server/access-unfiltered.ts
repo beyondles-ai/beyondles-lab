@@ -16,8 +16,6 @@ export const ACCESS_UNFILTERED: ReasonList = {
     "The page without a sign-in has no caller: the entry for everybody with the link decides, through isPublic.",
   "src/server/services/notes.ts#expireNotes":
     "The product erases expired notes of its own place; no title leaves, and writeAccess checks every single one.",
-  "src/server/jobs/access-purge.ts#accessPurgeJob":
-    "A nightly job reads only the organisation ids that have something due; the shared purge checks every row.",
   "src/server/jobs/jobs.ts#retentionStore":
     "The nightly retention job counts and redacts by date over all organisations; nobody reads a row.",
   "src/server/services/platform-delete.ts#EXECUTORS":
