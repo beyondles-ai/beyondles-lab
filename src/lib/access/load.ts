@@ -169,15 +169,17 @@ async function ifStill<T>(
   let refusal: ServiceError | null = null;
   try {
     return await withAccessTx(async (sql, tx) => {
-      const judge = (question: (typeof asked)[number]) =>
-        levelNow(sql, accessRegistry, { ...question, caller, now });
+      const judge = (question: {
+        ref: ThingRef;
+        min: MinLevel;
+        seenVersion?: number;
+      }) => levelNow(sql, accessRegistry, { ...question, caller, now });
       const containers = await containersOf(
         sql,
         asked.map((one) => one.ref),
       );
       // Only for the lock. What the answer says about a container alone is not asked here.
-      for (const ref of containers)
-        await judge({ ref, min: "see", seenVersion: undefined });
+      for (const ref of containers) await judge({ ref, min: "see" });
 
       const answers = new Map<object, LevelNow>();
       for (const one of [...asked].sort((a, b) => lockOrder(a.ref, b.ref)))
