@@ -245,6 +245,39 @@ imports, mails, publishes or pays never stands there.
 `tests/unit/hidden-rows.test.ts` finds every such query. It reads text and errs
 on the side of red.
 
+## A new thing for the place, or for one person
+
+Who may create a thing of the place is your check: put the role into the
+manifest and into the service.
+
+- **An admin puts a normally personal thing into the place:** check his role,
+  then `ownershipOfNew(ownJobCaller(org), type, { insideParent: false, askedBy: actor.caller })`.
+  `askedBy` stands in the protocol only and gives nobody a right.
+- **A job makes something for one person:**
+  `ownershipOfNew(ownJobCaller(org), type, { insideParent: false, forPersonUserId })`.
+  A former member gets nothing: it answers `forbidden`.
+- Leave both options out when they do not apply. `undefined` throws.
+
+## When a person is erased
+
+What nobody else ever saw is erased through the shared package, with `onPurge`
+for the thing and what lies inside it. What was shared goes to the successor.
+So does a private thing that holds data of outsiders, has something planned, is
+kept by law, is used by something others can use, or has a history nobody knows.
+
+- **Every type needs `retention` and `offboardingFacts`**, contained types too.
+  Without them the deletion of a person answers "not done".
+  `tests/unit/parity.test.ts` checks it.
+- **A Lab whose things are used by other products** sets `products` in
+  `pendingSources` (`src/server/access/sources.ts`). Without it everything used
+  stays and goes to the successor.
+- **A type with `outsideErase`** is erased before the transaction, thing by
+  thing. The outside step must be repeatable, and it can only delay.
+- `src/server/services/platform-delete-member.ts` belongs to the Lab. Take
+  `askWhoUsesThem` and `eraseWhatLiesOutside` over from the template and hand
+  `soleUses` to `eraseNeverShared` and `handOver`. Without the call before the
+  transaction a type with `outsideErase` is refused with `OUTSIDE_FIRST`.
+
 ## People who are not here
 
 `src/lib/access/people.ts` answers `personsMay`, `principalMay`, `peopleBehind`

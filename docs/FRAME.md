@@ -160,8 +160,9 @@ How the example object uses it, and every Lab after it:
   `AND: [...]`, never spread into the `where` (block 31), and `listPlan` for
   long lists.
 - **A new thing:** `ownershipOfNew` (`src/lib/access/ownership.ts`) says whose
-  it is, from the caller alone; `writeThing` writes it in the same transaction
-  as the row.
+  it is, from the verified caller; `writeThing` writes it in the same
+  transaction as the row. Only the Lab's own service may name a person
+  (`forPersonUserId`, `askedBy`; `docs/ACCESS-LISTS.md`), never from a body.
 - **Who sees a thing is changed in the share dialog only**, by a person at the
   screen, through `/api/access`. No service, key, chat or run changes a list.
 - **A thing inside a thing** (a section of a note) follows the list of its
