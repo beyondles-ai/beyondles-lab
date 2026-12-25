@@ -137,6 +137,35 @@ describe.skipIf(!url)("the nightly jobs", () => {
     });
   });
 
+  it("access-reconcile waits as long as the writes of an organisation are closed, also after its final run completed", async () => {
+    const id = await seedThing(client, org, { ownerUserId: anna });
+    await client.query(`UPDATE notes SET "accessKeys" = '{}' WHERE id = $1`, [
+      id,
+    ]);
+    const keys = async () =>
+      (await db.note.findUniqueOrThrow({ where: { id } })).accessKeys;
+    await closeWrites(other.id, { wait: async () => undefined });
+    await client.query(
+      `UPDATE access_migration SET completed_at = now() WHERE organisation_id = $1`,
+      [other.id],
+    );
+    expect(await JOBS["access-reconcile"]!(now)).toEqual({
+      counts: { moving: 1 },
+      complete: false,
+      reason: "migration_open",
+    });
+    expect(await keys()).toEqual([]);
+    await openWrites(other.id);
+    expect(await JOBS["access-reconcile"]!(now)).toMatchObject({
+      reason: "keys_drift",
+    });
+    expect(await keys()).toEqual([`user:${anna}=own`]);
+    await client.query(
+      `DELETE FROM access_migration WHERE organisation_id = $1`,
+      [other.id],
+    );
+  });
+
   describe("access-purge", () => {
     const purge = () => JOBS["access-purge"]!(now);
     const trashed = (days: number, inside: SeededOrg = org) =>
