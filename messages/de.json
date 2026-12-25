@@ -490,5 +490,9 @@
   "publicNote": {
     "kicker": "Geteilte Notiz",
     "readOnly": "Alle, die diesen Link haben, können diese Seite lesen."
+  },
+  "paused": {
+    "title": "In ein paar Minuten geht es weiter",
+    "body": "Dieser Dienst macht eine kurze Pause. Falls Sie gerade etwas abgeschickt haben, wurde es nicht gespeichert. Bitte versuchen Sie es in ein paar Minuten noch einmal."
   }
 }

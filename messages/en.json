@@ -490,5 +490,9 @@
   "publicNote": {
     "kicker": "Shared note",
     "readOnly": "Anyone with this link can read this page."
+  },
+  "paused": {
+    "title": "We will be back in a few minutes",
+    "body": "This service is taking a short break. If you have just sent something, it was not saved. Please try again in a few minutes."
   }
 }
