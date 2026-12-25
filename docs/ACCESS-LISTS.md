@@ -40,6 +40,9 @@ them the data is moved. Do not mix a step of release 2 into release 1.
 3. **The tables and fields.** Copy migration `0004_access_lists` with the names
    of your own tables. It only adds. The owner column becomes nullable, because
    a thing of a place has no person as its owner. Old columns stay.
+   Take `0005_consents_nobody_asked` with it: the row that says nobody had to
+   be asked. A Lab that has the tables already adds it alone, and it runs before
+   the shared code that writes such rows; it may be applied again.
    _feat: add the tables and fields of the access lists_
 4. **Export, deletion, retention, hand-over** know the new tables, and the old
    code reads, lists, exports and deletes a row whose owner is `NULL`. Access

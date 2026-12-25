@@ -212,7 +212,8 @@ model AccessEvent {
   @@map("access_events")
 }
 
-/// The yes of an owner whose thing is used inside another thing.
+/// The yes of an owner whose thing is used inside another thing, or an open question to him.
+/// With origin "nobody_asked": nobody had to be asked (migration 0005), never an open question.
 model AccessConsent {
   id             String    @id @db.Uuid
   organisationId String    @map("organisation_id")

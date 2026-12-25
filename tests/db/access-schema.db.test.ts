@@ -224,6 +224,7 @@ describe.skipIf(!url)(
         "access_events_object_idx",
         "access_consents_open_idx",
         "access_consents_live_idx",
+        "access_consents_nobody_asked_idx",
         "access_consents_used_by_idx",
         "access_offboarding_person_idx",
         "notes_accessKeys_idx",
