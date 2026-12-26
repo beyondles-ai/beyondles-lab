@@ -307,9 +307,9 @@ function tokenSource(): OnBehalfTokenSource {
 /**
  * One write. The circle named is the WHOLE circle of this address, never one
  * more: `readersMode: "replace"` goes with every write (the store of today does
- * not know the word and skips it, which is why the forget comes first). The
- * shared client drops a field it does not know, so it is added where the request
- * leaves, and here instead of in the memory door of the Lab, so none can miss it.
+ * not know the word and skips it, which is why the forget comes first). It is set
+ * here instead of in the memory door of the Lab, so none can miss it, and an entry
+ * that names a mode itself is not heard: the reason of the follower alone decides.
  */
 async function write(
   baseUrl: string,
@@ -326,26 +326,28 @@ async function write(
     timeoutMs: WRITE_LIMIT_MS,
     fetch: (address, init) => {
       sent = true;
-      const body = follower.addsReadersBecause
-        ? init?.body
-        : JSON.stringify({
-            ...(JSON.parse(init?.body ?? "{}") as object),
-            readersMode: "replace",
-          });
-      return fetch(address, { ...init, body });
+      return fetch(address, init);
     },
   });
-  // Whatever a Lab puts there against the types: the place and the writer are not its choice.
-  const { source, target, ...said } = entry as BrainEntry & {
+  // Whatever a Lab puts there against the types: the place, the writer and the readers before are not its choice.
+  const { source, target, readersMode, ...said } = entry as BrainEntry & {
     target?: unknown;
+    readersMode?: unknown;
   };
   void source;
   void target;
+  void readersMode;
   try {
     await inTime(
       client.remember(
         { organisationId: mark.ref.organisationId },
-        { ...said, object },
+        {
+          ...said,
+          object,
+          ...(follower.addsReadersBecause
+            ? {}
+            : { readersMode: "replace" as const }),
+        },
       ),
     );
   } catch (error) {

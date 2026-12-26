@@ -429,6 +429,29 @@ describe.skipIf(!url)("marks for The Brain", () => {
       expect(requests[3].body).not.toHaveProperty("readersMode");
     });
 
+    it("an entry that says itself how readers are kept decides nothing: only the reason of the follower does", async () => {
+      const id = await seedThing(client, org, { ownerUserId: anna });
+      let says: "add" | "replace" = "add";
+      followers.note.entriesOf = async () => [
+        {
+          sourceRef: `note:${id}`,
+          kind: "fact",
+          content: "x",
+          readersMode: says,
+        } as BrainEntry,
+      ];
+      await mark(id);
+      await run();
+      expect(requests[1].body.readersMode).toBe("replace");
+
+      says = "replace";
+      followers.note.addsReadersBecause = "Two circles on purpose.";
+      await mark(id);
+      await run();
+      expect(requests[3].path).toBe("remember");
+      expect(requests[3].body).not.toHaveProperty("readersMode");
+    });
+
     it("trash, then restore: gone, then written again", async () => {
       const id = await seedThing(client, org, {
         ownerUserId: anna,

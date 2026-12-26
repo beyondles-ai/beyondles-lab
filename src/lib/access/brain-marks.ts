@@ -25,8 +25,14 @@ export interface OpenedForBrain {
   target: MemoryObject;
 }
 
-/** What a Lab may say. It cannot name a brain: the runner sets `object` from the list. */
-export type BrainEntry = Omit<RememberInput, "object" | "target">;
+/**
+ * What a Lab may say. It cannot name a brain, the runner sets `object` from the
+ * list, nor say what happens to the readers before (`addsReadersBecause`).
+ */
+export type BrainEntry = Omit<
+  RememberInput,
+  "object" | "target" | "readersMode"
+>;
 
 /** What a Lab knows about one kind of thing. It reads only, inside the transaction it is handed. */
 export interface BrainFollower {
