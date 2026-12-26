@@ -1,0 +1,74 @@
+import "server-only";
+
+import { resolveLocale } from "@/i18n/locale";
+import { withAccessTx } from "@/lib/access/executor";
+import {
+  checkLabGroups,
+  labGroupLabels,
+  labGroups,
+  membersOf,
+} from "@/lib/access/lab-principals";
+import { accessChanged } from "@/lib/access/loop";
+import { accessLinkSecret, accessPlatform } from "@/lib/access/platform";
+import { accessRegistry } from "@/lib/access/registry";
+import { getAuthToken } from "@/lib/auth";
+import {
+  createAccessRoutes,
+  type RouteHandlers,
+} from "@/lib/platform-client/next/access-routes";
+import { requireEmergencyCaller, requireSessionCaller } from "@/lib/rbac";
+import {
+  callerMayWrite,
+  guarded,
+  serviceMayWrite,
+} from "@/server/access/maintenance";
+import { accessService } from "@/server/access/service";
+import { accessLog, pendingSources } from "@/server/access/sources";
+
+/**
+ * The access routes of this Lab (Dev #453): the dialog, trash, requests and
+ * consents under `/api/access`, and what other services ask under
+ * `/api/platform/access` and `/api/platform/offboarding`. The handlers are the
+ * shared ones; this file only hands in who asks and where the rows are.
+ *
+ * Built once at module scope, because the limits are counted in it.
+ */
+const routes = createAccessRoutes({
+  registry: accessRegistry,
+  caller: callerMayWrite(requireSessionCaller),
+  emergency: callerMayWrite(requireEmergencyCaller),
+  userToken: async () => (await getAuthToken())?.trim() || null,
+  transaction: (work) => withAccessTx((sql) => work(sql)),
+  platform: accessPlatform(),
+  linkSecret: accessLinkSecret(),
+  pending: pendingSources,
+  membersOf,
+  labGroupLabels,
+  checkLabGroups,
+  labGroups,
+  onChanged: accessChanged,
+  service: serviceMayWrite(accessService),
+  language: () => resolveLocale(),
+  log: accessLog,
+});
+
+export const accessRoutes: Record<
+  "all" | "service" | "offboarding",
+  RouteHandlers
+> = {
+  all: guarded(routes.all, "/api/access"),
+  service: guarded(
+    routes.service,
+    "/api/platform/access",
+    undefined,
+    Object.values(accessRegistry.types).some(
+      (type) => type.sources !== undefined,
+    ),
+  ),
+  offboarding: guarded(
+    routes.offboarding,
+    "/api/platform/offboarding",
+    (request) =>
+      accessService.reassignKey(request.headers.get("x-api-key") ?? ""),
+  ),
+};

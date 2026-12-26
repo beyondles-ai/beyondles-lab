@@ -106,6 +106,10 @@ describe("load test of the template's own tsx entries", () => {
     expectEntryLoads({ file: "scripts/run-job.ts", command: "npm run job -- heartbeat" });
   }, 120_000);
 
+  it("the access kit loads: an operator starts it minutes before a switch", () => {
+    expectEntryLoads({ file: "tests/access-migration/run.ts", command: "npm run access:kit -- migrate --org x" });
+  }, 120_000);
+
   it("would have caught the incident: a server-only entry fails without the tsconfig and loads with it", () => {
     const fixture = "tests/fixtures/tsx-entry/server-only-entry.ts";
     const tsx = path.join("node_modules", ".bin", "tsx");

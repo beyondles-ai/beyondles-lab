@@ -122,6 +122,12 @@ describe("the committed manifest", () => {
       "src/lib/platform/access.ts",
       "src/lib/platform/memory.ts",
       "src/lib/lab.ts",
+      "src/lib/access/registry.ts",
+      "src/lib/access/lab-principals.ts",
+      "src/lib/access/labels.ts",
+      "src/lib/access/hooks.ts",
+      "src/server/access-unfiltered.ts",
+      "src/server/pause-open-doors.ts",
     ])
       expect(FRAME_FILES).not.toContain(rel);
   });
@@ -141,6 +147,15 @@ describe("helpers", () => {
       }),
     ).toBe(`${TEMPLATE_NAME} ${TEMPLATE_KEY} ${TEMPLATE_UPPER}`);
     expect(normaliseText("a\r\nb", {})).toBe("a\nb");
+  });
+
+  it("reads the shared check at a release and at a full commit as the same text, nothing else", () => {
+    const step = (ref: string) =>
+      normaliseText(`uses: beyondles-ai/beyondles-shared/check@${ref}\n`);
+    const release = step("v1.19.0");
+    expect(step("0123456789abcdef0123456789abcdef01234567")).toBe(release);
+    for (const other of ["develop", "0123456", `${"a".repeat(41)}`])
+      expect(step(other), other).not.toBe(release);
   });
 
   it("reads the handover's Not tested section up to the next heading", () => {

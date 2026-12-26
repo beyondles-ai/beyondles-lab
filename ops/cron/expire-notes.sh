@@ -3,7 +3,7 @@
 # Scheduled caller of POST /api/v1/worker/expire-notes (the template's example
 # worker job). The route is a DRY RUN unless the body says "dryRun": false,
 # so this scheduled caller sends it EXPLICITLY: a schedule that only counts
-# would silently break retention. tests/unit/headless-notes.test.ts
+# would silently break retention. tests/db/doors.db.test.ts
 # feeds this exact body through the route and checks it really deletes.
 #
 # Install on the host: copy to /opt/scripts/examplelab-expire-notes.sh,

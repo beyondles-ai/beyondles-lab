@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import type { LabErrorCode } from "@/lib/lab-error-codes";
-import { ServiceError, toApiError } from "@/lib/service-errors";
+import { ServiceError, accessApiError, toApiError } from "@/lib/service-errors";
 
 /**
  * The one shape in which the HTTP door `/api/v1` reports errors: a stable
@@ -45,6 +45,14 @@ export type ApiErrorCode =
   | "key_check_unavailable"
   /** Dev #496: `MCP_ENABLED=false` closed the MCP door and its describe route. */
   | "mcp_disabled"
+  /** Dev #453: the key's creator left; it rests until an admin decides or the person returns. */
+  | "key_frozen"
+  /** Dev #453: writes are closed for minutes while the organisation moves to the access lists. */
+  | "maintenance"
+  /** Dev #453: only a person in a signed-in session does this (contract code). */
+  | "HUMAN_ONLY"
+  /** Dev #453: the access of the caller could not be checked right now. */
+  | "access_unavailable"
   | "internal_error"
   /** Only when the Lab chose it in src/lib/lab-error-codes.ts (LAB_CONTAINER_REQUIRED_CODE). */
   | "container_required"
@@ -98,6 +106,8 @@ export async function withErrorEnvelope(handler: () => Promise<Response>): Promi
   } catch (error) {
     if (error instanceof ApiError) return apiErrorResponse(error);
     if (error instanceof ServiceError) return apiErrorResponse(toApiError(error));
+    const access = accessApiError(error);
+    if (access) return apiErrorResponse(access);
     console.error("[api/v1] unexpected error:", error);
     return apiErrorResponse(new ApiError(500, "internal_error", "Unexpected error."));
   }

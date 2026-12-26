@@ -498,144 +498,108 @@ describe("block 30: no staff mail, no own push", () => {
 });
 
 /**
- * Block 31 cases work on the template's access wrappers as fixtures, not on
- * this repo's files: a Lab types access-rules.ts on its own model, so its
- * copy differs and the cases would test the Lab instead of the rule.
+ * Block 31 (Dev #453). The fixtures are small files of their own, not this
+ * repo's: a Lab writes its registry on its own things, so the cases would
+ * otherwise test the Lab instead of the rule.
  */
-const ACCESS_RULES_FIXTURE = path.join(repoRoot, "tests", "fixtures", "check-frame", "access", "access-rules.ts.txt");
-const ACCESS_EXTRA_FIXTURE = path.join(repoRoot, "tests", "fixtures", "check-frame", "access", "access-extra.ts.txt");
+const accessFixture = (name: string) =>
+  readFileSync(path.join(repoRoot, "tests", "fixtures", "check-frame", "access", `${name}.ts.txt`), "utf8");
 
 describe("block 31: no local access code", () => {
-  const isTemplate = (JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8")) as { name: string }).name === ["example", "lab"].join("");
-  it.runIf(isTemplate)("its fixtures are the template's own wrappers (checked only in the template)", () => {
-    expect(readFileSync(ACCESS_RULES_FIXTURE, "utf8")).toBe(readFileSync(path.join(repoRoot, "src", "lib", "access-rules.ts"), "utf8"));
-    expect(readFileSync(ACCESS_EXTRA_FIXTURE, "utf8")).toBe(readFileSync(path.join(repoRoot, "src", "lib", "access-extra.ts"), "utf8"));
-  });
+  const moved = {
+    "src/lib/access/registry.ts": accessFixture("registry"),
+    "src/lib/access/lab-principals.ts": accessFixture("lab-principals"),
+  };
+  const findings = (files: Record<string, string>): string[] => accessCodeFindings(ctxOf({ ...moved, ...files }));
 
-  it("passes imports, calls, the wrappers and a variable holding one shared answer", () => {
-    expect(
-      accessCodeFindings(
-        ctxOf({
-          "src/server/services/x.ts":
-            'import { canEdit } from "@/lib/access-rules";\nif (!canEdit(ctx, "note", row)) throw e;\n',
-          "src/lib/access-rules.ts": readFileSync(
-            ACCESS_RULES_FIXTURE,
-            "utf8",
-          ),
-          "src/app/(app)/settings/page.tsx":
-            'const canEdit = canAdmin("settings:write");\n',
-        }),
-      ),
-    ).toEqual([]);
+  it("passes a service on the lists, with the filter inside AND and a variable that holds the rule's answer", () => {
+    expect(findings({ "src/server/services/reports.ts": accessFixture("service") })).toEqual([]);
   });
 
   it("passes a status or capability flag that is not an access decision (real Lab constructs)", () => {
     expect(
-      accessCodeFindings(
-        ctxOf({
-          "src/app/(app)/posts/[id]/page.tsx":
-            'const canEdit = pub.status === "SCHEDULED";\nconst canManage = true;\n',
-          "src/app/(app)/publications/page.tsx":
-            'const canEdit = publication.capability !== "viewer";\nconst canSee =\n  postStatus === "DRAFT" || postStatus === "FAILED";\n',
-        }),
-      ),
+      findings({
+        "src/app/(app)/posts/[id]/page.tsx": 'const canEdit = pub.status === "SCHEDULED";\nconst canManage = true;\n',
+        "src/app/(app)/settings/page.tsx": 'const canEdit = canAdmin("settings:write");\n',
+        "src/app/(app)/publications/page.tsx":
+          'const canEdit = publication.capability !== "viewer";\nconst canSee =\n  postStatus === "DRAFT" || postStatus === "FAILED";\n',
+        "src/lib/permissions.ts": "export function can(axes: Axes, permission: string): boolean {\n  return axes.has(permission);\n}\n",
+      }),
     ).toEqual([]);
   });
 
-  it("fails own access code inside the access-rules wrapper", () => {
-    const template = readFileSync(
-      ACCESS_RULES_FIXTURE,
-      "utf8",
-    );
-    const out = accessCodeFindings(
-      ctxOf({
-        "src/lib/access-rules.ts": template.replace(
-          "return sharedCanEdit(ctx, type, row);",
-          "return row.ownerUserId === ctx.userId;",
-        ),
-      }),
-    );
-    expect(out).toEqual([
-      expect.stringMatching(
-        /^src\/lib\/access-rules\.ts:\d+: canEdit must be only `return sharedCanEdit\(\.\.\.\)`/,
-      ),
+  it("demands the registry and the Lab's own groups", () => {
+    expect(accessCodeFindings(ctxOf({ "src/lib/x.ts": "export {};\n" }))).toEqual([
+      expect.stringMatching(/^missing: src\/lib\/access\/registry\.ts/),
+      expect.stringMatching(/^missing: src\/lib\/access\/lab-principals\.ts/),
     ]);
   });
 
-  it("passes the template's see-only wiring and a data-only access-extra.ts", () => {
-    expect(
-      accessCodeFindings(
-        ctxOf({
-          "src/lib/access-rules.ts": readFileSync(ACCESS_RULES_FIXTURE, "utf8"),
-          "src/lib/access-extra.ts": readFileSync(ACCESS_EXTRA_FIXTURE, "utf8"),
-        }),
-      ),
-    ).toEqual([]);
-  });
-
-  it("fails see-only rules used for edit, read elsewhere, or importing code", () => {
-    const template = readFileSync(ACCESS_RULES_FIXTURE, "utf8");
-    const out = accessCodeFindings(
-      ctxOf({
-        "src/lib/access-rules.ts": template.replace(
-          "return sharedCanEdit(ctx, type, row);",
-          "return sharedCanEdit(ctx, type, row) || seeOnlyMatch(ctx, type, row);",
-        ),
-        "src/lib/access-extra.ts": 'import { db } from "@/lib/db";\nexport const SEE_ONLY_RULES = {};\n',
-        "src/server/services/x.ts": 'import { SEE_ONLY_RULES } from "@/lib/access-extra";\n',
-      }),
-    );
-    expect(out).toEqual([
-      expect.stringMatching(/^src\/lib\/access-rules\.ts:\d+: canEdit must be only/),
-      expect.stringMatching(/^src\/lib\/access-extra\.ts:1: imports @\/lib\/db/),
-      expect.stringMatching(/^src\/server\/services\/x\.ts:1: reads the see-only rules/),
+  it.each([
+    ["an object made by hand", "export const accessRegistry = { types: {} };\n"],
+    ["a function of the same name from elsewhere", 'import { defineAccessRegistry } from "@/lib/own";\nexport const accessRegistry = defineAccessRegistry({});\n'],
+    ["the shared function only in a comment", `// ${accessFixture("registry").replace(/\n/g, "\n// ")}\n`],
+  ])("fails a registry that is %s", (_what, text) => {
+    expect(findings({ "src/lib/access/registry.ts": text })).toEqual([
+      expect.stringMatching(/^src\/lib\/access\/registry\.ts: does not build the registry with defineAccessRegistry/),
     ]);
   });
 
-  it("fails a forged context, a discarded shared visibility, or hidden imports in the see-only wiring", () => {
-    const template = readFileSync(ACCESS_RULES_FIXTURE, "utf8");
-    const extra = readFileSync(ACCESS_EXTRA_FIXTURE, "utf8");
-    const run = (rules: string, extraFile = extra) =>
-      accessCodeFindings(ctxOf({ "src/lib/access-rules.ts": rules, "src/lib/access-extra.ts": extraFile }));
-    const forged = run(
-      template.replace(
-        "|| seeOnlyMatch(ctx, type, row);",
-        "|| seeOnlyMatch({ ...ctx, organisationId: (row as any).organisationId }, type, row);",
-      ),
-    );
-    expect(forged).toEqual([expect.stringMatching(/canSee must be only/)]);
-    const otherArgs = run(template.replace("|| seeOnlyMatch(ctx, type, row);", "|| seeOnlyMatch(other, type, row);"));
-    expect(otherArgs).toEqual([expect.stringMatching(/canSee must be only/)]);
-    const spread = run(template.replace("return sharedCanEdit(ctx, type, row);", "return sharedCanEdit({ ...ctx, userId: row.ownerUserId }, type, row);"));
-    expect(spread).toEqual([expect.stringMatching(/canEdit must be only/)]);
-    const discarded = run(
-      template.replace("const shared = visibilityWhere(ctx, type);", "const shared = (visibilityWhere(ctx, type), { OR: [{}] });"),
-    );
-    expect(discarded).toEqual([expect.stringMatching(/seeWhere is frame code/)]);
-    const matchChanged = run(template.replace("if (record.organisationId !== ctx.organisationId) return false;", ""));
-    expect(matchChanged).toEqual([expect.stringMatching(/seeOnlyMatch is frame code/)]);
-    expect(run(template, '/* x */ import { db } from "@/lib/db";\n' + extra)).toEqual([
-      expect.stringMatching(/access-extra\.ts:1: imports @\/lib\/db/),
+  it("fails groups that do not carry the type of the shared package", () => {
+    expect(findings({ "src/lib/access/lab-principals.ts": 'export const labPrincipals = () => ["public"];\n' })).toEqual([
+      expect.stringMatching(/^src\/lib\/access\/lab-principals\.ts: does not export/),
     ]);
-    expect(run(template, 'import "@/lib/db";\n' + extra)).toEqual([expect.stringMatching(/access-extra\.ts:1: imports @\/lib\/db/)]);
-    expect(run(template, extra + '\nconst m = require("@/lib/db");\n').join()).toMatch(/imports @\/lib\/db/);
   });
 
-  it("fails an own definition, also as an arrow or a comparison", () => {
-    const out = accessCodeFindings(
-      ctxOf({
-        "src/server/services/x.ts":
-          "export function canEdit(ctx: Ctx) { return true; }\n",
-        "src/app/api/share/route.ts":
-          "const canManage =\n  object.ownerUserId === ctx.access.userId;\n",
-        "src/lib/container.ts":
-          "export const chooseContainer = (ctx: Ctx) => null;\n",
-      }),
-    );
-    expect(out.map((f: string) => f.split(";")[0])).toEqual([
+  it("names every file that still uses the old rule, once, and leaves the two old files alone", () => {
+    const out = findings({
+      "src/lib/access-extra.ts": "export const SEE_ONLY_RULES = {};\n",
+      "src/lib/access-rules.ts":
+        'import { canSee as shared } from "@/lib/platform-client/core/rules";\nimport { SEE_ONLY_RULES } from "@/lib/access-extra";\nexport function canSee() { return shared(SEE_ONLY_RULES); }\n',
+      "src/server/services/a.ts":
+        'import { db } from "@/lib/db";\nimport { canEdit } from "@/lib/access-rules";\nimport { SEE_ONLY_RULES } from "@/lib/access-extra";\n',
+      "src/server/services/b.ts": 'const { canSee } = await import("../../lib/platform-client/core/rules");\n',
+      "src/server/services/c.ts": 'export { visibleWhere } from "@/lib/access-rules";\n',
+      "src/lib/d.ts": '/* x */ import { chooseContainer } from "./access-rules";\n',
+      "src/components/e.tsx": 'import {\n  VisibilityBadge,\n  type Visibility,\n} from "@/components/share";\n',
+      "src/components/f.tsx": 'import { PeoplePicker } from "@/components/share";\nimport { AccessBadge } from "@/components/share/access";\n',
+      "src/lib/g.ts": '// once: import { canEdit } from "@/lib/access-rules";\n',
+    });
+    expect(out.map((finding) => finding.split(";")[0])).toEqual([
+      "src/components/e.tsx:1: still uses the old container rule (VisibilityBadge of @/components/share)",
+      "src/lib/d.ts:1: still uses the old container rule (./access-rules)",
+      "src/server/services/a.ts:2: still uses the old container rule (@/lib/access-rules, @/lib/access-extra)",
+      "src/server/services/b.ts:1: still uses the old container rule (../../lib/platform-client/core/rules)",
+      "src/server/services/c.ts:1: still uses the old container rule (@/lib/access-rules)",
+    ]);
+  });
+
+  it.each([
+    ["directly", "const rows = await db.report.findMany({ where: { ...whereAccess(caller, reg), OR: search } });\n", 1],
+    ["over two lines", "const where = {\n  ...whereAccess(\n    caller, reg),\n};\n", 2],
+    ["in brackets", "const where = { ...(whereAccess(caller, reg)), OR: search };\n", 1],
+    ["through a variable", "const mine = whereAccess(caller, reg);\nconst where = { ...mine, OR: search };\n", 2],
+  ])("fails a spread of whereAccess %s", (_how, text, line) => {
+    expect(findings({ "src/server/services/x.ts": text })).toEqual([
+      expect.stringMatching(new RegExp(`^src/server/services/x\\.ts:${line}: spreads whereAccess`)),
+    ]);
+  });
+
+  it("fails an own definition, old or new name, also as an arrow or a comparison", () => {
+    const out = findings({
+      "src/server/services/x.ts": "export function canEdit(ctx: Ctx) { return true; }\n",
+      "src/server/services/y.ts": "export async function* listPlan(ctx: Ctx) {}\nconst levelOf = async (thing) => 'owner';\n",
+      "src/app/api/share/route.ts": "const canManage =\n  object.ownerUserId === ctx.access.userId;\n",
+      "src/lib/container.ts": "export const chooseContainer = (ctx: Ctx) => null;\n",
+      "src/lib/platform/access.ts": "export function whereAccess(caller) { return {}; }\n",
+    });
+    expect(out.map((finding) => finding.split(";")[0])).toEqual([
       "src/app/api/share/route.ts:1: defines its own canManage",
       "src/lib/container.ts:1: defines its own chooseContainer",
+      "src/lib/platform/access.ts:1: defines its own whereAccess",
       "src/server/services/x.ts:1: defines its own canEdit",
+      "src/server/services/y.ts:1: defines its own listPlan",
+      "src/server/services/y.ts:2: defines its own levelOf",
     ]);
   });
 });

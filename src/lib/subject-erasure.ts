@@ -1,10 +1,8 @@
 import "server-only";
 
-import type { Visibility } from "@prisma/client";
-
 import type { Actor } from "@/lib/actor";
-import { canSee } from "@/lib/access-rules";
-import { isProductAdmin, type ObjectType } from "@/lib/platform/access";
+import { levelOf, type AccessThing } from "@/lib/platform-client/core/access-list";
+import { isProductAdmin } from "@/lib/platform/access";
 
 /**
  * Erasure by the customer (docs/FRAME.md 9.4). A Lab that stores personal
@@ -21,11 +19,11 @@ import { isProductAdmin, type ObjectType } from "@/lib/platform/access";
  * (`mayEraseVisitorData` in `src/lib/permissions.ts`,
  * `src/lib/operator-erasure.ts`, `POST /api/v1/contacts/erase`).
  *
- * WHO MAY: a person who SEES the record's container AND owns it or is a
- * product admin of this Lab. An edit right is NOT enough: an erasure cannot be
- * undone and answers a request the organisation is accountable for. Refused:
- * worker keys and every agent (organisation, collection and private): there
- * is no human behind them who took the request. The SAME function hides the
+ * WHO MAY: a person who SEES the thing the records hang on (its access list
+ * decides, `src/lib/access`) AND owns it or is a product admin of this Lab. An
+ * edit right is NOT enough: an erasure cannot be undone and answers a request
+ * the organisation is accountable for. Refused: company keys, jobs, and every
+ * chat, agent and run: there is no human behind them who took the request. The SAME function hides the
  * button in the screen and refuses in the service, so nobody sees a button
  * that would be refused.
  *
@@ -34,32 +32,27 @@ import { isProductAdmin, type ObjectType } from "@/lib/platform/access";
  * or any text of the erased records.
  */
 
-/** The container columns of the object the subject's records hang on. */
-export interface ErasableContainer {
-  id: string;
-  ownerUserId: string;
-  visibility: Visibility;
-  collectionId: string | null;
-}
-
 /** Why an erasure is refused; `null` = allowed. */
 export type ErasureRefusal = "no_person" | "agent" | "not_visible" | "not_owner_or_admin";
 
-export function erasureRefusal(actor: Actor, type: ObjectType, container: ErasableContainer): ErasureRefusal | null {
-  if (actor.door === "worker" || !actor.personUserId) return "no_person";
-  if (actor.agentLevel !== null) return "agent";
-  if (!canSee(actor.access, type, container)) return "not_visible";
-  const owner = container.ownerUserId === actor.personUserId;
-  return owner || isProductAdmin(actor.access) ? null : "not_owner_or_admin";
+/** `thing` and `parent` as `openThing` or `loadThing` returns them. */
+export function erasureRefusal(actor: Actor, thing: AccessThing, parent: AccessThing | null = null): ErasureRefusal | null {
+  const { caller } = actor;
+  if (caller.callerKind === "via" || caller.callerKind === "run" || actor.agentLevel !== null) return "agent";
+  if (caller.callerKind !== "human" || caller.personUserId === null) return "no_person";
+  const level = levelOf(thing, actor.organisationId, caller, parent);
+  if (level === null) return "not_visible";
+  const admin = caller.context !== null && isProductAdmin(caller.context);
+  return level === "owner" || admin ? null : "not_owner_or_admin";
 }
 
 /**
- * May this actor erase the data subject's records on this container? Use it
+ * May this actor erase the data subject's records on this thing? Use it
  * for the button AND in the service. In the service, answer `not_found` for
  * `not_visible` (existence is not revealed) and `forbidden` for the rest.
  */
-export function mayEraseSubjectData(actor: Actor, type: ObjectType, container: ErasableContainer): boolean {
-  return erasureRefusal(actor, type, container) === null;
+export function mayEraseSubjectData(actor: Actor, thing: AccessThing, parent: AccessThing | null = null): boolean {
+  return erasureRefusal(actor, thing, parent) === null;
 }
 
 /**

@@ -8,7 +8,10 @@ const RUN = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
 const h = vi.hoisted(() => {
   const calls: string[] = [];
-  const MODELS = ["note", "apiKey", "organisation"] as const;
+  const MODELS = [
+    "accessEntry", "accessEvent", "accessConsent", "accessBlocked", "accessPendingEntry", "accessOffboardingItem", "accessMigration",
+    "noteSection", "note", "apiKey", "organisation",
+  ] as const;
   const deleteManyMocks: Record<string, ReturnType<typeof vi.fn>> = {};
   const dbMock: Record<string, Record<string, unknown> | unknown> = {};
   for (const model of MODELS) {
@@ -28,6 +31,10 @@ const h = vi.hoisted(() => {
     },
   );
   dbMock.$transaction = transaction;
+  // No organisation is on its way to the access lists here (tests/db/pause.db.test.ts closes one).
+  (dbMock.accessMigration as Record<string, unknown>).findUnique = vi.fn(async () => null);
+  // The marks for The Brain are erased with a statement of their own (tests/db/brain-marks.db.test.ts).
+  dbMock.$queryRawUnsafe = vi.fn(async () => []);
   return {
     calls,
     MODELS,
@@ -43,7 +50,7 @@ const { calls, MODELS, deleteManyMocks, organisationFindFirst, transaction } =
 vi.mock("@/lib/db", () => ({ db: h.dbMock }));
 
 import { DELETE } from "@/app/api/platform/organisation/route";
-import { resetBrainClientForTests } from "@/lib/platform/memory";
+import { MEMORY_REF_PREFIXES, resetBrainClientForTests } from "@/lib/platform/memory";
 import {
   DELETION_PLAN,
   deleteOrganisation,
@@ -83,16 +90,13 @@ describe("deleteOrganisation", () => {
       rows.every((i) => i.outcome === "success" && i.action === "delete_rows"),
     ).toBe(true);
     // The memory door reports its own line; without BRAIN_API_URL it is a skip.
-    expect(out.items.slice(rows.length)).toEqual([
-      expect.objectContaining({
-        store: "brain",
-        target: "memory note:*",
-        action: "forget",
-        outcome: "skipped",
-      }),
-    ]);
+    expect(out.items.slice(rows.length)).toEqual(
+      ["memory note:*", "memory note_section:*"].map((target) =>
+        expect.objectContaining({ store: "brain", target, action: "forget", outcome: "skipped" }),
+      ),
+    );
     expect(out.items.find((i) => i.target === "notes")?.itemCount).toBe(4);
-    expect(calls).toEqual(["note", "apiKey", "organisation"]);
+    expect(calls).toEqual([...MODELS]);
   });
 
   it("scopes EVERY executor to the stored organisation id (looked up without case)", async () => {
@@ -125,7 +129,7 @@ describe("deleteOrganisation", () => {
     organisationFindFirst.mockResolvedValue(null);
     const out = await deleteOrganisation(ORG, RUN);
     expect(out.ok).toBe(true);
-    expect(out.items).toHaveLength(DELETION_PLAN.length + 1);
+    expect(out.items).toHaveLength(DELETION_PLAN.length + MEMORY_REF_PREFIXES.length);
     expect(
       out.items.every((i) => i.outcome === "skipped" && i.itemCount === 0),
     ).toBe(true);
@@ -169,7 +173,7 @@ describe("deleteOrganisation", () => {
     const retry = await deleteOrganisation(ORG, RUN);
     expect(retry.ok).toBe(true);
     expect(retry.items.filter((i) => i.store === "postgres").every((i) => i.outcome === "success")).toBe(true);
-    expect(calls).toEqual(["note", "apiKey", "organisation"]);
+    expect(calls).toEqual([...MODELS]);
   });
 });
 
@@ -213,20 +217,22 @@ describe("deleteOrganisation and the memory door", () => {
     const forgets = network(token, () => ok({ deleted: 7 }));
     const out = await deleteOrganisation(ORG, RUN);
     expect(out.ok).toBe(true);
-    expect(forgets).toEqual([
-      {
-        body: { source: "examplelab", sourceRefPrefix: "note:" },
-        order: ["note", "apiKey", "organisation"],
-      },
-    ]);
-    expect(out.items.at(-1)).toEqual({
-      store: "brain",
-      target: "memory note:*",
-      action: "forget",
-      itemCount: 7,
-      outcome: "success",
-      detail: null,
-    });
+    expect(forgets).toEqual(
+      ["note:", "note_section:"].map((sourceRefPrefix) => ({
+        body: { source: "examplelab", sourceRefPrefix },
+        order: [...MODELS],
+      })),
+    );
+    expect(out.items.slice(-2)).toEqual(
+      ["memory note:*", "memory note_section:*"].map((target) => ({
+        store: "brain",
+        target,
+        action: "forget",
+        itemCount: 7,
+        outcome: "success",
+        detail: null,
+      })),
+    );
   });
 
   it("fails the run when The Brain cannot be reached, so the platform asks again", async () => {
@@ -235,6 +241,7 @@ describe("deleteOrganisation and the memory door", () => {
     expect(out.ok).toBe(false);
     expect(out.failures).toEqual([
       "brain memory note:* forget failed: The Brain did not forget (UNREACHABLE)",
+      "brain memory note_section:* forget failed: The Brain did not forget (UNREACHABLE)",
     ]);
   });
 
@@ -243,7 +250,7 @@ describe("deleteOrganisation and the memory door", () => {
     const forgets = network(token, () => ok({ deleted: 1 }));
     const out = await deleteOrganisation(ORG, RUN);
     expect(transaction).not.toHaveBeenCalled();
-    expect(forgets).toHaveLength(1);
+    expect(forgets).toHaveLength(MEMORY_REF_PREFIXES.length);
     expect(out.items.at(-1)).toMatchObject({ store: "brain", outcome: "success", itemCount: 1 });
   });
 

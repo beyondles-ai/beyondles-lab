@@ -1,3 +1,20 @@
+import { ADMIN_LIKE_GROUPS, labPrincipals } from "@/lib/access/lab-principals";
+import { GROUPS_WITHOUT_PERSON } from "@/lib/access/machine-groups";
+import type { OnBehalfClaimsAny } from "@/lib/doors/on-behalf";
+import {
+  AccessRefusedError,
+  AccessUnavailableError,
+  AccessUsageError,
+  callerFromClaims,
+  keyPrincipals,
+  principalsOf,
+  servicePrincipals,
+  withLabGroups,
+  type Caller,
+  type PersonAndProduct,
+  type PrincipalsMode,
+  type RunPrincipalsOptions,
+} from "@/lib/platform-client/core/access-list";
 import { createAccessClient, parseAccessContext } from "@/lib/platform-client/core/context";
 import {
   emptyGrants as sharedEmptyGrants,
@@ -23,6 +40,7 @@ import type {
 import { LAB_KEY } from "@/lib/lab";
 import { door, localAllowed, readDoorConfig } from "@/lib/platform/door";
 import type { OnBehalfAgent } from "@/lib/platform/on-behalf";
+import { checkLabReleased } from "@/lib/tool-door/release-gate";
 
 /**
  * Access model, LEVELS 2 + 3 — both come from the PLATFORM, never from a
@@ -221,10 +239,9 @@ export async function getApiKeyAccessContext(input: MachineKey): Promise<Machine
 
 /**
  * A COLLECTION AGENT behind an on-behalf token: no person, exactly one
- * collection. With `userId ""`, `personalAllowed false` and
- * `membersMayShareOrg false` the rules of `src/lib/access-rules.ts` give it
- * organisation rows plus the rows of its collection, editing what it sees and
- * creating in its collection only. Nothing private, no individual grants.
+ * collection, no individual grants and no right to share. On the access lists
+ * it carries the team and the organisation (`src/lib/api-auth.ts` builds the
+ * caller), so it reaches nothing private.
  */
 export function agentAccessContext(organisationId: string, collectionId: string): AccessContext {
   return {
@@ -304,6 +321,192 @@ export async function getOnBehalfAccessContext(input: {
   return { ok: true, context: workerAccessContext(input.organisationId) };
 }
 
+/* ------------------------------------------------- Callers (access lists) */
+
+/**
+ * WHO ASKS, for the access lists (Dev #453). Every door of this Lab builds its
+ * `Caller` with one of the three functions below, never by hand. The context
+ * above and the caller stand side by side until every service reads the caller.
+ */
+export const CALLER_OPTIONS: Pick<
+  RunPrincipalsOptions,
+  "productKey" | "labPrincipals" | "adminLikeGroups" | "groupsWithoutPerson" | "oldSightWithoutPerson"
+> = {
+  productKey: LAB_KEY,
+  labPrincipals,
+  adminLikeGroups: ADMIN_LIKE_GROUPS,
+  groupsWithoutPerson: GROUPS_WITHOUT_PERSON,
+  // Another product that asks with a classic token and without a person sees what stands on the
+  // list for that product (`svc:<product>`), and no company things. A Lab that other products read
+  // that way today switches the old sight on here, until the last step of the access lists
+  // (contract 24m.8, 24x.11). It is code of this file: no request and no setting reaches it, and
+  // the leak suite takes the same constant.
+  //   oldSightWithoutPerson: true,
+};
+
+/**
+ * A person: `session` only for the Suite cookie, `key` for a personal key,
+ * `token` for everything else that names a person.
+ */
+export async function personCaller(
+  context: AccessContext,
+  credential: { mode: PrincipalsMode; keyId?: string; scopes?: readonly string[] | null },
+): Promise<Caller> {
+  // A collection agent has the source `agent`: the package refuses it, it is no person.
+  const person = context as SharedAccessContext<ObjectType>;
+  const { keyId, scopes } = credential;
+  // The mode is written out at every call: the check "access 8" reads it there.
+  switch (credential.mode) {
+    case "session":
+      return principalsOf(person, { ...CALLER_OPTIONS, mode: "session" });
+    case "key":
+      return principalsOf(person, { ...CALLER_OPTIONS, mode: "key", keyId, scopes });
+    case "token":
+      return principalsOf(person, { ...CALLER_OPTIONS, mode: "token", scopes });
+    default:
+      throw new AccessUsageError("MODE_MISSING", "personCaller needs the mode of its credential. There is no default.");
+  }
+}
+
+/** A WORKER key: the key itself, the company and the groups machines carry, never the view of who made it. */
+export function companyKeyCaller(key: { id: string; organisationId: string; scopes: readonly string[] }): Caller {
+  return withLabGroups(keyPrincipals(key), CALLER_OPTIONS);
+}
+
+/**
+ * A person as the lists see him NOW, asked by his id alone: for a message to
+ * him, for an entry that waits on him, and for a service that asks in his name
+ * (HOST-CONTRACT 9.4). Mode `token`: nobody is at a screen.
+ *
+ * `null`: no active member, or no access to this Lab. Throws
+ * `AccessUnavailableError` when nobody could tell.
+ */
+export async function callerOfPerson(
+  organisationId: string,
+  userId: string,
+  /** When the proof that names him was issued; his token floor counts against it. */
+  issuedAt: Date = new Date(),
+): Promise<Caller | null> {
+  const verdict = await getApiKeyAccessContext({
+    keyId: "",
+    kind: "user",
+    organisationId,
+    createdByUserId: userId,
+    mintedAt: issuedAt,
+  });
+  if (verdict.ok) return personCaller(verdict.context, { mode: "token" });
+  if (verdict.reason === "KEY_CHECK_UNAVAILABLE") throw new AccessUnavailableError();
+  return null;
+}
+
+/**
+ * This product at work, with nobody behind it: a nightly job, a sweep. It sees
+ * what stands on a list for `svc:<this lab>` and no company things. It takes no
+ * person, principal or scope, so nobody can widen it, and no route, page or
+ * action may use it (tests/unit/access-people.test.ts).
+ *
+ * A job that has to read across all lists does not need a caller but a named
+ * read with its reason (`src/server/access-unfiltered.ts`, contract 24x.10).
+ */
+export function ownJobCaller(organisationId: string): Caller {
+  return servicePrincipals(LAB_KEY, organisationId);
+}
+
+/** Is this Lab released for the organisation? Remembered for a moment. Throws when nobody could tell. */
+export async function organisationHasProduct(organisationId: string): Promise<boolean> {
+  const release = await checkLabReleased(organisationId, { localMode: localFallbackAllowed() });
+  if (release.ok) return true;
+  if (release.status === 403) return false;
+  throw new AccessUnavailableError(release.message);
+}
+
+/** The two questions behind a token, both remembered for 60 s. Throws on doubt, never guesses. */
+const PERSON_AND_PRODUCT: PersonAndProduct = {
+  async person(organisationId, userId, issuedAt) {
+    const verdict = machineVerdict(await client.userContext(organisationId, userId), { mintedAt: issuedAt });
+    if (verdict.ok) return { ...verdict.context, source: "api-key" };
+    if (verdict.code === "KEY_CHECK_UNAVAILABLE") throw new AccessUnavailableError();
+    throw new AccessRefusedError(verdict.code);
+  },
+  organisationHasProduct,
+};
+
+/** The container rule for somebody who sees nothing by it: no person, no role, no collection. */
+function nobodyContext(organisationId: string): AccessContext {
+  return {
+    ...sharedWorkerAccessContext(organisationId, PRODUCT),
+    productRole: null,
+    personalAllowed: false,
+    membersMayShareOrg: false,
+    membersMayCreateCollections: false,
+  };
+}
+
+/**
+ * The container rule for a caller of one of the four newer token types: never
+ * wider than its principals. It is read only by services that do not work with
+ * the lists yet.
+ */
+function containerContextOf(caller: Caller): AccessContext {
+  const { context, organisationId, principals } = caller;
+  if (context !== null) return context as AccessContext;
+  const team = /^team:(.+)$/.exec(caller.reach ?? "")?.[1];
+  if (team && principals.includes(`team:${team}`)) return agentAccessContext(organisationId, team);
+  if (principals.includes(`org:${organisationId}`)) return workerAccessContext(organisationId);
+  return nobodyContext(organisationId);
+}
+
+export type TokenAccess =
+  | { ok: true; context: AccessContext; caller: Caller; agent: OnBehalfAgent | null }
+  | { ok: false; reason: MachineDenyReason };
+
+/** The agent as the container rule and the audit know it, for every type of token. */
+function agentOf(claims: OnBehalfClaimsAny, caller: Caller): OnBehalfAgent | null {
+  if ("agt" in claims && claims.agt) return claims.agt;
+  if (caller.viaRef !== null) return { id: caller.viaRef.id, level: "private", owner: caller.personUserId ?? undefined };
+  if (caller.callerKind !== "run" || caller.capabilityId === null) return null;
+  const [reach, id] = (caller.reach ?? "").split(":");
+  if (reach === "person") return { id: caller.capabilityId, level: "private", owner: id };
+  if (reach === "team") return { id: caller.capabilityId, level: "collection", col: id };
+  return { id: caller.capabilityId, level: "organisation" };
+}
+
+/**
+ * Both views of ONE verified token of any type. The caller comes from the
+ * shared `callerFromClaims`, so no door has a reading of its own. The two
+ * types from before the lists keep the container context they always had.
+ */
+export async function getTokenAccess(
+  claims: OnBehalfClaimsAny,
+  options: Pick<RunPrincipalsOptions, "coveredCapability"> = {},
+): Promise<TokenAccess> {
+  const classic = !("via" in claims || "cap" in claims || "thing" in claims || claims.typ === "beyondles-obo-orgkey+jwt");
+  let context: AccessContext | null = null;
+  if (classic) {
+    const old = await getOnBehalfAccessContext({
+      organisationId: claims.org,
+      personUserId: "sub" in claims ? claims.sub ?? null : null,
+      issuedAt: new Date(claims.iat * 1000),
+      agent: "agt" in claims ? claims.agt ?? null : null,
+    });
+    if (!old.ok) return old;
+    context = old.context;
+  }
+  try {
+    const caller = await callerFromClaims(claims, PERSON_AND_PRODUCT, { ...CALLER_OPTIONS, ...options });
+    return { ok: true, context: context ?? containerContextOf(caller), caller, agent: agentOf(claims, caller) };
+  } catch (error) {
+    if (error instanceof AccessUnavailableError) return { ok: false, reason: "KEY_CHECK_UNAVAILABLE" };
+    if (
+      error instanceof AccessRefusedError &&
+      (error.code === "PERSON_GONE" || error.code === "KEY_REVOKED" || error.code === "KEY_OWNER_NO_ACCESS")
+    ) {
+      return { ok: false, reason: error.code };
+    }
+    throw error;
+  }
+}
+
 /* -------------------------------------------------------------- Helpers */
 
 /**
@@ -316,6 +519,6 @@ export function hasProductAccess(ctx: AccessContext): boolean {
   return sharedHasProductAccess(ctx);
 }
 
-export function isProductAdmin(ctx: AccessContext): boolean {
+export function isProductAdmin(ctx: Pick<AccessContext, "productRole">): boolean {
   return sharedIsProductAdmin(ctx);
 }

@@ -29,6 +29,8 @@ export interface TestClaims {
   jti?: string;
   iat?: number;
   exp?: number;
+  /** The claims of the four types of the access lists (Dev #453): `via`, `cap`, `owner`, `reach`, `thing`, `run`. */
+  extra?: Record<string, unknown>;
   /** Header type. Default: the key type when `key` is given, else the classic type. */
   typ?: string;
 }
@@ -50,6 +52,7 @@ export function signToken(input: TestClaims): string {
   if (input.agt) claims.agt = input.agt;
   if (input.scp !== undefined) claims.scp = input.scp;
   if (input.key !== undefined) claims.key = input.key;
+  Object.assign(claims, input.extra);
   claims.jti = input.jti ?? `aaaaaaaa-aaaa-4aaa-8aaa-${String(counter).padStart(12, "0")}`;
   claims.iat = iat;
   claims.exp = input.exp ?? iat + 300;

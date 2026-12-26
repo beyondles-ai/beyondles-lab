@@ -5,12 +5,30 @@ import { describe, expect, it } from "vitest";
 
 import { AREAS } from "@/lib/areas";
 import {
+  accessEffectProblems,
+  accessRouteProblems,
+  accessWriteProblems,
+  principalsModeProblems,
+  readAccessRoutes,
+  unfilteredAccessProblems,
+  whereAccessSpreadProblems,
+  writingFunctionsOpenTo,
+  type AccessFunctions,
+  type OutwardDoor,
+} from "@/lib/doors/access-checks";
+import {
   buildFunctionCatalogue,
   manifestProblems,
 } from "@/lib/doors/catalogue";
 import { assertNoManifestProblems } from "@/lib/doors/parity";
+import { nodeSourceFiles } from "@/lib/doors/readers/node-fs";
+import type { Followers } from "@/lib/access/brain-marks";
+import { brainFollowers } from "@/lib/access/hooks";
+import { accessRegistry } from "@/lib/access/registry";
 import { TOOL_DEFINITIONS } from "@/lib/mcp/catalog";
 import { legacyToolProblems } from "@/lib/mcp/legacy-tools";
+import { ACCESS_EXCLUSIONS } from "@/server/access-exclusions";
+import { ACCESS_UNFILTERED } from "@/server/access-unfiltered";
 import { renderExclusions } from "@/server/exclusions";
 import { catalogueInput } from "@/server/function-catalogue";
 import {
@@ -32,6 +50,12 @@ import {
   readParitySources,
   routeHandlers,
 } from "../support/parity-sources";
+import {
+  importsPeople,
+  peopleImportProblems,
+  withoutComments,
+} from "../support/people-check";
+import { registryImportProblems } from "../support/registry-imports";
 
 /**
  * THE PARITY CHECK. Fails the build when the functions manifest and the code
@@ -48,7 +72,12 @@ const real: ParityManifest = {
 
 describe("the template", () => {
   it("has parity between services, actions, routes and tools", () => {
-    expect(parityProblems(real, readParitySources())).toEqual([]);
+    expect(
+      parityProblems(real, readParitySources(), {
+        requireAccess: true,
+        registryTypes: Object.keys(accessRegistry.types),
+      }),
+    ).toEqual([]);
   });
 
   it("legacy tools kept as their own entries (legacyOf) follow their tool's function (check 35e)", () => {
@@ -69,14 +98,308 @@ describe("the template", () => {
       .sort();
     expect(routes).toEqual([
       "DELETE /api/v1/notes/{noteId} deleteNote",
+      "DELETE /api/v1/notes/{noteId}/sections/{sectionId} deleteNoteSection",
       "GET /api/v1/functions.json null",
       "GET /api/v1/notes listNotes",
       "GET /api/v1/notes/{noteId} getNote",
+      "GET /api/v1/notes/{noteId}/sections listNoteSections",
+      "GET /api/v1/notes/{noteId}/sections/{sectionId} getNoteSection",
       "GET /api/v1/openapi.json null",
       "PATCH /api/v1/notes/{noteId} updateNote",
+      "PATCH /api/v1/notes/{noteId}/sections/{sectionId} updateNoteSection",
       "POST /api/v1/notes createNote",
+      "POST /api/v1/notes/{noteId}/sections createNoteSection",
+      "POST /api/v1/notes/{noteId}/summarise summariseNote",
       "POST /api/v1/worker/expire-notes expireNotes",
     ]);
+  });
+});
+
+/**
+ * `tests/access-migration/open-writes.ts` belongs to the Lab, so nothing but this
+ * holds it: with a type that writes, the marks come before the writes open, and
+ * the map is asked where the old code wrote.
+ */
+function openingProblems(followers: Followers, source: string): string[] {
+  if (!Object.values(followers).some((one) => one.entriesOf !== undefined))
+    return [];
+  const text = withoutComments(source);
+  const marks = text.search(/\bmarkAfterMove\s*\(/);
+  const opens = text.search(/\bmaintenance\s*\.\s*open\s*\(/);
+  return marks !== -1 && marks < opens && /\bbrainMapProblem\s*\(/.test(text)
+    ? []
+    : [
+        "a type writes into The Brain, but open-writes does not mark what the old code wrote",
+      ];
+}
+
+/**
+ * Something made from things is judged by them (`madeFrom`, or `sources` in the
+ * registry), but a change of a source marks it only when the follower of the
+ * source names it in `alsoMark`. Which one that is only the Lab knows; that
+ * nobody does it at all is a mistake for certain. What lies INSIDE a thing comes
+ * from the registry and needs no line.
+ */
+function madeFromProblems(
+  followers: Followers,
+  withSources: readonly string[],
+): string[] {
+  const names = (self: string) =>
+    Object.entries(followers).some(
+      ([name, { alsoMark }]) => name !== self && alsoMark !== undefined,
+    );
+  return Object.entries(followers)
+    .filter(
+      ([name, one]) =>
+        one.entriesOf !== undefined &&
+        (one.madeFrom !== undefined || withSources.includes(name)) &&
+        !names(name),
+    )
+    .map(
+      ([name]) =>
+        `${name} is made from other things and written into The Brain, but no follower names it in alsoMark: it would stay there when a source is narrowed`,
+    );
+}
+
+/** The access lists (Dev #453): what `src/lib/doors/door-contract.md` checks, on this Lab. */
+describe("the access checks", () => {
+  const files = nodeSourceFiles(path.resolve(__dirname, "..", ".."));
+  const doors: OutwardDoor[] = [
+    {
+      name: "the AI door",
+      effect: "cost",
+      modules: [
+        "src/lib/platform/llm",
+        "src/lib/platform/media",
+        "src/lib/platform/embeddings",
+      ],
+      harmless: ["purposeFor", "safeNumber"],
+    },
+    {
+      name: "the mail door",
+      effect: "outward",
+      modules: ["src/lib/platform/mail", "src/lib/platform/customer-mail"],
+    },
+    {
+      name: "the notification door",
+      effect: "outward",
+      modules: ["src/lib/notifications/core"],
+    },
+  ];
+  const tables = Object.entries(accessRegistry.types).map(
+    ([type, { table }]) => ({
+      type,
+      table,
+      model: { notes: "note", note_sections: "noteSection" }[table] ?? null,
+    }),
+  );
+  const withoutLine = (problem: string) => problem.replace(/:\d+:/, ":");
+
+  it("every handler belongs to a function or is excluded with a reason", () => {
+    expect(
+      accessRouteProblems({
+        functions: FUNCTIONS,
+        routes: readAccessRoutes({ files }),
+        exclusions: ACCESS_EXCLUSIONS,
+      }),
+    ).toEqual([]);
+  });
+
+  it("a function that costs money or acts outside says so", () => {
+    expect(accessEffectProblems(FUNCTIONS, { files, doors })).toEqual([]);
+    const silent: AccessFunctions = {
+      ...FUNCTIONS,
+      summariseNote: { ...FUNCTIONS.summariseNote, effects: undefined },
+    };
+    expect(accessEffectProblems(silent, { files, doors })).toEqual([
+      expect.stringContaining("summariseNote"),
+    ]);
+  });
+
+  it("only the caller helper builds a person at a screen", () => {
+    expect(
+      principalsModeProblems({
+        files,
+        sessionHelpers: ["src/lib/platform/access.ts"],
+      }),
+    ).toEqual([]);
+    const users = files
+      .list("src")
+      .filter(
+        (file) =>
+          /\.tsx?$/.test(file) &&
+          /\bpersonCaller\(/.test(files.read(`src/${file}`)),
+      );
+    expect(users.map((file) => file.replaceAll("\\", "/")).sort()).toEqual([
+      "lib/api-auth.ts",
+      "lib/platform/access.ts",
+      "lib/rbac.ts",
+      "server/access/service.ts",
+    ]);
+  });
+
+  it("only the platform's two deletions touch the lists beside the shared code", () => {
+    const only =
+      "only writeAccess and reconcileAccess of the shared code do that";
+    expect(
+      [...new Set(accessWriteProblems({ files }).map(withoutLine))].sort(),
+    ).toEqual([
+      `(guard write) src/server/services/platform-delete-member.ts: writes accessBlocked; ${only}`,
+      `(guard write) src/server/services/platform-delete-member.ts: writes accessEntry; ${only}`,
+      `(guard write) src/server/services/platform-delete.ts: writes accessBlocked; ${only}`,
+      `(guard write) src/server/services/platform-delete.ts: writes accessEntry; ${only}`,
+    ]);
+  });
+
+  it("no query on a thing goes without the rule, and the rule is never spread", () => {
+    expect(tables.map(({ model }) => model)).not.toContain(null);
+    expect(whereAccessSpreadProblems({ files })).toEqual([]);
+    expect(
+      unfilteredAccessProblems({ files, tables, allowed: ACCESS_UNFILTERED }),
+    ).toEqual([]);
+    const {
+      "src/server/services/platform-export.ts#exportOrganisation": dropped,
+      ...rest
+    } = ACCESS_UNFILTERED;
+    expect(dropped).toBeTruthy();
+    expect(
+      unfilteredAccessProblems({ files, tables, allowed: rest }),
+    ).toContainEqual(expect.stringContaining("exportOrganisation"));
+  });
+
+  it("a key that may only read opens no writing function", () => {
+    expect(writingFunctionsOpenTo(FUNCTIONS, ["read"])).toEqual([]);
+  });
+
+  it("nothing a browser reaches asks who else sees a thing, or acts as the Lab itself", () => {
+    const sources = Object.fromEntries(
+      files
+        .list("src")
+        .map((file) => `src/${file.replaceAll("\\", "/")}`)
+        .filter((file) => /\.[cm]?[jt]sx?$/.test(file))
+        .map((file) => [file, files.read(file)]),
+    );
+    // The rule finds the one import that is right to be there.
+    expect(importsPeople(sources["src/lib/access/load.ts"])).toBe(true);
+    expect(peopleImportProblems(sources)).toEqual([]);
+    const page = "src/app/(app)/page.tsx";
+    expect(
+      peopleImportProblems({
+        ...sources,
+        [page]: `import { whoHears } from "@/lib/access/people";\n${sources[page]}`,
+      }),
+    ).toEqual([expect.stringContaining(page)]);
+  });
+
+  it("the registry reaches nothing that is for the server alone, however far away", () => {
+    const sources = Object.fromEntries(
+      files
+        .list("src")
+        .map((file) => `src/${file.replaceAll("\\", "/")}`)
+        .filter((file) => /\.[cm]?[jt]sx?$/.test(file))
+        .map((file) => [file, files.read(file)]),
+    );
+    expect(registryImportProblems(sources)).toEqual([]);
+    const hooks = "src/lib/access/hooks.ts";
+    const [registry, follows] = [
+      "src/lib/access/registry.ts",
+      "src/lib/access/public-follows.ts",
+    ];
+    const withLine = (file: string, line: string) =>
+      registryImportProblems({
+        ...sources,
+        [file]: `${line}\n${sources[file]}`,
+      });
+    for (const [file, line] of [
+      [registry, `import { openToPublic } from "@/lib/access/public-switch";`],
+      [
+        hooks,
+        `import {\n  type PublicSwitch,\n  switchPublic,\n} from "./public-switch";`,
+      ],
+      [hooks, `export * from "@/lib/access/public-switch";`],
+      [hooks, `import { withAccessTx } from "@/lib/access/executor";`],
+    ] as const)
+      expect(withLine(file, line), line).toEqual([
+        expect.stringContaining(`${registry}`),
+      ]);
+    // Two steps away, and what leaves nothing behind when the code runs.
+    expect(
+      registryImportProblems({
+        ...sources,
+        [hooks]: `import { publicFollows } from "@/lib/access/public-follows";\n${sources[hooks]}`,
+        [follows]: `import "server-only";\n${sources[follows]}`,
+      }),
+    ).toEqual([expect.stringContaining(`${hooks} > ${follows} > server-only`)]);
+    for (const line of [
+      `import type { PublicSwitch } from "@/lib/access/public-switch";`,
+      `import { type PublicSwitch } from "@/lib/access/public-switch";`,
+      `import { publicFollows } from "@/lib/access/public-follows";`,
+    ])
+      expect(withLine(hooks, line), line).toEqual([]);
+  });
+
+  it("every type says what happens to it when its owner is erased", () => {
+    for (const type of Object.values(accessRegistry.types)) {
+      expect(type.retention, `${type.name}: retention`).toBeDefined();
+      expect(
+        type.offboardingFacts,
+        `${type.name}: offboardingFacts`,
+      ).toBeDefined();
+    }
+  });
+
+  it("what is made from things is marked with them", () => {
+    const withSources = Object.values(accessRegistry.types)
+      .filter(({ sources }) => sources !== undefined)
+      .map(({ name }) => name);
+    expect(madeFromProblems(brainFollowers, withSources)).toEqual([]);
+
+    const writes = {
+      addressesOf: async () => [],
+      entriesOf: async () => [],
+    };
+    const report = { ...writes, madeFrom: async () => [] };
+    const red = [expect.stringContaining("report is made from")];
+    expect(madeFromProblems({ note: writes, report }, [])).toEqual(red);
+    expect(
+      madeFromProblems({ note: writes, report: writes }, ["report"]),
+    ).toEqual(red);
+    const note = { ...writes, alsoMark: async () => [] };
+    expect(madeFromProblems({ note, report }, [])).toEqual([]);
+    expect(
+      madeFromProblems(
+        { note: writes, report: { ...report, entriesOf: undefined } },
+        [],
+      ),
+    ).toEqual([]);
+  });
+
+  it("a Lab that writes into The Brain marks what its old code wrote before the writes open", () => {
+    const opening = files.read("tests/access-migration/open-writes.ts");
+    expect(openingProblems(brainFollowers, opening)).toEqual([]);
+
+    const writes: Followers = {
+      note: { addressesOf: async () => [], entriesOf: async () => [] },
+    };
+    expect(openingProblems(writes, opening)).toEqual([]);
+    const red = [expect.stringContaining("does not mark")];
+    for (const [call, instead] of [
+      ["await markAfterMove(config, org)", "{ ok: true, says: '' }"],
+      ["await markAfterMove(config, org)", "said; // markAfterMove(config)"],
+      ["brainMapProblem(config)", "null"],
+    ]) {
+      const without = opening.replace(call, () => instead);
+      expect(without).not.toBe(opening);
+      expect(openingProblems(writes, without)).toEqual(red);
+      expect(openingProblems({}, without)).toEqual([]);
+    }
+    const tooLate = opening
+      .replace("await config.maintenance.open(org);", "")
+      .replace(
+        "const brain = await",
+        () => "await config.maintenance.open(org);\n  const brain = await",
+      );
+    expect(openingProblems(writes, tooLate)).toEqual(red);
   });
 });
 
@@ -112,8 +435,17 @@ describe("areas and the function catalogue (#495)", () => {
       {
         name: "notes:delete",
         title: {
-          en: "Delete notes permanently",
-          de: "Notizen endgültig löschen",
+          en: "Move notes to the trash",
+          de: "Notizen in den Papierkorb legen",
+        },
+        dangerous: true,
+        grantable: true,
+      },
+      {
+        name: "notes:summarise",
+        title: {
+          en: "Summarise notes with AI",
+          de: "Notizen mit KI zusammenfassen",
         },
         dangerous: true,
         grantable: true,
@@ -123,10 +455,16 @@ describe("areas and the function catalogue (#495)", () => {
       catalogue.functions.map((fn) => [fn.id, fn.area, fn.scopes.join(" ")]),
     ).toEqual([
       ["createNote", "notes", "write"],
+      ["createNoteSection", "notes", "write"],
       ["deleteNote", "notes", "write notes:delete"],
+      ["deleteNoteSection", "notes", "write notes:delete"],
       ["getNote", "notes", "read"],
+      ["getNoteSection", "notes", "read"],
+      ["listNoteSections", "notes", "read"],
       ["listNotes", "notes", "read"],
+      ["summariseNote", "notes", "read notes:summarise"],
       ["updateNote", "notes", "write"],
+      ["updateNoteSection", "notes", "write"],
     ]);
     expect(catalogue.functions.find((fn) => fn.id === "listNotes")).toEqual({
       id: "listNotes",

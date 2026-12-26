@@ -1,49 +1,78 @@
 /**
- * Block 31 of the frame check: no local access code.
+ * Block 31 of the frame check: no local access code (Dev #453).
  *
- * Who may see, edit or manage an object is decided by the shared rules
- * (platform-client, generated from beyondles-shared) through the frame's thin
- * wrappers. A Lab that defines its own `canEdit` or `visibleWhere` answers the
- * same question differently from every other product, and nobody notices
- * until a person sees what they should not.
+ * Who sees, uses or changes a thing is decided by its access list and by one
+ * rule: `core/access-list` of platform-client, generated from
+ * beyondles-shared. A Lab that decides for itself answers the same question
+ * differently from every other product, and nobody notices until a person
+ * sees what they should not.
  *
  * What fails:
- *  - a DEFINITION of one of these names outside the wrappers: `function
- *    canEdit`, `const canEdit = (...) =>`, `const canEdit = function`;
- *  - a variable of one of these names whose value compares the owner, a role
- *    or the organisation (`const canManage = row.ownerUserId === me`): that is
- *    an access decision written by hand, whatever it is called;
- *  - inside src/lib/access-rules.ts (the Lab types it on its own model, so
- *    block 18 cannot pin it): canSee, canEdit and canManage are one call of
- *    the shared rule, and visibleWhere scopes the organisation and calls the
- *    shared visibilityWhere. src/lib/platform/access.ts defines none of them.
+ *  - no `src/lib/access/registry.ts` (which things carry a list) or no
+ *    `src/lib/access/lab-principals.ts` (the groups only this Lab knows), or
+ *    one of them past the shared package;
+ *  - the OLD rule, reported per importing file: an import of
+ *    `src/lib/access-rules.ts`, `src/lib/access-extra.ts`, `core/rules` or
+ *    `core/share`, or of the old share blocks. A Lab in the middle of its
+ *    move compares this list with its plan (docs/ACCESS-LISTS.md). The two
+ *    old files themselves may lie there until the last step deletes them;
+ *  - a DEFINITION of a name of the rule, old or new: `function levelOf`,
+ *    `const canEdit = (...) =>`; a variable of such a name whose value
+ *    compares the owner, a role or the organisation;
+ *  - `...whereAccess(...)`, also through a variable: a spread puts the filter
+ *    next to the query's own `OR`, and the later one wins. It belongs into
+ *    `AND: [...]`.
  *
- * What passes: imports and calls, and a variable that holds a status or the
- * answer of a shared check (`const canEdit = post.status === "DRAFT"`,
- * `const canEdit = canAdmin("settings:write")`, `const canEdit = true`).
+ * What passes: imports of `core/access-list` and calls, and a variable that
+ * holds a status or the answer of the rule (`const canEdit = post.status ===
+ * "DRAFT"`, `const canEdit = can(thing, orgId, caller, "change")`).
  */
 import { codeFilesIn, codeLines, codeOnly, importsOf } from "./driver.mjs";
 
-/** The names the frame's wrappers and the shared client export (verified 2026-11-30). */
-export const ACCESS_NAMES = [
+const RULE = "@/lib/platform-client/core/access-list";
+export const REGISTRY = "src/lib/access/registry.ts";
+export const LAB_PRINCIPALS = "src/lib/access/lab-principals.ts";
+
+/** The names of `core/access-list` nobody defines again. `can` and `isPublic` are ordinary words, so they are left out. */
+export const RULE_NAMES = [
+  "levelOf",
+  "levelOnAll",
+  "canTrash",
+  "canRestore",
+  "canPurge",
+  "inTrashView",
+  "whereAccess",
+  "matchKeys",
+  "sqlAccess",
+  "accessIds",
+  "listPlan",
+  "accessKeysOf",
+  "writeAccess",
+  "principalsOf",
+  "callerFromClaims",
+];
+
+/** The names of the container rule before the lists. `resolvePersonAccess` stays in use, but only from the package. */
+export const OLD_NAMES = [
   "canSee",
   "canEdit",
   "canManage",
   "visibleWhere",
+  "visibilityWhere",
   "chooseContainer",
   "allowedVisibilities",
   "resolvePersonAccess",
 ];
 
-/** The frame's wrappers around the shared rules (rbac.ts and platform-access.ts are pinned by block 18). */
-export const ACCESS_WRAPPERS = [
-  "src/lib/access-rules.ts",
-  "src/lib/rbac.ts",
-  "src/lib/platform-access.ts",
-  "src/lib/platform/access.ts",
-];
+/** The container rule itself: dead once nothing imports it. */
+const OLD_FILES = ["src/lib/access-rules.ts", "src/lib/access-extra.ts"];
+const OLD_MODULES =
+  /^(?:@\/lib\/|(?:\.{1,2}\/)+(?:lib\/)?)(?:access-rules|access-extra|platform-client\/core\/(?:rules|share))(?:\.[jt]s)?$/;
+const OLD_SHARE_BLOCKS = ["ShareDialog", "VisibilityPicker", "VisibilityBadge"];
+const SHARE_IMPORT =
+  /\bimport\s+(?:type\s+)?\{([^}]*)\}\s*from\s*["']@\/components\/share(?:\/index)?["']/g;
 
-const NAMES = ACCESS_NAMES.join("|");
+const NAMES = [...RULE_NAMES, ...OLD_NAMES].join("|");
 /** `function canEdit(`, `function* canEdit<`. */
 const FUNCTION_DEF = new RegExp(`\\bfunction\\s*\\*?\\s*(${NAMES})\\s*[<(]`);
 /** `const canEdit =` (the value decides whether it is a definition). */
@@ -55,171 +84,87 @@ const FUNCTION_VALUE =
 const ACCESS_COMPARISON =
   /\b(ownerUserId|ownerId|userId|role|roles|organisationId|organizationId|isAdmin|isOwner)\b[^;]*?(===|!==|==|!=|\.includes\()|(===|!==|==|!=)[^;]*?\b(ownerUserId|ownerId|userId|role|roles|organisationId|organizationId)\b/;
 
-/** The body of the function whose definition starts at `index` in `code`, or null. */
-function functionBody(code, index) {
-  const paren = code.indexOf("(", index);
-  if (paren === -1) return null;
-  let depth = 0;
-  let i = paren;
-  for (; i < code.length; i += 1) {
-    if (code[i] === "(") depth += 1;
-    else if (code[i] === ")") {
-      depth -= 1;
-      if (depth === 0) break;
-    }
-  }
-  const open = code.indexOf("{", i);
-  if (open === -1) return null;
-  depth = 0;
-  for (let j = open; j < code.length; j += 1) {
-    if (code[j] === "{") depth += 1;
-    else if (code[j] === "}") {
-      depth -= 1;
-      if (depth === 0) return code.slice(open + 1, j);
-    }
-  }
-  return null;
-}
+const lineAt = (code, index) => code.slice(0, index).split("\n").length;
 
-/** What each wrapper in access-rules.ts must be. */
-// Arguments are the wrapper's own parameters, passed on unchanged: plain
-// names or property reads (`object.type`), never a new or spread object, so
-// no wrapper forges a context (for example an organisationId copied from the row).
-const ARG = String.raw`[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*`;
-const ARGS = String.raw`\(\s*${ARG}(?:\s*,\s*${ARG})*\s*\)`;
-const WRAPPER_BODY = {
-  // The one addition: the Lab's see-only rules (src/lib/access-extra.ts),
-  // through the frame's seeOnlyMatch with exactly the arguments of
-  // sharedCanSee. canEdit and canManage take no addition.
-  canSee: new RegExp(String.raw`^return\s+sharedCanSee(${ARGS})(?:\s*\|\|\s*seeOnlyMatch(${ARGS}))?;?$`),
-  canEdit: new RegExp(String.raw`^return\s+sharedCanEdit${ARGS};?$`),
-  canManage: new RegExp(String.raw`^return\s+sharedCanManage${ARGS};?$`),
-};
-
-const sameArgs = (a, b) => a.replace(/\s+/g, "") === b.replace(/\s+/g, "");
-
-function wrapperOk(name, body) {
-  const m = WRAPPER_BODY[name].exec(body);
-  if (!m) return false;
-  return name !== "canSee" || m[2] === undefined || sameArgs(m[1], m[2]);
-}
-
-/**
- * The frame's see-only helpers in access-rules.ts, unchanged apart from white
- * space: they bind a see-only rule to a person with product access and to the
- * row's organisation, and keep the shared visibility in the OR. A Lab never
- * edits them (a comma expression or a dropped guard would open every row of
- * the organisation).
- */
-const FRAME_HELPERS = {
-  seeOnlyFor: `{ const rule = SEE_ONLY_RULES[type]; if (!rule) return null; if (ctx.source === "agent") return null; if (typeof ctx.userId !== "string" || ctx.userId === "" || !hasProductAccess(ctx)) return null; return { rule, person: { userId: ctx.userId, organisationId: ctx.organisationId } }; }`,
-  seeWhere: `{ const shared = visibilityWhere(ctx, type); const extra = seeOnlyFor(ctx, type); if (!extra) return shared; const branch = extra.rule.where(extra.person); const clauses = Array.isArray(shared.OR) ? (shared.OR as Record<string, unknown>[]) : []; return { OR: [...clauses, branch] }; }`,
-  seeOnlyMatch: `{ const extra = seeOnlyFor(ctx, type); if (!extra) return false; const record = row as unknown as Record<string, unknown>; if (record.organisationId !== ctx.organisationId) return false; try { return extra.rule.matches(extra.person, record) === true; } catch { return false; } }`,
-};
-const norm = (t) => t.replace(/\s+/g, " ").replace(/\s*([{}();,[\]])\s*/g, "$1").trim();
-
-function frameHelperFindings(rel, code) {
+function requiredFindings(ctx) {
   const out = [];
-  for (const [name, expected] of Object.entries(FRAME_HELPERS)) {
-    const defs = [...code.matchAll(new RegExp(String.raw`\bfunction\s+${name}\s*\(`, "g"))];
-    if (defs.length === 0) continue;
-    const body = defs.length === 1 ? functionBody(code, defs[0].index) : null;
-    const n = code.slice(0, defs[0].index).split("\n").length;
-    if (defs.length > 1 || body == null || norm(`{${body}}`) !== norm(expected))
-      out.push(`${rel}:${n}: ${name} is frame code; take the template's text unchanged (block 31)`);
+  const fromRule = (code, name) =>
+    new RegExp(`\\bimport\\s+(?:type\\s+)?\\{[^}]*\\b${name}\\b[^}]*\\}\\s*from\\s*["']${RULE}["']`).test(code);
+
+  if (!ctx.exists(REGISTRY))
+    out.push(`missing: ${REGISTRY}. It names every thing of the Lab that carries an access list (docs/ACCESS-LISTS.md)`);
+  else {
+    const code = codeOnly(ctx.read(REGISTRY));
+    if (!fromRule(code, "defineAccessRegistry") || !/=\s*defineAccessRegistry\s*\(/.test(code))
+      out.push(`${REGISTRY}: does not build the registry with defineAccessRegistry from ${RULE}; an object made by hand is not checked`);
+  }
+
+  if (!ctx.exists(LAB_PRINCIPALS))
+    out.push(`missing: ${LAB_PRINCIPALS}. A Lab without groups of its own takes the template's file, which answers []`);
+  else {
+    const code = codeOnly(ctx.read(LAB_PRINCIPALS));
+    if (!fromRule(code, "LabPrincipals") || !/\bexport\s+const\s+labPrincipals\s*:\s*LabPrincipals\s*=/.test(code))
+      out.push(`${LAB_PRINCIPALS}: does not export \`labPrincipals: LabPrincipals\` with the type of ${RULE}`);
   }
   return out;
 }
 
-function accessRulesFindings(ctx) {
-  const rel = "src/lib/access-rules.ts";
-  if (!ctx.exists(rel)) return [];
-  const code = codeOnly(ctx.read(rel));
-  const out = frameHelperFindings(rel, code);
-  if (!/from\s*["']@\/lib\/platform-client\/core\/rules["']/.test(code))
+/** One finding per file: a Lab works through them file by file. */
+function oldRuleFindings(rel, text) {
+  const used = new Map();
+  const note = (what, line) => used.set(what, Math.min(line, used.get(what) ?? line));
+  for (const { spec, line } of importsOf(text)) if (spec !== null && OLD_MODULES.test(spec)) note(spec, line);
+  const code = codeOnly(text);
+  for (const m of code.matchAll(SHARE_IMPORT))
+    for (const name of OLD_SHARE_BLOCKS)
+      if (new RegExp(`\\b${name}\\b`).test(m[1])) note(`${name} of @/components/share`, lineAt(code, m.index));
+  if (used.size === 0) return [];
+  return [
+    `${rel}:${Math.min(...used.values())}: still uses the old container rule (${[...used.keys()].join(", ")}); ask the access lists instead: openThing or requireThing (src/lib/access/load.ts) for one thing, whereAccess or listPlan (${RULE}) for a list, @/components/share/access on a page`,
+  ];
+}
+
+/** `...whereAccess(` and a spread of a variable that holds its answer. */
+function spreadFindings(rel, text) {
+  const code = codeOnly(text);
+  const held = [...code.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=;]+)?=\s*(?:await\s+)?whereAccess\s*\(/g)].map(
+    (m) => m[1].replace(/\$/g, "\\$"),
+  );
+  const spread = new RegExp(`\\.\\.\\.\\s*\\(?\\s*(?:whereAccess\\s*\\(|(?:${["(?!)", ...held].join("|")})(?![\\w$.(]))`, "g");
+  return [...code.matchAll(spread)].map(
+    (m) => `${rel}:${lineAt(code, m.index)}: spreads whereAccess into a filter; another OR in the same object replaces it and opens every row. Write AND: [whereAccess(...), { ... }]`,
+  );
+}
+
+function definitionFindings(rel, text) {
+  const out = [];
+  const lines = codeLines(text);
+  for (const [i, { line, n }] of lines.entries()) {
+    const fn = FUNCTION_DEF.exec(line);
+    const variable = fn ? null : VARIABLE.exec(line);
+    if (!fn && !variable) continue;
+    if (variable) {
+      let rhs = line.slice(variable.index + variable[0].length);
+      // The value may start on the next lines.
+      for (let k = i + 1; k < lines.length && k <= i + 3; k += 1) {
+        if (/;\s*$/.test(rhs)) break;
+        rhs += " " + lines[k].line;
+      }
+      if (!FUNCTION_VALUE.test(rhs) && !ACCESS_COMPARISON.test(rhs)) continue;
+    }
     out.push(
-      `${rel} does not import the shared rules from @/lib/platform-client/core/rules; take the template's file and keep only the typing on your model`,
+      `${rel}:${n}: defines its own ${(fn ?? variable)[1]}; access is decided by the shared rule only. Import it from ${RULE} and delete the local definition`,
     );
-  for (const m of code.matchAll(
-    /\bexport\s+function\s+(canSee|canEdit|canManage|visibleWhere)\b/g,
-  )) {
-    const body = functionBody(code, m.index)?.replace(/\s+/g, " ").trim();
-    const n = code.slice(0, m.index).split("\n").length;
-    if (body === null || body === undefined) continue;
-    if (m[1] === "visibleWhere") {
-      // The frame's seeWhere (shared visibilityWhere plus the see-only rules)
-      // counts as the shared call when its own body calls visibilityWhere.
-      const at = code.search(/\bfunction\s+seeWhere\s*\(/);
-      const seeWhere = /\bseeWhere\(/.test(body) && at !== -1 ? functionBody(code, at) ?? "" : "";
-      if (
-        !/organisationId:\s*ctx\.organisationId/.test(body) ||
-        !(/\bvisibilityWhere\(/.test(body) || /\bvisibilityWhere\(/.test(seeWhere))
-      )
-        out.push(
-          `${rel}:${n}: visibleWhere must scope { organisationId: ctx.organisationId } and call the shared visibilityWhere; own access code is not allowed here either`,
-        );
-    } else if (!wrapperOk(m[1], body))
-      out.push(
-        `${rel}:${n}: ${m[1]} must be only \`return shared${m[1][0].toUpperCase()}${m[1].slice(1)}(...)\`; own access code is not allowed in the wrapper`,
-      );
-  }
-  return out;
-}
-
-/**
- * src/lib/access-extra.ts (Lab-owned, docs/FRAME.md 7c): see-only branches
- * as data. It imports nothing but types of src/lib/platform/access (no
- * database, no door, no access-rules or rbac), and nothing outside
- * access-rules.ts reads SEE_ONLY_RULES, so no other code turns a see-only
- * rule into an edit right.
- */
-const ACCESS_EXTRA = "src/lib/access-extra.ts";
-
-function accessExtraFindings(ctx) {
-  const out = [];
-  if (ctx.exists(ACCESS_EXTRA)) {
-    for (const { spec, typeOnly, line } of importsOf(ctx.read(ACCESS_EXTRA))) {
-      if (spec === "@/lib/platform/access" && typeOnly) continue;
-      out.push(
-        `${ACCESS_EXTRA}:${line}: imports ${spec ?? "a computed module"}; see-only rules are plain data (only \`import type\` from @/lib/platform/access)`,
-      );
-    }
-  }
-  for (const rel of codeFilesIn(ctx, ["src"], /\.(ts|tsx|js|mjs)$/)) {
-    if (rel === ACCESS_EXTRA || rel === "src/lib/access-rules.ts") continue;
-    for (const { line, n } of codeLines(ctx.read(rel))) {
-      if (/SEE_ONLY_RULES|["']@\/lib\/access-extra["']/.test(line))
-        out.push(
-          `${rel}:${n}: reads the see-only rules; only src/lib/access-rules.ts (canSee, visibleWhere) may, so a see-only rule never becomes an edit right`,
-        );
-    }
   }
   return out;
 }
 
 export function accessCodeFindings(ctx) {
-  const out = [...accessRulesFindings(ctx), ...accessExtraFindings(ctx)];
+  const out = requiredFindings(ctx);
   for (const rel of codeFilesIn(ctx, ["src"], /\.(ts|tsx|js|mjs)$/)) {
-    if (ACCESS_WRAPPERS.includes(rel) && rel !== "src/lib/platform/access.ts")
-      continue;
-    const lines = codeLines(ctx.read(rel));
-    for (const [i, { line, n }] of lines.entries()) {
-      const fn = FUNCTION_DEF.exec(line);
-      const variable = fn ? null : VARIABLE.exec(line);
-      if (!fn && !variable) continue;
-      if (variable) {
-        let rhs = line.slice(variable.index + variable[0].length);
-        // The value may start on the next lines.
-        for (let k = i + 1; k < lines.length && k <= i + 3; k += 1) {
-          if (/;\s*$/.test(rhs)) break;
-          rhs += " " + lines[k].line;
-        }
-        if (!FUNCTION_VALUE.test(rhs) && !ACCESS_COMPARISON.test(rhs)) continue;
-      }
-      out.push(
-        `${rel}:${n}: defines its own ${(fn ?? variable)[1]}; access is decided by the shared rules only. Import it from @/lib/access-rules (or @/lib/rbac) and delete the local definition`,
-      );
-    }
+    if (OLD_FILES.includes(rel)) continue;
+    const text = ctx.read(rel);
+    out.push(...oldRuleFindings(rel, text), ...spreadFindings(rel, text), ...definitionFindings(rel, text));
   }
   return out;
 }

@@ -1,6 +1,6 @@
 # Open items
 
-Checked on: 2026-12-01
+Checked on: 2026-12-26
 
 What is deliberately not finished. Every entry says WHY, so the next person
 can decide instead of guessing. Remove entries when done.
@@ -24,13 +24,6 @@ can decide instead of guessing. Remove entries when done.
   platform-api migration 027); the shared platform client does not carry
   the field yet. A Lab that writes must check it before `remember` once the
   client has it.
-- **A failed forget after a Lab's own delete is only logged.** `deleteNote`
-  and `expireNotes` never fail because of The Brain and wait for it at most
-  the client's time limit (10 s; a bulk forget stops sending after the first
-  sign that The Brain is down or misconfigured). When it is down, the entry
-  stays there and a log line names the ids. The template writes nothing, so
-  nothing stays. A Lab that writes adds a retry through its own queue (the
-  same queue its `remember` jobs use).
 - **The Brain must know the Lab's key as a source.** The source of every
   entry is `LAB_KEY`; The Brain accepts registry keys only. A new Lab is
   registered in the platform registry before its first write.
@@ -48,25 +41,17 @@ can decide instead of guessing. Remove entries when done.
   worker key they minted until someone revokes it in the Lab's settings.
   Smallest fix: a periodic organisation-level check, or revoke all worker
   keys when the platform reports the organisation lost the product.
-- **Only the unit tests cover the frame.** No tests reach the route
-  handlers themselves (export route, v1 routes, middleware) or the
-  platform-context parsing with a fake platform. A manual run on a host
-  covered them once; a Lab that changes them needs its own tests.
-
-- **Collections in the UI.** The access rules understand `COLLECTION`
-  visibility (platform collections). The example form uses the shared
-  `VisibilityPicker` but passes no collections, because the note input
-  schema stores `private` and `organisation` only, so the "A collection" row
-  is shown as not available. A Lab that shares by collection passes
-  `access.collections` to `NoteVisibilityField` and extends the input schema
-  (with a check that the person is in that collection).
-- **Individual grants (share dialog).** The share blocks
-  (`src/components/share`, generated from `beyondles-ai/beyondles-shared`)
-  include `ShareDialog`, but the example does not use it: there is no
-  `/api/share/<type>/<id>` route. Reading grants works (`grantedLevels` from
-  the platform). Writing them (`PUT/DELETE /api/access/objects/...`) is not
-  in the template; copy LeadLab's `src/lib/platform/protocol.ts` and its
-  share route when a Lab needs the dialog.
+- **The shared check runs at a commit, not at a tag (#453).**
+  The shared code comes from the frozen copy of `beyondles-shared` 1.19.0, a
+  reviewed commit without a release tag. `.github/workflows/ci.yml` names it in
+  full, and `scripts/support/doors-pins.json` allows exactly this one. Until that
+  commit is on GitHub the check cannot run there. When the tag exists: `ci.yml`
+  to `@v1.19.0`, and the digest table generated again without `--unreleased`
+  (docs/FRAME.md, 5.3).
+- **Two old access columns are still in the template.** `visibility` and
+  `collectionId` stay beside the access lists until the last step of the move
+  removes them everywhere (`docs/ACCESS-LISTS.md`). Nothing is decided by
+  them; the migration of the data reads them.
 - **E2E tests.** Unit tests only: the template has no end-to-end job and no
   click test on staging, and nothing in BUILDING or FRAME promises one. An
   automated click test on staging needs a test sign-in that is still an
@@ -97,12 +82,6 @@ can decide instead of guessing. Remove entries when done.
   `ok`. A deep mode that calls all three must not be public (every hit would
   cost a call and invite load); it needs a key or a private route and a
   validate call at the platform. Not built.
-- **Extension points for public paths and error codes.** A Lab adds its own
-  public paths in `src/middleware.ts` and its own error codes in
-  `src/lib/api-errors.ts`. Until both have a separate file a Lab fills (open
-  template PR #37 does it for the public paths; the error codes have none
-  yet), these two frame files are reviewed instead of checked byte for byte
-  (block 18).
 - **Cron lines are written by hand.** Each scheduled job in `SCHEDULED_JOBS`
   needs its cron line on the host. Generating the lines from the list (and a
   test that the generated file is current) would remove a step that is

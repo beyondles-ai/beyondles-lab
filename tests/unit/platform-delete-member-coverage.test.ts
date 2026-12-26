@@ -22,8 +22,14 @@ import {
  * (a user id under an odd name) to `EXTRA_PERSON_COLUMNS`, with the reason.
  */
 const PERSON_COLUMN =
-  /(^|[a-z])(userId|UserId|ownerId|OwnerId|email|Email)$|ByUserId$|ById$/;
-const EXTRA_PERSON_COLUMNS: readonly string[] = [];
+  /(^|[a-z])(userId|UserId|ownerId|OwnerId|email|Email)$|ByUserId$|ById$|[a-z]By$/;
+/** Columns of the access lists that hold a person inside a principal (`user:<id>`). */
+const EXTRA_PERSON_COLUMNS: readonly string[] = [
+  "access_entries.principal",
+  "access_blocked.principal",
+  "access_pending_entries.principal",
+  "access_consents.circle",
+];
 
 interface Column {
   table: string;
@@ -93,6 +99,9 @@ describe("person deletion coverage", () => {
     // pass for the wrong reason.
     const found = personal.map((c) => `${c.table}.${c.column}`);
     expect(found).toContain("api_keys.createdByUserId");
+    expect(found).toEqual(
+      expect.arrayContaining(["access_entries.grantedBy", "access_events.actorUserId", "notes.createdBy", ...EXTRA_PERSON_COLUMNS]),
+    );
   });
 
   it("has a decision for every column that can hold a Suite user", () => {

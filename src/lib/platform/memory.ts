@@ -68,11 +68,16 @@ export const MEMORY_SOURCE = LAB_KEY;
  * A Lab with more objects adds one helper and one prefix per object type.
  */
 export function noteSourceRef(noteId: string): string {
-  return `note:${noteId}`;
+  return sourceRefOf("note", noteId);
+}
+
+/** The same for a thing of any type of the access registry: `<type>:<id>`. */
+export function sourceRefOf(type: string, id: string): string {
+  return `${type}:${id}`;
 }
 
 /** Every prefix this Lab writes under: the tenant deletion forgets each one. */
-export const MEMORY_REF_PREFIXES: readonly string[] = ["note:"];
+export const MEMORY_REF_PREFIXES: readonly string[] = ["note:", "note_section:"];
 
 export type LabEnvironment = "staging" | "production" | "unknown";
 
@@ -323,12 +328,15 @@ export async function forgetMemoryMany(
 const MAX_FAILURE_LINES = 20;
 
 /**
- * For deletions a person or a worker makes in the Lab itself: forget, and
- * write one log line per failure (ids and codes only, never content; at most
+ * For something that is no type of the access registry and is deleted in the
+ * Lab itself. What has a list never calls this: its follower sets a mark in the
+ * transaction of the change, and that is tried again until The Brain answers
+ * (src/lib/access/brain-marks.ts, docs/FRAME.md section 4a).
+ *
+ * Forget, and write one log line per failure (ids and codes only, never content; at most
  * 20 lines, then one line with the count). It waits for The Brain at most
  * the client's time limit (10 s), once per wave of calls. The
- * Lab's deletion stands either way. A Lab that WRITES to The Brain routes
- * these failures into its outbox for a retry (docs/FRAME.md, section 4a).
+ * Lab's deletion stands either way, and nothing here is tried again.
  */
 export async function forgetDeletedObjects(organisationId: string, sourceRefs: readonly string[]): Promise<ForgetManyOutcome> {
   const outcome = await forgetMemoryMany(organisationId, sourceRefs);

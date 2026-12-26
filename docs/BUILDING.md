@@ -1,6 +1,6 @@
 # Building a Lab from this template — the guide for people
 
-Checked on: 2026-12-03
+Checked on: 2026-12-24
 
 This is the path from "I want a Lab" to "my Lab is live in the Beyondles
 Suite", for anyone outside Beyondles who builds one. Beyondles developers use
@@ -186,7 +186,11 @@ from tests that were green while the Lab was broken.
   organisation: a credential of organisation B reads, lists, counts,
   exports, changes and deletes nothing of organisation A, and a write takes
   the organisation from the actor, never from the body (FRAME.md rule R57;
-  copy the "two organisations" block of `tests/unit/headless-notes.test.ts`).
+  copy the "two organisations" test of `tests/db/doors.db.test.ts`).
+- **The access list decides.** For every function one test one level too low:
+  404 for somebody who does not see the thing, 403 for somebody who sees it.
+  Neither answer, nor a list, a count or a page names a title, a number or an
+  owner of a thing the asker may not see (FRAME.md section 3).
 - **No agent needed.** One test runs the Lab's core action for an
   organisation that has no agent in Beyondles HorAIzon and gets the result
   (a Lab works on its own). Name it in `docs/HANDOVER.md`.
@@ -227,20 +231,46 @@ jobs runner).
 ## 3. Before you submit
 
 - Replace the example object `Note` with your own objects, or delete it
-  (`check:frame` block 8 fails on an unchanged template example file).
+  (`check:frame` block 8 fails on an unchanged template example file). It has
+  five parts: the note, its sections (`note_section`, a thing inside a thing),
+  the trash page, the public page `/p/<id>` with its line in
+  `src/lib/public-paths.ts`, and the two types in `src/lib/access/registry.ts`.
+  A Lab without public pages deletes the page and the line together, and gives
+  no type `public` in `allowed`.
   With the `Note` model gone, delete its scheduled caller
   `ops/cron/expire-notes.sh` too; block 1 requires it only while
   `prisma/schema.prisma` still has the Notes example.
 - Delete the example's own tests together with the example:
   `tests/unit/example-notes.test.ts` (notes table, migration 0003 trigger,
   `expire-notes` worker route, notes delete path), `tests/unit/headless-notes.test.ts`
-  and `tests/unit/notes-memory.test.ts`. Copy their cases for your own
+  (scopes, tool descriptions and OpenAPI of the notes functions),
+  `tests/unit/notes-pages.test.ts` (the screens), `tests/unit/summarise-button.test.ts`,
+  `tests/unit/public-page.test.ts`, `tests/db/doors.db.test.ts` (one function at
+  all three doors, two organisations, the worker route), `tests/db/notes.db.test.ts`
+  (levels, trash, search and counts), `tests/db/note-sections.db.test.ts`,
+  `tests/db/hidden-commands.db.test.ts` and `tests/db/memory-follows.db.test.ts`
+  (The Brain forgets when a list gets narrower). Copy their cases for your own
   objects first. Keep every other test: the frame tests (`retention`,
   `key-areas`, `jobs`, the export and deletion coverage) read your own
   registry, areas, jobs and schema and must pass in your Lab. Frame tests
   that drive a door through an example function (`mcp-door`,
   `beyondles-key-door`, `parity`, `scopes`, `memory-door`) are pointed at one
-  of your own functions, never deleted.
+  of your own functions, never deleted. The same goes for the tests of the
+  access lists (`tests/db/access-*.db.test.ts`, `agents`, `export-access`,
+  `export-visible`, `hand-over` and `null-owner` beside them, and
+  `tests/leak`): they use a note as their thing, point them at your own types.
+- The tenant export holds the organisation's things only: what the whole
+  organisation sees and what belongs to no person. Never add a table so that
+  a colleague's private things travel along. `X-Exported-By` names the admin who
+  exports and adds what that person sees; when nobody can check that person, the
+  answer is `503` and never a shorter export. A Lab with files gets the exported
+  rows as the second argument of `EXPORT_FILES` and yields a file only when its
+  row is among them (FRAME.md sections 6 and 7c).
+- Install both scripts of `ops/cron/` that your Lab keeps on the host.
+  `access-nightly.sh` belongs to every Lab: `access-reconcile` repairs who sees
+  a thing, `access-purge` empties the trash after 30 days, and `brain-follow`
+  lets The Brain follow the lists (FRAME.md section 7a).
+  Without its cron line the trash never empties by itself.
 - Fill `docs/HANDOVER.md` completely. The **Not tested** section is read
   first by the reviewer; `npm run check:frame -- --release` fails while it
   is still the template's text.

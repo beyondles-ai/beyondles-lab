@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { LAB_KEY } from "@/lib/lab";
 import { checkReassignKey } from "@/lib/platform-reassign-auth";
+import { ServiceError } from "@/lib/service-errors";
 import { reassignOwner, UNCHANGED_REASSIGNED } from "@/server/services/platform-reassign";
 
 /**
@@ -11,6 +12,10 @@ import { reassignOwner, UNCHANGED_REASSIGNED } from "@/server/services/platform-
  * When a person leaves an organisation, the platform cleans up its own tables
  * and then asks EVERY product to hand over what the person owns
  * (`src/server/services/platform-reassign.ts`).
+ *
+ * Only a product whose `access_model` at the platform is still `legacy` gets
+ * this call. A product on the access lists gets the steps of
+ * `/api/platform/offboarding/*` instead, with the same key, and never this one.
  *
  * Rules:
  *  - security boundary is `X-API-Key` against `PLATFORM_REASSIGN_KEY`, constant
@@ -30,6 +35,8 @@ import { reassignOwner, UNCHANGED_REASSIGNED } from "@/server/services/platform-
  *    every value is an integer, so no names or ids can leak through it;
  *  - an organisation this Lab never saw, and a second run, answer `200` with
  *    zeros (never `404`: the platform asks every product);
+ *  - while the organisation moves to the access lists: `503 MAINTENANCE`, the
+ *    platform asks again;
  *  - `Cache-Control: no-store` on every answer.
  */
 export const runtime = "nodejs";
@@ -108,6 +115,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       { status: 200, headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
+    if (error instanceof ServiceError && error.code === "maintenance") return fail(503, "MAINTENANCE", error.message);
     console.error("[platform/reassign-owner] failed:", error);
     return fail(500, "INTERNAL", "The hand-over failed.");
   }

@@ -1,6 +1,6 @@
 # Adopting "headless by construction" in an existing Lab
 
-Checked on: 2026-12-01
+Checked on: 2026-12-24
 
 The template enforces since 06.10.2026 what it used to only state: every
 function exists once, in a service, and is reachable through the screen,
@@ -108,8 +108,8 @@ Per function, in this order:
    routes.
 3. Move the `writePlatformAudit` / `writeBackgroundAudit` call into the
    service as `recordAudit(actor, { ...same fields })`: same action name, same
-   object type, same title, same details. Delete it from the action and the
-   route.
+   object type, same details. Delete it from the action and the route. The
+   title goes: the protocol never names a thing that has an access list.
 4. Switch the pinned test to `__setAuditWriterForTests` and assert the same
    lines. The only allowed difference: a WORKER key (and a token without a
    person) used to write NO line and now writes a `system: true` line. That
@@ -125,15 +125,18 @@ Services throw `ServiceError` instead of returning `{ ok: false }` or
 throwing `ApiError`. Routes need nothing more (`withErrorEnvelope` maps it);
 actions use `actionErrorCode`; a directly wired tool uses `toToolResult`.
 
-## 7. One container default (the one step callers notice)
+## 7. Whose a new thing is (the one step callers notice)
 
-Replace `readMachineContainer`, `waehleBehaelter` and similar variants with
-`chooseContainer` from `src/lib/access-rules.ts`. Behaviour change for
-machines: a create without a container used to land in the organisation; it
-now lands private for a person, and is refused (`400`, `container_required`)
-for a credential without a person. Before switching, log every machine create
-that names no container for one or two weeks; tell the owners of the keys
-that show up to send `"visibility": "organisation"`; then switch.
+Replace `readMachineContainer`, `waehleBehaelter`, `chooseContainer` and
+similar variants with `ownershipOfNew` from `src/lib/access/ownership.ts`. It
+needs the access lists, so do this step together with `docs/ACCESS-LISTS.md`.
+Behaviour change for programs: a create of a person's key lands private for
+that person, wider only in the share dialog; `visibility` and `collectionId`
+are no input any more (`400 invalid_request` when they say something else than
+the thing already is). What a worker key creates stays for the whole
+organisation where it always was (`companyWide: true`). Before switching, log
+every machine create that names a container for one or two weeks and tell the
+owners of the keys that show up; then switch.
 
 ## 7a. Areas and the function catalogue (card #495)
 

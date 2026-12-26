@@ -21,6 +21,9 @@
  *    refuses a Lab that is not yet a registry product. Never blocks the start,
  *    never throws (docs/FRAME.md 9.7). A Lab without member events removes this
  *    item together with the notification block below.
+ * 6. The deliverer of the access events (Dev #453, `src/server/access/outbox.ts`):
+ *    messages and the platform's audit log for every change of a list. One
+ *    unref'd loop per process, never during `next build` or a test run.
  */
 export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
@@ -57,6 +60,19 @@ export async function register(): Promise<void> {
         );
       }
     });
+  }
+
+  // The access outbox (item 6). It needs no registration: what the platform does
+  // not take yet waits in the database. Inside the literal test for the Edge compile.
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    try {
+      const { startAccessOutbox } = await import("@/server/access/outbox");
+      startAccessOutbox();
+    } catch (error) {
+      console.error(
+        `access_outbox=failed reason=${error instanceof Error ? error.name : "unknown"}`,
+      );
+    }
   }
 
   // Fire and forget: never awaited, never rejects (it catches everything itself).

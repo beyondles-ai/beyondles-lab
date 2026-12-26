@@ -4,6 +4,16 @@
  * blocks compare a Lab with: scripts/support/frame-manifest.json.
  *
  *   node scripts/support/frame-manifest.mjs --write     (template only)
+ *   node scripts/support/frame-manifest.mjs --list --root <lab> [--json]
+ *   node scripts/support/frame-manifest.mjs --list --root <lab> --show <file>
+ *
+ * `--list` is for a Lab that is about to take the frame, run from a checkout
+ * of the template: one line per frame file, `same`, `changed`, `missing` or
+ * `allowed edit`, by the same comparison as block 18. `--show` prints one
+ * frame file as the Lab has to carry it, with the Lab's names. Both only
+ * read: the frame files, `src/lib/lab.ts`, `package.json` and the list of
+ * shared modules, never a settings file. A list is no check, so what it finds
+ * never changes the exit code; 1 = refused, 2 = wrong usage.
  *
  * FRAME_FILES are the frame files a Lab must keep byte for byte (after its
  * rename): a file is listed only if docs and CLAUDE.md say "never change" AND
@@ -12,7 +22,17 @@
  *
  * Deliberately NOT listed (each with its reason):
  *   src/lib/scopes.ts                          LAB_SCOPES: the Lab's own scopes
- *   src/lib/access-rules.ts                    typed on the Lab's own Prisma model
+ *   src/lib/access/registry.ts                 the Lab's own things that carry an access list (block 31)
+ *   src/lib/access/lab-principals.ts           the groups only this Lab knows (block 31)
+ *   src/lib/access/machine-groups.ts           the names of own groups that machines carry
+ *   src/lib/access/hooks.ts                    what this Lab does when a list changes (its followers for The Brain)
+ *   src/lib/access/labels.ts                   how far each thing of a list reaches, typed on the Lab's own model
+ *   src/server/access-exclusions.ts            the Lab's functions without a level, each with its reason
+ *   src/server/access/sources.ts               who this Lab asks about people who are not here (audienceSources)
+ *   tests/access-migration/**                  the Lab's own move: its map, its settings, its open-writes
+ *   src/server/access-unfiltered.ts            the Lab's queries without the access filter, each with its reason
+ *   src/server/access/sees-hidden.ts           the Lab's queries that also find the trash and locked rows, each with its reason
+ *   src/server/pause-open-doors.ts             the Lab's doors while the writes are closed, each with its reason
  *   src/lib/audit.ts                           the Lab's default object type
  *   src/lib/platform/access.ts                 OBJECT_TYPES: the Lab's own object types
  *   src/lib/platform/memory.ts                 the Lab's memory reference prefixes
@@ -25,7 +45,6 @@
  *   src/lib/health-extra.ts                    the Lab's own health fields (block 35, check 35d)
  *   src/lib/lab-error-codes.ts                 the Lab's own stable error codes (block 35, check 35k)
  *   src/lib/describe-extra.ts                  the Lab's own extra rights for describe (block 35, check 35l)
- *   src/lib/access-extra.ts                    the Lab's own see-only rules (block 31)
  *   src/lib/public-paths.ts                    the Lab's own public paths (block 35, check 35c)
  *   src/lib/retired-tables.ts                  the Lab's retired notification tables (block 33)
  *   src/server/services/platform-export-files.ts   the Lab's own export files (block 35, check 35b)
@@ -53,11 +72,11 @@
  * template checkout with `--root <lab>` it compares with the newest frame.
  */
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { codeOnly, isMainModule } from "./driver.mjs";
+import { codeOnly, createContext, isMainModule } from "./driver.mjs";
 
 export const FRAME_FILES = [
   "src/lib/auth.ts",
@@ -78,7 +97,36 @@ export const FRAME_FILES = [
   "src/lib/confirm.ts",
   "src/components/frame/CustomerColour.tsx",
   "src/components/frame/ConfirmForm.tsx",
+  "src/components/access/access-client.tsx",
+  "src/components/access/access-endpoint.ts",
+  "src/components/access/access-server.ts",
+  "src/components/access/error-key.ts",
+  "src/components/access/paused-page.tsx",
+  "src/components/access/trash-list.tsx",
+  "src/components/access/trash-types.ts",
   "src/lib/public-paths-rules.ts",
+  "src/lib/access/action-guard.ts",
+  "src/lib/access/after-commit.ts",
+  "src/lib/access/brain-follow.ts",
+  "src/lib/access/brain-marks.ts",
+  "src/lib/access/brain-target.ts",
+  "src/lib/access/container.ts",
+  "src/lib/access/executor.ts",
+  "src/lib/access/export-rows.ts",
+  "src/lib/access/export-scope.ts",
+  "src/lib/access/hand-over.ts",
+  "src/lib/access/jobs-wait.ts",
+  "src/lib/access/load.ts",
+  "src/lib/access/loop.ts",
+  "src/lib/access/maintenance.ts",
+  "src/lib/access/ownership.ts",
+  "src/lib/access/paused-response.ts",
+  "src/lib/access/people.ts",
+  "src/lib/access/platform.ts",
+  "src/lib/access/pointing.ts",
+  "src/lib/access/public-follows.ts",
+  "src/lib/access/public-switch.ts",
+  "src/lib/access/write.ts",
   "src/lib/embed-framing.ts",
   "src/lib/mcp/legacy-tools.ts",
   "src/lib/zip-stream.ts",
@@ -102,6 +150,7 @@ export const FRAME_FILES = [
   "src/lib/platform/mail.ts",
   "src/lib/platform/media.ts",
   "src/lib/platform/on-behalf.ts",
+  "src/lib/platform/operator.ts",
   "src/lib/platform/ops.ts",
   "src/lib/platform/register.ts",
   "src/lib/platform/function-catalogue.ts",
@@ -118,7 +167,13 @@ export const FRAME_FILES = [
   "src/server/jobs/alert.ts",
   "src/server/jobs/deletion-guard.ts",
   "src/server/jobs/contract-edges.ts",
+  "src/server/jobs/access-jobs.ts",
+  "src/server/jobs/access-purge.ts",
+  "src/server/jobs/access-reconcile.ts",
   "scripts/simulate.ts",
+  "src/app/api/access/[...path]/route.ts",
+  "src/app/api/platform/access/[...path]/route.ts",
+  "src/app/api/platform/offboarding/[...path]/route.ts",
   "src/app/api/platform/brain-status/route.ts",
   "src/app/api/platform/export/route.ts",
   "src/app/api/platform/member/route.ts",
@@ -155,6 +210,17 @@ export const FRAME_FILES = [
   "scripts/support/lab-extensions.mjs",
   "scripts/support/memory-door.mjs",
   "scripts/support/messages.mjs",
+  "tests/support/brain-after-move.ts",
+  "tests/support/brain-wiring-check.ts",
+  "tests/support/hidden-check.ts",
+  "tests/support/lab-groups-check.ts",
+  "tests/support/made-from-check.ts",
+  "tests/support/outside.ts",
+  "tests/support/pause-check.ts",
+  "tests/support/people-check.ts",
+  "tests/support/pointing-probe.ts",
+  "tests/support/registry-imports.ts",
+  "tests/unit/access-wiring.test.ts",
   "LICENSE",
 ];
 
@@ -228,13 +294,21 @@ export const EXAMPLE_FILES = [
   "src/server/services/notes.ts",
   "src/server/schemas/notes.ts",
   "src/server/actions/notes.ts",
+  "src/server/services/note-sections.ts",
+  "src/server/services/note-public.ts",
+  "src/server/services/note-summary.ts",
+  "src/server/schemas/note-sections.ts",
+  "src/server/actions/note-sections.ts",
   "src/app/(app)/notes/page.tsx",
   "src/app/(app)/notes/[noteId]/page.tsx",
+  "src/app/(app)/notes/sections/[sectionId]/page.tsx",
+  "src/app/p/[id]/page.tsx",
   "src/app/api/v1/notes/route.ts",
   "src/app/api/v1/notes/[noteId]/route.ts",
   "src/app/api/v1/worker/expire-notes/route.ts",
   "src/components/notes/note-error.tsx",
-  "src/components/notes/note-visibility-field.tsx",
+  "src/components/notes/note-sections.tsx",
+  "src/components/notes/summarise-button.tsx",
 ];
 
 const TEMPLATE = {
@@ -242,9 +316,9 @@ const TEMPLATE = {
   name: ["Example", "Lab"].join(""),
 };
 
-/** A reference to the shared check action at one release. */
+/** A reference to the shared check action at one release, or at a full commit before its tag exists. */
 export const SHARED_CHECK_REF =
-  /(beyondles-ai\/beyondles-shared\/check@)v\d+\.\d+\.\d+\b/g;
+  /(beyondles-ai\/beyondles-shared\/check@)(?:v\d+\.\d+\.\d+|[0-9a-f]{40})\b/g;
 
 /**
  * Text with LF endings, the shared check release replaced by a placeholder (a
@@ -278,6 +352,27 @@ export function normaliseText(text, { labKey, labName } = {}) {
     }
   }
   return out;
+}
+
+/** The frame files `npm run rename` leaves alone: they name the template itself. */
+export const NOT_RENAMED = [
+  "scripts/rename-lab.mjs",
+  "scripts/check-frame.mjs",
+];
+
+/**
+ * The other direction of `normaliseText`: the template's text as a Lab carries
+ * it, as `npm run rename` writes it. `normaliseText` of the result is
+ * `normaliseText` of the text. The pinned shared check stays as it is here.
+ */
+export function textWithLabNames(text, { labKey, labName }) {
+  const out = String(text).replace(/\r\n/g, "\n");
+  if (labKey === TEMPLATE.key) return out;
+  // Functions: a display name with a dollar sign goes in as it is written.
+  return out
+    .replaceAll(TEMPLATE.key, () => labKey)
+    .replaceAll(TEMPLATE.name, () => labName)
+    .replaceAll(TEMPLATE.key.toUpperCase(), () => labKey.toUpperCase());
 }
 
 export const sha256 = (text) =>
@@ -358,6 +453,32 @@ export function loadFrameManifest() {
 }
 
 /**
+ * `[{ file, state }]` of every frame file of the manifest in the Lab behind
+ * `ctx`: `same`, `changed`, `missing`, or `allowed edit` for the one edit of
+ * ALLOWED_EDITS. The one comparison: block 18 and `--list` both read it.
+ */
+export function frameFileStates(ctx, manifest) {
+  const names = { labKey: ctx.labKey, labName: ctx.labName };
+  const stateOf = (rel, expected) => {
+    if (!ctx.exists(rel)) return "missing";
+    const text = normaliseText(ctx.read(rel), names);
+    if (sha256(text) === expected) return "same";
+    const edit = ALLOWED_EDITS[rel];
+    const reduced = manifest.allowedEdits?.[rel];
+    return edit &&
+      reduced &&
+      edit.when(ctx) &&
+      sha256(edit.reduce(text)) === reduced
+      ? "allowed edit"
+      : "changed";
+  };
+  return Object.entries(manifest.files).map(([file, expected]) => ({
+    file,
+    state: stateOf(file, expected),
+  }));
+}
+
+/**
  * Block 18: every listed frame file exists and its normalised digest is the
  * template's. `ctx` is the driver context; `manifest` the parsed JSON.
  */
@@ -366,27 +487,16 @@ export function frameIntegrityFindings(ctx, manifest) {
     return [
       "scripts/support/frame-manifest.json is missing next to the frame check: take the template's scripts/support folder",
     ];
-  const names = { labKey: ctx.labKey, labName: ctx.labName };
   const out = [];
-  for (const [rel, expected] of Object.entries(manifest.files)) {
-    if (!ctx.exists(rel)) {
-      out.push(`frame file missing: ${rel}. Take the template's file`);
-      continue;
+  for (const { file, state } of frameFileStates(ctx, manifest)) {
+    if (state === "missing")
+      out.push(`frame file missing: ${file}. Take the template's file`);
+    if (state === "changed") {
+      const edit = ALLOWED_EDITS[file];
+      out.push(
+        `frame file differs from the template: ${file}. Take the template's file; a Lab need goes into docs/OFFEN.md, never into the frame file${edit ? ` (the one allowed edit: ${edit.what})` : ""}`,
+      );
     }
-    const text = normaliseText(ctx.read(rel), names);
-    if (sha256(text) === expected) continue;
-    const edit = ALLOWED_EDITS[rel];
-    const reduced = manifest.allowedEdits?.[rel];
-    if (
-      edit &&
-      reduced &&
-      edit.when(ctx) &&
-      sha256(edit.reduce(text)) === reduced
-    )
-      continue;
-    out.push(
-      `frame file differs from the template: ${rel}. Take the template's file; a Lab need goes into docs/OFFEN.md, never into the frame file${edit ? ` (the one allowed edit: ${edit.what})` : ""}`,
-    );
   }
   // The frame check's own folder holds the template's files only: every rule
   // skips it, so an extra file there would be code nobody checks.
@@ -402,30 +512,43 @@ export function frameIntegrityFindings(ctx, manifest) {
   return out;
 }
 
-if (isMainModule(import.meta.url)) {
-  if (!process.argv.includes("--write")) {
-    console.error(
-      "usage: node scripts/support/frame-manifest.mjs --write   (in the template repository only)",
-    );
-    process.exit(2);
-  }
-  const root = path.resolve(
-    path.dirname(fileURLToPath(import.meta.url)),
-    "..",
-    "..",
-  );
-  const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
-  const lab = existsSync(path.join(root, "src", "lib", "lab.ts"))
-    ? readFileSync(path.join(root, "src", "lib", "lab.ts"), "utf8")
-    : "";
-  const labKey = (lab.match(/LAB_KEY\s*=\s*"([^"]+)"/) ?? [])[1];
-  if (labKey !== TEMPLATE.key || !/\btemplate\b/.test(pkg.description ?? "")) {
-    console.error(
+/** Is `root` the template (or an export of it), and not a Lab made from it? */
+function isTemplateTree(root) {
+  const text = (rel) => {
+    const file = path.join(root, ...rel.split("/"));
+    return existsSync(file) ? readFileSync(file, "utf8") : "";
+  };
+  const labKey = (text("src/lib/lab.ts").match(/LAB_KEY\s*=\s*"([^"]+)"/) ??
+    [])[1];
+  const pkg = JSON.parse(text("package.json"));
+  return labKey === TEMPLATE.key && /\btemplate\b/.test(pkg.description ?? "");
+}
+
+const USAGE = [
+  "usage: node scripts/support/frame-manifest.mjs --write   (in the template repository only)",
+  "       node scripts/support/frame-manifest.mjs --list --root <lab> [--json] [--show <file>]   (from a checkout of the template)",
+].join("\n");
+
+/** Ends the run with a sentence on stderr. */
+function stop(code, message) {
+  console.error(message);
+  process.exit(code);
+}
+
+function writeManifest(root) {
+  if (!isTemplateTree(root))
+    stop(
+      1,
       `refused: only the template (LAB_KEY ${TEMPLATE.key}, package description names the template) writes the frame manifest; a Lab takes the template's file`,
     );
-    process.exit(1);
-  }
-  const { readdirSync } = await import("node:fs");
+  const missing = [...FRAME_FILES, ...EXAMPLE_FILES].filter(
+    (rel) => !existsSync(path.join(root, ...rel.split("/"))),
+  );
+  if (missing.length > 0)
+    stop(
+      1,
+      `refused: listed but not on disk, so nothing would pin them:\n  ${missing.join("\n  ")}`,
+    );
   const supportFiles = readdirSync(
     path.join(root, ...SUPPORT_DIR.split("/")),
   ).map((n) => `${SUPPORT_DIR}/${n}`);
@@ -435,4 +558,71 @@ if (isMainModule(import.meta.url)) {
   console.log(
     `wrote ${out}: ${Object.keys(manifest.files).length} frame files, ${Object.keys(manifest.example).length} example files`,
   );
+}
+
+function listFrame(template, { root, json, show }) {
+  if (!isTemplateTree(template))
+    stop(
+      1,
+      "refused: only the template lists its frame; run this script from a checkout of the template and name the Lab with --root",
+    );
+  const manifest = loadFrameManifest();
+  if (!manifest?.files)
+    stop(1, "refused: scripts/support/frame-manifest.json is missing here");
+  // No file list: nothing of the Lab is walked, only what is asked for is read.
+  const ctx = createContext(path.resolve(root), { files: [], template: false });
+  const { labKey, labName } = ctx;
+  if (!ctx.exists("src/lib/lab.ts") || !labKey || !labName)
+    stop(
+      1,
+      `refused: ${root} is no Lab, src/lib/lab.ts does not name LAB_KEY and LAB_NAME`,
+    );
+  if (show !== undefined) {
+    // The list decides, not the path: nothing else is ever read or shown.
+    if (!Object.hasOwn(manifest.files, show))
+      stop(
+        1,
+        `refused: ${JSON.stringify(show)} is no frame file; --list names them`,
+      );
+    const text = readFileSync(path.join(template, ...show.split("/")), "utf8");
+    process.stdout.write(
+      NOT_RENAMED.includes(show)
+        ? text.replace(/\r\n/g, "\n")
+        : textWithLabNames(text, { labKey, labName }),
+    );
+    return;
+  }
+  const files = frameFileStates(ctx, manifest);
+  process.stdout.write(
+    json
+      ? `${JSON.stringify({ labKey, labName, files }, null, 2)}\n`
+      : files
+          .map(({ file, state }) => `${state.padEnd(12)} ${file}\n`)
+          .join(""),
+  );
+}
+
+if (isMainModule(import.meta.url)) {
+  const root = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "..",
+    "..",
+  );
+  const args = process.argv.slice(2);
+  /** The word after an option; `undefined` when the option is not there. */
+  const valueOf = (option) => {
+    const at = args.indexOf(option);
+    if (at === -1) return undefined;
+    return args[at + 1] ?? stop(2, USAGE);
+  };
+  if (args.length === 1 && args[0] === "--write") writeManifest(root);
+  else if (args.includes("--list") && !args.includes("--write")) {
+    const lab = valueOf("--root");
+    if (!lab) stop(2, USAGE);
+    listFrame(root, {
+      root: lab,
+      json: args.includes("--json"),
+      show: valueOf("--show"),
+    });
+  } else stop(2, USAGE);
 }

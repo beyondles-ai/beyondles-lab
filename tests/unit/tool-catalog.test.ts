@@ -39,6 +39,12 @@ describe("the template's catalogue", () => {
       ["examplelab_create_note", "write", false],
       ["examplelab_update_note", "write", true],
       ["examplelab_delete_note", "destructive", false],
+      ["examplelab_summarise_note", "write", false],
+      ["examplelab_list_note_sections", "read", true],
+      ["examplelab_get_note_section", "read", true],
+      ["examplelab_create_note_section", "write", false],
+      ["examplelab_update_note_section", "write", true],
+      ["examplelab_delete_note_section", "destructive", false],
     ]);
   });
 

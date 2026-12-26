@@ -1048,7 +1048,12 @@ export function labBlocks(manifest) {
     {
       id: "14",
       title: "memory door",
-      run: (ctx) => memoryDoorFindings({ read: ctx.read, exists: ctx.exists }),
+      run: (ctx) =>
+        memoryDoorFindings({
+          read: ctx.read,
+          exists: ctx.exists,
+          files: () => codeFilesIn(ctx, ["src"], /\.(ts|tsx|mjs|js)$/),
+        }),
     },
     { id: "15", title: "customer surfaces", run: customerSurfaces },
     { id: "16", title: "jobs report to the reporting desk", run: jobReporting },

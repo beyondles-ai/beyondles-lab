@@ -37,7 +37,7 @@ vi.mock("@/lib/platform/access", async (importOriginal) => {
     getApiKeyAccessContext: vi.fn(async (input: { organisationId: string; createdByUserId: string }) => {
       h.accessCalls.push(input);
       return h.access.ok
-        ? { ok: true, context: { userId: input.createdByUserId, organisationId: input.organisationId } }
+        ? { ok: true, context: { ...original.apiKeyAccessContext(input), userId: input.createdByUserId } }
         : { ok: false, reason: h.access.reason };
     }),
   };

@@ -31,9 +31,10 @@ describe("MCP catalogue", () => {
     const list = TOOL_DEFINITIONS.find((t) => t.name === `${LAB_KEY}_list_notes`)!;
     expect(list.toCall({ search: "x y", limit: 5 })).toEqual({ method: "GET", path: "/api/v1/notes?search=x+y&limit=5" });
     const create = TOOL_DEFINITIONS.find((t) => t.name === `${LAB_KEY}_create_note`)!;
-    // `visibility` is optional since stage 6: a collection agent must name none (contract 2.7).
+    // Who sees a note is no argument (Dev #453). An agent that still names it gets the service's
+    // refusal, never a note for another circle than he meant.
     expect(create.inputSchema.required).toEqual(["title"]);
-    expect(create.inputSchema.properties).toHaveProperty("visibility");
+    expect(create.inputSchema.properties).not.toHaveProperty("visibility");
     expect(create.toCall({ title: "T", visibility: "organisation" })).toEqual({
       method: "POST",
       path: "/api/v1/notes",

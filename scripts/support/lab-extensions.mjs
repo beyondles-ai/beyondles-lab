@@ -598,7 +598,7 @@ const FRAME_ERROR_CODES = new Set([
   "key_owner_no_access", "key_revoked", "person_gone", "key_check_unavailable", "ambiguous_credential",
   "token_check_unavailable", "rate_limited", "payload_too_large", "no_product_access", "lab_not_released",
   "release_check_unavailable", "insufficient_scope", "worker_only", "not_configured", "mcp_disabled",
-  "internal_error", "http_error",
+  "internal_error", "http_error", "maintenance", "key_frozen",
 ]);
 
 /** 35k: a Lab's own stable error codes stay a literal, narrow list. */

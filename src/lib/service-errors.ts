@@ -1,4 +1,5 @@
 import { ApiError, type ApiErrorCode } from "@/lib/api-errors";
+import { AccessRefusedError, AccessUnavailableError } from "@/lib/platform-client/core/access-list";
 import { LAB_CONTAINER_REQUIRED_CODE, LAB_ERROR_CODES, type LabErrorCode } from "@/lib/lab-error-codes";
 
 /**
@@ -40,7 +41,9 @@ export type FrameServiceErrorCode =
   | "forbidden"
   | "invalid_request"
   | "conflict"
-  | "container_required";
+  | "container_required"
+  /** Writes are closed while the organisation moves to the access lists (src/lib/access/maintenance.ts). */
+  | "maintenance";
 
 export type ServiceErrorCode = FrameServiceErrorCode | LabErrorCode;
 
@@ -50,6 +53,7 @@ const FRAME_ERROR_STATUS: Record<FrameServiceErrorCode, number> = {
   invalid_request: 400,
   conflict: 409,
   container_required: 400,
+  maintenance: 503,
 };
 
 /** Lab codes first, frame codes last: a Lab entry never changes a frame code. */
@@ -88,8 +92,28 @@ export function toApiError(error: ServiceError): ApiError {
   );
 }
 
+/**
+ * The two errors of the access lists (Dev #453), on every door: a clear no is
+ * 403, "we could not ask" is 503. Neither carries its reason outside. `null` =
+ * another error.
+ */
+export function accessApiError(error: unknown): ApiError | null {
+  if (error instanceof AccessUnavailableError) {
+    return new ApiError(503, "access_unavailable", "Access could not be checked right now. Try again in a moment.");
+  }
+  if (!(error instanceof AccessRefusedError)) return null;
+  if (error.code === "FORBIDDEN") return new ApiError(403, "forbidden", "Your access does not allow this.");
+  if (error.code === "HUMAN_ONLY") {
+    return new ApiError(403, "HUMAN_ONLY", "Only a signed-in person does this, in the pages of this Lab.");
+  }
+  return new ApiError(403, error.code, "This credential has no access any more.");
+}
+
 /** The code the screen turns into its own text (`<namespace>.errors.<code>`); unknown errors are `internal_error`. */
 export function actionErrorCode(error: unknown): string {
+  // Every clear no reads the same on the screen.
+  if (error instanceof AccessRefusedError) return "forbidden";
+  if (error instanceof AccessUnavailableError) return "access_unavailable";
   if (error instanceof ServiceError) return error.code;
   if (error instanceof ApiError) return error.code;
   return "internal_error";
@@ -134,10 +158,8 @@ export function toToolResult(error: unknown): ToolErrorResult {
     const api = toApiError(error);
     return toolError(toolErrorText(api.status, api.code, api.message, api.fields, api.hint));
   }
-  if (error instanceof ApiError)
-    return toolError(
-      toolErrorText(error.status, error.code, error.message, error.fields, error.hint),
-    );
+  const api = error instanceof ApiError ? error : accessApiError(error);
+  if (api) return toolError(toolErrorText(api.status, api.code, api.message, api.fields, api.hint));
   return toolError(toolErrorText(500, "internal_error", "Unexpected error."));
 }
 

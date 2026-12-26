@@ -226,4 +226,70 @@ describe("block 5e: one shared version", () => {
       ".github/workflows/ci.yml:4: runs beyondles-shared/check@v1.5.1, .beyondles-shared.json says 1.14.0: use check@v1.14.0",
     ]);
   });
+
+  describe("a shared state without a release tag yet", () => {
+    const COMMIT = "0123456789abcdef0123456789abcdef01234567";
+    const pins = {
+      sets: [
+        { from: "1.13.0", to: "1.13.2", ts: {} },
+        { from: "1.14.0", to: null, commit: COMMIT, ts: {} },
+      ],
+    };
+    const findings = (ref: string, version = "1.14.0", table = pins) => {
+      const ctx = ctxOf({
+        "src/lib/doors/.shared-version": `${version}\n`,
+        "src/components/app-shell/.shared-version": `${version}\n`,
+      });
+      return sharedVersionFindings({
+        manifest: manifest(version),
+        read: ctx.read,
+        exists: ctx.exists,
+        workflows: [
+          {
+            rel: ".github/workflows/ci.yml",
+            text: `      - uses: beyondles-ai/beyondles-shared/check@${ref}\n`,
+          },
+        ],
+        pins: table,
+      });
+    };
+
+    it("lets CI name the one commit the digest table was made from, or already the tag", () => {
+      expect(findings(COMMIT)).toEqual([]);
+      expect(findings("v1.14.0")).toEqual([]);
+    });
+
+    it.each([
+      ["another commit", COMMIT.replace("0", "f")],
+      ["the commit cut short", COMMIT.slice(0, 7)],
+      ["a branch", "develop"],
+      ["another release", "v1.13.2"],
+    ])("fails %s", (_name, ref) => {
+      expect(findings(ref)).toEqual([
+        `.github/workflows/ci.yml:1: runs beyondles-shared/check@${ref}, .beyondles-shared.json says 1.14.0: use check@v1.14.0 (until that tag exists: check@${COMMIT})`,
+      ]);
+    });
+
+    it("fails the commit for every other version, and once the table comes from the tag", () => {
+      expect(findings(COMMIT, "1.15.0")).toHaveLength(1);
+      expect(findings(COMMIT, "1.13.0")).toHaveLength(1);
+      expect(
+        findings(COMMIT, "1.14.0", {
+          sets: [{ from: "1.14.0", to: null, ts: {} }] as never,
+        }),
+      ).toHaveLength(1);
+    });
+  });
+
+  it("holds the template's own CI to its own digest table", () => {
+    const text = readFileSync(
+      path.join(repoRoot, ".github", "workflows", "ci.yml"),
+      "utf8",
+    );
+    const refs = [
+      ...text.matchAll(/uses: beyondles-ai\/beyondles-shared\/check@(\S+)/g),
+    ].map((m) => m[1]);
+    const last = loadDoorsPins().sets.at(-1);
+    expect(refs).toEqual([last.commit ?? `v${last.from}`]);
+  });
 });

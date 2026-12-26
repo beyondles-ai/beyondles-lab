@@ -1,5 +1,6 @@
 import "server-only";
 
+import { assertWritesOpen } from "@/lib/access/maintenance";
 import { db } from "@/lib/db";
 import { createApiKeySecret } from "@/lib/api-keys";
 import { normaliseKeyScopes, type Scope } from "@/lib/scopes";
@@ -43,6 +44,7 @@ export async function createApiKey(input: {
   /** Normalised here: unknown values dropped, nothing usable = read only. */
   scopes: readonly Scope[];
 }): Promise<{ id: string; plaintext: string }> {
+  await assertWritesOpen(input.organisationId);
   // Checked at run time too: an old form or client may still send a personal kind.
   if ((input.kind as string) !== "worker") {
     throw new ServiceError(
@@ -71,6 +73,7 @@ export async function createApiKey(input: {
  * ever takes rights away, and an older USER key must stay revocable.
  */
 export async function revokeApiKey(organisationId: string, keyId: string): Promise<void> {
+  await assertWritesOpen(organisationId);
   // `organisationId` in the where clause: a key of another organisation is
   // simply not found.
   await db.apiKey.updateMany({

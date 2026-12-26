@@ -148,7 +148,7 @@ async function runTool(context: McpServerContext, name: string, args: ToolArgume
         ...(call.body ? { "Content-Type": "application/json" } : {}),
       },
       body: call.body ? JSON.stringify(call.body) : undefined,
-      signal: AbortSignal.timeout(V1_TIMEOUT_MS),
+      signal: AbortSignal.timeout(tool.timeoutMs ?? V1_TIMEOUT_MS),
       // A redirect would never be right here (login page or foreign host).
       redirect: "manual",
     });

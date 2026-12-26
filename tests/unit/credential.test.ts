@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readCredential } from "@/lib/credential";
+import { carriesOtherProof, readCredential } from "@/lib/credential";
 import { ApiError } from "@/lib/api-errors";
 import { API_KEY_PREFIX } from "@/lib/lab";
 
@@ -56,5 +56,17 @@ describe("readCredential", () => {
   it("never treats a foreign Bearer value as a key", () => {
     expect(readCredential(req({ authorization: "Bearer bk_something" }))).toEqual({ kind: "none" });
     expect(readCredential(req({}))).toEqual({ kind: "none" });
+  });
+});
+
+describe("carriesOtherProof", () => {
+  it("sees every proof besides the cookie, also an empty or broken one", () => {
+    for (const [name, value] of [["authorization", "Basic x"], ["authorization", ""], ["x-user-token", "t"], ["X-Api-Key", "k"]] as const) {
+      expect(carriesOtherProof(new Headers([[name, value]])), `${name}: "${value}"`).toBe(true);
+    }
+  });
+
+  it("does not take the cookie for one", () => {
+    expect(carriesOtherProof(new Headers({ cookie: "platform-auth-token=t", "user-agent": "x" }))).toBe(false);
   });
 });

@@ -27,9 +27,9 @@ const root = path.resolve(__dirname, "..", "..");
 
 const SAMPLE_ARGS = {
   noteId: "00000000-0000-4000-8000-000000000000",
+  sectionId: "00000000-0000-4000-8000-000000000001",
   title: "t",
   body: "b",
-  visibility: "private",
 };
 
 export function toolsFound(definitions = TOOL_DEFINITIONS): FoundTool[] {

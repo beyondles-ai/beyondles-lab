@@ -35,7 +35,15 @@ function repoWith(overrides: Record<string, string | null>) {
 
 const MANIFEST = "src/server/functions.manifest.ts";
 const manifest = real.read(MANIFEST);
-const notes = real.read("src/server/services/notes.ts");
+const REGISTRY = "src/lib/access/registry.ts";
+const HOOKS = "src/lib/access/hooks.ts";
+/** A service that deletes rows itself, past the access lists. */
+const OWN_DELETE = `import { forgetDeletedObjects } from "@/lib/platform/memory";
+export async function drop(id: string) {
+  await db.note.deleteMany({ where: { id } });
+  await forgetDeletedObjects("org", [id]);
+}
+`;
 
 /** The manifest with `listNotes` declaring a write instead of the exclusion. */
 const listNotesWrites = manifest.replace(
@@ -101,7 +109,7 @@ describe("memory door rule (check:frame block 14)", () => {
         [MANIFEST]: listNotesWrites,
         "src/server/services/platform-delete.ts": stripForget(real.read("src/server/services/platform-delete.ts")),
         "src/server/services/platform-delete-member.ts": stripForget(real.read("src/server/services/platform-delete-member.ts")),
-        "src/server/services/notes.ts": stripForget(notes),
+        "src/server/services/notes.ts": stripForget(OWN_DELETE),
       }),
     );
     expect(findings).toEqual([
@@ -112,9 +120,184 @@ describe("memory door rule (check:frame block 14)", () => {
   });
 
   it("does not count a forget that only sits in a comment", () => {
-    const commented = notes.replace(/await forgetDeletedObjects\(/g, "// forgetDeletedObjects(\n  void (");
+    const commented = OWN_DELETE.replace(/await forgetDeletedObjects\(/g, "// forgetDeletedObjects(\n  void (");
     const findings = memoryDoorFindings(repoWith({ [MANIFEST]: listNotesWrites, "src/server/services/notes.ts": commented }));
     expect(findings.join("\n")).toMatch(/notes\.ts writes to The Brain and deletes rows, but never forgets/);
+  });
+
+  it("fails a writing Lab whose things leave the lists without a forget", () => {
+    const writing = { [MANIFEST]: listNotesWrites };
+    const wanted = /src\/lib\/access\/registry\.ts: .*forget/;
+    const noCall = real.read(HOOKS).replace(/brainHooks\(/g, "noop(");
+    expect(noCall).not.toBe(real.read(HOOKS));
+    expect(memoryDoorFindings(repoWith({ ...writing, [HOOKS]: noCall })).join("\n")).toMatch(wanted);
+    const inComment = real.read(HOOKS).replace(/brainHooks\(/g, "// brainHooks(\n void (");
+    expect(memoryDoorFindings(repoWith({ ...writing, [HOOKS]: inComment })).join("\n")).toMatch(wanted);
+    const noHooks = real.read(REGISTRY).replace(/^\s*hooks: .*$/gm, "");
+    expect(noHooks).not.toBe(real.read(REGISTRY));
+    expect(memoryDoorFindings(repoWith({ ...writing, [REGISTRY]: noHooks })).join("\n")).toMatch(wanted);
+    // A Lab that writes nothing owes nothing, and one without lists yet is judged by its services.
+    expect(memoryDoorFindings(repoWith({ [REGISTRY]: noHooks }))).toEqual([]);
+    expect(memoryDoorFindings(repoWith({ ...writing, [REGISTRY]: null, [HOOKS]: null }))).toEqual([]);
+  });
+
+  describe("a Lab without things that still writes into The Brain (contract 24z.14 a)", () => {
+    const REASON =
+      "Events belong to an organisation and the weekly digest to the whole company; no row of this Lab has an owner.";
+    const TENANT = "src/server/services/platform-delete.ts";
+    const PERSON = "src/server/services/platform-delete-member.ts";
+    const registry = (types: string, after: string) =>
+      `import { defineAccessRegistry } from "@/lib/platform-client/core/access-list";
+export const accessRegistry = defineAccessRegistry({
+  productKey: LAB_KEY,
+  ${types},
+  companyKeys: { table: "api_keys" },
+});
+export type AccessType = string;
+${after}`;
+    const said = (reason: string) => `export const NO_TABLES =\n  "${reason}";\n`;
+    const found = (types: string, after: string, more: Record<string, string> = {}) =>
+      memoryDoorFindings(
+        repoWith({ [MANIFEST]: listNotesWrites, [HOOKS]: null, [REGISTRY]: registry(types, after), ...more }),
+      );
+    const wantsHooks = [expect.stringMatching(/^src\/lib\/access\/registry\.ts: .*no type has hooks that forget/)];
+    const withoutForget = (rel: string) => ({
+      [rel]: real.read(rel).replace(/\b(forgetMemoryMany|forgetMemory|forgetDeletedObjects)\s*\(/g, "noop("),
+    });
+
+    it("passes with an empty registry and the written reason: there is no type to hook", () => {
+      expect(found("types: {}", said(REASON))).toEqual([]);
+      expect(found("types: {\n    // none\n  }", `export const NO_TABLES: string = \`${REASON}\`;\n`)).toEqual([]);
+    });
+
+    it("fails without a reason", () => {
+      expect(found("types: {}", "")).toEqual(wantsHooks);
+      // Not exported is not said: the guard of unfiltered queries could not read it.
+      expect(found("types: {}", said(REASON).replace("export ", ""))).toEqual(wantsHooks);
+    });
+
+    it("fails with a reason under 60 characters, spaces around it not counted", () => {
+      expect(found("types: {}", said("x".repeat(59)))).toEqual(wantsHooks);
+      expect(found("types: {}", said(`${"x".repeat(59)}${" ".repeat(20)}`))).toEqual(wantsHooks);
+      expect(found("types: {}", said("x".repeat(60)))).toEqual([]);
+    });
+
+    it("fails with a reason that only stands in a comment", () => {
+      expect(found("types: {}", `// ${said(REASON).replace("\n", " ")}`)).toEqual(wantsHooks);
+      expect(found("types: {}", `/*\n${said(REASON)}*/\n`)).toEqual(wantsHooks);
+    });
+
+    it("fails with a type that has no hooks, whatever the reason says", () => {
+      const event = 'event: { table: "events" }';
+      expect(found(`types: { ${event} }`, said(REASON))).toEqual(wantsHooks);
+      // The empty form elsewhere in the file does not speak for the registry.
+      expect(found(`// types: {}\n  types: { ${event} }`, said(REASON))).toEqual(wantsHooks);
+      expect(found(`note: "types: {}",\n  types: { ${event} }`, said(REASON))).toEqual(wantsHooks);
+      expect(found(`types: { ${event} }`, `${said(REASON)}export const other = { types: {} };\n`)).toEqual(wantsHooks);
+      expect(found(`types: { ${event} },\n  more: { types: {} }`, said(REASON))).toEqual(wantsHooks);
+      expect(found(`"types": { ${event} },\n  more: { types: {} }`, said(REASON))).toEqual(wantsHooks);
+      expect(found("types: {},\n  ...moreOfIt", said(REASON))).toEqual(wantsHooks);
+      expect(found("types: { ...EVENTS }", said(REASON))).toEqual(wantsHooks);
+      expect(found("types", said(REASON))).toEqual(wantsHooks);
+    });
+
+    it("fails when the empty registry is not the one the file exports", () => {
+      const event = '{ event: { table: "events" } }';
+      const file = (body: string) =>
+        memoryDoorFindings(
+          repoWith({ [MANIFEST]: listNotesWrites, [HOOKS]: null, [REGISTRY]: `${body}\n${said(REASON)}` }),
+        );
+      const real = `export const accessRegistry = defineAccessRegistry({ productKey: K, types: ${event} });`;
+      const empty = "defineAccessRegistry({ productKey: K, types: {} })";
+      expect(file(`export const accessRegistry = ${empty};`)).toEqual([]);
+      expect(file(`export const accessRegistry: AccessRegistry = ${empty}`)).toEqual([]);
+      expect(file(`export const accessRegistry = defineAccessRegistry({ types: {} , } );`)).toEqual([]);
+      // The word in a string or a comment is no second call.
+      expect(file(`// defineAccessRegistry( comes from the package\nconst why = "defineAccessRegistry(x)";\nexport const accessRegistry = ${empty};`)).toEqual([]);
+      for (const body of [
+        `const none = ${empty};\n${real}`,
+        `${real}\nconst none = ${empty};`,
+        `const said = 'defineAccessRegistry({ types: {} })';\n${real}`,
+        "const said = `export const accessRegistry = defineAccessRegistry({ types: {} });`;\n" + real,
+        `const said = 'export const accessRegistry = defineAccessRegistry({ types: {} });';\n${real}`,
+        `export const accessRegistry = defineAccessRegistry({ types: {}, types });`,
+        `export const accessRegistry = defineAccessRegistry({ types: {}, ["types"]: EVENTS });`,
+        `export const accessRegistry = defineAccessRegistry({ types: {}, [name]: EVENTS });`,
+        `export const accessRegistry = defineAccessRegistry({ types: {}, "types": EVENTS });`,
+        `export const accessRegistry = defineAccessRegistry({ types: {}, get types() { return EVENTS; } });`,
+        `export const accessRegistry = defineAccessRegistry({ types: {} && withThings });`,
+        `export const accessRegistry = defineAccessRegistry({ types: {} as Things });`,
+        `export const accessRegistry = withEvents(${empty});`,
+        `export const accessRegistry = ${empty}.with(EVENTS);`,
+        `export const accessRegistry = ${empty} && REAL;`,
+        `export const accessRegistry = defineAccessRegistry({ types: {} }, EVENTS);`,
+        `const none = ${empty};\nexport { real as accessRegistry };`,
+        `const none = ${empty};\nexport const accessRegistry = defineAccessRegistry<X>({ types: ${event} });`,
+        `const make = defineAccessRegistry;\nconst none = ${empty};\nexport const accessRegistry = make({ types: ${event} });`,
+        `const make = defineAccessRegistry;\nexport const other = make({ types: ${event} });\nexport const accessRegistry = ${empty};`,
+      ])
+        expect(file(body), body).toEqual(wantsHooks);
+    });
+
+    it("fails when either delete path does not forget: that stays a duty", () => {
+      for (const rel of [TENANT, PERSON])
+        expect(found("types: {}", said(REASON), withoutForget(rel)), rel).toEqual([
+          `${rel} deletes without forgetting in The Brain (call forgetMemory/forgetMemoryMany from src/lib/platform/memory.ts)`,
+        ]);
+    });
+  });
+
+  it("accepts hooks of the older form, and `brainHooks(` nowhere but in the hooks", () => {
+    const writing = { [MANIFEST]: listNotesWrites };
+    const older = "export const memoryHooks = { onHidden: async () => void (await forgetDeletedObjects(o, r)) };";
+    expect(memoryDoorFindings(repoWith({ ...writing, [HOOKS]: older }))).toEqual([]);
+    const service = "src/server/services/notes.ts";
+    const only = (call: string) =>
+      memoryDoorFindings(repoWith({ ...writing, [service]: OWN_DELETE.replace("forgetDeletedObjects(", call) })).join("\n");
+    expect(only("brainHooks(")).toMatch(/notes\.ts writes to The Brain and deletes rows, but never forgets/);
+    // The mark in the same transaction is the way of a Lab with followers.
+    expect(only("markForBrain(")).toBe("");
+  });
+
+  it("reports a direct write into The Brain in a Lab with followers, but for a file with its reason", () => {
+    const rel = "src/server/services/digest.ts";
+    const found = (text: string, more: Record<string, string> = {}) =>
+      memoryDoorFindings({ ...repoWith({ [rel]: text, ...more }), files: () => [rel, "src/lib/access/brain-follow.ts"] });
+    const direct = "export const save = async () => void (await client.remember(who, what));\n";
+    const wanted = [
+      `${rel} writes to The Brain past the list (call markForBrain in the transaction of the change and say what is worth knowing in entriesOf, ${HOOKS}; a file with a delivery of its own exports WRITES_TO_THE_BRAIN_ITSELF with the reason)`,
+    ];
+    expect(found(direct)).toEqual(wanted);
+    expect(found("export const job = enqueueRemember(what);\n")).toEqual(wanted);
+    expect(found("// never remember( here\nexport const rememberAll = 1;\n")).toEqual([]);
+    expect(found(`${direct}export const WRITES_TO_THE_BRAIN_ITSELF = "because";\n`)).toEqual(wanted);
+    const reason = "This Lab hands every write to its own delivery table, which asks brainTargetOf first.";
+    expect(found(`${direct}export const WRITES_TO_THE_BRAIN_ITSELF =\n  "${reason}";\n`)).toEqual([]);
+    // No followers: this Lab is judged by its delete paths alone, as before.
+    expect(found(direct, { [HOOKS]: "export const memoryHooks = {};" })).toEqual([]);
+  });
+
+  it("knows the other ways to write as well: a share, and a function taken off the client", () => {
+    const rel = "src/server/services/digest.ts";
+    const found = (text: string) => memoryDoorFindings({ ...repoWith({ [rel]: text }), files: () => [rel] });
+    const red = [expect.stringContaining(`${rel} writes to The Brain past the list`)];
+    for (const from of ["@/lib/platform/memory", "@/lib/brain-client"])
+      for (const line of [
+        "await brain()?.share(who, { id, brain });",
+        "const { remember } = brain()!;\nawait remember(who, what);",
+        "const { forget, share: hand } = client;\nawait hand(who, what);",
+        "const send = client.remember;",
+        'await client["share"](who, what);',
+      ])
+        expect(found(`import { brain } from "${from}";\n${line}\n`), line).toEqual(red);
+    // Without The Brain in the file these are ordinary words, and so is the share dialog of a browser.
+    expect(found("await dialog.share(note);\nconst { share } = props;\n")).toEqual([]);
+    expect(found('import { brain } from "@/lib/platform/memory";\nawait navigator.share(card);\nawait brain()?.recall(who, q);\n')).toEqual([]);
+    expect(found('import { sourceRefOf } from "@/lib/platform/memory";\nexport const share = { remember: true };\n')).toEqual([]);
+  });
+
+  it("the frame check hands the files of the Lab in", () => {
+    expect(real.read("scripts/check-frame.mjs")).toMatch(/memoryDoorFindings\(\{[^}]*files: \(\) => codeFilesIn\(ctx, \["src"\]/);
   });
 
   it("a storage or map delete is no row delete; every row delete still counts", () => {

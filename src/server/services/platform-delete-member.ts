@@ -2,9 +2,32 @@ import "server-only";
 
 import type { Prisma } from "@prisma/client";
 
+import { brainFollowers } from "@/lib/access/hooks";
+import { forgetErased } from "@/lib/access/brain-follow";
+import { markThing, withAddresses } from "@/lib/access/brain-marks";
+import {
+  eraseNeverShared,
+  eraseOutsideFirst,
+  handOver,
+  neverShared,
+  settleInBatches,
+  type Settled,
+} from "@/lib/access/hand-over";
+import { writesClosed } from "@/lib/access/maintenance";
+import { accessRegistry, type AccessType } from "@/lib/access/registry";
 import { db } from "@/lib/db";
 import { LAB_KEY } from "@/lib/lab";
-import { forgetMemoryMany, noteSourceRef } from "@/lib/platform/memory";
+import {
+  askSoleUses,
+  fromPrisma,
+  hasOutsideErase,
+  isUuid,
+  personDeletion,
+  type SqlExecutor,
+  type ThingRef,
+} from "@/lib/platform-client/core/access-list";
+import { forgetMemoryMany } from "@/lib/platform/memory";
+import { accessLog, pendingSources } from "@/server/access/sources";
 import { brainDeletionItem, type DeletionItem } from "@/server/services/platform-delete";
 
 /**
@@ -32,11 +55,36 @@ import { brainDeletionItem, type DeletionItem } from "@/server/services/platform
  *
  * Every statement is scoped to the organisation AND the person; neither
  * filter can be undefined (the route validates both as uuids, and this
- * service refuses an empty value). The template's `Note` rows are owned by
- * the person with a visibility: PRIVATE ones were visible to nobody else and
- * are deleted, COLLECTION and ORGANISATION ones were shared and are
- * reassigned. This is also what `POST /api/platform/reassign-owner` would do
- * for the shared rows; the template has no such route yet (`docs/OFFEN.md`).
+ * service refuses an empty value). What nobody but the person ever saw is
+ * deleted (`eraseNeverShared`); what was ever shared is reassigned (`handOver`).
+ * Both ask the same question, `seenByOthers` in src/lib/access/hand-over.ts. It
+ * looks inside a thing too: a note only its owner sees may hold a section the
+ * whole organisation reads, and deleting the note would delete that section.
+ * And it looks around it: whoever reads a note reads the sections that follow it.
+ *
+ * The erasing goes through the shared package, which has the last word (contract
+ * 24z.3): what holds data of outsiders, has something planned, is kept by law, is
+ * used by something others can use, or has a history nobody knows is not erased.
+ * It goes to the successor like a shared thing. The person's own outside account
+ * that nobody else can use today never does (18.1, 24z.16): when the package does
+ * not erase it, the deletion is not done. A type without `retention` or
+ * `offboardingFacts` stops the whole deletion, because nobody may guess.
+ *
+ * ONE transaction, all of it or nothing, with two exceptions that go before it:
+ *  - a type with a step outside (`outsideErase`): its private things one by one
+ *    (24y.5);
+ *  - a person with more private things than AT_ONCE: all of his things in small
+ *    transactions (`settleInBatches`). In one they would hit its time limit, roll
+ *    back, and every repeat would end the same way.
+ * Both together have one minute. What is left then is "failed", with the number of
+ * what is gone, and the platform asks again.
+ *
+ * The access lists (contract 18.5): entries, waiting entries and blocked marks
+ * of the person go, the person leaves every circle, and whoever granted, asked
+ * or decided becomes nobody. The entries go through the shared
+ * `personDeletion`, which also rebuilds the derived keys of every thing. The
+ * rows of an offboarding stay while something of the person waits for its
+ * purge: they say what may still be given back.
  *
  * People who are not Suite users (guests, signers, visitors) are data
  * subjects of the customer and out of scope of this door.
@@ -57,19 +105,172 @@ export interface PersonPlanEntry {
 }
 
 export const PERSON_PLAN: readonly PersonPlanEntry[] = [
+  // The sections before the notes: whether anybody saw a section that follows its note
+  // is asked of the note, and the note has to be still the person's for that.
+  {
+    id: "note_sections_private",
+    table: "note_sections",
+    column: "ownerUserId",
+    treatment: "delete_rows",
+    scope: "never shared, nor the note it follows (visible to nobody else), unless it has to stay",
+  },
+  {
+    id: "note_sections_shared",
+    table: "note_sections",
+    column: "ownerUserId",
+    treatment: "reassign",
+    scope: "ever shared, itself or through the note it follows, or has to stay, owner set to the successor",
+  },
+  {
+    id: "note_sections_created_by",
+    table: "note_sections",
+    column: "createdBy",
+    treatment: "anonymise",
+    scope: "creator set to NULL",
+  },
+  {
+    id: "note_sections_deleted_by",
+    table: "note_sections",
+    column: "deletedBy",
+    treatment: "anonymise",
+    scope: "who trashed it set to NULL",
+  },
+  {
+    id: "note_sections_managed_by",
+    table: "note_sections",
+    column: "managedBy",
+    treatment: "not_personal",
+    scope: "none",
+    reason: "Names a group or a place that manages the section, never one person (a check of migration 0004).",
+  },
   {
     id: "notes_private",
     table: "notes",
     column: "ownerUserId",
     treatment: "delete_rows",
-    scope: "visibility PRIVATE (visible to nobody else)",
+    scope: "never shared, nor anything inside (visible to nobody else), unless it has to stay, with its rows on the lists",
   },
   {
     id: "notes_shared",
     table: "notes",
     column: "ownerUserId",
     treatment: "reassign",
-    scope: "visibility COLLECTION or ORGANISATION, owner set to the successor",
+    scope: "ever shared, or with a section inside that was shared or is somebody else's, or has to stay, owner set to the successor",
+  },
+  {
+    id: "notes_created_by",
+    table: "notes",
+    column: "createdBy",
+    treatment: "anonymise",
+    scope: "creator set to NULL",
+  },
+  {
+    id: "notes_deleted_by",
+    table: "notes",
+    column: "deletedBy",
+    treatment: "anonymise",
+    scope: "who trashed it set to NULL",
+  },
+  {
+    id: "notes_managed_by",
+    table: "notes",
+    column: "managedBy",
+    treatment: "not_personal",
+    scope: "none",
+    reason: "Names a group or a place that manages the note, never one person (a check of migration 0004).",
+  },
+  {
+    id: "access_blocked_principal",
+    table: "access_blocked",
+    column: "principal",
+    treatment: "delete_rows",
+    scope: "marks about the person",
+  },
+  {
+    id: "access_blocked_by",
+    table: "access_blocked",
+    column: "blockedBy",
+    treatment: "anonymise",
+    scope: "who set the mark set to NULL",
+  },
+  {
+    id: "access_pending_principal",
+    table: "access_pending_entries",
+    column: "principal",
+    treatment: "delete_rows",
+    scope: "waiting entries for the person",
+  },
+  {
+    id: "access_pending_asked_by",
+    table: "access_pending_entries",
+    column: "askedBy",
+    treatment: "anonymise",
+    scope: "who asked set to nobody (the column may not be empty)",
+  },
+  {
+    id: "access_entries_granted_by",
+    table: "access_entries",
+    column: "grantedBy",
+    treatment: "anonymise",
+    scope: "who granted set to NULL",
+  },
+  {
+    id: "access_events_actor",
+    table: "access_events",
+    column: "actorUserId",
+    treatment: "anonymise",
+    scope: "who did it set to NULL",
+  },
+  {
+    id: "access_consents_circle",
+    table: "access_consents",
+    column: "circle",
+    treatment: "anonymise",
+    scope: "the person leaves the circle",
+  },
+  {
+    id: "access_consents_requested_by",
+    table: "access_consents",
+    column: "requestedBy",
+    treatment: "anonymise",
+    scope: "who asked set to nobody",
+  },
+  {
+    id: "access_consents_given_by",
+    table: "access_consents",
+    column: "givenBy",
+    treatment: "anonymise",
+    scope: "who agreed set to NULL",
+  },
+  {
+    id: "access_consents_ended_by",
+    table: "access_consents",
+    column: "endedBy",
+    treatment: "anonymise",
+    scope: "who ended it set to NULL",
+  },
+  {
+    id: "access_consents_used_by",
+    table: "access_consents",
+    column: "usedBy",
+    treatment: "not_personal",
+    scope: "none",
+    reason: "Names the thing or capability that uses the note, never a person.",
+  },
+  // These two after the entries above: the shared deletion clears their columns too, and would leave them nothing to count.
+  {
+    id: "access_entries_principal",
+    table: "access_entries",
+    column: "principal",
+    treatment: "delete_rows",
+    scope: "entries of the person",
+  },
+  {
+    id: "access_offboarding_user",
+    table: "access_offboarding_items",
+    column: "userId",
+    treatment: "delete_rows",
+    scope: "what an offboarding case listed for the person, unless a thing still waits for its purge",
   },
   {
     id: "api_keys_user",
@@ -138,6 +339,8 @@ export interface PersonScope {
   organisationId: string;
   userId: string;
   toUserId: string;
+  /** What works with his things in other products and only he can use, asked before the transaction. */
+  soleUses?: readonly string[];
 }
 
 type PersonExecutor = (
@@ -151,33 +354,111 @@ const ci = (userId: string) => ({
   mode: "insensitive" as const,
 });
 
+/** Where the database wants a person and there is none any more. The shared package writes the same value. */
+const NOBODY = "00000000-0000-0000-0000-000000000000";
+
+/** The access tables hold both ids in lower case (checks of migration 0004), so they compare exactly. */
+const listScope = ({ organisationId, userId }: PersonScope) => {
+  const person = userId.toLowerCase();
+  return { org: { organisationId: organisationId.toLowerCase() }, person, principal: `user:${person}` };
+};
+
+/** What the shared deletion took away, by transaction: two lines of the plan report on one run of it. */
+const listDeletions = new WeakMap<object, Promise<{ entries: number; items: number }>>();
+
+/**
+ * The shared person deletion, once per transaction. It takes the entries, rebuilds
+ * the keys of every thing, and drops the rows of offboarding cases unless a thing
+ * of the person still waits for its purge.
+ */
+function listDeletion(tx: Prisma.TransactionClient, scope: PersonScope): Promise<{ entries: number; items: number }> {
+  const running = listDeletions.get(tx) ?? eraseFromLists(tx, scope);
+  listDeletions.set(tx, running);
+  return running;
+}
+
+async function eraseFromLists(tx: Prisma.TransactionClient, scope: PersonScope): Promise<{ entries: number; items: number }> {
+  const { org, person } = listScope(scope);
+  // The lists know people and organisations of the Suite only; both are uuids.
+  if (!isUuid(person) || !isUuid(org.organisationId)) return { entries: 0, items: 0 };
+  const items = () => tx.accessOffboardingItem.count({ where: { ...org, userId: person } });
+  const before = await items();
+  const sql = fromPrisma(tx);
+  const { entriesRemoved } = await personDeletion({
+    // One transaction for the whole deletion: all of it happens, or nothing.
+    transaction: (work) => work(sql),
+    registry: accessRegistry,
+    userId: person,
+    ...org,
+  });
+  return { entries: entriesRemoved, items: before - (await items()) };
+}
+
 /**
  * One executor per plan entry that changes rows. Every `where` carries the
  * organisation AND the person.
  */
 export const PERSON_EXECUTORS: Record<string, PersonExecutor> = {
-  notes_private: async (tx, { organisationId, userId }) =>
-    (
-      await tx.note.deleteMany({
-        where: {
-          organisationId,
-          ownerUserId: ci(userId),
-          visibility: "PRIVATE",
-        },
-      })
-    ).count,
-  notes_shared: async (tx, { organisationId, userId, toUserId }) =>
-    (
-      await tx.note.updateMany({
-        where: {
-          organisationId,
-          ownerUserId: ci(userId),
-          visibility: { not: "PRIVATE" },
-        },
-        // Written lowercase (the token's spelling), as reassignOwner does: ownership is an exact compare.
-        data: { ownerUserId: toUserId.toLowerCase() },
-      })
-    ).count,
+  notes_private: (tx, { organisationId, userId, soleUses }) =>
+    eraseNeverShared(fromPrisma(tx), { organisationId, type: "note", userId }, soleUses),
+  notes_shared: (tx, { organisationId, userId, toUserId, soleUses }) =>
+    handOver(fromPrisma(tx), { organisationId, type: "note", fromUserId: userId, toUserId, everSharedOnly: true, soleUses }),
+  notes_created_by: async (tx, { organisationId, userId }) =>
+    (await tx.note.updateMany({ where: { organisationId, createdBy: ci(userId) }, data: { createdBy: null } })).count,
+  notes_deleted_by: async (tx, { organisationId, userId }) =>
+    (await tx.note.updateMany({ where: { organisationId, deletedBy: ci(userId) }, data: { deletedBy: null } })).count,
+  note_sections_private: (tx, { organisationId, userId, soleUses }) =>
+    eraseNeverShared(fromPrisma(tx), { organisationId, type: "note_section", userId }, soleUses),
+  note_sections_shared: (tx, { organisationId, userId, toUserId, soleUses }) =>
+    handOver(fromPrisma(tx), { organisationId, type: "note_section", fromUserId: userId, toUserId, everSharedOnly: true, soleUses }),
+  note_sections_created_by: async (tx, { organisationId, userId }) =>
+    (await tx.noteSection.updateMany({ where: { organisationId, createdBy: ci(userId) }, data: { createdBy: null } })).count,
+  note_sections_deleted_by: async (tx, { organisationId, userId }) =>
+    (await tx.noteSection.updateMany({ where: { organisationId, deletedBy: ci(userId) }, data: { deletedBy: null } })).count,
+  access_blocked_principal: async (tx, scope) => {
+    const { org, principal } = listScope(scope);
+    return (await tx.accessBlocked.deleteMany({ where: { ...org, principal } })).count;
+  },
+  access_blocked_by: async (tx, scope) => {
+    const { org, person } = listScope(scope);
+    return (await tx.accessBlocked.updateMany({ where: { ...org, blockedBy: person }, data: { blockedBy: null } })).count;
+  },
+  access_pending_principal: async (tx, scope) => {
+    const { org, principal } = listScope(scope);
+    return (await tx.accessPendingEntry.deleteMany({ where: { ...org, principal } })).count;
+  },
+  access_pending_asked_by: async (tx, scope) => {
+    const { org, person } = listScope(scope);
+    return (await tx.accessPendingEntry.updateMany({ where: { ...org, askedBy: person }, data: { askedBy: NOBODY } })).count;
+  },
+  access_entries_principal: async (tx, scope) => (await listDeletion(tx, scope)).entries,
+  access_entries_granted_by: async (tx, scope) => {
+    const { org, person } = listScope(scope);
+    return (await tx.accessEntry.updateMany({ where: { ...org, grantedBy: person }, data: { grantedBy: null } })).count;
+  },
+  access_events_actor: async (tx, scope) => {
+    const { org, person } = listScope(scope);
+    return (await tx.accessEvent.updateMany({ where: { ...org, actorUserId: person }, data: { actorUserId: null } })).count;
+  },
+  access_consents_circle: async (tx, scope) => {
+    const { org, principal } = listScope(scope);
+    return tx.$executeRaw`
+      UPDATE access_consents SET circle = array_remove(circle, ${principal})
+       WHERE organisation_id = ${org.organisationId} AND ${principal} = ANY(circle)`;
+  },
+  access_consents_requested_by: async (tx, scope) => {
+    const { org, person } = listScope(scope);
+    return (await tx.accessConsent.updateMany({ where: { ...org, requestedBy: person }, data: { requestedBy: NOBODY } })).count;
+  },
+  access_consents_given_by: async (tx, scope) => {
+    const { org, person } = listScope(scope);
+    return (await tx.accessConsent.updateMany({ where: { ...org, givenBy: person }, data: { givenBy: null } })).count;
+  },
+  access_consents_ended_by: async (tx, scope) => {
+    const { org, person } = listScope(scope);
+    return (await tx.accessConsent.updateMany({ where: { ...org, endedBy: person }, data: { endedBy: null } })).count;
+  },
+  access_offboarding_user: async (tx, scope) => (await listDeletion(tx, scope)).items,
   api_keys_user: async (tx, { organisationId, userId }) =>
     (
       await tx.apiKey.deleteMany({
@@ -213,39 +494,223 @@ export interface PersonDeletion {
 
 const UNKNOWN = "organisation or user unknown to this Lab";
 
+const notForgotten = (target: string, detail: string): DeletionItem => ({
+  store: "brain",
+  target,
+  action: "forget",
+  itemCount: null,
+  outcome: "failed",
+  detail,
+});
+
+/** What is contained before what contains it: whether anybody saw a part is asked of its container. */
+const typesInsideFirst = () =>
+  (Object.keys(accessRegistry.types) as AccessType[]).sort(
+    (a, b) => Number(accessRegistry.types[a].parent === undefined) - Number(accessRegistry.types[b].parent === undefined),
+  );
+
+const followed = (type: AccessType) => Object.hasOwn(brainFollowers, type);
+
+/** The things of these types that nobody but the person ever saw. */
+async function onlyHis(
+  sql: SqlExecutor,
+  { organisationId, userId }: PersonScope,
+  types: readonly AccessType[],
+): Promise<{ type: AccessType; refs: ThingRef[] }[]> {
+  const his = [];
+  for (const type of types) {
+    const ids = await neverShared(sql, { organisationId, type, userId });
+    if (ids.length > 0) his.push({ type, refs: ids.map((id) => ({ type, id, organisationId })) });
+  }
+  return his;
+}
+
+/** Those The Brain follows. */
+const goingWithThePerson = (sql: SqlExecutor, scope: PersonScope) =>
+  onlyHis(sql, scope, (Object.keys(accessRegistry.types) as AccessType[]).filter(followed));
+
+/**
+ * Works a thing of another product with one of these, and can nobody but the
+ * person use it? Asks the network, so before every transaction. In a Lab without
+ * `products` (src/server/access/sources.ts) nobody can be asked, and what is
+ * used stays.
+ */
+async function askWhoUsesThem(scope: PersonScope): Promise<readonly string[] | undefined> {
+  const { products } = pendingSources;
+  if (!products) return undefined;
+  const sql = fromPrisma(db);
+  const things = (await onlyHis(sql, scope, typesInsideFirst())).flatMap(({ refs }) => refs);
+  if (things.length === 0) return undefined;
+  return askSoleUses({
+    transaction: (work) => work(sql),
+    registry: accessRegistry,
+    organisationId: scope.organisationId.toLowerCase(),
+    userId: scope.userId.toLowerCase(),
+    things,
+    products,
+    log: accessLog,
+  });
+}
+
+/** So many things of one person go in the one transaction. With more of them they go before it, in small steps. */
+const AT_ONCE = 200;
+
+/** Everything he owns counts, shared or not: each of them is erased or handed over. */
+async function hasVeryMany({ organisationId, userId }: PersonScope): Promise<boolean> {
+  const sql = fromPrisma(db);
+  let count = 0;
+  for (const { table } of Object.values(accessRegistry.types)) {
+    const rows = await sql.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM "${table}" WHERE lower("organisationId") = $1 AND lower("ownerUserId") = $2`,
+      [organisationId.toLowerCase(), userId.toLowerCase()],
+    );
+    count += rows[0]?.n ?? 0;
+  }
+  return count > AT_ONCE;
+}
+
+/** As long as this everything that goes before the transaction, all types together. The platform waits two minutes. */
+const BEFORE_THE_DELETION_MS = 60_000;
+
+/** Rows of one type that went, or did not go, before the transaction. */
+const goneBefore = (type: AccessType, itemCount: number, open: string | null): DeletionItem => ({
+  store: "postgres",
+  target: `${accessRegistry.types[type].table}.ownerUserId`,
+  action: "delete_rows",
+  itemCount,
+  outcome: open === null ? "success" : "failed",
+  detail:
+    open === null
+      ? "never shared, erased one by one together with what lies outside of this Lab"
+      : `${itemCount} are erased, the rest is not (${open}), ask again in a few minutes`,
+});
+
+/** What went in small steps, one line for each type and what happened to it. */
+const inSteps = (settled: readonly Settled[]): DeletionItem[] => {
+  const line = (type: AccessType, action: "delete_rows" | "reassign_rows", itemCount: number, detail: string): DeletionItem => ({
+    store: "postgres",
+    target: `${accessRegistry.types[type].table}.ownerUserId`,
+    action,
+    itemCount,
+    outcome: "success",
+    detail: `${detail}, in small steps because there were so many`,
+  });
+  return settled.flatMap(({ type, erased, handedOver }) => [
+    ...(erased > 0 ? [line(type, "delete_rows", erased, "never shared, erased")] : []),
+    ...(handedOver > 0 ? [line(type, "reassign_rows", handedOver, "ever shared, or has to stay, owner set to the successor")] : []),
+  ]);
+};
+
+/**
+ * Types with a step outside, before the transaction (contract 24y.5). A failed
+ * item stops the run: nothing that others saw is handed over while something of
+ * the person that nobody else ever saw is still there. The types that went
+ * before stay erased. `veryMany`: what has to stay goes to the successor on the
+ * way, or a run would never get past it.
+ */
+async function eraseWhatLiesOutside(scope: PersonScope, until: number, veryMany: boolean): Promise<DeletionItem[]> {
+  const items: DeletionItem[] = [];
+  const { organisationId, userId, toUserId, soleUses } = scope;
+  for (const type of typesInsideFirst()) {
+    if (!hasOutsideErase(accessRegistry, type)) continue;
+    const { erased, settled, open } = await eraseOutsideFirst(
+      { organisationId, type, userId },
+      { soleUses, log: accessLog, until, ...(veryMany ? { toUserId } : {}) },
+    );
+    const why = open.length === 0 ? null : [...new Set(open)].join(", ");
+    if (erased > 0 || why !== null) items.push(goneBefore(type, erased, why));
+    items.push(...inSteps(settled));
+    if (why !== null) break;
+  }
+  return items;
+}
+
+/** Somebody with very many things: they go before the transaction, and a run that ends early is not lost. */
+async function settleManyFirst(scope: PersonScope, until: number, veryMany: boolean): Promise<DeletionItem[]> {
+  if (!veryMany) return [];
+  const { settled, open } = await settleInBatches({ ...scope, types: typesInsideFirst(), until, log: accessLog });
+  return [
+    ...inSteps(settled),
+    ...(open === null
+      ? []
+      : [
+          {
+            store: "postgres",
+            target: "all person columns",
+            action: "delete_rows",
+            itemCount: null,
+            outcome: "failed" as const,
+            detail: `not everything is done yet (${open}), ask again in a few minutes`,
+          },
+        ]),
+  ];
+}
+
 /**
  * Data outside the database that belongs only to this person (avatar,
  * uploads). Runs BEFORE the transaction: a failure here returns one failed
  * item and leaves the database untouched, so the platform's next run still
- * finds every id. The template has one such store: what the memory door
- * wrote into The Brain for the person's PRIVATE notes (the rows
- * `notes_private` deletes). Shared notes stay, and so do their entries.
+ * finds every id. The template has one such store: what the Lab wrote into The
+ * Brain for the things nobody but the person ever saw, of every type with a
+ * follower (src/lib/access/hooks.ts), with the parts that go with them. A mark
+ * alone would let this door answer "erased" while the text still lies there.
+ * What was shared stays, and so do its entries.
+ *
+ * Not configured is "nothing there" only in a Lab that never writes. In one that
+ * does, a setting got lost and nobody can forget: then the item is failed.
  */
 async function erasePersonalFiles(scope: PersonScope): Promise<DeletionItem[]> {
-  const privateNotes = await db.note.findMany({
-    where: {
-      organisationId: scope.organisationId,
-      ownerUserId: ci(scope.userId),
-      visibility: "PRIVATE",
-    },
-    select: { id: true },
-  });
-  if (privateNotes.length === 0) return [];
-  const outcome = await forgetMemoryMany(
-    scope.organisationId,
-    privateNotes.map((note) => noteSourceRef(note.id)),
-  );
-  const target = "memory note:* (private notes)";
-  if (outcome.failed.length > 0) {
-    return [brainDeletionItem(target, { status: "failed", code: outcome.failed[0].code, detail: "" })];
+  const items: DeletionItem[] = [];
+  const sql = fromPrisma(db);
+  for (const { type, refs } of await goingWithThePerson(sql, scope)) {
+    const addresses = new Set<string>();
+    let writes = false;
+    for (const ref of refs)
+      for (const one of await withAddresses(sql, brainFollowers, ref)) {
+        for (const address of one.addresses) addresses.add(address);
+        writes ||= brainFollowers[one.ref.type]?.entriesOf !== undefined;
+      }
+    const outcome = await forgetMemoryMany(scope.organisationId, [...addresses]);
+    const target = `memory ${type}:* (private ${accessRegistry.types[type].table})`;
+    if (outcome.failed.length > 0)
+      items.push(brainDeletionItem(target, { status: "failed", code: outcome.failed[0].code, detail: "" }));
+    else if (outcome.notConfigured !== null && writes)
+      items.push(notForgotten(target, `${outcome.notConfigured} This Lab writes there, so nothing was erased.`));
+    else if (outcome.notConfigured !== null)
+      items.push(brainDeletionItem(target, { status: "not_configured", detail: outcome.notConfigured }));
+    else if (outcome.refused.length > 0)
+      items.push(brainDeletionItem(target, { status: "refused", code: outcome.refused[0].code, detail: "" }));
+    else items.push(brainDeletionItem(target, { status: "forgotten", deleted: outcome.deleted }));
   }
-  if (outcome.notConfigured !== null) {
-    return [brainDeletionItem(target, { status: "not_configured", detail: outcome.notConfigured })];
+  return items;
+}
+
+/**
+ * The same things once more, inside the transaction that erases them: something
+ * may have been written there since, and what is made from them has to follow.
+ */
+async function markWhatGoes(tx: Prisma.TransactionClient, scope: PersonScope): Promise<ThingRef[]> {
+  const sql = fromPrisma(tx);
+  const marked: ThingRef[] = [];
+  for (const { refs } of await goingWithThePerson(sql, scope))
+    for (const ref of refs) marked.push(...(await markThing(sql, brainFollowers, ref)));
+  return marked;
+}
+
+/**
+ * After the commit, and in every repeated run: is something of what was erased
+ * still in The Brain? The rows are gone, so only the marks know. `null` = no.
+ */
+async function stillInTheBrain({ organisationId }: PersonScope, marked: readonly ThingRef[]): Promise<DeletionItem | null> {
+  const item = (detail: string) => notForgotten("memory of what was erased", `the rows are erased, but ${detail}, ask again in a few minutes`);
+  try {
+    const open = await forgetErased(organisationId, marked);
+    if (open === 0) return null;
+    return item(`The Brain has not forgotten ${open} of them yet`);
+  } catch (error) {
+    console.error(`[platform/delete-member] marks=unread reason=${error instanceof Error ? error.name : "unknown"}`);
+    return item("nobody could tell whether The Brain has forgotten them");
   }
-  if (outcome.refused.length > 0) {
-    return [brainDeletionItem(target, { status: "refused", code: outcome.refused[0].code, detail: "" })];
-  }
-  return [brainDeletionItem(target, { status: "forgotten", deleted: outcome.deleted })];
 }
 
 function planItems(outcome: "skipped", detail: string): DeletionItem[] {
@@ -310,14 +775,57 @@ export async function deletePerson(
     toUserId,
   };
 
-  const files = await erasePersonalFiles(scope);
+  // While the organisation moves to the lists nothing may change under the run
+  // (src/lib/access/maintenance.ts). A failed item: the platform asks again.
+  // What went before the transaction is gone for good, so "nothing was erased" is said only when it is true.
+  const before: DeletionItem[] = [];
+  let files: DeletionItem[] = [];
+  const stopped = (why: string): PersonDeletion => {
+    const wentWell = (items: DeletionItem[]) => items.filter((item) => item.outcome === "success" && item.itemCount !== 0);
+    const [forgotten, gone] = [wentWell(files), wentWell(before)];
+    const erased = [
+      ...(gone.length > 0 ? ["only what is listed here was erased"] : []),
+      ...(forgotten.length > 0
+        ? [`The Brain has already forgotten what it held of his private things (${forgotten.map(({ target }) => target).join(", ")})`]
+        : []),
+    ];
+    return result([
+      ...gone,
+      {
+        store: "postgres",
+        target: "all person columns",
+        action: "delete_rows",
+        itemCount: null,
+        outcome: "failed",
+        detail: `${why}, ${erased.length === 0 ? "nothing was erased" : erased.join(", ")}`,
+      },
+    ]);
+  };
+  const PAUSED = "changes are paused while the organisation moves to the access lists";
+  if (await writesClosed(scope.organisationId)) return stopped(PAUSED);
+
+  files = await erasePersonalFiles(scope);
   if (files.some((item) => item.outcome === "failed")) return result(files);
+  // That step can take long, so the question is asked again.
+  if (await writesClosed(scope.organisationId)) return stopped(PAUSED);
+
+  scope.soleUses = await askWhoUsesThem(scope);
+  const veryMany = await hasVeryMany(scope);
+  // Only now: with very many things the question itself takes long, and no run may end before its first step.
+  const until = Date.now() + BEFORE_THE_DELETION_MS;
+  for (const step of [eraseWhatLiesOutside, settleManyFirst]) {
+    before.push(...(await step(scope, until, veryMany)));
+    if (before.some((item) => item.outcome === "failed")) return result([...files, ...before]);
+  }
+  if (await writesClosed(scope.organisationId)) return stopped(PAUSED);
 
   let items: DeletionItem[];
+  let marked: ThingRef[] = [];
   try {
     items = await db.$transaction(
       async (tx) => {
         const lines: DeletionItem[] = [];
+        marked = await markWhatGoes(tx, scope);
         for (const entry of PERSON_PLAN) {
           if (entry.treatment === "not_personal") continue;
           const count = await PERSON_EXECUTORS[entry.id](tx, scope);
@@ -351,25 +859,27 @@ export async function deletePerson(
     );
   } catch (error) {
     console.error("[platform/delete-member] transaction failed:", error);
-    return result([
-      {
-        store: "postgres",
-        target: "all person columns",
-        action: "delete_rows",
-        itemCount: null,
-        outcome: "failed",
-        detail: "transaction rolled back, nothing was erased",
-      },
-    ]);
+    // By its name: only then the message is made of codes.
+    const account = error instanceof Error && error.name === "PrivateAccountError";
+    return stopped(
+      account
+        ? `an outside account of the person can neither be erased nor handed over (${error.message}), transaction rolled back`
+        : "transaction rolled back",
+    );
   }
+  items.unshift(...before);
+
+  // No `withAccessTx`, so nothing follows by itself. The erasure stands either way and the night
+  // takes the rest, but until The Brain has forgotten this door does not say "done".
+  const left = await stillInTheBrain(scope, marked);
 
   // Nothing touched anywhere: this Lab never saw the person (or an earlier
   // run already erased them). Idempotent answer: everything skipped.
   if (items.every((item) => item.itemCount === 0)) {
-    return result(planItems("skipped", UNKNOWN));
+    return result([...planItems("skipped", UNKNOWN), ...(left === null ? [] : [left])]);
   }
 
-  items.push(...files);
+  items.push(...files, ...(left === null ? [] : [left]));
   const summary = items
     .map((item) => `${item.target}=${item.itemCount ?? "?"}`)
     .join(" ");

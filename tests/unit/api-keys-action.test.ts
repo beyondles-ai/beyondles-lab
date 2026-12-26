@@ -12,6 +12,9 @@ const h = vi.hoisted(() => ({
   createApiKey: vi.fn<
     (input: Record<string, unknown>) => Promise<{ id: string; plaintext: string }>
   >(async () => ({ id: "key-1", plaintext: "lab_test" })),
+  revokeApiKey: vi.fn<(organisationId: string, keyId: string) => Promise<void>>(
+    async () => undefined,
+  ),
   cookieSet: vi.fn(),
   session: {
     current: {
@@ -37,10 +40,14 @@ vi.mock("@/lib/rbac", () => ({
 }));
 vi.mock("@/server/services/api-keys", () => ({
   createApiKey: h.createApiKey,
-  revokeApiKey: vi.fn(),
+  revokeApiKey: h.revokeApiKey,
 }));
 
-import { createApiKeyAction } from "@/server/actions/api-keys";
+import { ServiceError } from "@/lib/service-errors";
+import {
+  createApiKeyAction,
+  revokeApiKeyAction,
+} from "@/server/actions/api-keys";
 
 beforeEach(() => {
   h.createApiKey.mockClear();
@@ -75,5 +82,28 @@ describe("createApiKeyAction", () => {
     );
     expect(h.createApiKey).not.toHaveBeenCalled();
     h.session.current = { ...h.session.current, isAdmin: true };
+  });
+});
+
+describe("while the writes of the organisation are closed (Dev #453)", () => {
+  const form = (values: Record<string, string>) => {
+    const data = new FormData();
+    for (const [name, value] of Object.entries(values)) data.set(name, value);
+    return data;
+  };
+  const doors = [
+    ["createApiKeyAction", h.createApiKey, () => createApiKeyAction(form({ name: "x" }))],
+    ["revokeApiKeyAction", h.revokeApiKey, () => revokeApiKeyAction(form({ keyId: "key-1" }))],
+  ] as const;
+
+  it.each(doors)("%s leads back to the page that says so, and shows no key", async (_, service, call) => {
+    service.mockRejectedValueOnce(new ServiceError("maintenance", "Paused."));
+    await expect(call()).rejects.toThrow("REDIRECT /settings?error=maintenance");
+    expect(h.cookieSet).not.toHaveBeenCalled();
+  });
+
+  it.each(doors)("%s hides no other error behind the pause", async (_, service, call) => {
+    service.mockRejectedValueOnce(new Error("no database"));
+    await expect(call()).rejects.toThrow("no database");
   });
 });

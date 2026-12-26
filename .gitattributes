@@ -25,3 +25,6 @@ src/lib/doors/** text eol=lf
 
 # Generated from beyondles-ai/beyondles-shared (notifications). Never edited here.
 src/lib/notifications/** text eol=lf
+
+# Generated from beyondles-ai/beyondles-shared (access-kit). Never edited here.
+tests/access-kit/** text eol=lf

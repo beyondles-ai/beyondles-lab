@@ -14,6 +14,11 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  loadDoorsPins,
+  unreleasedCommit,
+} from "../../scripts/support/doors-pin.mjs";
+
+import {
   configPathProblem,
   coreProfileReport,
   exclusionsDocEntries,
@@ -450,6 +455,21 @@ describe("profile core", () => {
     ]);
   });
 
+  it("accepts the commit of the digest table in CI while the version has no tag, and no other", () => {
+    const at = (ref: string) =>
+      coreProfileReport(
+        product({
+          ".github/workflows/ci.yml": CI.replace(
+            `@v${DOORS_PIN_VERSION}`,
+            `@${ref}`,
+          ),
+        }),
+      ).findings;
+    const commit = unreleasedCommit(loadDoorsPins(), DOORS_PIN_VERSION);
+    if (commit !== null) expect(at(commit)).toEqual([]);
+    expect(at("f".repeat(40))).toHaveLength(1);
+  });
+
   it("fails a stale exclusions doc in both directions", () => {
     const removed = coreProfileReport(
       product({
@@ -763,10 +783,16 @@ describe("the command line", () => {
     const env = { ...process.env };
     delete env.GITHUB_BASE_REF;
     delete env.GITHUB_HEAD_REF;
-    const run = spawnSync(process.execPath, [script], { encoding: "utf8", env });
+    const run = spawnSync(process.execPath, [script], {
+      encoding: "utf8",
+      env,
+    });
     // Red in a Lab while `npm run check:frame` still has findings: fix those
     // first, this case then turns green by itself.
-    expect(run.status, `check:frame has findings (this case is red until they are fixed):\n${run.stdout.slice(-2000)}`).toBe(0);
+    expect(
+      run.status,
+      `check:frame has findings (this case is red until they are fixed):\n${run.stdout.slice(-2000)}`,
+    ).toBe(0);
     // The template skips the real-Lab blocks (8, 10b) and names them.
     // In a Lab block 8 runs, so only 10b is skipped there.
     expect(run.stdout).toMatch(/Frame check passed \(skipped: (8, )?10b\)\./);

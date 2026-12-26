@@ -261,6 +261,9 @@ export function checkRemember(input: unknown, defaultSource: string): RememberIn
   if (input.category !== undefined && input.category !== null) {
     body.category = text(input.category, "category", MAX_CATEGORY_CHARS);
   }
+  if (input.readersMode !== undefined && input.readersMode !== null) {
+    body.readersMode = oneOf<"add" | "replace">(input.readersMode, ["add", "replace"], "readersMode");
+  }
   return body;
 }
 

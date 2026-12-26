@@ -45,6 +45,13 @@ export const SCHEDULED_JOBS: readonly ScheduledJob[] = [
   { name: "retention", windowHours: 26, intervalMinutes: 1440, protectsData: true },
   // Worker route, nightly through ops/cron/expire-notes.sh. Deletes old notes: level 1.
   { name: "expire-notes", windowHours: 26, intervalMinutes: 1440, protectsData: true },
+  // The access lists (Dev #453), all nightly: through ops/cron/access-nightly.sh, or in a Lab
+  // with a worker through its queue or its loop (access-jobs.ts). One way, never both.
+  // Wrong keys may show a thing to strangers, a missed purge breaks a promise: level 1.
+  { name: "access-reconcile", windowHours: 26, intervalMinutes: 1440, protectsData: true },
+  { name: "access-purge", windowHours: 26, intervalMinutes: 1440, protectsData: true },
+  // What The Brain still holds for a circle that got smaller: also level 1.
+  { name: "brain-follow", windowHours: 26, intervalMinutes: 1440, protectsData: true },
 ];
 
 /**

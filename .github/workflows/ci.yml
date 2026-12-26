@@ -95,8 +95,11 @@ jobs:
             DATABASE_URL=postgresql://build:build@localhost:5432/build
             JWT_SECRET=build-only-placeholder
             ALLOW_LOCAL_JWT=true
+      # Dev #453: this is the commit of the frozen copy the shared code is synced
+      # from, a reviewed state of 1.19.0 without a release tag. It moves with every
+      # sync, together with scripts/support/doors-pins.json made from it.
       - name: Shared code is unchanged
-        uses: beyondles-ai/beyondles-shared/check@v1.18.0
+        uses: beyondles-ai/beyondles-shared/check@30b4e33dee9bc204fa78604b6be8b12040fc844b
 
   # Inside beyondles-ai only (external builders have no cards): the PR title
   # names its type and the card, e.g. "feat(#123): ..." or "fix(notes #123): ...".
@@ -158,3 +161,15 @@ jobs:
         run: npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
       - name: Database tests
         run: npm run test:db
+      # Every function against every kind of caller and every state of a thing
+      # (tests/leak). The kit writes only into a database with _h1 in its name,
+      # so it gets one of its own.
+      - name: Leak suite of the access lists
+        run: |
+          printf 'CREATE DATABASE labtemplate_ci_h1;' | npx prisma db execute --stdin
+          export DATABASE_URL="${DATABASE_URL}_h1" TEST_DATABASE_URL="${TEST_DATABASE_URL}_h1"
+          npx prisma migrate deploy
+          npm run test:leak
+          # A Lab that moves data to the lists proves the move (final run, way
+          # back, accepted differences) on the same database.
+          npm run test:migration --if-present

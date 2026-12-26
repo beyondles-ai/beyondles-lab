@@ -139,9 +139,25 @@ function asCollections(value: unknown): AccessCollection[] {
     if (!isRecord(entry)) continue;
     const id = asString(entry.id);
     if (id === null) continue;
-    collections.push({ id, name: asString(entry.name) ?? id, isOwner: asBool(entry.isOwner, false) });
+    const collection: AccessCollection = {
+      id,
+      name: asString(entry.name) ?? id,
+      isOwner: asBool(entry.isOwner, false),
+    };
+    if (entry.role === "manager" || entry.role === "member") collection.role = entry.role;
+    collections.push(collection);
   }
   return collections;
+}
+
+/**
+ * The platform's own list of principals, or `undefined` when it sent none (an older platform).
+ * An empty list is an answer. Whether an entry is a principal at all is checked where the list
+ * is used (`access-list/principals.ts`), which also reports what it drops.
+ */
+function asPrincipals(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.map(asString).filter((entry): entry is string => entry !== null);
 }
 
 /**
@@ -226,7 +242,7 @@ export function parseAccessContext<T extends string>(
   else if (productRole === null) mayPublish = false;
   else mayPublish = asBool(product.mayPublish, false);
 
-  return {
+  const context: AccessContext<T> = {
     userId,
     organisationId,
     email: asString(body.email) ?? "",
@@ -244,6 +260,14 @@ export function parseAccessContext<T extends string>(
     source: options.source ?? "platform",
     productRoleSource: "platform",
   };
+  // Additive (Dev #453): present only when the platform sent them, so a context from an older
+  // platform keeps exactly its old shape.
+  const principals = asPrincipals(body.principals);
+  if (principals !== undefined) context.principals = principals;
+  if (product.accessModel === "legacy" || product.accessModel === "lists") {
+    context.accessModel = product.accessModel;
+  }
+  return context;
 }
 
 /**
@@ -291,11 +315,13 @@ export function copyAccessContext<T extends string>(ctx: AccessContext<T>): Acce
     const grants = ctx.grantedIds[type];
     grantedIds[type] = { view: [...grants.view], edit: [...grants.edit] };
   }
-  return {
+  const copy: AccessContext<T> = {
     ...ctx,
     collections: ctx.collections.map((collection) => ({ ...collection })),
     grantedIds,
   };
+  if (ctx.principals !== undefined) copy.principals = [...ctx.principals];
+  return copy;
 }
 
 function copyMeResult<T extends string>(result: MeResult<T>): MeResult<T> {

@@ -22,6 +22,11 @@
  *   ts+.js  TypeScript source, "importSuffix": ".js" (Beyondles HorAIzon api)
  *   cjs     "variant": "cjs", CommonJS with type declarations (The Brain api)
  *
+ * A set may carry `commit`: it was made from that commit of beyondles-shared
+ * because the release tag of its version does not exist yet. Until the table is
+ * generated again from the tag, CI may run the shared check at exactly that
+ * commit (`sharedCheckProblem`, block 5e and block 3 of the core profile).
+ *
  * The pin is the check that always runs, also where the shared check action
  * cannot (a public repo, a Lab outside the organisation).
  */
@@ -147,12 +152,40 @@ export function doorsPinFindings(io, dir, flavour, options = {}) {
   return out;
 }
 
+/** The full commit the digests of `version` were made from while it has no release tag, or null. */
+export function unreleasedCommit(pins, version) {
+  const set = pinSetFor(pins, version);
+  return set !== null &&
+    set.from === version &&
+    /^[0-9a-f]{40}$/.test(String(set.commit ?? ""))
+    ? set.commit
+    : null;
+}
+
+/**
+ * What a workflow must name instead of `ref`, or null when `ref` is right: the
+ * tag of the declared version, or the one commit of `unreleasedCommit`.
+ */
+export function sharedCheckProblem(pins, version, ref) {
+  const commit = unreleasedCommit(pins, version);
+  if (ref === `v${version}` || (commit !== null && ref === commit)) return null;
+  return commit === null
+    ? `use check@v${version}`
+    : `use check@v${version} (until that tag exists: check@${commit})`;
+}
+
 /**
  * Block 5e: one shared version everywhere. `manifest` is the parsed
  * `.beyondles-shared.json`; `read`/`exists` read the product; `workflows` is
  * `[{ rel, text }]` of `.github/workflows/*.yml`.
  */
-export function sharedVersionFindings({ manifest, read, exists, workflows }) {
+export function sharedVersionFindings({
+  manifest,
+  read,
+  exists,
+  workflows,
+  pins = loadDoorsPins(),
+}) {
   if (!manifest) return [".beyondles-shared.json is missing or not valid JSON"];
   const v0 = manifest.version;
   if (!parseVersion(v0))
@@ -178,11 +211,13 @@ export function sharedVersionFindings({ manifest, read, exists, workflows }) {
       if (/^\s*#/.test(line)) return;
       for (const m of line.matchAll(
         /beyondles-ai\/beyondles-shared\/check@([^\s"'#]+)/g,
-      ))
-        if (m[1] !== `v${v0}`)
+      )) {
+        const problem = sharedCheckProblem(pins, v0, m[1]);
+        if (problem !== null)
           out.push(
-            `${rel}:${i + 1}: runs beyondles-shared/check@${m[1]}, .beyondles-shared.json says ${v0}: use check@v${v0}`,
+            `${rel}:${i + 1}: runs beyondles-shared/check@${m[1]}, .beyondles-shared.json says ${v0}: ${problem}`,
           );
+      }
     });
   }
   return out;

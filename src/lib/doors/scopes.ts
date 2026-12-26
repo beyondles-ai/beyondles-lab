@@ -24,6 +24,8 @@
  *    product, no person (organisation or collection agent) = the base scopes only. The product
  *    reads a token's scopes with `scopesFromClaims`; `onBehalfScopes` alone refuses a token that
  *    carries `scp` (it answers no scopes), so a key's limit can never be dropped on the way.
+ *  - The four run types (`on-behalf-run.ts`: `via`, `cap`, `thing`, `orgkey`) carry exactly their
+ *    `scp`. The fallback never applies to them, not even when a caller hands in claims without one.
  *  - People in the screen are not scoped: their limit is the product's own rule in the service.
  *
  * Naming rule for products (#383): `<product>:<verb>` or `<product>:<object>:<verb>`
@@ -154,23 +156,52 @@ export interface ScopesFromClaimsOptions {
   stripProductPrefix?: boolean;
 }
 
+/** What `scopesFromClaims` reads of a verified token of any type. */
+export interface ScopedClaims {
+  aud: string;
+  sub?: string;
+  scp?: readonly string[];
+  /** The header type, as `verifyOnBehalfTokenAny` sets it. */
+  typ?: string;
+  via?: unknown;
+  cap?: unknown;
+  thing?: unknown;
+}
+
+/** `ON_BEHALF_TYP`, written out: this file is pure and `on-behalf.ts` needs `node:crypto`. */
+const CLASSIC_TYP = "beyondles-obo+jwt";
+
+/** Only a classic token has a fallback. Every other type must carry its scopes. */
+function needsOwnScopes(claims: ScopedClaims): boolean {
+  if (claims.typ !== undefined && claims.typ !== CLASSIC_TYP) return true;
+  return claims.via !== undefined || claims.cap !== undefined || claims.thing !== undefined;
+}
+
 /**
  * The scopes of a verified on-behalf token. With a `scp` claim (a token exchanged for a Beyondles
- * key): exactly those of them that belong to the token's audience (`<aud>:...`), never more, never
- * another product's. Without one: the fallback rule, decided by whether the token names a person
- * (`sub`, or `options.personUserId`).
+ * key, and every run type): exactly those of them that belong to the token's audience
+ * (`<aud>:...`), never more, never another product's, never `*`. Without one: the fallback rule,
+ * decided by whether the token names a person (`sub`, or `options.personUserId`), for the classic
+ * type only; any other type without `scp` gets nothing.
  */
 export function scopesFromClaims(
-  claims: { aud: string; sub?: string; scp?: readonly string[] },
+  claims: ScopedClaims,
   fallback: ScopeFallback,
   options: ScopesFromClaimsOptions = {},
 ): string[] {
   if (claims.scp !== undefined) {
     if (!Array.isArray(claims.scp)) return [];
     const prefix = `${claims.aud}:`;
-    const own = claims.scp.filter((entry) => typeof entry === "string" && entry.startsWith(prefix) && entry.length > prefix.length);
+    const own = claims.scp.filter(
+      (entry) =>
+        typeof entry === "string" &&
+        entry.startsWith(prefix) &&
+        entry.length > prefix.length &&
+        entry.slice(prefix.length) !== FULL_ACCESS,
+    );
     return options.stripProductPrefix ? own.map((entry) => entry.slice(prefix.length)) : [...own];
   }
+  if (needsOwnScopes(claims)) return [];
   const person = options.personUserId !== undefined ? options.personUserId : (claims.sub ?? null);
   return onBehalfScopes({ personUserId: person, scp: undefined }, fallback);
 }
@@ -188,7 +219,7 @@ export interface ScopeModel<S extends string> {
   normaliseKeyScopes(values: readonly unknown[]): S[];
   onBehalfScopes(input: { personUserId: string | null; scp: readonly string[] | undefined }): S[];
   scopesFromClaims(
-    claims: { aud: string; sub?: string; scp?: readonly string[] },
+    claims: ScopedClaims,
     options?: Pick<ScopesFromClaimsOptions, "personUserId">,
   ): string[];
 }

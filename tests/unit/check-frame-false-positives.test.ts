@@ -67,6 +67,8 @@ describe("F1: the shared modules of beyondles-shared 1.16", () => {
       "advisor-chat": "src/components/advisor-chat",
       "oauth-door": "src/lib/oauth-door",
       "standards-client": "src/lib/standards-client",
+      // A development folder on purpose: application code never imports the kit.
+      "access-kit": "tests/access-kit",
     });
     expect(
       block(
@@ -76,6 +78,7 @@ describe("F1: the shared modules of beyondles-shared 1.16", () => {
           { name: "advisor-chat", dest: "src/components/advisor-chat" },
           { name: "oauth-door", dest: "src/lib/oauth-door" },
           { name: "standards-client", dest: "src/lib/standards-client" },
+          { name: "access-kit", dest: "tests/access-kit" },
         ]),
       ).findings,
     ).toEqual([]);

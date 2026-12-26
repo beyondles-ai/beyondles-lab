@@ -6,7 +6,7 @@
  *
  * This barrel is safe in a Next server component (the client blocks arrive as references).
  * Plain Node code (a route test, a script) imports the pure modules directly instead:
- * `./session-hint`, `./session-cookies`, `./nav`, `./messages`, `./notifications`.
+ * `./session-hint`, `./session-cookies`, `./nav`, `./messages`, `./model-choice`, `./notifications`.
  */
 export { AppShell } from './AppShell';
 export { NoAccess } from './NoAccess';
@@ -17,6 +17,9 @@ export { PublicFooter, poweredByName } from './PublicFooter';
 export type { PublicFooterProps } from './PublicFooter';
 export { StatCard, StatGrid } from './StatCard';
 export { Panel } from './Panel';
+export { ModelChoice } from './ModelChoice';
+export { modelChoiceState, parseModelChoice, sameModelChoice } from './model-choice';
+export type { ModelChoiceLevel, ModelChoiceOption, ModelChoiceState, ModelChoiceValue } from './model-choice';
 export { AccountChangeGuard } from './AccountChangeGuard';
 export { NotificationBell } from './NotificationBell';
 export type { NotificationBellProps } from './NotificationBell';
@@ -83,6 +86,7 @@ export type { NotificationCallResult, NotificationItem, NotificationPage, Notifi
 export type { ShellMessages } from './messages';
 export type {
   AppShellProps,
+  ModelChoiceProps,
   NavGroup,
   NavItem,
   NoAccessLinks,

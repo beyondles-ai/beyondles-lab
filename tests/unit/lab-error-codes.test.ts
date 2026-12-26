@@ -45,6 +45,12 @@ describe("Lab-owned stable error codes", () => {
     expect(api.code).toBe("digest_not_configured");
   });
 
+  it("answers 503 maintenance while an organisation moves to the access lists", () => {
+    const api = toApiError(new ServiceError("maintenance", "Try again in a few minutes."));
+    expect(api.status).toBe(503);
+    expect(api.code).toBe("maintenance");
+  });
+
   it("keeps the frame's own codes unchanged", () => {
     expect(toApiError(new ServiceError("container_required", "x")).code).toBe("invalid_request");
     expect(toApiError(new ServiceError("conflict", "x")).status).toBe(409);
@@ -77,6 +83,14 @@ describe("check 35k: Lab error codes stay narrow", () => {
     expect(findings.join("\n")).toContain("404");
     expect(findings.join("\n")).toContain("503");
     expect(findings.every((f) => f.includes("check 35k"))).toBe(true);
+  });
+
+  it("fails the frame codes of the access lists", () => {
+    for (const code of ["maintenance", "key_frozen"]) {
+      expect(labErrorCodeFindings(file(`export const LAB_ERROR_CODES = {\n  ${code}: 503,\n};`)).join(), code).toContain(
+        "is a frame code",
+      );
+    }
   });
 
   it("fails a file without LAB_ERROR_CODES and a value that is not a literal", () => {

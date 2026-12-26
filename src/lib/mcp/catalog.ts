@@ -24,6 +24,8 @@ import type { ToolMarker } from "@/lib/tool-door/markers";
  * them) and `/api/mcp/describe` shows them. A tool exists for every route
  * the manifest does not exclude. `delete_note` is `destructive` and needs the
  * extra scope `notes:delete`: Beyondles HorAIzon asks a human before it runs.
+ * No tool shares a thing, hands it over or erases it for good: that takes a
+ * person in the Lab (Dev #453).
  */
 
 export type ToolArguments = Record<string, unknown>;
@@ -58,12 +60,39 @@ export interface ToolDefinition extends ToolMarker {
     required?: string[];
     additionalProperties?: boolean;
   };
+  /** How long the own HTTP door may take. Only for a tool that waits for something slow, such as AI. */
+  timeoutMs?: number;
   toCall: (args: ToolArguments) => V1Call;
 }
 
 function str(args: ToolArguments, key: string): string | undefined {
   const v = args[key];
   return typeof v === "string" && v.trim() ? v.trim() : undefined;
+}
+
+const NOTE_ID = { type: "string", description: "The note id (uuid)." };
+const SECTION_ID = { type: "string", description: "The section id (uuid)." };
+const TITLE = { type: "string", minLength: 1, maxLength: 200 };
+const BODY = { type: "string", maxLength: 20000 };
+
+const notePath = (args: ToolArguments) => `/api/v1/notes/${encodeURIComponent(str(args, "noteId") ?? "")}`;
+const sectionPath = (args: ToolArguments) =>
+  `${notePath(args)}/sections/${encodeURIComponent(str(args, "sectionId") ?? "")}`;
+
+/**
+ * No tool offers `visibility` any more (Dev #453). An agent that still names it
+ * wants a certain circle: it is passed on, so that the service says no instead
+ * of quietly making a note for somebody else than he meant.
+ */
+function askedCircle(args: ToolArguments): Record<string, unknown> {
+  const visibility = str(args, "visibility");
+  return visibility ? { visibility } : {};
+}
+
+/** The fields of a change: only those the agent named. */
+function changes(args: ToolArguments): Record<string, unknown> {
+  const title = str(args, "title");
+  return { ...(title ? { title } : {}), ...(typeof args.body === "string" ? { body: args.body } : {}) };
 }
 
 export const TOOL_DEFINITIONS: ToolDefinition[] = [
@@ -102,14 +131,11 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     description: "Read one note by id, if the key's view may see it.",
     inputSchema: {
       type: "object",
-      properties: { noteId: { type: "string", description: "The note id (uuid)." } },
+      properties: { noteId: NOTE_ID },
       required: ["noteId"],
       additionalProperties: false,
     },
-    toCall: (args) => ({
-      method: "GET",
-      path: `/api/v1/notes/${encodeURIComponent(str(args, "noteId") ?? "")}`,
-    }),
+    toCall: (args) => ({ method: "GET", path: notePath(args) }),
   },
   {
     name: `${TOOL_PREFIX}create_note`,
@@ -118,32 +144,20 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     idempotent: false,
     title: { de: "Notiz anlegen", en: "Create a note" },
     description:
-      "Create a note. `visibility`: 'private' (only the caller's person, the default) or " +
-      "'organisation' (everybody in the organisation). A credential without a person (worker key, " +
-      "organisation agent) has no private container and must pass 'organisation' explicitly. A " +
-      "collection agent passes no visibility: its notes always land in its own collection.",
+      "Create a note. It is private to the person behind the credential; a team agent creates for its " +
+      "team, a worker key for the whole organisation. Who else sees it is changed by a person in the " +
+      "share dialog of the Lab, never through a tool.",
     inputSchema: {
       type: "object",
-      properties: {
-        title: { type: "string", minLength: 1, maxLength: 200 },
-        body: { type: "string", maxLength: 20000 },
-        visibility: { type: "string", enum: ["private", "organisation"] },
-      },
+      properties: { title: TITLE, body: BODY },
       required: ["title"],
       additionalProperties: false,
     },
-    toCall: (args) => {
-      const visibility = str(args, "visibility");
-      return {
-        method: "POST",
-        path: "/api/v1/notes",
-        body: {
-          title: str(args, "title") ?? "",
-          body: typeof args.body === "string" ? args.body : "",
-          ...(visibility ? { visibility } : {}),
-        },
-      };
-    },
+    toCall: (args) => ({
+      method: "POST",
+      path: "/api/v1/notes",
+      body: { title: str(args, "title") ?? "", body: typeof args.body === "string" ? args.body : "", ...askedCircle(args) },
+    }),
   },
   {
     name: `${TOOL_PREFIX}update_note`,
@@ -151,44 +165,131 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     access: "write",
     idempotent: true,
     title: { de: "Notiz ändern", en: "Change a note" },
-    description:
-      "Change the title, text or visibility of a note the caller may edit. Only the note's owner " +
-      "changes its visibility. Pass only the fields to change.",
+    description: "Change the title or text of a note the caller may edit. Pass only the fields to change.",
     inputSchema: {
       type: "object",
-      properties: {
-        noteId: { type: "string", description: "The note id (uuid)." },
-        title: { type: "string", minLength: 1, maxLength: 200 },
-        body: { type: "string", maxLength: 20000 },
-        visibility: { type: "string", enum: ["private", "organisation"] },
-      },
+      properties: { noteId: NOTE_ID, title: TITLE, body: BODY },
       required: ["noteId"],
       additionalProperties: false,
     },
-    toCall: (args) => {
-      const body: Record<string, unknown> = {};
-      const title = str(args, "title");
-      if (title) body.title = title;
-      if (typeof args.body === "string") body.body = args.body;
-      const visibility = str(args, "visibility");
-      if (visibility) body.visibility = visibility;
-      return { method: "PATCH", path: `/api/v1/notes/${encodeURIComponent(str(args, "noteId") ?? "")}`, body };
-    },
+    toCall: (args) => ({ method: "PATCH", path: notePath(args), body: { ...changes(args), ...askedCircle(args) } }),
   },
   {
     name: `${TOOL_PREFIX}delete_note`,
     scopes: ["write", "notes:delete"],
     access: "destructive",
     idempotent: false,
-    title: { de: "Notiz löschen", en: "Delete a note" },
-    description: "Delete a note permanently. Cannot be undone. Needs a credential with the scope notes:delete.",
+    title: { de: "Notiz in den Papierkorb legen", en: "Move a note to the trash" },
+    description:
+      "Move a note to the trash. It disappears for everybody at once, with its sections. A person can " +
+      "restore it in the Lab; erasing it for good is for its owner in the Lab, never for a tool. Needs a " +
+      "credential with the scope notes:delete.",
     inputSchema: {
       type: "object",
-      properties: { noteId: { type: "string", description: "The note id (uuid)." } },
+      properties: { noteId: NOTE_ID },
       required: ["noteId"],
       additionalProperties: false,
     },
-    toCall: (args) => ({ method: "DELETE", path: `/api/v1/notes/${encodeURIComponent(str(args, "noteId") ?? "")}` }),
+    toCall: (args) => ({ method: "DELETE", path: notePath(args) }),
+  },
+  {
+    name: `${TOOL_PREFIX}summarise_note`,
+    scopes: ["read", "notes:summarise"],
+    access: "write",
+    idempotent: false,
+    title: { de: "Notiz mit KI zusammenfassen", en: "Summarise a note with AI" },
+    description:
+      "Have a note and the sections the caller sees summarised by AI. Every call spends credits of the " +
+      "organisation. The summary is returned and stored nowhere. Needs a credential with the scope notes:summarise.",
+    inputSchema: {
+      type: "object",
+      properties: { noteId: NOTE_ID },
+      required: ["noteId"],
+      additionalProperties: false,
+    },
+    timeoutMs: 60_000,
+    toCall: (args) => ({ method: "POST", path: `${notePath(args)}/summarise` }),
+  },
+  {
+    name: `${TOOL_PREFIX}list_note_sections`,
+    scopes: ["read"],
+    access: "read",
+    idempotent: true,
+    title: { de: "Abschnitte einer Notiz auflisten", en: "List the sections of a note" },
+    description: "List the sections of a note the caller sees, oldest first.",
+    inputSchema: {
+      type: "object",
+      properties: { noteId: NOTE_ID },
+      required: ["noteId"],
+      additionalProperties: false,
+    },
+    toCall: (args) => ({ method: "GET", path: `${notePath(args)}/sections` }),
+  },
+  {
+    name: `${TOOL_PREFIX}get_note_section`,
+    scopes: ["read"],
+    access: "read",
+    idempotent: true,
+    title: { de: "Abschnitt einer Notiz lesen", en: "Read a section of a note" },
+    description: "Read one section of a note by id, if the caller sees it.",
+    inputSchema: {
+      type: "object",
+      properties: { noteId: NOTE_ID, sectionId: SECTION_ID },
+      required: ["noteId", "sectionId"],
+      additionalProperties: false,
+    },
+    toCall: (args) => ({ method: "GET", path: sectionPath(args) }),
+  },
+  {
+    name: `${TOOL_PREFIX}create_note_section`,
+    scopes: ["write"],
+    access: "write",
+    idempotent: false,
+    title: { de: "Abschnitt anlegen", en: "Add a section to a note" },
+    description: "Add a section to a note the caller may edit. Whoever sees the note sees the new section.",
+    inputSchema: {
+      type: "object",
+      properties: { noteId: NOTE_ID, title: TITLE, body: BODY },
+      required: ["noteId", "title"],
+      additionalProperties: false,
+    },
+    toCall: (args) => ({
+      method: "POST",
+      path: `${notePath(args)}/sections`,
+      body: { title: str(args, "title") ?? "", body: typeof args.body === "string" ? args.body : "" },
+    }),
+  },
+  {
+    name: `${TOOL_PREFIX}update_note_section`,
+    scopes: ["write"],
+    access: "write",
+    idempotent: true,
+    title: { de: "Abschnitt ändern", en: "Change a section of a note" },
+    description: "Change the title or text of a section the caller may edit. Pass only the fields to change.",
+    inputSchema: {
+      type: "object",
+      properties: { noteId: NOTE_ID, sectionId: SECTION_ID, title: TITLE, body: BODY },
+      required: ["noteId", "sectionId"],
+      additionalProperties: false,
+    },
+    toCall: (args) => ({ method: "PATCH", path: sectionPath(args), body: changes(args) }),
+  },
+  {
+    name: `${TOOL_PREFIX}delete_note_section`,
+    scopes: ["write", "notes:delete"],
+    access: "destructive",
+    idempotent: false,
+    title: { de: "Abschnitt in den Papierkorb legen", en: "Move a section to the trash" },
+    description:
+      "Move a section of a note to the trash. It disappears for everybody at once; a person can restore it " +
+      "in the Lab. Needs a credential with the scope notes:delete.",
+    inputSchema: {
+      type: "object",
+      properties: { noteId: NOTE_ID, sectionId: SECTION_ID },
+      required: ["noteId", "sectionId"],
+      additionalProperties: false,
+    },
+    toCall: (args) => ({ method: "DELETE", path: sectionPath(args) }),
   },
 ];
 
