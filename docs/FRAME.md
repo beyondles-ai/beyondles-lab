@@ -1,6 +1,6 @@
 # The frame — what every Beyondles Lab guarantees
 
-Checked on: 2026-12-24
+Checked on: 2026-12-26
 
 This template is the executable form of the Lab frame. A Lab built from it
 passes `/lab-pipeline check` for everything that lives in the repo. The
@@ -609,7 +609,10 @@ contact lists, drafts or e-mail addresses.
   is marked with it by itself: the registry knows it. What a Lab MADE from a
   thing it does not know, so the follower of that thing names it in `alsoMark`,
   and `tests/unit/parity.test.ts` fails a Lab that writes something made from
-  things while no follower does.
+  things while no follower does. Whether it is the right follower shows only on
+  real rows: `madeFromGaps` (frame file `tests/support/made-from-check.ts`) asks
+  every source, and the same test fails a Lab that does not call it in `tests/db`
+  (`docs/ACCESS-LISTS.md`, "Things made from other things").
 - **Deleting an object forgets it.** The trash, a lock and the final delete set
   the same mark through the hooks of the registry. The tenant deletion erases the
   marks and forgets one prefix after the other (`MEMORY_REF_PREFIXES`, after the
@@ -653,7 +656,11 @@ contact lists, drafts or e-mail addresses.
   through them: each spread must be a constant object literal declared in
   the manifest or imported by an `@/` or relative path, and a spread the
   check cannot read fails ("cannot read the spread ..."), never passes as
-  zero entries.
+  zero entries. A Lab without things (`types: {}` in
+  `src/lib/access/registry.ts`) has no type to hook. It exports the written
+  reason `NO_TABLES` (at least 60 characters) next to the empty registry; then
+  block 14 asks for no hooks. Forgetting on the deletion of an organisation and
+  of a person stays a duty.
 
 ## 5. Headless: one function, three doors
 
@@ -1396,7 +1403,8 @@ it true by construction; `npm run check:frame` and the unit tests keep it so.
   `true`/`1`/`yes`, a typo or an empty value are dry.
 - **Retention.** `src/server/retention/registry.ts` lists every tenant table
   with personal data (columns, period setting, default) or says why a table
-  has none (a test compares it with the export's tenant tables). The nightly
+  has none (a test compares it with the export's tenant tables). A table left out
+  of the export stands in `WORK_LISTS` there, with its end. The nightly
   `retention` job redacts with the guards above. A redacted row cannot be
   written back: the database trigger of migration 0003 refuses it, the
   service answers `conflict` first (`redaction.ts`), and `tests/db` proves it
@@ -1893,7 +1901,12 @@ anything else (an import behind a comment, a bare `import "x"`, `import(`
 or `require(` count too) than `import type` from `@/lib/api-auth`, uses
 async, `fetch`, `process` in any form (`process["env"]` too) or
 `globalThis`, or does not export `TOOL_EXTRA_RIGHTS`, and fails any other
-file than the describe route that reads it.
+file than the describe route that reads it. A Lab whose own door at `/api/v1`
+is narrower than the one of the frame finds two facts on the caller:
+`keyOfOtherEnvironment` (the key row names another `environment` than this
+deployment) and `beyondlesKeyId` together with `via: "api-key"` (a Beyondles key
+sent as it is, which the frame's door exchanged). Its rule answers no for what
+its own door refuses.
 
 **One mail door (check 35m).** The platform mail door offers attachments (at
 most 10, 7 MB in total, plain file names), the acting person's `userId` and a
@@ -2554,7 +2567,7 @@ test; only the rest is review.
   made in the template and reaches every Lab from there. The unit test of the
   file comes along in the same commit: block 18 lists no `*.test.ts`, only the
   helpers `brain-after-move.ts`, `hidden-check.ts`, `lab-groups-check.ts`,
-  `outside.ts`, `pause-check.ts`, `people-check.ts`, `pointing-probe.ts` and
+  `made-from-check.ts`, `outside.ts`, `pause-check.ts`, `people-check.ts`, `pointing-probe.ts` and
   `registry-imports.ts` in `tests/support/`, and
   the Lab's older copy tests the older rule and goes red. For
   `src/lib/platform/register.ts` that makes three files: the file itself,
@@ -2827,13 +2840,14 @@ test; only the rest is review.
   alert and erasure frame files, the frame routes and pages, the three
   workflows, the two door-contract probes `src/server/jobs/contract-edges.ts`
   and `scripts/simulate.ts`, the test helpers `brain-after-move.ts`,
-  `hidden-check.ts`, `lab-groups-check.ts`, `outside.ts`, `pause-check.ts`, `people-check.ts`,
+  `hidden-check.ts`, `lab-groups-check.ts`, `made-from-check.ts`, `outside.ts`,
+  `pause-check.ts`, `people-check.ts`,
   `pointing-probe.ts` and `registry-imports.ts` in `tests/support/`, `scripts/rename-lab.mjs`, the frame check
   itself with every `scripts/support/*.mjs` and `doors-pins.json`, and
   `LICENSE`). Not in the list, each for a reason written in
-  `scripts/support/frame-manifest.mjs`: `src/middleware.ts` and
-  `src/lib/api-errors.ts` (no extension point yet for public paths and error
-  codes), `src/lib/scopes.ts` (the Lab's scopes),
+  `scripts/support/frame-manifest.mjs`: `src/lib/public-paths.ts` and
+  `src/lib/lab-error-codes.ts` (the Lab's own public paths and error codes),
+  `src/lib/scopes.ts` (the Lab's scopes),
   `src/lib/access/registry.ts`, `lab-principals.ts`, `machine-groups.ts`, `labels.ts` and `hooks.ts`
   (the Lab's things, groups and what follows a change),
   `src/server/access/sources.ts` (who this Lab asks about people) and
