@@ -612,6 +612,25 @@ describe.skipIf(!url)("a Lab with groups of its own", () => {
       expect(h.state.steps).toEqual(["inventory", "execute", "reinstate"]);
     });
 
+    it("the admin hears how many people a shared thing reaches through a group, and no title he may not see", async () => {
+      const { userId, ids } = await leaver();
+      h.state.members.set(leads, [ben, cem, userId]);
+      const id = await note({
+        ownerUserId: userId,
+        title: "Secret title",
+        entries: [[leads, "see"]],
+      });
+      const answer = await listed(ids);
+      const { shared } = answer.data as {
+        shared: { ref: { id: string }; people: number; title: string | null }[];
+      };
+      expect(shared.find(({ ref }) => ref.id === id)).toMatchObject({
+        people: 2,
+        title: null,
+      });
+      expect(answer.text).not.toContain("Secret");
+    });
+
     it("the step throws: nothing is handed over, and the next try completes", async () => {
       const { userId, shared, ids } = await leaver();
       await listed(ids);
