@@ -153,7 +153,7 @@
     "src/server/jobs/run-job.ts": "b4bb00f99a6222be8de7ee2b655634c976a302221184767b7ddcd3a92527d509",
     "src/server/machine-door.ts": "0b473bd156d04c41da1cdec3e5e6d1ba75acf1925c52d8cdca3651d061c24fae",
     "tests/support/brain-after-move.ts": "27e0486ee277ac911b551a857663b9e3e1acf8fb26ae7a178becc97cf0353631",
-    "tests/support/brain-wiring-check.ts": "55396f58181ea7ab85efbca06a594147e2e80abe8346816a5a1dc44e7b084dfd",
+    "tests/support/brain-wiring-check.ts": "597e4489e92c08326265ad21a48a90f7a51335221c2737972796212fd26db854",
     "tests/support/hidden-check.ts": "629c1ea770a7ecd22ab74b557ba0f2e03ab316be0b44745194a4deee6404e1ed",
     "tests/support/lab-groups-check.ts": "742df0c59c1fa2a9b00df94b92547b192b5f5fdf027f3444422937477e831b63",
     "tests/support/made-from-check.ts": "c0cd74829a12fe8e922dff73260d3b62c37c8871923f1f68e7a9e6ea8051f14b",
@@ -162,7 +162,7 @@
     "tests/support/people-check.ts": "e50d09636e341f9fffac1e56420dbe9d5d514f8a186690d4bc28374e741735f7",
     "tests/support/pointing-probe.ts": "d92e7c431a253635a2229ed94b0e4a84b8c4751ae2cb5476789585ee144c4356",
     "tests/support/registry-imports.ts": "3baa6f28687008a360f0b40b1d222256e0068e39ebdda157de127ce4585f6a94",
-    "tests/unit/access-wiring.test.ts": "e8791d849f2a926796fc669e6cde226dc2e7eb01bb58c2df7c726e6941b5ce38"
+    "tests/unit/access-wiring.test.ts": "2123f61f7b2d771ff4552f268f58d651271e0dcea8c19d25ffdf31b4caceff66"
   },
   "allowedEdits": {
     "src/instrumentation.ts": "ea6657c3b234ec01271b7bd73de185903ba21b365f7d8d45bc4e8bc04c7fcdd0"

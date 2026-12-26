@@ -43,6 +43,35 @@ const writes = (one: FunctionSays): boolean => {
   return kinds !== undefined && kinds.length > 0;
 };
 
+interface TypeInContainer {
+  readonly name: string;
+  readonly parent?: string;
+  readonly containerEntry?: unknown;
+  readonly usedThings?: unknown;
+}
+
+/**
+ * `containerEntry` lets a container stand on the list of what lies in it: it then
+ * speaks from that thing. Whoever may open the container reaches the thing through
+ * it, so the owner of the thing is asked when the container opens to more people,
+ * and that question starts from `usedThings` of the container.
+ */
+export function containerEntryProblems(
+  types: Readonly<Record<string, TypeInContainer>>,
+): string[] {
+  return Object.values(types)
+    .filter(
+      ({ containerEntry, parent }) =>
+        containerEntry !== undefined &&
+        (parent === undefined ||
+          typeof types[parent]?.usedThings !== "function"),
+    )
+    .map(
+      ({ name, parent }) =>
+        `${name} has containerEntry, but ${parent ?? "its container"} has no usedThings: nobody is asked when it opens to more people`,
+    );
+}
+
 /** The types of the registry that would leave something in The Brain without a sign. */
 export function brainHookProblems(
   types: Readonly<Record<string, TypeWithHooks>>,

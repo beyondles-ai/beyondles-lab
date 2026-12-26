@@ -193,7 +193,7 @@ swallowed. `due` is the job's own count, taken before the run.
    the accepted differences.
 6. When `compare` stops, find out why before anybody writes. Until here the
    backup can be restored without losing anything a customer did.
-7. **`open-writes`**, and with that the one message each owner gets about the
+7. **`open-writes`** (`tests/access-migration/open-writes.ts`), and with that the one message each owner gets about the
    move, if there is one: the platform knows its kind only when the new release
    runs. The command refuses while no final run has completed.
    Before it opens, it marks everything the old code wrote into The Brain for
@@ -202,9 +202,13 @@ swallowed. `due` is the job's own count, taken before the run.
    `access-brain.<organisation id>.json` in it. When the file is missing or not of
    the final run, or a mark cannot be set, the organisation stays closed and the
    command says why. A type with `entriesOf` in `src/lib/access/hooks.ts` needs
-   `brainToday` in `migration-map.ts`, else `migrate` does not start. What has a
+   `brainToday` in `migration-map.ts`, else `migrate` does not start. The Lab's
+   `open-writes.ts` asks `brainMapProblem(config)` for that before `migrate`, and
+   calls `markAfterMove(config, org)` before it opens; both come from
+   `tests/support/brain-after-move.ts`, and a Lab without the two calls is red in
+   `tests/unit/parity.test.ts`. What has a
    follower with `entriesOf` and is no type of the registry (a report over things)
-   needs its line in `MADE_TODAY` of the same file. Start no dry
+   needs its line in `MADE_TODAY` of `migration-map.ts`. Start no dry
    run and no rehearsal after a held final run: it overwrites that file.
 
 The code switches for all organisations at once. **With more than one** every
@@ -320,8 +324,9 @@ kept by law, is used by something others can use, or has a history nobody knows.
   shared package refuses that (`PRIVATE_ACCOUNT_WAS_SHARED`,
   `PRIVATE_ACCOUNT_MUST_KEEP`), the answer is "failed, ask again": the account
   stays his, and stays locked.
-  Such a part needs the person in its owner column, and it is erased before what
-  contains it is handed over: keep contained types first in `PERSON_PLAN`.
+  An account that is a part of something else needs the person in its owner column,
+  and it is erased before what contains it is handed over: keep contained types
+  first in `PERSON_PLAN`.
 - **A type with `outsideErase`** is erased before the transaction, thing by
   thing: see "Erasing something that also lies outside".
 - **Somebody with more than 200 things, shared or not:** they are erased and
@@ -351,6 +356,10 @@ A file store, an account at a provider: `outsideErase` in the registry, with
 step 2 has worked. It can only delay, never skip a check. While the mark stands,
 `beforeRestore` answers `{ code: "ERASING" }`, on this type and on the type it
 lies in, and `beforeChange` lets `purge` through.
+
+**Somebody comes back from an offboarding while one of his things is being
+erased:** that thing stays locked and is erased, and all others open. Only the code
+`ERASING` stops an unlock, and only for a type with `outsideErase`.
 
 **The Brain: forget first, then write.** What stands there for another circle
 than the list names now is forgotten before anything new is written. The runner
@@ -583,6 +592,13 @@ document) follows these rules of the shared package; the whole text is
   first, and then the old one is ended (`endConsentsFor` or `consents/end`).
 - **Once after the move:** register every slot that was filled before and needed
   no question. Without its row a run without a starter gets nothing there.
+- **A container that speaks from what lies in it** (a chat page with documents that
+  have their own list) names each of these things in `usedThings` of the container,
+  with one fixed slot, for example `source`. Else nobody is asked when the container
+  opens to more people. The first time it opens further after the move asks once,
+  also about an entry that was agreed to before, unless the move brings the consent
+  for the slot along. A type with `containerEntry` whose container has no
+  `usedThings` is red in `tests/unit/access-wiring.test.ts`.
 - **`usedThings` answers an empty list** for a thing that is erased, never an
   error: the package asks right after the erasing.
 - **A list in another product** decides by itself. A person whom an owner has

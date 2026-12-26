@@ -12,6 +12,7 @@ import { FUNCTIONS } from "@/server/functions.manifest";
 
 import {
   brainHookProblems,
+  containerEntryProblems,
   madeFromProofProblems,
   noTablesProblems,
 } from "../support/brain-wiring-check";
@@ -90,6 +91,26 @@ describe("what a Lab wires itself", () => {
     expect(asked({ ...all, onPurge: undefined }, {}, says(["fact"]))).toEqual([
       expect.stringMatching(/^savePage writes .*miss onPurge$/),
     ]);
+  });
+
+  it("a container that stands on the list of what lies in it says that it uses it", () => {
+    expect(containerEntryProblems(types)).toEqual([]);
+    const box = { name: "box" };
+    const usedThings = async () => [];
+    const page = { name: "page", parent: "box", containerEntry: "use" };
+    expect(containerEntryProblems({ box, page })).toEqual([
+      expect.stringMatching(/^page .*containerEntry.* box has no usedThings/),
+    ]);
+    expect(
+      containerEntryProblems({ box: { ...box, usedThings }, page }),
+    ).toEqual([]);
+    // Another type that has it does not speak for the container.
+    expect(
+      containerEntryProblems({ box, page: { ...page, usedThings } }),
+    ).toHaveLength(1);
+    expect(
+      containerEntryProblems({ box, page: { name: "page", parent: "box" } }),
+    ).toEqual([]);
   });
 
   it("a Lab that offers its groups in the search also guards them, and machines carry one list of names", () => {

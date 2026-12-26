@@ -2251,6 +2251,31 @@ called in the frame file `tests/unit/access-wiring.test.ts`, refuses a search fo
 guard, and two different lists of names. How to write them:
 `docs/ACCESS-LISTS.md`, "Groups only this Lab knows".
 
+**What a Lab writes itself for the access lists (block 31).** The frame files
+read these names, so a Lab that takes the frame has every one of them, also with
+an empty value:
+
+- `brainFollowers` in `src/lib/access/hooks.ts`: what of a type lies in The Brain.
+  `{}` for a Lab that writes nothing there or has a delivery of its own.
+  `memoryHooks` from the same file goes on every type with a follower.
+- `audienceSources` in `src/server/access/sources.ts`: who may still see a thing
+  when nobody is asking.
+- `SEES_HIDDEN` in `src/server/access/sees-hidden.ts`: each function that reads
+  the trash or locked rows, with its reason.
+- `PAUSE_OPEN_DOORS` in `src/server/pause-open-doors.ts`: the doors that go on
+  writing while an organisation moves, with reason and replay.
+- `labPrincipals`, `ADMIN_LIKE_GROUPS`, `membersOf`, `labGroupLabels`,
+  `checkLabGroups`, `labGroups`, `leaving` and `personHadAccess` in
+  `src/lib/access/lab-principals.ts`. Without groups of its own a Lab leaves them
+  as in the template. No frame file imports the last six by name.
+- `GROUPS_WITHOUT_PERSON` in `src/lib/access/machine-groups.ts`.
+- `brainToday` per type, and `MADE_TODAY`, in
+  `tests/access-migration/migration-map.ts`: where the old code wrote a thing in
+  The Brain.
+- The calls of `brainMapProblem` and `markAfterMove` in
+  `tests/access-migration/open-writes.ts`. A Lab with a delivery of its own hands
+  the same ids to that instead.
+
 ## 8. What the frame does NOT do
 
 It does not write your product. Replace `Note` with your objects, give each
