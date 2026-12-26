@@ -140,16 +140,31 @@ export async function neverShared(
  * question as `groupOf` of the shared package asks: is there an entry for somebody else on it, on the
  * container whose list it follows, or on a part of it that nobody owns, or is that container somebody
  * else's? That it was shared once, what the old column says and what lies in it do not matter here.
+ *
+ * AT REST NOBODY USES IT, whoever has the container by now. An offboarding that ran before hands the
+ * container to the successor, and the account stays behind:
+ *  - locked: the inventory found that nobody else could use it, and nobody can have shared it since;
+ *  - in the trash: a container that is somebody else's says nothing, nor does who stands on its list,
+ *    because the new owner writes that. What the person shared himself still counts.
  */
 async function hisAlone(
   sql: SqlExecutor,
   { organisationId, type, userId }: Whose,
   ids: readonly string[],
 ): Promise<ReadonlySet<string>> {
-  const personal = [...(await personalAmong(sql, type, ids))];
-  if (personal.length === 0) return new Set();
+  const all = [...(await personalAmong(sql, type, ids))];
+  if (all.length === 0) return new Set();
   const [org, person] = [organisationId.toLowerCase(), userId.toLowerCase()];
   const { table, columns, parent } = accessRegistry.types[type];
+  const locked = new Set(
+    (
+      await sql.query<{ id: string }>(
+        `SELECT id::text AS id FROM "${table}" WHERE id::text = ANY($1::text[]) AND "${columns.lockedAt}" IS NOT NULL`,
+        [all],
+      )
+    ).map(({ id }) => id),
+  );
+  const personal = all.filter((id) => !locked.has(id));
   const used = new Set<string>();
   const look = async (
     of: AccessType,
@@ -173,15 +188,20 @@ async function hisAlone(
       account: string;
       id: string;
       owner: string | null;
+      trashed: boolean;
     }>(
-      `SELECT t.id::text AS account, a.id::text AS id, lower(a."${above.columns.ownerUserId}") AS owner
+      `SELECT t.id::text AS account, a.id::text AS id, lower(a."${above.columns.ownerUserId}") AS owner,
+              t."${columns.deletedAt}" IS NOT NULL AS trashed
          FROM "${table}" t JOIN "${above.table}" a ON a.id = t."${parent.column}"
         WHERE t.id::text = ANY($1::text[]) AND t."${columns.inherits}"`,
       [personal],
     );
-    for (const { account, owner } of rows)
+    const counting = rows.filter(
+      ({ owner, trashed }) => owner === person || !trashed,
+    );
+    for (const { account, owner } of counting)
       if (owner !== person) used.add(account);
-    await look(name, rows);
+    await look(name, counting);
   }
   for (const name of typesInside(type)) {
     const inside = accessRegistry.types[name];
@@ -195,7 +215,7 @@ async function hisAlone(
       ),
     );
   }
-  return new Set(personal.filter((id) => !used.has(id)));
+  return new Set(all.filter((id) => !used.has(id)));
 }
 
 /**

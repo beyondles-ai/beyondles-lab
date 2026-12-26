@@ -328,6 +328,11 @@ kept by law, is used by something others can use, or has a history nobody knows.
   shared package refuses that (`PRIVATE_ACCOUNT_WAS_SHARED`,
   `PRIVATE_ACCOUNT_MUST_KEEP`), the answer is "failed, ask again": the account
   stays his, and stays locked.
+  Usually the person leaves first and is erased later. The offboarding then has
+  handed over what the account lies in, and the account stays behind, locked or in
+  his trash. Nobody uses it there, so it does not follow. The deletion answers
+  "failed, ask again" until the nightly job has erased the account, at most 30
+  days after the lock.
   An account that is a part of something else needs the person in its owner column,
   and it is erased before what contains it is handed over: keep contained types
   first in `PERSON_PLAN`.
