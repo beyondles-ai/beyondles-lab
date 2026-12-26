@@ -42,6 +42,11 @@ export interface TodayThing {
   createdByProduct?: string | null;
   /** Capabilities that demonstrably wrote to it, with their circle of today. */
   capabilities?: ReadonlyArray<{ id: string; circle: readonly string[] }>;
+  /**
+   * The product did not store which capability, product or key made or wrote it. It gets no entry for one and
+   * stays with its owner (24x.7); the report counts it as `author_unknown`.
+   */
+  authorUnknown?: true;
   /** Company keys that made it. */
   companyKeys?: readonly string[];
   /** Public today: a page people can work with is `use`, a page to read is `see`. */
@@ -104,6 +109,7 @@ export type MapReport =
   | "clearing"
   | "team_unknown"
   | "grant_without_active_member"
+  | "author_unknown"
   | "owner_no_active_member"
   | "owner_no_person"
   | "owner_upper_case"
@@ -180,6 +186,7 @@ export function mapThing(
   const add = (principal: string, level: StoredLevel, origin?: "system") =>
     entries.push(origin === undefined ? { principal, level } : { principal, level, origin });
 
+  if (thing.authorUnknown === true) reports.push("author_unknown");
   const own = containerOf(thing);
   if (own.owner === null && thing.ownerUserId !== null) reports.push("owner_no_person");
   if (own.owner !== null && own.owner !== thing.ownerUserId) reports.push("owner_upper_case");

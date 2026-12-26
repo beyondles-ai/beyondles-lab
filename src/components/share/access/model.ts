@@ -142,6 +142,26 @@ export function inversePatch(
   };
 }
 
+/**
+ * Is this the entry of what the thing lies in? The server names it to the owner. Everybody else
+ * learns only that the type has one, and knows the place by its address.
+ */
+export function isContainer(state: FullAccessState, principal: string): boolean {
+  const parent = state.inherits?.parent;
+  if (!parent || state.actions.container === undefined) return false;
+  if (state.container) return principal === state.container.principal;
+  const address = `/${parent.type}/${parent.id}`.toLowerCase();
+  return principal.startsWith('thing:') && principal.toLowerCase().endsWith(address);
+}
+
+const LEVELS: readonly StoredLevel[] = ['see', 'use', 'change'];
+
+/** The levels the owner can choose for it. */
+export function containerLevels(state: FullAccessState): StoredLevel[] {
+  const most = state.container ? LEVELS.indexOf(state.container.level) : -1;
+  return state.levelsOffered.filter((level) => LEVELS.indexOf(level) <= most);
+}
+
 /** Nobody but the owner: no entry, nothing hidden, nobody waiting, not public. */
 export function isOnlyOwner(state: FullAccessState): boolean {
   return (

@@ -232,6 +232,11 @@ export interface RunPrincipalsOptions {
   productKey: string;
   labPrincipals?: LabPrincipals;
   adminLikeGroups?: readonly string[];
+  /**
+   * Addition: the same names as in `AccessRegistryInput.groupsWithoutPerson`. A company key and a run
+   * of a team or of the company carry these groups. Default: none.
+   */
+  groupsWithoutPerson?: readonly string[];
   /** Addition: see {@link PrincipalsOptions.log}. */
   log?: Log;
   /**
@@ -520,6 +525,16 @@ export interface ThingType {
   idType?: "text" | "uuid";
   /** Read for the dialog and notifications only. */
   titleColumn: string | null;
+  /**
+   * Addition: the titles of things without a title column, by id, in the transaction that reads them.
+   * Only with `titleColumn: null`. An id without an answer has no title. A function that throws, or
+   * answers no map, is a `503`.
+   *
+   * It only reads, and it judges nobody. A route asks only for what the person sees, so an outage tells
+   * nobody about a hidden thing. The trash asks once for each type on a page. The messages and the jobs
+   * of the package, which have no reader yet, ask before and hand the title out only to who sees the thing.
+   */
+  titlesOf?(tx: SqlExecutor, ids: readonly string[]): Promise<ReadonlyMap<string, string>>;
   /** At least one function of the manifest needs `use` on it. */
   usable: boolean;
   /** Containment. */
@@ -536,7 +551,8 @@ export interface ThingType {
   labels: { en: string; de: string };
   /**
    * Missing = nothing is ever purged by offboarding. `{ expires: true }` is `deletable` plus the
-   * system purge with the reason `expired` (24b.6).
+   * system purge with the reason `expired` (24b.6). `keep` does not hold for a thing that
+   * `offboardingFacts` calls `personal`: it is erased with its person (24z.16).
    */
   retention?: "keep" | "deletable" | { readonly expires: true };
   hooks?: ThingHooks;
@@ -649,7 +665,8 @@ export interface OffboardingFacts {
   hasScheduled: boolean;
   /**
    * Addition (18.1, 12.1 rule 7): the person's own outside account, as a mailbox or a calendar.
-   * It is handed over only when it is shared itself, and every consent for it ends.
+   * It is handed over only when it is shared itself, and every consent for it ends. Asked before
+   * `retention: "keep"`, which does not keep it (24z.16).
    */
   personal?: boolean;
 }
@@ -1219,6 +1236,12 @@ export interface ReconcileAccessResult {
   orphansDeleted: number;
   /** Things that somebody can see and that break the one-owner rule. */
   ownerProblems: Array<{ type: string; id: string }>;
+  /**
+   * Things managed by a group that keys and runs carry (`groupsWithoutPerson`): every run of the company
+   * may change them. No write makes one, so they stood there before the group was declared. Missing when
+   * there is none. Nothing is changed: a person has to say who holds them.
+   */
+  machineManaged?: Array<{ type: string; id: string }>;
 }
 
 /** `GET access/health` (13.7). No ids. */
@@ -1539,6 +1562,11 @@ export interface GetAccessBodyFull {
   beyondParent: AccessEntryView[];
   childrenWithOwnAccess: number;
   levelsOffered: StoredLevel[];
+  /**
+   * Addition (24z.15 d): the kinds the type allows, for the words of the search field. Missing = persons,
+   * teams and the company are all allowed, or an older server. Says what may be named, never by whom.
+   */
+  kindsOffered?: PrincipalKind[];
   orgSharingAllowed: boolean;
   /**
    * `people` is surely reached. `morePeople`: there may be more, because a group is larger than
@@ -1620,6 +1648,12 @@ export interface TrashItem {
   canRestore: boolean;
   canPurge: boolean;
   waitsForOwner: boolean;
+  /**
+   * Addition: never erased, because of its type (`retention: "keep"`) or because a part of such a type
+   * lies in it. A person's own outside account is not kept by its type. Then `purgeAfter` is `null` and
+   * nobody is waited for, whatever date the row holds. Missing for everything else.
+   */
+  kept?: true;
 }
 export interface TrashPage {
   items: TrashItem[];
@@ -1628,7 +1662,7 @@ export interface TrashPage {
 /** `POST <base>/<type>/<id>/trash` */
 export interface TrashAnswer {
   version: number;
-  /** The day it is erased. `null`: it waits for its owner. */
+  /** The day it is erased. `null`: it waits for its owner, or it is never erased (`kept` in the trash). */
   purgeAfter: string | null;
 }
 

@@ -324,10 +324,41 @@ export function leakActors(options: ActorOptions): Actor[] {
   ];
 }
 
+/** What the kit asks a rule for only when the registry names groups for machines (N26). */
+export type GroupRule = AccessRule & {
+  withLabGroups?(caller: Caller, options: { productKey: string; groupsWithoutPerson?: readonly string[] }): Caller;
+};
+
+/** Own groups that a company key and a run of a team or the company carry: `groupsWithoutPerson` of the registry. */
+export type MachineGroups = { productKey: string; groupsWithoutPerson?: readonly string[] };
+
+/**
+ * Whether there are such groups. An older copy of the rule would leave them out in silence, and what a
+ * right product shows a key would then be judged as a leak.
+ */
+export function givesGroups(rule: GroupRule, { groupsWithoutPerson }: MachineGroups): boolean {
+  if (groupsWithoutPerson === undefined || groupsWithoutPerson.length === 0) return false;
+  if (rule.withLabGroups === undefined) throw new Error("access-kit: this copy of the rule gives keys no groups.");
+  return true;
+}
+
+/** A company key the way the product has to build it. */
+export function companyKeyCaller(
+  rule: GroupRule,
+  key: { id: string; organisationId: string; scopes: readonly string[] },
+  { productKey, groupsWithoutPerson }: MachineGroups,
+): Caller {
+  const caller = rule.keyPrincipals(key);
+  if (!givesGroups(rule, { productKey, groupsWithoutPerson }) || rule.withLabGroups === undefined) return caller;
+  return rule.withLabGroups(caller, { productKey, groupsWithoutPerson });
+}
+
 export interface CallerOptions {
   productKey: string;
   labPrincipals?: LabPrincipals;
   adminLikeGroups?: readonly string[];
+  /** The names of the registry. Keys and runs of a team or the company carry them. */
+  groupsWithoutPerson?: readonly string[];
   /** The same value the product gives `runPrincipals`. Until the last step of the access lists. */
   oldSightWithoutPerson?: boolean;
   /** The live second gate, asked per call: a consent that ended works at the next access. */
@@ -339,12 +370,12 @@ export interface CallerOptions {
  * product has to build it, by the functions of the injected rule.
  */
 export async function callerOf(
-  rule: AccessRule,
+  rule: GroupRule,
   cast: Cast,
   actor: Actor,
   options: CallerOptions,
 ): Promise<Caller | null> {
-  const { productKey, labPrincipals, adminLikeGroups } = options;
+  const { productKey, labPrincipals, adminLikeGroups, groupsWithoutPerson } = options;
   const context = (userId: string, organisationId: string): AccessContext => {
     const found = cast.persons
       .find((person) => person.userId === userId)
@@ -373,7 +404,7 @@ export async function callerOf(
         scopes: signIn.scopes,
       });
     case "company-key":
-      return rule.keyPrincipals({ id: signIn.keyId, organisationId: signIn.organisationId, scopes: signIn.scopes });
+      return companyKeyCaller(rule, { id: signIn.keyId, organisationId: signIn.organisationId, scopes: signIn.scopes }, options);
     case "token":
       return rule.runPrincipals(
         signIn.claims,
@@ -387,6 +418,7 @@ export async function callerOf(
           adminLikeGroups,
           coveredCapability: options.coveredCapability,
           oldSightWithoutPerson: options.oldSightWithoutPerson,
+          ...(givesGroups(rule, options) ? { groupsWithoutPerson } : {}),
         },
       );
   }

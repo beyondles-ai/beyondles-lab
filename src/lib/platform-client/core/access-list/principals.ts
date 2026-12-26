@@ -453,6 +453,35 @@ export function keyPrincipals(key: {
   });
 }
 
+type MachineGroups = Pick<RunPrincipalsOptions, "productKey" | "groupsWithoutPerson">;
+
+/**
+ * The own groups a machine without a person carries (24x, N26). Names come in and principals go out,
+ * so nobody can point at a group of another product or organisation.
+ */
+function machineGroups({ productKey, groupsWithoutPerson: names }: MachineGroups, orgId: string): string[] {
+  if (names === undefined) return [];
+  if (!Array.isArray(names)) {
+    throw new AccessUsageError("PRINCIPAL_INVALID", "groupsWithoutPerson is a list of names.");
+  }
+  return names.map((name) => P.labGroup(productKey, name, orgId));
+}
+
+/**
+ * For a company key the product checks itself, after `keyPrincipals`: the key with the groups of
+ * `groupsWithoutPerson` in its own organisation. A key that carries nothing stays without. Any other
+ * kind of caller is a mistake and throws: a chat would get back a group that was taken from it.
+ */
+export function withLabGroups(caller: Caller, options: MachineGroups): Caller {
+  assertProductKey(options.productKey);
+  if (caller.callerKind !== "key") {
+    throw new AccessUsageError("OPERATION_NOT_ALLOWED", "Only a company key gets the groups of the product this way.");
+  }
+  const groups = machineGroups(options, caller.organisationId);
+  if (groups.length === 0 || caller.principals.length === 0) return caller;
+  return { ...caller, principals: sorted([...caller.principals, ...groups]) };
+}
+
 /** A thing that acts itself. It carries exactly its own name, and so sees no company things. */
 export function thingPrincipal(ref: {
   productKey: string;
@@ -666,6 +695,11 @@ export async function runPrincipals(
     throw claimsInvalid("The claim iat is missing.");
   }
   const issuedAt = new Date(claims.iat * 1000);
+  // Asked for every token, so that a wrong name shows with the first call and not with the first run.
+  const groups = machineGroups(options, org);
+  if (groups.some((group) => options.adminLikeGroups?.includes(parsePrincipal(group)?.group ?? "") === true)) {
+    throw new AccessUsageError("PRINCIPAL_INVALID", "groupsWithoutPerson: an admin role stands behind this group.");
+  }
 
   switch (type) {
     case "beyondles-obo-via+jwt":
@@ -688,7 +722,8 @@ export async function runPrincipals(
     }
     case "beyondles-obo-orgkey+jwt": {
       const id = need(claims.key, "key");
-      return gated(fetch, org, keyPrincipals({ id, organisationId: org, scopes: claims.scp ?? [] }));
+      const key = keyPrincipals({ id, organisationId: org, scopes: claims.scp ?? [] });
+      return gated(fetch, org, withLabGroups(key, options));
     }
     case "beyondles-obo-key+jwt": {
       const context = await personWithProduct(fetch.person, org, need(claims.sub, "sub"), issuedAt);
@@ -797,7 +832,7 @@ async function capCaller(
     principals.push(...(await reducedPrincipals(reduced, "run", options)));
     return makeCaller("run", org, principals, { ...facts, context: reduced });
   }
-  principals.push(P.org(org));
+  principals.push(P.org(org), ...machineGroups(options, org));
   if (reach.kind === "team" && reach.id !== null) principals.push(P.team(reach.id));
   return makeCaller("run", org, principals, facts);
 }
@@ -830,8 +865,10 @@ async function classicCaller(
     // Built in either case: a name that is no product never becomes a caller.
     const job = servicePrincipals(claims.cp, org);
     if (options.oldSightWithoutPerson !== true) return gated(fetch, org, job);
-    // 24m.8: until the last step it sees what an old agent of the organisation sees.
-    return oldAgentCaller({ id: claims.cp, level: "organisation" }, org, issuedAt, fetch, options);
+    // 24m.8: until the last step it sees what an old agent of the organisation sees. That sight is
+    // frozen, so the groups of N26 do not come with it.
+    const frozen = { ...options, groupsWithoutPerson: undefined };
+    return oldAgentCaller({ id: claims.cp, level: "organisation" }, org, issuedAt, fetch, frozen);
   }
 
   if (claims.cp !== "horaizon") {
@@ -877,12 +914,13 @@ async function oldAgentCaller(
     ];
     return makeCaller("run", org, principals, { reach, capabilityOwnerUserId: lower(owner) });
   }
+  const company = [P.org(org), P.runs(org), ...machineGroups(options, org)];
   if (agent.level === "collection") {
     const team = P.team(need(agent.col, "agt.col"));
-    return gated(fetch, org, makeCaller("run", org, [team, P.org(org), P.runs(org)], { reach }));
+    return gated(fetch, org, makeCaller("run", org, [team, ...company], { reach }));
   }
   if (agent.level === "organisation") {
-    return gated(fetch, org, makeCaller("run", org, [P.org(org), P.runs(org)], { reach }));
+    return gated(fetch, org, makeCaller("run", org, company, { reach }));
   }
   throw claimsInvalid("The claim agt is malformed.");
 }

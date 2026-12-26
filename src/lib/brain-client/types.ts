@@ -105,6 +105,13 @@ export interface RememberInput {
   language?: "de" | "en";
   /** An optional Brain category; The Brain picks one per kind without it. */
   category?: string;
+  /**
+   * `replace`: the circle of this write is the WHOLE circle of this `sourceRef`, so whoever read it
+   * before and is not in it reads it no more. `add`: it joins the readers there are. Without it The
+   * Brain decides. A Brain that does not know the field skips it, so forget first when a circle got
+   * smaller.
+   */
+  readersMode?: "add" | "replace";
 }
 
 export interface RememberResult {

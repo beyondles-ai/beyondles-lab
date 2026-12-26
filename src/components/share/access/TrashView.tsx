@@ -272,8 +272,9 @@ export function TrashView({ endpoint, types, onChanged, refusals }: TrashViewPro
       item.deletedByName
         ? t('access.trash.deletedBy', { name: item.deletedByName, date: day(item.deletedAt) })
         : t('access.trash.deleted', { date: day(item.deletedAt) }),
-      item.purgeAfter ? t('access.trash.purgeOn', { date: day(item.purgeAfter) }) : null,
-      !item.waitsForOwner
+      item.kept ? t('access.trash.kept') : null,
+      item.purgeAfter && !item.kept ? t('access.trash.purgeOn', { date: day(item.purgeAfter) }) : null,
+      !item.waitsForOwner || item.kept
         ? null
         : item.canPurge
           ? t('access.trash.waitsForYou')
@@ -319,6 +320,7 @@ export function TrashView({ endpoint, types, onChanged, refusals }: TrashViewPro
               {items.map((item) => {
                 const key = keyOf(item);
                 const isBusy = busy.includes(key);
+                const canPurge = item.canPurge && !item.kept;
                 const asked = question?.key === key ? question.step : null;
                 const sentence =
                   asked === 'company'
@@ -337,7 +339,7 @@ export function TrashView({ endpoint, types, onChanged, refusals }: TrashViewPro
                           </p>
                         ))}
                       </div>
-                      {!asked && (item.canRestore || item.canPurge) && (
+                      {!asked && (item.canRestore || canPurge) && (
                         <div className="flex flex-shrink-0 flex-col gap-2 min-[760px]:flex-row">
                           {item.canRestore && (
                             <Button
@@ -355,7 +357,7 @@ export function TrashView({ endpoint, types, onChanged, refusals }: TrashViewPro
                               </span>
                             </Button>
                           )}
-                          {item.canPurge && item.waitsForOwner && (
+                          {canPurge && item.waitsForOwner && (
                             <Button
                               type="button"
                               variant="secondary"
@@ -370,7 +372,7 @@ export function TrashView({ endpoint, types, onChanged, refusals }: TrashViewPro
                               </span>
                             </Button>
                           )}
-                          {item.canPurge && (
+                          {canPurge && (
                             <Button
                               type="button"
                               variant="danger"

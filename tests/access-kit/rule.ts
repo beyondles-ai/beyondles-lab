@@ -121,6 +121,8 @@ export interface AccessRegistry {
   readonly productKey: string;
   readonly core: boolean;
   readonly types: Readonly<Record<string, RegisteredType>>;
+  /** Own groups that a company key and a run of a team or the company carry (N26). */
+  readonly groupsWithoutPerson?: readonly string[];
 }
 
 /** The claims of a verified on-behalf token. */

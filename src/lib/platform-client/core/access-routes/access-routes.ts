@@ -22,10 +22,12 @@
 import { createHmac, hkdfSync } from "node:crypto";
 
 import {
+  AccessUnavailableError,
   AccessUsageError,
   COMPANY_WORDS,
   accessBody,
   accessLinks,
+  allowedLevel,
   applyMove,
   confirmedChange,
   applyChange,
@@ -41,6 +43,7 @@ import {
   levelsOffered,
   loadDialogFacts,
   loadLockedFacts,
+  keptAmong,
   loadThing,
   lockedDetails,
   mayShareWithCompany,
@@ -66,6 +69,7 @@ import {
   type PreparedChange,
   type PlatformRefusal,
   type PreviewWarning,
+  type PrincipalKind,
   type ReachedVia,
   type StoredLevel,
   type ThingRef,
@@ -107,6 +111,13 @@ export interface PeopleHit {
   hasProduct?: boolean;
 }
 
+/** A group of the product as the search offers it. */
+export interface GroupHit {
+  /** `group:<product>:<name>:<organisation>[:<id>]` */
+  principal: string;
+  label: string;
+}
+
 /** The members of the contract first (13), then what it leaves open. */
 export interface AccessRoutesConfig extends Omit<AccessViewSources, "log"> {
   /** Session or machine door, with its gates. `null` = nobody is signed in. */
@@ -130,6 +141,12 @@ export interface AccessRoutesConfig extends Omit<AccessViewSources, "log"> {
    * may not know, sorts and cuts.
    */
   people?(question: { caller: Caller; q: string; limit: number }): Promise<readonly PeopleHit[]>;
+  /**
+   * The groups of the product whose name fits `q`, only those this caller may know. Asked when the
+   * search names a type whose `allowed` has `lab_group`, and never without a type. It gives names, no
+   * right: saving asks `checkLabGroups`, so a product hands in both.
+   */
+  labGroups?(question: { caller: Caller; q: string; limit: number; type: string }): Promise<readonly GroupHit[]>;
   /** The language of kinds and places in the answers. Default: `Accept-Language`, else English. */
   language?(request: Request): AccessLanguage | Promise<AccessLanguage>;
   /** 13.7. Without it the groups `service` and `offboarding` answer 404. */
@@ -162,10 +179,17 @@ export type AccessRoutes = Record<AccessRouteGroup | "all", RouteHandlers>;
 const RESERVED = ["trash", "consents", "people", "labels"];
 const PEOPLE_MAX = 20;
 const PEOPLE_TEXT_MAX = 100;
+/** So many of the places are kept for groups that fit: 20 persons called "Hr" would hide the group "HR". */
+const GROUPS_KEPT = 5;
 const LABELS_MAX = 100;
 const REASON_MAX = 500;
 const RANK: Readonly<Record<string, number>> = { see: 1, use: 2, change: 3, owner: 4 };
 const isLevel = (value: unknown): value is StoredLevel => value === "see" || value === "use" || value === "change";
+
+/** Does the search offer this kind? Without a type: every kind it knows. */
+type Offers = (kind: PrincipalKind) => boolean;
+const personsOf = (people: ReadonlyArray<{ userId: string; name: string; hasProduct: boolean }>): PeopleHit[] =>
+  people.map(({ userId, name, hasProduct }) => ({ principal: P.user(userId), label: name, hasProduct }));
 
 /** The body or the refusal a step ended with. */
 type Step<T> = T | Response;
@@ -450,14 +474,16 @@ export function createAccessRoutes(config: AccessRoutesConfig): AccessRoutes {
     const fits = hasOnly(body, ["expectedVersion"]) && (body.expectedVersion === undefined || isVersion(body.expectedVersion));
     if (!fits) return problem(400, "VALIDATION");
     const { expectedVersion } = body as { expectedVersion?: number };
-    const result = await transaction((tx) =>
-      writeAccess(tx, registry, {
+    const { result, kept } = await transaction(async (tx) => {
+      const written = await writeAccess(tx, registry, {
         ref, caller, now: now(), op: "trash", ...(expectedVersion === undefined ? {} : { expectedVersion }),
-      }),
-    );
+      });
+      return { result: written, kept: written.ok && (await keptAmong(tx, registry, ref.type, [ref.id])).has(ref.id) };
+    });
     if (!result.ok) return refusal(request, caller, ref, result);
     if (result.changed) onChanged();
-    const purgeAfter = result.purgeAfter?.toISOString() ?? null;
+    // The row keeps its date. What is never erased is promised no day (as in the list of the trash).
+    const purgeAfter = kept ? null : (result.purgeAfter?.toISOString() ?? null);
     return good({ version: result.version, purgeAfter } satisfies TrashAnswer);
   };
 
@@ -732,19 +758,59 @@ export function createAccessRoutes(config: AccessRoutesConfig): AccessRoutes {
   /* ----------------------------------------------------------------- people and labels */
 
   /** Persons and teams from the platform, in the name of the person who searches (24f.1). */
-  const fromPlatform = async (request: Request, caller: Caller, q: string): Promise<Step<PeopleHit[]>> => {
+  const fromPlatform = async (request: Request, caller: Caller, q: string, offers: Offers): Promise<Step<PeopleHit[]>> => {
     const token = await personal(request);
     if (token instanceof Response) return token;
-    const found = await platform.searchPeople(caller.organisationId, q, token);
+    const found = offers("user") ? await platform.searchPeople(caller.organisationId, q, token) : { ok: true as const, people: [] };
     if (!found.ok) return asPlatform(found);
+    if (!offers("team")) return personsOf(found.people);
     // An admin is not in every team he may share with. Everybody else brings his own along.
     const all = caller.principals.includes(P.orgAdmins(caller.organisationId));
     const teams = all ? await platform.teams(caller.organisationId, token) : (caller.context?.collections ?? []);
     const folded = (text: string): string => text.normalize("NFC").toLowerCase();
     return [
-      ...found.people.map(({ userId, name, hasProduct }) => ({ principal: P.user(userId), label: name, hasProduct })),
+      ...personsOf(found.people),
       ...teams.filter(({ name }) => folded(name).includes(folded(q))).map(({ id, name }) => ({ principal: P.team(id), label: name })),
     ];
+  };
+
+  /** The groups of the product that fit. Sorted out here: what is no group of this product and this organisation. */
+  const groupsOf = async (caller: Caller, q: string, type: string, language: AccessLanguage): Promise<PersonResult[]> => {
+    if (config.labGroups === undefined || allowedLevel(registry, type, "lab_group") === null) return [];
+    let hits: unknown;
+    try {
+      hits = await config.labGroups({ caller, q, limit: PEOPLE_MAX, type });
+      if (!Array.isArray(hits)) throw new TypeError("labGroups answered no list.");
+    } catch (error) {
+      rethrowSignal(error);
+      log({
+        level: "error",
+        code: "ACCESS_GROUPS_UNAVAILABLE",
+        message: "The groups of the product could not be searched.",
+        detail: { type, error: error instanceof Error ? error.name : "unknown" },
+      });
+      throw new AccessUnavailableError("The product did not name its groups.");
+    }
+    const groups = new Map<string, PersonResult>();
+    let dropped = 0;
+    for (const hit of hits as unknown[]) {
+      const { principal, label } = isRecord(hit) ? hit : {};
+      const parsed = parsePrincipal(principal);
+      const own = parsed?.kind === "lab_group" && parsed.productKey === registry.productKey && parsed.organisationId === caller.organisationId;
+      if (!own || typeof label !== "string" || label === "") dropped += 1;
+      else if (!groups.has(parsed.principal)) {
+        groups.set(parsed.principal, { principal: parsed.principal, kind: "lab_group", label, noProductAccess: false });
+      }
+    }
+    if (dropped > 0) {
+      log({
+        level: "error",
+        code: "ACCESS_GROUPS_DROPPED",
+        message: "The search left out what is no group of this product and this organisation.",
+        detail: { type, dropped },
+      });
+    }
+    return [...groups.values()].sort((a, b) => a.label.localeCompare(b.label, language));
   };
 
   const people = async ({ request }: RouteCall): Promise<Response> => {
@@ -752,16 +818,24 @@ export function createAccessRoutes(config: AccessRoutesConfig): AccessRoutes {
     if (caller instanceof Response) return caller;
     const stopped = await limit("people", caller, 60);
     if (stopped !== null) return stopped;
+    const { searchParams } = new URL(request.url);
+    const type = searchParams.get("type");
+    if (type !== null && !Object.prototype.hasOwnProperty.call(registry.types, type)) return problem(400, "VALIDATION");
+    const offers: Offers = (kind) => type === null || allowedLevel(registry, type, kind) !== null;
     // By whole characters: half an emoji cannot be sent on.
-    const q = [...(new URL(request.url).searchParams.get("q") ?? "").trim()].slice(0, PEOPLE_TEXT_MAX).join("");
+    const q = [...(searchParams.get("q") ?? "").trim()].slice(0, PEOPLE_TEXT_MAX).join("");
     if (q === "" || caller.principals.length === 0) return good({ results: [] });
     const language = await languageOf(request);
-    const hits = config.people === undefined ? await fromPlatform(request, caller, q) : await config.people({ caller, q, limit: PEOPLE_MAX });
+    const fromSource = (): Promise<Step<readonly PeopleHit[]>> =>
+      config.people === undefined ? fromPlatform(request, caller, q, offers) : config.people({ caller, q, limit: PEOPLE_MAX });
+    // Whoever has nothing this type takes is not asked. The platform gives no capabilities.
+    const gives: readonly PrincipalKind[] = config.people === undefined ? ["user", "team"] : ["user", "team", "cap"];
+    const hits = gives.some(offers) ? await fromSource() : [];
     if (hits instanceof Response) return hits;
     const results: PersonResult[] = [];
     for (const hit of hits) {
       const parsed = parsePrincipal(hit.principal);
-      if (parsed === null || !["user", "team", "cap"].includes(parsed.kind) || hit.label === "") continue;
+      if (parsed === null || !["user", "team", "cap"].includes(parsed.kind) || !offers(parsed.kind) || hit.label === "") continue;
       if (parsed.kind === "team" && !seesTeam(caller, parsed.id ?? "")) continue;
       results.push({
         principal: parsed.principal,
@@ -771,7 +845,7 @@ export function createAccessRoutes(config: AccessRoutesConfig): AccessRoutes {
         noProductAccess: parsed.kind === "user" && hit.hasProduct === false,
       });
     }
-    if (Object.values(COMPANY_WORDS).some((words) => words.toLowerCase().includes(q.toLowerCase()))) {
+    if (offers("org") && Object.values(COMPANY_WORDS).some((words) => words.toLowerCase().includes(q.toLowerCase()))) {
       results.push({
         principal: P.org(caller.organisationId),
         kind: "org",
@@ -785,7 +859,9 @@ export function createAccessRoutes(config: AccessRoutesConfig): AccessRoutes {
     const sorted = results
       .filter(({ principal }) => !known.has(principal) && known.add(principal))
       .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || a.label.localeCompare(b.label, language));
-    return good({ results: sorted.slice(0, PEOPLE_MAX) });
+    const groups = type === null ? [] : await groupsOf(caller, q, type, language);
+    const first = sorted.slice(0, PEOPLE_MAX - Math.min(groups.length, GROUPS_KEPT));
+    return good({ results: [...first, ...groups].slice(0, PEOPLE_MAX) });
   };
 
   const labels = async ({ request }: RouteCall): Promise<Response> => {

@@ -15,18 +15,19 @@ import { atRest, decodeEntry, levelOf } from "./levels";
 import { logCutList, membersReader } from "./members";
 import { entriesOfEvent, mayChangeList } from "./patch";
 import { parsePrincipal } from "./principals";
-import type {
-  AccessConsent,
-  AccessEventAction,
-  AccessNotice,
-  AccessNoticeSources,
-  AccessPlatformClient,
-  AccessRegistry,
-  EventVia,
-  Log,
-  SqlExecutor,
-  StoredLevel,
-  ThingRef,
+import {
+  AccessUsageError,
+  type AccessConsent,
+  type AccessEventAction,
+  type AccessNotice,
+  type AccessNoticeSources,
+  type AccessPlatformClient,
+  type AccessRegistry,
+  type EventVia,
+  type Log,
+  type SqlExecutor,
+  type StoredLevel,
+  type ThingRef,
 } from "./types";
 
 /** One row of `access_events`, as far as the deliverer and the messages need it. */
@@ -809,4 +810,70 @@ export async function recordAccessEvent(
 ): Promise<string> {
   const { action, actorUserId, via, before, after, now } = event;
   return insertAccessEvent(tx, ref, { action, actorUserId, via, before, after, now });
+}
+
+const WORD = /^[a-z_]{2,40}$/;
+/** A thing as the platform takes it. An id in any other form it would refuse, and the outbox would send it for ever (24z.16). */
+const TYPE_AND_ID = /^[a-z_]{2,40}\/[a-z0-9_-]{1,128}$/;
+export const isEventThing = (ref: Pick<ThingRef, "type" | "id">): boolean =>
+  typeof ref.id === "string" && TYPE_AND_ID.test(`${ref.type}/${ref.id}`);
+/** An agent of its own naming: visible characters without `@`, so no address and no name with a blank. */
+const AGENT_ID = /^[!-?A-~]{1,128}$/;
+
+/** One of the forms the platform takes, with nothing beside it. */
+function isEventVia(value: unknown): value is EventVia {
+  if (typeof value !== "object" || value === null) return false;
+  const { kind, id, cap, svc } = value as Record<string, unknown>;
+  const capability = (one: unknown): boolean => parsePrincipal(`cap:${String(one)}`) !== null;
+  switch (Object.keys(value).sort().join()) {
+    case "id,kind":
+      return kind === "agent" ? typeof id === "string" && AGENT_ID.test(id) : kind === "capability" && capability(id);
+    case "cap":
+      return capability(cap);
+    case "svc":
+      return parsePrincipal(`svc:${String(svc)}:00000000-0000-0000-0000-000000000000`) !== null;
+    default:
+      return false;
+  }
+}
+
+/**
+ * One line for data of people outside (24x.23, 24z.1): somebody read it, or an admin erased it. Same
+ * transaction as what it is about. `what` is one word for the kind, like `evidence`, and `count` how
+ * many. Never who it was about: everything that could be a name or an address throws, and so does an id
+ * with a capital letter, which the platform does not take. No message.
+ *
+ * The platform has to know the word `access.outsider_data`; until then it takes no such event.
+ */
+export async function recordOutsiderData(
+  tx: SqlExecutor,
+  ref: ThingRef,
+  event: {
+    did: "read" | "erased";
+    what: string;
+    count: number;
+    /** `null` = a job, nobody at all. */
+    actorUserId: string | null;
+    via?: EventVia;
+    now?: Date;
+  },
+): Promise<string> {
+  const { did, what, count, actorUserId, via, now } = event;
+  const fits =
+    isEventThing(ref) &&
+    (did === "read" || did === "erased") &&
+    typeof what === "string" &&
+    WORD.test(what) &&
+    Number.isSafeInteger(count) &&
+    count >= 0 &&
+    (actorUserId === null || (typeof actorUserId === "string" && isPersonId(actorUserId))) &&
+    (via === undefined || isEventVia(via));
+  if (!fits) {
+    // What was handed in is not repeated: it may be the very name that must not stand anywhere.
+    throw new AccessUsageError(
+      "OPERATION_NOT_ALLOWED",
+      "This line holds read or erased, one word (^[a-z_]{2,40}$), a whole number and ids, and nothing else.",
+    );
+  }
+  return insertAccessEvent(tx, ref, { action: "access.outsider_data", actorUserId, via, after: { did, what, count }, now });
 }

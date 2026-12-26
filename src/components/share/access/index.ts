@@ -16,6 +16,7 @@ export {
   type AccessEndpoint,
   type EmergencyEndpoint,
   type RequestInput,
+  type TypeSearchEndpoint,
 } from './endpoint';
 export {
   CouldNotOpen,

@@ -297,7 +297,7 @@ kit (`access-kit`), which calls every function as every kind of caller.
 | access 1 | `parityProblems(manifest, found, { requireAccess: true, registryTypes })` | a function has no `access`, or one of a wrong shape, or one its doors do not keep (`present` without `humanOnly`, a credential with a screen door) |
 | access 2 | the same | `effects` is not empty and level `see` is enough |
 | access 3 | `accessRouteProblems` with `readAccessRoutes` or the Express reader | a handler belongs to no function and is not in `src/server/access-exclusions.ts` |
-| access 4 | as 1 | a type is not in the registry, or a registry type has no function with level `see` (a public one does not count: its own people must see it too) |
+| access 4 | as 1 | a type is not in the registry, or a registry type has no function with level `see` (a public one does not count: its own people must see it too). Things made from several things that are no registry type are named in `derivedTypes`, with the same names as in `derived` of the leak suite. A name in both lists, one without a function with level `see`, and the level `own` or the kinds `company-thing` and `public` on such a name are problems |
 | access 5 | as 1 | a purge, transfer, share or request decision is not `humanOnly` |
 | access 6 | `accessEffectProblems` | a function reaches the AI door, the mail sender, the connections door or the notification door without `cost` or `outward` |
 | access 7 | as 1 | a writing function asks for reading scopes only, or for none |

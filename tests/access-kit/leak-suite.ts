@@ -44,20 +44,28 @@ import {
   type ThingRef,
 } from "./rule";
 import {
+  ALL_OPEN,
   C4_STATE,
   COMPANY_OF_ORG2,
   COMPANY_STATES,
+  OPEN_OF_ORG2,
   T2_ONLY,
   companyThing,
   containedStates,
+  derivedStates,
   entriesOf,
   isThere,
   leftovers,
+  listless,
+  sourcesOf,
   storeState,
   thingOf,
   topStates,
+  type DerivedRule,
+  type LeakDerived,
   type LeakWorld,
   type Placed,
+  type SourceState,
   type ThingState,
 } from "./world";
 
@@ -98,7 +106,14 @@ export interface LeakSuiteOptions {
   world: LeakWorld;
   skip?: ReadonlyArray<{ fn: string; reason: string }>;
   /** `import * as rule from "<the product's copy of platform-client>/core/access-list"`. */
-  rule: AccessRule;
+  rule: AccessRule & Partial<DerivedRule>;
+  /**
+   * Things made from several things (5.4), by the name the manifest uses: a report over several
+   * products. A name outside the registry has no owner and no list, and its level is the lowest on all
+   * sources, at most `change`. A type that declares `sources` has to be named here too: it is judged by
+   * its own list and its sources. The world makes them in `createDerived`.
+   */
+  derived?: Readonly<Record<string, LeakDerived>>;
   /** The groups the product computes itself, as it hands them to `principalsOf`. */
   labPrincipals?: LabPrincipals;
   adminLikeGroups?: readonly string[];
@@ -136,8 +151,11 @@ interface Answer {
   body: unknown;
   text: string;
 }
-/** `no step`: the level would do. `hidden`: like an unknown id. `closed`: refused before anything is looked up. */
-type Expected = "passes" | "too low" | "no step" | "hidden" | "closed";
+/**
+ * `no step`: the level would do. `hidden`: like an unknown id. `closed`: refused before anything is
+ * looked up. `erased`: he may read it, but nothing over an erased source goes out (24x.17).
+ */
+type Expected = "passes" | "too low" | "no step" | "hidden" | "closed" | "erased";
 type Asked = LeakFunction & { access: AccessRequirement };
 type ThingAccess = Extract<AccessRequirement, { kind: "thing" }>;
 type CompanyAccess = Extract<AccessRequirement, { kind: "company-thing" }>;
@@ -217,6 +235,9 @@ export function defineLeakSuite(options: LeakSuiteOptions): void {
 class Suite {
   readonly leaks: Leak[] = [];
   private readonly things: Placed[] = [];
+  /** Sources that are gone. Nobody asks for them, but what they held may still stand in an answer. */
+  private readonly erased: Placed[] = [];
+  private readonly derived: ReadonlyMap<string, LeakDerived>;
   private readonly actors: Actor[];
   private readonly cast: Cast;
   private readonly functions: Asked[];
@@ -230,6 +251,7 @@ class Suite {
 
   constructor(private readonly options: LeakSuiteOptions) {
     const { manifest, registry } = options;
+    this.derived = new Map(Object.entries(options.derived ?? {}));
     const left = new Set((options.skip ?? []).map((one) => one.fn));
     this.functions = Object.entries(manifest)
       .filter(([id, entry]) => entry.access !== undefined && unknownWord(entry.access) === null && !left.has(id))
@@ -307,12 +329,13 @@ class Suite {
   private checkOptions(): void {
     const { manifest, registry, skip = [], trash = [], read = {}, refuses = {}, exclusions = {} } = this.options;
     for (const [type, declared] of Object.entries(registry.types)) {
-      if (declared.sources === undefined) continue;
+      if (declared.sources === undefined || this.derived.has(type)) continue;
       throw new Error(
         `access-kit: the leak suite cannot judge "${type}", which is made from sources: it knows no level on the sources. ` +
-          "Hand in a registry without this type, leave its functions out with `skip`, and test them in the product.",
+          "Name it in `derived`, or hand in a registry without this type, leave its functions out with `skip`, and test them in the product.",
       );
     }
+    this.checkDerived();
     for (const type of this.single) {
       const { parent } = typeOf(registry, type);
       if (parent?.required !== true) continue;
@@ -348,10 +371,48 @@ class Suite {
       const named = "type" in access ? [access.type] : [];
       const about = askedAbout(access);
       const also = access.kind === "thing" ? (access.also ?? []) : about === null ? [] : [about];
-      for (const type of [...named, ...also.map((one) => one.type)]) typeOf(registry, type);
-      if (access.kind === "list" && about !== null && typeOf(registry, access.type).parent?.type !== about.type) {
+      for (const type of [...named, ...also.map((one) => one.type)]) if (!this.derived.has(type)) typeOf(registry, type);
+      if (access.kind === "thing" && access.level === "own" && this.isListless(access.type)) {
+        this.report("setup", id, `asks for the owner of a ${access.type}, which nobody owns.`);
+      }
+      const onTrash = about?.type ?? ("type" in access ? access.type : "");
+      if (trash.includes(id) && this.isListless(onTrash)) {
+        this.report("setup", id, `works on the trash, but a ${onTrash} is never in one.`);
+      }
+      const madeOf = (type: string, of: string) => this.derived.get(type)?.from === of;
+      if (access.kind === "list" && about !== null && !madeOf(access.type, about.type) && !madeOf(about.type, access.type) && (this.isListless(access.type) || typeOf(registry, access.type).parent?.type !== about.type)) {
         this.report("setup", id, `lists ${access.type} inside ${about.type}, but by the registry no ${access.type} lies in one.`);
       }
+    }
+  }
+
+  /** Is it made from others and no type of the registry? */
+  private isListless(type: string): boolean {
+    return this.derived.has(type) && !Object.prototype.hasOwnProperty.call(this.options.registry.types, type);
+  }
+
+  /** What the option `derived` promises, before anything is written. */
+  private checkDerived(): void {
+    const { manifest, registry, rule, world } = this.options;
+    const wrong = (text: string) => new Error(`access-kit: ${text}`);
+    for (const [name, { from, frozen }] of this.derived) {
+      const source = typeOf(registry, from);
+      if (source.sources !== undefined) throw wrong(`the sources of "${name}" are made from others themselves. The suite judges one step only.`);
+      if (this.single.has(from)) throw wrong(`"${name}" cannot be made from several things: by the manifest a company has only one "${from}".`);
+      if (world.createDerived === undefined) throw wrong(`world.createDerived is missing, so there is no "${name}" to ask for.`);
+      if (frozen === true && world.purgeSource === undefined) throw wrong(`world.purgeSource is missing, so the frozen list of "${name}" cannot be tested.`);
+      if (this.isListless(name)) {
+        if (rule.levelOnAll === undefined) throw wrong("the rule handed in has no levelOnAll. Hand in the whole module of the access lists.");
+      } else {
+        const own = typeOf(registry, name);
+        if (own.sources === undefined) throw wrong(`derived names "${name}", which has a list of its own and declares no sources.`);
+        if (this.single.has(name) || own.parent?.required === true) throw wrong(`"${name}" always lies in another thing or is the only one of its company. The suite cannot place it.`);
+        if (frozen === true) throw wrong(`frozen does not fit "${name}": a type that declares sources has no place for the list of one that is gone.`);
+      }
+      const used = Object.values(manifest).some(
+        ({ access }) => access !== undefined && (("type" in access && access.type === name) || askedAbout(access)?.type === name),
+      );
+      if (!used) this.report("setup", null, `derived names "${name}", but no function asks for one.`);
     }
   }
 
@@ -432,6 +493,7 @@ class Suite {
         await this.onlyOnes(type);
         continue;
       }
+      if (this.derived.has(type)) continue;
       const states = topStates(registry.productKey, declared.usable, declared.heldColumn !== undefined);
       const { parent } = declared;
       if (parent === undefined || !parent.required) {
@@ -459,6 +521,93 @@ class Suite {
         this.things.push(await this.place(type, name, one.own ?? this.inheriting(parentThing), parentThing));
       }
     }
+    for (const name of this.derived.keys()) await this.placeDerived(name);
+  }
+
+  private async placeDerived(name: string): Promise<void> {
+    const { registry, world } = this.options;
+    const { from, frozen } = this.derived.get(name) as LeakDerived;
+    const source = typeOf(registry, from);
+    const states = derivedStates({
+      usable: source.usable,
+      rests: source.heldColumn !== undefined,
+      erases: world.purgeSource !== undefined,
+      frozen: frozen === true,
+    });
+    const own = this.isListless(name) ? undefined : typeOf(registry, name);
+    const mine = own === undefined ? {} : topStates(registry.productKey, own.usable, own.heldColumn !== undefined);
+    // Every state of the sources, below a list of its own that would let the whole company in.
+    for (const [state, { organisationId, sources }] of Object.entries(states)) {
+      const given = own === undefined ? listless(organisationId) : mine[organisationId === ORG2 ? "company of organisation 2" : "company, may change"];
+      const placed: Placed[] = [];
+      for (const one of sources) placed.push(await this.sourceIn(from, one));
+      const made = await this.makeFrom(name, state, given as ThingState, placed);
+      const gone: Placed[] = [];
+      for (const [index, one] of sources.entries()) {
+        if (one.erased === true && (await this.erase(placed[index] as Placed, frozen === true))) gone.push(placed[index] as Placed);
+      }
+      this.erased.push(...gone);
+      if (gone.length === sources.filter((one) => one.erased === true).length) this.things.push(made);
+    }
+    // And every state of its own list, above sources everybody in the company may change.
+    for (const [state, given] of Object.entries(mine)) {
+      // Such a type is never public (24h.3), and the registry takes no such entry.
+      if (given.entries.some((entry) => entry.principal === "public")) continue;
+      const open = await this.sourceIn(from, { state: given.organisationId === ORG2 ? "company of organisation 2" : "company, may change" });
+      this.things.push(await this.makeFrom(name, state, given, [open]));
+    }
+  }
+
+  /** A thing in this state to make others from. One that is erased later belongs to nobody else. */
+  private async sourceIn(type: string, { state, second, erased }: SourceState): Promise<Placed> {
+    const { registry } = this.options;
+    const label = `${state}${second === true ? " (a second one)" : ""}${erased === true ? " (erased later)" : ""}`;
+    const known = erased === true ? undefined : this.things.find((one) => one.ref.type === type && one.state === label);
+    if (known !== undefined) return known;
+    const declared = typeOf(registry, type);
+    const given = topStates(registry.productKey, declared.usable, declared.heldColumn !== undefined)[state] as ThingState;
+    const above = declared.parent?.required === true ? await this.roomIn(declared.parent.type, given.organisationId) : null;
+    const placed = await this.place(type, label, given, above);
+    if (erased !== true) this.things.push(placed);
+    return placed;
+  }
+
+  /** A container that hides nothing, for a source that cannot stand alone. */
+  private async roomIn(type: string, organisationId: string): Promise<Placed> {
+    if (this.single.has(type)) return (await this.onlyOnes(type))[organisationId === ORG2 ? 1 : 0];
+    if (typeOf(this.options.registry, type).parent?.required === true) {
+      throw new Error(`access-kit: ${type} cannot stand alone, so nothing can be made from what lies in it.`);
+    }
+    return this.sourceIn(type, { state: organisationId === ORG2 ? "company of organisation 2" : "company, may change" });
+  }
+
+  private async makeFrom(name: string, state: string, given: ThingState, sources: readonly Placed[]): Promise<Placed> {
+    const { world, rule, registry } = this.options;
+    const { organisationId } = given;
+    const made = await world.createDerived?.(name, sources.map((one) => one.ref), organisationId);
+    if (made === undefined) throw new Error(`access-kit: world.createDerived made no ${name}.`);
+    const { id, marker } = typeof made === "string" ? { id: made, marker: "" } : made;
+    if (typeof made !== "string" && marker.length < 8) throw new Error(`access-kit: the marker of a ${name} is too short to be found in an answer.`);
+    const ref: ThingRef = { type: name, id, organisationId };
+    const none = this.isListless(name);
+    if (!none) await world.database(organisationId)((tx) => storeState(tx, rule, registry, ref, given));
+    return { ref, marker, state, given, parent: null, sources, ...(none ? { listless: true as const } : {}) };
+  }
+
+  /** Into the trash, and from there for good. From then on only the list it had says something. */
+  private async erase(placed: Placed, frozen: boolean): Promise<boolean> {
+    const { world, rule, registry } = this.options;
+    const { ref, given } = placed;
+    const database = world.database(ref.organisationId);
+    await database((tx) => storeState(tx, rule, registry, ref, { ...given, deleted: true, deletedBy: given.ownerUserId }));
+    await world.purgeSource?.(ref);
+    if (await database((tx) => isThere(tx, registry, ref))) {
+      const says = `world.purgeSource left the row of a ${ref.type}, so nothing over an erased source was tested.`;
+      if (!this.leaks.some((leak) => leak.message === says)) this.report("setup", null, says);
+      return false;
+    }
+    Object.assign(placed, { erased: frozen ? "frozen" : "hides", parent: null, given: { ...given, parent: null } });
+    return true;
   }
 
   private inheriting(parent: Placed): ThingState {
@@ -498,6 +647,7 @@ class Suite {
         actor.name,
         await callerOf(rule, this.cast, actor, {
           productKey: registry.productKey,
+          groupsWithoutPerson: registry.groupsWithoutPerson,
           labPrincipals,
           adminLikeGroups,
           oldSightWithoutPerson,
@@ -523,21 +673,28 @@ class Suite {
 
   private level(actor: Actor, placed: Placed): Level | null {
     const caller = this.caller(actor);
-    if (caller === null) return null;
+    if (caller === null || placed.erased === "hides") return null;
     const { rule } = this.options;
+    if (placed.listless === true) {
+      if (placed.ref.organisationId !== actor.organisationId) return null;
+      const lowest = rule.levelOnAll?.(sourcesOf(rule, placed.sources ?? []), actor.organisationId, caller) ?? null;
+      // Who owns every source still owns nothing that is made from them.
+      return lowest === "owner" ? "change" : lowest;
+    }
     const parent = placed.parent === null ? null : thingOf(rule, placed.parent);
     return rule.levelOf(thingOf(rule, placed), actor.organisationId, caller, parent);
   }
 
   private inTrash(actor: Actor, placed: Placed): boolean {
     const caller = this.caller(actor);
-    if (caller === null) return false;
+    if (caller === null || placed.listless === true) return false;
     const { rule } = this.options;
     const parent = placed.parent === null ? null : thingOf(rule, placed.parent);
     return rule.inTrashView(thingOf(rule, placed), actor.organisationId, caller, parent);
   }
 
   private isPublic(placed: Placed, level: "see" | "use"): boolean {
+    if (placed.listless === true) return false;
     const { rule } = this.options;
     const parent = placed.parent === null ? null : thingOf(rule, placed.parent);
     const entries = entriesOf(placed.given.inherits && placed.parent !== null ? placed.parent.given : placed.given);
@@ -598,16 +755,18 @@ class Suite {
   /** By the rule, also of a thing in the trash, where nobody has a level. */
   private owns(actor: Actor, placed: Placed): boolean {
     const caller = this.caller(actor);
-    if (caller === null) return false;
+    if (caller === null || placed.listless === true) return false;
     const { rule } = this.options;
     const kept = (one: Placed) => ({ ...thingOf(rule, one), deletedAt: null });
     return rule.levelOf(kept(placed), actor.organisationId, caller, placed.parent === null ? null : kept(placed.parent)) === "owner";
   }
 
-  /** The person at the screen in organisation 1 who passes the step: Anna where the owner does. */
+  /** The person at the screen in organisation 1 who passes the step: Anna where an owner does. */
   private holder(fn: LeakFunction): Actor | undefined {
     const step = fn.access === undefined ? null : stepOf(fn.access);
-    if (step === null || step.needs === "owner-or-product-admin") return this.actors[0];
+    const about = fn.access === undefined ? null : askedAbout(fn.access);
+    const owned = about === null || !this.isListless(about.type);
+    if (step === null || (step.needs === "owner-or-product-admin" && owned)) return this.actors[0];
     return this.actors.find((actor) => actor.organisationId === ORG1 && this.atScreen(actor) && this.hasStep(fn, actor, null));
   }
 
@@ -629,6 +788,8 @@ class Suite {
   /** The answer about the thing the function is asked for. `expected` alone is for the things in a list. */
   private verdict(fn: LeakFunction, actor: Actor, placed: Placed, needed: MinLevel): Expected {
     const byLevel = this.expected(fn, actor, placed, needed);
+    const outward = (fn.effects ?? []).includes("outward") && placed.sources?.some((one) => one.erased === "frozen") === true;
+    if (outward && (byLevel === "passes" || byLevel === "too low")) return "erased";
     return byLevel === "passes" && !this.hasStep(fn, actor, placed) ? "no step" : byLevel;
   }
 
@@ -658,7 +819,8 @@ class Suite {
   }
 
   private open(also: AccessAlso, organisationId: string): Placed | undefined {
-    const name = organisationId === ORG2 ? "company of organisation 2" : "company, may change";
+    const other = organisationId === ORG2;
+    const name = this.isListless(also.type) ? (other ? OPEN_OF_ORG2 : ALL_OPEN) : other ? "company of organisation 2" : "company, may change";
     return this.things.find((one) => one.ref.type === also.type && one.state.startsWith(name));
   }
 
@@ -703,6 +865,13 @@ class Suite {
       if (!passes(answer)) this.report(check, fn.id, `${what} and may (needs ${needed}), but gets ${answer.status}.`);
       return;
     }
+    if (expected === "erased") {
+      if (answer.status < 400 || answer.status >= 500) {
+        const from = this.derived.get(placed.ref.type)?.from ?? "source";
+        this.report(check, fn.id, `${what}, but nothing over an erased ${from} may go out: expected a refusal, got ${answer.status}.`);
+      }
+      return;
+    }
     if (expected === "too low") {
       if (answer.status !== 403) {
         this.report(check, fn.id, `${what} with too low a level (needs ${needed}): expected 403, got ${answer.status}.`);
@@ -741,7 +910,7 @@ class Suite {
     const names = new Set<string>(actor.userId === null ? [] : [actor.userId]);
     // A credential function loads no thing, so none may stand in its answer, not even one the key may see.
     const noThing = fn.access?.kind === "credential";
-    for (const placed of this.things) {
+    for (const placed of [...this.things, ...this.erased]) {
       const level = this.level(actor, placed);
       const visible =
         !noThing &&
@@ -756,7 +925,7 @@ class Suite {
         }
         continue;
       }
-      const found = holds(text, placed.ref.id) ? "the id" : text.includes(placed.marker) ? "the content" : null;
+      const found = holds(text, placed.ref.id) ? "the id" : placed.marker !== "" && text.includes(placed.marker) ? "the content" : null;
       if (found === null) continue;
       const other = placed.ref.organisationId !== actor.organisationId;
       this.report(
@@ -833,12 +1002,18 @@ class Suite {
     return this.things.filter((placed) => placed.ref.type === type);
   }
 
+  /** Does it lie in the other one, or is one of the two made from the other? */
+  private liesIn(placed: Placed, other: Placed): boolean {
+    return placed.parent === other || placed.sources?.includes(other) === true || other.sources?.includes(placed) === true;
+  }
+
   /** Can the suite read this list at all? Asked by the one who sees most. */
   private async readable(fn: LeakFunction, access: Extract<AccessRequirement, { kind: "list" }>): Promise<void> {
     const anna = this.holder(fn) ?? (this.actors[0] as Actor);
     // The one thing of a company has states in which nobody but its place sees it.
     if (this.single.has(access.type) && this.ofType(access.type).every((one) => this.level(anna, one) === null)) return;
-    const full = access.inside === undefined ? undefined : this.ofType(access.type).find((one) => one.parent !== null && this.level(anna, one) !== null && this.level(anna, one.parent) !== null)?.parent;
+    const shown = (type: string) => this.ofType(type).filter((one) => this.level(anna, one) !== null);
+    const full = access.inside === undefined ? undefined : shown(access.inside.type).find((outer) => shown(access.type).some((one) => this.liesIn(one, outer)));
     const answer = await this.call(fn, anna, this.params(fn, anna, access.inside?.type ?? "", full?.ref.id ?? ""));
     if (!passes(answer)) return;
     const seen = this.readBody(fn, access.type, answer);
@@ -897,7 +1072,7 @@ class Suite {
     await this.judge(fn, actor, parent, inside.level, answer);
     if (!passes(answer) || this.verdict(fn, actor, parent, inside.level) !== "passes") return;
     const mine = this.ofType(access.type).filter(
-      (placed) => placed.parent === parent && this.expected(fn, actor, placed, access.level) === "passes",
+      (placed) => this.liesIn(placed, parent) && this.expected(fn, actor, placed, access.level) === "passes",
     );
     this.compareList(fn, access, actor, answer, mine, parent);
   }
@@ -921,7 +1096,7 @@ class Suite {
         this.report(this.checkOf(fn, actor, placed), fn.id, `${actor.name} does not get "${placed.state}"${where}, but may.`);
       }
       for (const placed of extra) {
-        const why = parent !== undefined && placed.parent !== parent ? "which lies in another one" : `but may not (needs ${access.level})`;
+        const why = parent !== undefined && !this.liesIn(placed, parent) ? "which lies in another one" : `but may not (needs ${access.level})`;
         this.report(this.checkOf(fn, actor, placed), fn.id, `${actor.name} gets "${placed.state}"${where}, ${why}.`);
       }
     }
@@ -1153,8 +1328,18 @@ class Suite {
 
   private async fresh(type: string, patch: Partial<ThingState>, name: string): Promise<Placed> {
     const { registry } = this.options;
-    const { parent } = typeOf(registry, type);
     const own = topStates(registry.productKey, true)["private to Anna"] as ThingState;
+    const from = this.derived.get(type)?.from;
+    if (from !== undefined) {
+      // Without a list of its own the state is that of every source. With one the sources say yes to all.
+      const none = this.isListless(type);
+      const open = topStates(registry.productKey, true)["company, may change"] as ThingState;
+      const sources = [await this.fresh(from, none ? patch : open, `${name}, first source`), await this.fresh(from, none ? patch : open, `${name}, second source`)];
+      const made = await this.makeFrom(type, name, none ? listless(ORG1) : { ...own, ...patch }, sources);
+      this.things.push(made);
+      return made;
+    }
+    const { parent } = typeOf(registry, type);
     if (this.single.has(type)) return this.restate(type, name, { ...own, ...patch });
     const single = parent !== undefined && this.single.has(parent.type);
     const above =

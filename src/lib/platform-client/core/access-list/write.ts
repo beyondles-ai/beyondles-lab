@@ -45,11 +45,13 @@ import {
   idParam,
   isPersonId,
   isUuid,
+  keptAmong,
   loadEntries,
   loadThing,
   loadThings,
   loadWaiting,
   lockThing,
+  personalAmong,
   type LoadedThing,
 } from "./executor";
 import { quoteIdentifier } from "./filters";
@@ -1496,9 +1498,7 @@ async function mayPurge(
       return refuse(409, "RETENTION_MISSING");
     }
   }
-  if (retention === "keep" || children.some((child) => child.declared.retention === "keep")) {
-    return refuse(409, "MUST_KEEP");
-  }
+  if ((await keptAmong(at.tx, at.registry, ref.type, [ref.id])).has(ref.id)) return refuse(409, "MUST_KEEP");
   // Whose a contained thing is does not depend on whose list it takes over (10.3: the owner stays).
   // Only one that names nobody belongs to the container's owner.
   const others = children.filter(
@@ -1896,7 +1896,10 @@ async function offboard(at: Locked, input: Op<"offboard">): Promise<WriteAccessR
     case "lock": {
       if (thing.ownerUserId !== leaver) return CONFLICT();
       if (thing.lockedAt !== null) return done(at, thing.accessVersion, false);
-      const erasable = declared.retention !== undefined && declared.retention !== "keep";
+      // Of a kept type only the person's own outside account is ever locked. Without a date it would stay (24z.16).
+      const erasable =
+        declared.retention !== undefined &&
+        (declared.retention !== "keep" || (await personalAmong(tx, declared, [ref.id])).has(ref.id));
       const version = await store(at, {
         marks: {
           deletedAt: thing.deletedAt,
@@ -2471,7 +2474,8 @@ export async function reconcileAccess(input: ReconcileAccessInput): Promise<Reco
     }
     result.orphansDeleted += await input.transaction((tx) => deleteOrphans(tx, declared));
   }
-  if (result.repaired.length > 0 || result.ownerProblems.length > 0) {
+  const machineManaged = result.machineManaged ?? [];
+  if (result.repaired.length > 0 || result.ownerProblems.length > 0 || machineManaged.length > 0) {
     const log = input.log ?? ((entry) => console.error(`[access] ${entry.code} ${entry.message}`, entry.detail ?? {}));
     if (result.repaired.length > 0) {
       log({
@@ -2487,6 +2491,14 @@ export async function reconcileAccess(input: ReconcileAccessInput): Promise<Reco
         code: "ACCESS_OWNER_RULE",
         message: `${result.ownerProblems.length} things break the one-owner rule.`,
         detail: { count: result.ownerProblems.length, things: result.ownerProblems },
+      });
+    }
+    if (machineManaged.length > 0) {
+      log({
+        level: "error",
+        code: "ACCESS_MACHINE_MANAGES",
+        message: `${machineManaged.length} things are managed by a group that keys and runs carry. Hand them over to a person or to another group.`,
+        detail: { count: machineManaged.length, things: machineManaged },
       });
     }
   }
@@ -2566,6 +2578,7 @@ async function reconcileBatch(
     const managedBy = row.managed || null;
     // Not a person: the clearing list of the migration. It has no key and gets none (19.1).
     if (owner !== null && !isPersonId(owner)) continue;
+    if (isGroupWithoutPerson(registry, managedBy)) (result.machineManaged ??= []).push({ type: declared.name, id: row.id });
     if (owner === null && managedBy === null && its.length === 0 && row.keys.length === 0 && !row.inherits) continue;
     const inside = row.inherits && row.parent !== null && owner === null && managedBy === null;
     if ((owner !== null) === (managedBy !== null) && !inside) {

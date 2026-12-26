@@ -210,6 +210,15 @@
       "title": "Share \"{title}\"",
       "viewerTitle": "Access to \"{title}\"",
       "search": "Add a name, a team or the whole company",
+      "searchFor": {
+        "add": "Add {what}",
+        "or": "{first} or {last}",
+        "user": "a name",
+        "team": "a team",
+        "lab_group": "a role",
+        "org": "the whole company",
+        "nothing": "Add to the list"
+      },
       "searching": "Searching …",
       "found": "{n, plural, one {# result} other {# results}}",
       "nobodyFound": "Nobody found. You can only share with people in your organisation.",
@@ -373,6 +382,11 @@
         "children": "{n, plural, one {# thing in here has its own access.} other {# things in here have their own access.}}",
         "badge": "Own access"
       },
+      "container": {
+        "works": "{container} works with this",
+        "passesOn": "{container} can then pass on what is in here to everyone who has access there.",
+        "unnamed": "The place above"
+      },
       "transferHeading": "New owner",
       "transferSearch": "Who should own this?",
       "transfer": "Make {name} the owner? You keep \"Can change\". Only {name} can undo this.",
@@ -433,6 +447,7 @@
         "deleted": "Deleted on {date}",
         "deletedBy": "Deleted by {name} on {date}",
         "purgeOn": "Will be deleted for good on {date}",
+        "kept": "This is kept and will not be deleted for good.",
         "waits": "Waiting for {owner}",
         "waitsForYou": "Stays here until you decide.",
         "schedule": "Delete in 30 days",

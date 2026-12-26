@@ -3,7 +3,7 @@
  * beside its tests and imports it from there; its application code never does.
  */
 export { LEAK_CHECKS, defineLeakSuite, runLeakSuite, type Leak, type LeakCheck, type LeakSuiteOptions, type TestRunner } from "./leak-suite";
-export { storeState, type LeakWorld, type StateConsent, type ThingState } from "./world";
+export { storeState, type DerivedRule, type LeakDerived, type LeakWorld, type StateConsent, type ThingState } from "./world";
 export { ORG1, ORG2 } from "./actors";
 export type { Actor, Cast, CastPerson, CastTeam, MachineKind, SignIn } from "./actors";
 export type { AccessRaise, AccessRequirement, AccessRule, AccessStep, BrainOfList, LeakFunction, Manifest, SqlExecutor, ThingRef } from "./rule";
@@ -41,6 +41,8 @@ export {
   type OwnerBefore,
 } from "./migrate";
 export { nothingToMove, nothingToMoveFile, type NothingToMove, type NothingToMoveOptions, type TableCount } from "./nothing-to-move";
+export { changedSince, outsidersFile, type ChangedSinceOptions, type OutsiderDoor, type OutsidersFile } from "./changed-since";
+export { checkLines, type CheckLinesResult, type Line, type LinesFile } from "./check-lines";
 export {
   importSlots,
   writeSlotFile,
@@ -49,5 +51,5 @@ export {
   type SlotFile,
   type SlotItem,
 } from "./import-slots";
-export { SEED_PEOPLE, SEED_TEAM, measure, seed, type Measured, type SeedOptions } from "./seed";
+export { SEED_PEOPLE, SEED_TEAM, measure, seed, type Measured, type SeedDerived, type SeedDerivedRow, type SeedOptions } from "./seed";
 export { USAGE, runAccessKit, type AccessKitConfig } from "./cli";

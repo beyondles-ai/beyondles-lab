@@ -210,6 +210,15 @@
       "title": "„{title}“ teilen",
       "viewerTitle": "Zugriff auf „{title}“",
       "search": "Name, Team oder ganze Firma hinzufügen",
+      "searchFor": {
+        "add": "{what} hinzufügen",
+        "or": "{first} oder {last}",
+        "user": "Name",
+        "team": "Team",
+        "lab_group": "Rolle",
+        "org": "ganze Firma",
+        "nothing": "Zur Liste hinzufügen"
+      },
       "searching": "Suche läuft …",
       "found": "{n, plural, one {# Treffer} other {# Treffer}}",
       "nobodyFound": "Niemand gefunden. Sie können nur mit Personen aus Ihrer Organisation teilen.",
@@ -373,6 +382,11 @@
         "children": "{n, plural, one {# Ding hier drin hat eigene Freigaben.} other {# Dinge hier drin haben eigene Freigaben.}}",
         "badge": "Eigene Freigaben"
       },
+      "container": {
+        "works": "{container} arbeitet hiermit",
+        "passesOn": "{container} kann Inhalte von hier dann an alle weitergeben, die dort Zugriff haben.",
+        "unnamed": "Der Ort darüber"
+      },
       "transferHeading": "Neuer Besitzer",
       "transferSearch": "Wem soll das gehören?",
       "transfer": "{name} zum Besitzer machen? Sie behalten „Kann ändern“. Nur {name} kann das rückgängig machen.",
@@ -433,6 +447,7 @@
         "deleted": "Gelöscht am {date}",
         "deletedBy": "Gelöscht von {name} am {date}",
         "purgeOn": "Wird am {date} endgültig gelöscht",
+        "kept": "Wird aufbewahrt und nicht endgültig gelöscht.",
         "waits": "Wartet auf {owner}",
         "waitsForYou": "Bleibt hier, bis Sie entscheiden.",
         "schedule": "In 30 Tagen löschen",

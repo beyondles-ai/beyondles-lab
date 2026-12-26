@@ -18,14 +18,14 @@ import {
   usingPrincipal,
 } from "./consents";
 import { checkConsents, consentPlace, type ItemOwner } from "./consent-service";
-import { isUuid, loadEntries, loadThing, loadThings, loadWaiting, type LoadedThing } from "./executor";
+import { isUuid, keptAmong, loadEntries, loadThing, loadThings, loadWaiting, titlesFrom, type LoadedThing } from "./executor";
 import { quoteIdentifier, sqlAccess } from "./filters";
 import { asReleased, atRest, canPurge, canRestore, decodeEntry, inTrashView, levelOf, levelOfOwn } from "./levels";
 import { countPeople, each, logCutList, membersReader, type PeopleCount } from "./members";
 import { checkRefusal, containerOf, gainedThroughParent, holdsBack, mayChangeList, planAccessChange, releasedPair, unconfirmed, warningName } from "./patch";
 import { recheckPendingEntries } from "./pending";
 import { P, parsePrincipal } from "./principals";
-import { allowedLevel, levelsOffered, typeOf } from "./registry";
+import { allowedLevel, kindsOffered, levelsOffered, typeOf } from "./registry";
 import { resendCircle, sendCircle } from "./run-circle";
 import {
   AccessUnavailableError,
@@ -315,6 +315,12 @@ function productOf(usedBy: string): string | null {
   return parsed?.kind === "cap" ? "horaizon" : parsed?.kind === "thing" ? parsed.productKey : null;
 }
 
+/** Whether this reader sees a thing: the question a title depends on. `null` = nobody reads. */
+const seenBy =
+  (organisationId: string, reader: Caller | null) =>
+  ({ thing, parent }: LoadedThing): boolean =>
+    reader !== null && levelOf(thing, organisationId, reader, parent) !== null;
+
 async function loadUsing(
   tx: SqlExecutor,
   registry: AccessRegistry,
@@ -326,7 +332,7 @@ async function loadUsing(
   for (const name of usedBy) {
     const ref = ownRef(registry, name);
     if (ref === null) continue;
-    const loaded = await loadThing(tx, registry, { ...ref, organisationId }, { title: true });
+    const loaded = await loadThing(tx, registry, { ...ref, organisationId }, { title: seenBy(organisationId, reader) });
     if (loaded === null) continue;
     const { thing, parent } = loaded;
     const above = thing.inherits && parent !== null ? parent : null;
@@ -419,7 +425,7 @@ export async function loadDialogFacts(
 ): Promise<DialogFacts | null> {
   const { registry } = sources;
   if (!knows(registry, ref.type)) return null;
-  const loaded = await loadThing(tx, registry, ref, { title: true });
+  const loaded = await loadThing(tx, registry, ref, { title: seenBy(ref.organisationId, caller) });
   if (loaded === null) return null;
   const { thing, parent } = loaded;
   const org = ref.organisationId;
@@ -441,7 +447,7 @@ export async function loadDialogFacts(
   const mine = (used ?? []).filter((item) => item.product === registry.productKey && knows(registry, item.type));
   const ownUsed: NonNullable<DialogFacts["full"]>["ownUsed"] = new Map();
   for (const item of mine) {
-    const one = await loadThing(tx, registry, { type: item.type, id: item.id, organisationId: org }, { title: true });
+    const one = await loadThing(tx, registry, { type: item.type, id: item.id, organisationId: org }, { title: seenBy(org, caller) });
     if (one === null) continue;
     const visible = levelOf(one.thing, org, caller, one.parent) !== null;
     ownUsed.set(refKey(item), { title: visible ? one.title : null, owner: ownerBehind(one) });
@@ -639,6 +645,7 @@ async function bodyOf(
   const view = (row: Row): AccessEntryView => entryView(row, facts, names, notes, edits, labelOf(row.principal));
   const container = containerOf(registry, thing, above);
   const { parent: contained, transferable } = typeOf(registry, ref.type);
+  const kinds = kindsOffered(registry, ref.type);
   return {
     ...base(names),
     myLevel: level as "change" | "owner",
@@ -659,6 +666,7 @@ async function bodyOf(
         : shown.filter((row) => row.from === "own" && (beyond.get(row.principal) ?? 0) < RANK[row.level]).map(view),
     childrenWithOwnAccess: full.childrenWithOwnAccess,
     levelsOffered: levelsOffered(registry, ref.type),
+    ...(kinds === null ? {} : { kindsOffered: kinds }),
     orgSharingAllowed: mayShareWithCompany(caller),
     usedIn: users === null ? { unavailable: true } : users.usedIn,
     usedThings: usedThings.view(names),
@@ -1136,7 +1144,7 @@ async function loadPlanFacts(
 ): Promise<PlanFacts | null> {
   const { registry } = sources;
   if (!knows(registry, ref.type)) return null;
-  const loaded = await loadThing(tx, registry, ref, { title: true });
+  const loaded = await loadThing(tx, registry, ref, { title: seenBy(ref.organisationId, caller) });
   if (loaded === null) return null;
   const { thing, parent } = loaded;
   const onlyEntries = { slotOrKind: ENTRY_CONSENT };
@@ -1577,7 +1585,7 @@ export async function previewBody(
   await sources.transaction(async (tx) => {
     for (const one of refs) {
       if (one === undefined || one.product !== registry.productKey || !knows(registry, one.type) || own.has(refKey(one))) continue;
-      const loaded = await loadThing(tx, registry, { type: one.type, id: one.id, organisationId: ref.organisationId }, { title: true });
+      const loaded = await loadThing(tx, registry, { type: one.type, id: one.id, organisationId: ref.organisationId }, { title: seenBy(ref.organisationId, reader.caller) });
       if (loaded === null) continue;
       const visible = levelOf(loaded.thing, ref.organisationId, reader.caller, loaded.parent) !== null;
       own.set(refKey(one), { title: visible ? loaded.title : null, owner: ownerBehind(loaded) });
@@ -1678,13 +1686,25 @@ export async function trashPage(
       const ids = page.filter((row) => row.type === type).map((row) => row.id);
       for (const [id, loaded] of await loadThings(tx, registry, type, org, ids)) things.set(refKey({ type, id }), loaded);
     }
-    return { page, things, more: rows.length > TRASH_PAGE };
+    const shown = page.flatMap((row) => {
+      const loaded = things.get(refKey(row));
+      // The rule once more, on the row itself.
+      return loaded !== undefined && inTrashView(loaded.thing, org, caller, loaded.parent) ? [{ row, loaded }] : [];
+    });
+    // Asked only for what this person sees, once for each type.
+    for (const type of types.filter(({ titlesOf }) => titlesOf !== undefined)) {
+      const own = shown.filter(({ row }) => row.type === type.name).map(({ row }) => row);
+      const titles = await titlesFrom(tx, type, own.map((row) => row.id));
+      for (const row of own) row.title = titles.get(row.id) ?? null;
+    }
+    const kept = new Set<string>();
+    for (const type of unique(shown.map(({ row }) => row.type))) {
+      const ids = shown.filter(({ row }) => row.type === type).map(({ row }) => row.id);
+      for (const id of await keptAmong(tx, registry, type, ids)) kept.add(refKey({ type, id }));
+    }
+    return { page, shown, kept, more: rows.length > TRASH_PAGE };
   });
-  const shown = found.page.flatMap((row) => {
-    const loaded = found.things.get(refKey(row));
-    // The rule once more, on the row itself.
-    return loaded !== undefined && inTrashView(loaded.thing, org, caller, loaded.parent) ? [{ row, loaded }] : [];
-  });
+  const { shown } = found;
   const names = await loadNames(sources, {
     organisationId: org,
     actorUserId: personOf(caller),
@@ -1697,18 +1717,23 @@ export async function trashPage(
   const last = found.page[found.page.length - 1];
   return {
     page: {
-      items: shown.map(({ row, loaded: { thing, parent, ...rest } }) => ({
-        ref: { product: registry.productKey, type: row.type, id: row.id },
-        kind: kindOf(registry, row.type),
-        title: row.title,
-        ownerName: names.ownerOf(ownerBehind({ ...rest, thing, parent } as LoadedThing)),
-        deletedByName: names.person(thing.deletedBy),
-        deletedAt: (thing.deletedAt as Date).toISOString(),
-        purgeAfter: thing.purgeAfter?.toISOString() ?? null,
-        canRestore: caller.humanPresent && canRestore(thing, org, caller, parent),
-        canPurge: canPurge(thing, org, caller, parent) && typeOf(registry, row.type).retention !== "keep",
-        waitsForOwner: thing.purgeAfter === null,
-      })),
+      items: shown.map(({ row, loaded: { thing, parent, ...rest } }) => {
+        // The row keeps its date: only the answer promises no day that never comes.
+        const kept = found.kept.has(refKey(row));
+        return {
+          ref: { product: registry.productKey, type: row.type, id: row.id },
+          kind: kindOf(registry, row.type),
+          title: row.title,
+          ownerName: names.ownerOf(ownerBehind({ ...rest, thing, parent } as LoadedThing)),
+          deletedByName: names.person(thing.deletedBy),
+          deletedAt: (thing.deletedAt as Date).toISOString(),
+          purgeAfter: kept ? null : (thing.purgeAfter?.toISOString() ?? null),
+          canRestore: caller.humanPresent && canRestore(thing, org, caller, parent),
+          canPurge: canPurge(thing, org, caller, parent) && !kept,
+          waitsForOwner: !kept && thing.purgeAfter === null,
+          ...(kept ? { kept } : {}),
+        };
+      }),
     },
     next: found.more && last !== undefined ? { at: last.at, type: last.type, id: last.id } : null,
   };

@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 import { canEdit, canSee, isOwner, normaliseVisibility } from "./legacy-rule/rules";
 import type { RuleContext } from "./legacy-rule/types";
+import { companyKeyCaller, givesGroups, type GroupRule } from "./actors";
 import { personOf, type PlatformExport } from "./map";
 import type { AccessContext, AccessRule, AccessThing, Caller, LabPrincipals, Level } from "./rule";
 import type { Recorded } from "./record";
@@ -218,7 +219,7 @@ export function seenWith(level: Level | null): Seen {
 }
 
 export interface CompareRulesInput {
-  rule: AccessRule;
+  rule: GroupRule;
   productKey: string;
   exported: PlatformExport;
   things: readonly ComparedThing[];
@@ -226,6 +227,8 @@ export interface CompareRulesInput {
   judge?: LegacyJudge;
   labPrincipals?: LabPrincipals;
   adminLikeGroups?: readonly string[];
+  /** The names of the registry: keys and agents of a team or the company carry these groups from the move on. */
+  groupsWithoutPerson?: readonly string[];
   /** Company keys: today they see what the whole organisation sees. */
   companyKeyIds?: readonly string[];
   /** Machines only this product knows. */
@@ -266,7 +269,7 @@ export function contextFromExport(exported: PlatformExport, userId: string): Acc
 }
 
 export async function compareRules(input: CompareRulesInput): Promise<CompareResult> {
-  const { rule, exported, things, productKey, labPrincipals, adminLikeGroups } = input;
+  const { rule, exported, things, productKey, labPrincipals, adminLikeGroups, groupsWithoutPerson } = input;
   const judge = input.judge ?? legacyJudge;
   const list = forProduct(input.accepted, productKey);
   const org = exported.organisationId;
@@ -326,7 +329,7 @@ export async function compareRules(input: CompareRulesInput): Promise<CompareRes
         person: async (_org, userId) => contextFromExport(exported, userId) as AccessContext,
         organisationHasProduct: async () => true,
       },
-      { productKey, labPrincipals, adminLikeGroups },
+      { productKey, labPrincipals, adminLikeGroups, ...(givesGroups(rule, input) ? { groupsWithoutPerson } : {}) },
     );
   ask(() => "agent:organisation", await agent({ level: "organisation" }), (thing) => machine(judge(nobody, thing)));
   for (const team of exported.teams.filter((one) => !one.archived)) {
@@ -334,7 +337,7 @@ export async function compareRules(input: CompareRulesInput): Promise<CompareRes
     ask(() => "agent:team", await agent({ level: "collection", col: team.id }), (thing) => machine(judge(context, thing)));
   }
   for (const id of input.companyKeyIds ?? []) {
-    const caller = rule.keyPrincipals({ id, organisationId: org, scopes: ["*"] });
+    const caller = companyKeyCaller(rule, { id, organisationId: org, scopes: ["*"] }, input);
     ask(() => "key", caller, (thing) => machine(judge(nobody, thing)));
   }
   for (const one of input.machines ?? []) ask(() => one.who, one.caller, one.judge);

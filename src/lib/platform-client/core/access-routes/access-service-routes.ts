@@ -35,6 +35,7 @@ import {
   type Caller,
   type HandoverAnswer,
   type ItemOwner,
+  type LeavingStep,
   type Log,
   type OffboardingExecuteBody,
   type OffboardingInventoryBody,
@@ -315,6 +316,8 @@ export interface AccessServiceConfig {
   health(): Promise<{ lastOutboxRunAt: Date | null; keysDrift: number; lastReconcileAt: Date | null }>;
   /** Did the person have this product when he left? Default: what the tables show (18.1). */
   personHadAccess?(organisationId: string, userId: string): Promise<boolean>;
+  /** The product's own step when a person leaves: numbers, its own rows, or a refusal with a code. */
+  leaving?: LeavingStep;
 }
 
 export interface ServiceRoutesInput {
@@ -474,9 +477,10 @@ export function serviceRoutes(input: ServiceRoutesInput): { service: Route[]; of
     if (known.length === 0) return good({ items });
     await transaction(async (tx) => {
       for (const { type, id } of known) {
-        const found = await loadThing(tx, registry, { type, id, organisationId }, { title: true });
+        const found = await loadThing(tx, registry, { type, id, organisationId }, {
+          title: ({ thing, parent }) => levelOf(thing, organisationId, caller, parent) !== null,
+        });
         if (found === null || found.title === null || found.title === "") continue;
-        if (levelOf(found.thing, organisationId, caller, found.parent) === null) continue;
         items.push({ type, id, title: found.title });
       }
     });
@@ -614,6 +618,7 @@ export function serviceRoutes(input: ServiceRoutesInput): { service: Route[]; of
     };
   const CASE = ["caseId", "organisationId", "userId"];
 
+  const own = service.leaving === undefined ? {} : { leaving: service.leaving };
   const inventory = caseStep([...CASE, "adminUserId", "ordinaryMember"], null, async (sent) => {
     if (!isId(sent.adminUserId) || typeof sent.ordinaryMember !== "boolean") return { ok: false, status: 400, code: "VALIDATION" };
     const body = sent as unknown as OffboardingInventoryBody;
@@ -626,6 +631,7 @@ export function serviceRoutes(input: ServiceRoutesInput): { service: Route[]; of
       platform: sources.platform,
       ...(sources.membersOf === undefined ? {} : { membersOf: sources.membersOf }),
       ...(hadAccess === undefined ? {} : { personHadAccess: hadAccess }),
+      ...own,
     });
   });
   const execute = caseStep([...CASE, "successorUserId", "selfSelected"], 10, async (sent) => {
@@ -633,10 +639,10 @@ export function serviceRoutes(input: ServiceRoutesInput): { service: Route[]; of
       (sent.successorUserId === null || isId(sent.successorUserId)) &&
       (sent.selfSelected === undefined || typeof sent.selfSelected === "boolean");
     if (!fits) return { ok: false, status: 400, code: "VALIDATION" };
-    return offboardingExecute({ transaction, registry, body: sent as unknown as OffboardingExecuteBody, now, log });
+    return offboardingExecute({ transaction, registry, body: sent as unknown as OffboardingExecuteBody, now, log, ...own });
   });
   const reinstate = caseStep(CASE, 10, (sent) =>
-    offboardingReinstate({ transaction, registry, body: sent as unknown as OffboardingReinstateBody, now }),
+    offboardingReinstate({ transaction, registry, body: sent as unknown as OffboardingReinstateBody, now, log, ...own }),
   );
 
   const post = (pattern: string, run: Route["run"]): Route => ({ method: "POST", pattern, run });

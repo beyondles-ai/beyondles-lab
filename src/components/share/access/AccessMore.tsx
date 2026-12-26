@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * The rare things: access for this thing only, a new owner, the open internet,
+ * The rare things: access for this thing only, what the thing lies in, a new owner, the open internet,
  * where it is used and what it works with. What a person may do comes from `actions`; a part without
  * any content is not drawn.
  */
@@ -13,7 +13,7 @@ import { Button } from '@/components/ui/share-primitives/Button';
 import { cx } from '../cx';
 import { AccessSearch } from './AccessSearch';
 import type { AccessEndpoint } from './endpoint';
-import { levelKey } from './model';
+import { isContainer, levelKey } from './model';
 import type { AccessPatch, AccessUsedThing, FullAccessState, PeopleResult } from './types';
 import { usePrincipalName } from './use-principal-name';
 
@@ -47,6 +47,14 @@ export function AccessMore({
       ) : (
         <BackToParent key="back" state={state} saving={saving} onChange={onChange} />
       )
+    );
+  }
+  // Not while the thing has the access of its place: the product then decides by the place itself, and
+  // leaving that access writes the entry anyway.
+  const listed = [...state.entries, ...state.pending].some(({ principal }) => isContainer(state, principal));
+  if (state.humanPresent && state.actions.container && state.container && !state.inherits?.on && !listed) {
+    parts.push(
+      <Container key="container" state={state} entry={state.container} saving={saving} onChange={onChange} />
     );
   }
   if (may('transfer')) {
@@ -168,10 +176,41 @@ function OwnAccess({ state, saving, onChange }: PartProps): JSX.Element {
   );
 }
 
+/** Not on the list yet. Once it is there, it is taken off there. */
+function Container({
+  state,
+  entry,
+  saving,
+  onChange,
+}: PartProps & { entry: NonNullable<FullAccessState['container']> }): JSX.Element {
+  const t = useTranslations('share');
+  const container = usePrincipalName(state)(entry.principal, null);
+  const hintId = useId();
+  return (
+    <div className="space-y-1">
+      <label className="flex cursor-pointer items-center gap-2 py-1 text-sm text-content-primary">
+        <input
+          type="checkbox"
+          role="switch"
+          checked={false}
+          disabled={saving}
+          aria-describedby={hintId}
+          onChange={() => onChange({ set: [entry] })}
+          className="h-4 w-4 flex-shrink-0 accent-primary"
+        />
+        <span className="min-w-0 break-words">{t('access.container.works', { container })}</span>
+      </label>
+      <p id={hintId} className="break-words text-xs text-content-tertiary">
+        {t('access.container.passesOn', { container })}
+      </p>
+    </div>
+  );
+}
+
 /** The entries that go beyond the parent end unless they are ticked. Nothing is ticked at first. */
 function BackToParent({ state, saving, onChange }: PartProps): JSX.Element {
   const t = useTranslations('share');
-  const nameOf = usePrincipalName();
+  const nameOf = usePrincipalName(state);
   const parent = useParentName(state);
   const [keep, setKeep] = useState<string[]>([]);
   // Somebody else may have changed the list since the tick was set.

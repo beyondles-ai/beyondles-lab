@@ -14,8 +14,10 @@ import {
   type AccessRegistry,
   type AccessRule,
   type AccessThing,
+  type Caller,
   type EntryInput,
   type LeakFunction,
+  type Level,
   type RunInTransaction,
   type SqlExecutor,
   type ThingRef,
@@ -75,6 +77,19 @@ export interface LeakWorld {
   /** An id nobody has, in the form of this type. Default: a random UUID. */
   unknownId?(type: string): string;
   /**
+   * Only with the option `derived`: one thing of this name, made from exactly these things in this
+   * order. The list can be empty, and it can name a thing of the other organisation: write what is
+   * asked for, past the service that would refuse it. Of a type that declares `sources` the kit writes
+   * the access state afterwards. `marker` as in `create`; answer the id alone only for a thing that has
+   * no title and no content of its own, because then the suite looks for nothing but the id.
+   */
+  createDerived?(name: string, sources: readonly ThingRef[], organisationId: string): Promise<string | { id: string; marker: string }>;
+  /**
+   * Erase a source for good, the way the product does it, with everything it does then (the frozen
+   * list). The thing lies in the trash, and the things made from it are there already.
+   */
+  purgeSource?(ref: ThingRef): Promise<void>;
+  /**
    * The organisation the product takes for the one that runs the platform: one of the two in
    * `Cast.organisations`, read after `prepare`. Then its Lab admins at the screen pass a function
    * with the role `platform-operator`. Without it that function has to refuse everybody.
@@ -84,11 +99,31 @@ export interface LeakWorld {
 
 export interface Placed {
   ref: ThingRef;
+  /** Empty for a thing the world made without one. */
   marker: string;
   /** The name of the state, for the messages. */
   state: string;
   given: ThingState;
   parent: Placed | null;
+  /** 5.4: what it is made from, in this order. */
+  sources?: readonly Placed[];
+  /** It is made from others and is no type of the registry: no owner, no list, only its sources. */
+  listless?: true;
+  /** A source that was erased. `frozen`: the list it had then still says who reads what is made from it. */
+  erased?: "frozen" | "hides";
+}
+
+/** Things made from several things (5.4), by the name the manifest gives them. */
+export interface LeakDerived {
+  /** Registry type of the sources. */
+  from: string;
+  /** The product keeps the list of a source that was erased (24x.17). Without it such a thing is hidden. */
+  frozen?: true;
+}
+
+/** What only the option `derived` asks of the rule, beside `AccessRule`. The module itself fits. */
+export interface DerivedRule {
+  levelOnAll(sources: ReadonlyArray<{ thing: AccessThing; parent?: AccessThing | null } | null>, orgId: string, caller: Caller): Level | null;
 }
 
 /* ------------------------------------------------------------------------------ states */
@@ -274,6 +309,61 @@ export function containedStates(
   };
 }
 
+/** Two things everybody in the company may change. */
+export const ALL_OPEN = "every source open to the company";
+export const OPEN_OF_ORG2 = "of organisation 2, its source open to its company";
+
+/** One source: the state it stands in (`topStates`), and whether it is erased afterwards. */
+export interface SourceState {
+  state: string;
+  /** Another thing in the same state as the one before it. */
+  second?: true;
+  erased?: true;
+}
+
+/**
+ * Which sources a thing made from several stands on (24h.3, 24x.17). The hidden one stands last and
+ * once first, so that a product that asks only one of them is found either way.
+ */
+export function derivedStates(options: { usable: boolean; rests: boolean; erases: boolean; frozen: boolean }): Record<string, { organisationId: string; sources: SourceState[] }> {
+  const { usable, rests, erases, frozen } = options;
+  const open: SourceState = { state: "company, may change" };
+  const erased = (state: string): SourceState => ({ state, erased: true });
+  const of1 = (...sources: SourceState[]) => ({ organisationId: ORG1, sources });
+  const of2 = (...sources: SourceState[]) => ({ organisationId: ORG2, sources });
+  return {
+    [ALL_OPEN]: of1(open, { ...open, second: true }),
+    "one source private to Anna": of1(open, { state: "private to Anna" }),
+    "one source hidden": of1(open, { state: "private to Ben" }),
+    "the first source hidden": of1({ state: "private to Ben" }, open),
+    "one source only to see": of1(open, { state: "company, may see" }),
+    ...(usable ? { "one source only to use for Ben": of1(open, { state: "Ben by name, may use" }) } : {}),
+    "one source of team T1, one for Ben by name": of1({ state: "team T1" }, { state: "Ben by name, may change" }),
+    "one source of team T2 only": of1(open, { state: T2_ONLY }),
+    "one source in the trash": of1(open, { state: "in the trash" }),
+    "one source locked": of1(open, { state: "locked" }),
+    ...(rests ? { "one source at rest": of1(open, { state: HELD_COMPANY }) } : {}),
+    "no source at all": of1(),
+    "one source of another organisation": of1(open, { state: "company of organisation 2" }),
+    [OPEN_OF_ORG2]: of2({ state: "company of organisation 2" }),
+    ...(erases && !frozen ? { "one source erased": of1(open, erased("company, may change")) } : {}),
+    ...(erases && frozen
+      ? {
+          "one source erased, whose list let the company in": of1(open, erased("company, may change")),
+          "one source erased, whose list let the company see": of1(open, erased("company, may see")),
+          "one source erased, whose list let only Ben in": of1(open, erased("private to Ben")),
+          "its only source erased, whose list let the company in": of1(erased("company, may change")),
+          "of organisation 2, its source erased, whose list let only Cem in": of2(erased("private to Cem in organisation 2")),
+        }
+      : {}),
+  };
+}
+
+/** The state of a thing that has none of its own. */
+export function listless(organisationId: string): ThingState {
+  return base({ organisationId, ownerUserId: null });
+}
+
 /* ------------------------------------------------------------------- what the rule reads */
 
 export function entriesOf(state: ThingState): AccessEntry[] {
@@ -304,7 +394,15 @@ export function thingOf(rule: AccessRule, placed: Placed): AccessThing {
     lockedAt: given.locked ? new Date(0) : null,
     purgeAfter: null,
     ...(given.held === true ? { held: true as const } : {}),
+    ...(placed.sources === undefined ? {} : { sources: sourcesOf(rule, placed.sources) }),
   };
+}
+
+/** The sources as the rule wants them: `null` for one that is gone and left no list. */
+export function sourcesOf(rule: AccessRule, sources: readonly Placed[]): Array<{ thing: AccessThing; parent: AccessThing | null } | null> {
+  return sources.map((one) =>
+    one.erased === "hides" ? null : { thing: thingOf(rule, one), parent: one.parent === null ? null : thingOf(rule, one.parent) },
+  );
 }
 
 /* --------------------------------------------------------------------------- database */

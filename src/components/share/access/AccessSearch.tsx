@@ -14,7 +14,7 @@ import { Check, Search } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { Input } from '@/components/ui/share-primitives/Input';
 import { cx } from '../cx';
-import type { AccessEndpoint } from './endpoint';
+import type { AccessEndpoint, TypeSearchEndpoint } from './endpoint';
 import { PrincipalIcon } from './PrincipalIcon';
 import { errorKey } from './model';
 import type { PeopleResult } from './types';
@@ -23,7 +23,9 @@ import { usePrincipalName } from './use-principal-name';
 const PAUSE_MS = 250;
 
 export interface AccessSearchProps {
-  endpoint: AccessEndpoint;
+  endpoint: AccessEndpoint & Partial<TypeSearchEndpoint>;
+  /** the type of the thing: only who can stand on its list is found. A new owner needs no place there. */
+  type?: string;
   label: string;
   /** only these results are shown, for example persons as a new owner */
   accepts?(result: PeopleResult): boolean;
@@ -35,6 +37,7 @@ export interface AccessSearchProps {
 
 export function AccessSearch({
   endpoint,
+  type,
   label,
   accepts,
   blockedBecause,
@@ -64,7 +67,10 @@ export function AccessSearch({
     if (needle === '') return undefined;
     let outdated = false;
     const timer = setTimeout(() => {
-      endpointRef.current.people(needle).then(
+      const door = endpointRef.current;
+      const asked =
+        type !== undefined && door.peopleFor ? door.peopleFor(type, needle) : door.people(needle);
+      asked.then(
         (found) => {
           if (!outdated) setResults(found);
         },
@@ -77,7 +83,7 @@ export function AccessSearch({
       outdated = true;
       clearTimeout(timer);
     };
-  }, [needle, attempt]);
+  }, [needle, type, attempt]);
 
   const shown = results?.filter((result) => accepts?.(result) ?? true) ?? null;
 

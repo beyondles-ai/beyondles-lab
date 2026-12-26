@@ -36,6 +36,7 @@ import type {
   StoredLevel,
 } from './types';
 import { usePrincipalName } from './use-principal-name';
+import { useSearchLabel } from './wording';
 
 export interface AccessAddProps {
   thing: AccessThingRef;
@@ -70,6 +71,7 @@ export function AccessAdd({
 }: AccessAddProps): JSX.Element {
   const t = useTranslations('share');
   const nameOf = usePrincipalName();
+  const searchLabel = useSearchLabel(state.kindsOffered);
   /** `question` says which choice the answer belongs to. */
   const [preview, setPreview] = useState<{ question: string; answer: AccessPreview } | null>(null);
   const [failed, setFailed] = useState<{ question: string; key: string } | null>(null);
@@ -132,7 +134,8 @@ export function AccessAdd({
     <section className="space-y-3">
       <AccessSearch
         endpoint={endpoint}
-        label={t('access.search')}
+        type={thing.type}
+        label={searchLabel}
         blockedBecause={blockedBecause}
         isChosen={(principal) => chosen.some((one) => one.principal === principal)}
         onPick={(result) =>

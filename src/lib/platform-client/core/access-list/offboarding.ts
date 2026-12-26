@@ -18,6 +18,7 @@ import { countPeople, membersReader, type MembersSource } from "./members";
 import { P, parsePrincipal } from "./principals";
 import { hasOutsideErase } from "./registry";
 import {
+  AccessUnavailableError,
   AccessUsageError,
   type AccessConsent,
   type AccessProductClient,
@@ -116,6 +117,85 @@ const systemCaller = (service: SystemCaller["service"], organisationId: string):
   organisationId,
 });
 
+/* ------------------------------------------------------------- the own step of the product */
+
+/** The person of a case, for the product's own step. */
+export interface Leaver {
+  caseId: string;
+  organisationId: string;
+  userId: string;
+}
+
+/**
+ * What only the product knows about a person who leaves (24x, N25): open work, planned recordings, a
+ * role. Each function runs in a transaction and under the lock of the case, and may be called more than
+ * once for the same case: it has to reach the same end. When one throws, its transaction is rolled back,
+ * the route answers 503 and the platform asks again. No network call in here: set a mark, and a job does
+ * it. It writes the product's own columns; a list changes through `writeAccess` alone.
+ */
+export interface LeavingStep {
+  /**
+   * Numbers only, one for each kind of work, for `stops` of the inventory. The word is
+   * `[a-z][a-z_]{1,39}` and never the name of a type. A zero is left out. No successor is asked for
+   * because of such work (24y.9): the product gives it to its place.
+   */
+  inventory?(tx: SqlExecutor, who: Leaver & { adminUserId: string }): Promise<Readonly<Record<string, number>>>;
+  /**
+   * Before anything is handed over. A code (`A-Z`, `0-9`, `_`) refuses the whole execution with 409, and
+   * nothing the step wrote stays. `successorUserId` can be `null`, also in a call after one with a
+   * successor: that one takes nothing back.
+   */
+  execute?(tx: SqlExecutor, who: Leaver & { successorUserId: string | null }): Promise<null | { code: string }>;
+  /** The person is back. Last, after the things are open again. Also for a case without an `execute`. */
+  reinstate?(tx: SqlExecutor, who: Leaver): Promise<void>;
+}
+
+const REFUSAL_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
+const WORK_WORD = /^[a-z][a-z_]{1,39}$/;
+
+/** Whatever goes wrong in the step is "ask again" (503). Its text reaches neither the answer nor the log. */
+async function askProduct<T>(step: keyof LeavingStep, log: Log | undefined, ask: () => Promise<T>): Promise<T> {
+  try {
+    return await ask();
+  } catch (error) {
+    if (error instanceof AccessUnavailableError) throw error;
+    log?.({
+      level: "error",
+      code: "ACCESS_LEAVING_FAILED",
+      message: "The product's own step for a person who leaves failed. The platform asks again.",
+      detail: { step, error: error instanceof Error ? error.name : "unknown" },
+    });
+    const failed = new AccessUnavailableError("The product could not take its step for a person who leaves.", error);
+    // Where the signal of a framework is looked for (24m.5).
+    throw Object.assign(failed, { cause: error });
+  }
+}
+
+/** `stops` stands beside the types of the registry, so a word that is a type would count as things. */
+function workOf(registry: AccessRegistry, answer: unknown): Array<{ kind: string; count: number }> {
+  const plain = typeof answer === "object" && answer !== null && Object.getPrototypeOf(answer) === Object.prototype;
+  const work = Object.entries(plain ? (answer as object) : {}).map(([kind, count]) => ({ kind, count: count as number }));
+  const fits = work.every(
+    ({ kind, count }) =>
+      WORK_WORD.test(kind) &&
+      !Object.prototype.hasOwnProperty.call(registry.types, kind) &&
+      Number.isSafeInteger(count) &&
+      count >= 0,
+  );
+  if (!plain || !fits) {
+    throw new AccessUnavailableError("The product counted the work of a person with something that is no number under a word of its own.");
+  }
+  return work.filter(({ count }) => count > 0);
+}
+
+/** `null`, or the 409 with the product's code. */
+function refusalOf(answer: unknown): OffboardingRefusal | null {
+  if (answer === null) return null;
+  const code = (answer as { code?: unknown } | undefined)?.code;
+  if (typeof code === "string" && REFUSAL_CODE.test(code)) return no(409, code);
+  throw new AccessUnavailableError("The product gave no answer about a person who leaves: null, or a code in capital letters.");
+}
+
 /* ---------------------------------------------------------------------------- the groups */
 
 /** What is known about one thing of the person, itself and through what lies in it. */
@@ -208,16 +288,17 @@ async function look(
     // Without an owner of its own it is a part of the parent, and what is true of it is true of the parent.
     const partIds = rows.filter((row) => !row.owner && !row.managed).map((row) => row.id);
     const partNames = await namesOf(tx, organisationId, child.name, partIds);
-    const partFacts = await factsOf(tx, child, partIds);
+    const partFacts = await factsOf(tx, child, child.retention === "keep" ? rows.map((row) => row.id) : partIds);
     for (const row of rows) {
       const parent = found.get(row.parent);
       if (parent === undefined) continue;
       const own = row.owner === userId;
       if ((row.owner && !own) || row.managed) parent.shared = true;
       if (own && sharedInside.has(`${child.name}/${row.id}`)) parent.shared = true;
-      if (child.retention === "keep") parent.shared = true;
-      if (row.owner || row.managed) continue;
       const its = partFacts?.get(row.id) ?? null;
+      // His own outside account is not kept by its type, so it holds nothing back either (24z.16).
+      if (child.retention === "keep" && its?.personal !== true) parent.shared = true;
+      if (row.owner || row.managed) continue;
       if (its === null || child.retention === undefined) parent.erasable = false;
       if (row.first !== null || its?.holdsOutsiderData === true || its?.hasScheduled === true) parent.shared = true;
       if ((partNames.entries.get(row.id) ?? []).some((name) => meansOthers(name, userId))) {
@@ -232,10 +313,11 @@ async function look(
 
 /** The table of 18.1. */
 function groupOf(type: RegisteredType, looked: Looked, othersCanUse: OthersCanUse): OffboardingGroup {
-  if (type.retention === "keep") return "keep";
-  // Never handed over: his own mailbox or calendar, unless he shared it himself.
-  const shared =
-    looked.facts?.personal === true ? looked.listed : looked.shared || [...looked.using].some(othersCanUse);
+  // Never handed over: his own mailbox or calendar, unless he shared it himself. Asked before what the
+  // type says about keeping (24z.16).
+  const personal = looked.facts?.personal === true;
+  if (type.retention === "keep" && !personal) return "keep";
+  const shared = personal ? looked.listed : looked.shared || [...looked.using].some(othersCanUse);
   if (shared) return "shared";
   return looked.loaded.privateHistory === "unknown" ? "unknown" : "private";
 }
@@ -280,6 +362,8 @@ export interface OffboardingInventoryInput {
    * default is what the tables show: he owns something, or an entry names him.
    */
   personHadAccess?: boolean;
+  /** The product's own step. Missing = none. */
+  leaving?: LeavingStep;
   now?: () => Date;
   log: Log;
 }
@@ -421,16 +505,23 @@ export async function offboardingInventory(
       counts[row.item_group] = row.n;
     }
     counts.companyKeysFrozen = await marked(tx, body, MARK.keys);
+    const counted = input.leaving?.inventory?.bind(input.leaving);
+    const work =
+      counted === undefined
+        ? []
+        : workOf(registry, await askProduct("inventory", log, () => counted(tx, { caseId, organisationId, userId, adminUserId: body.adminUserId })));
     await mark(tx, body, MARK.listed, "all", 1);
     const shared: OffboardingInventoryAnswer["shared"] = [];
     for (const row of listed) {
       if (shared.length === LIST_MAX) break;
       if (row.item_group !== "shared" || !seen.has(`${row.type}/${row.id}`)) continue;
-      const one = await loadThing(tx, registry, { type: row.type, id: row.id, organisationId }, { title: true });
+      const { admin } = input;
+      const one = await loadThing(tx, registry, { type: row.type, id: row.id, organisationId }, {
+        title: ({ thing, parent }) => admin !== null && levelOf(thing, organisationId, admin, parent) !== null,
+      });
       if (one === null) continue;
-      const sees = input.admin !== null && levelOf(one.thing, organisationId, input.admin, one.parent) !== null;
       const ref = { product: registry.productKey, type: row.type, id: row.id };
-      shared.push({ ref, title: sees ? one.title : null, people: 0 });
+      shared.push({ ref, title: one.title, people: 0 });
       people.set(`${row.type}/${row.id}`, await namesWithParent(tx, organisationId, one));
     }
     const named = await tx.query(
@@ -443,7 +534,7 @@ export async function offboardingInventory(
         personHadAccess: input.personHadAccess ?? (ownsAnything || named.length > 0 || counts.companyKeysFrozen > 0),
         counts,
         shared,
-        stops: [...stops].map(([kind, count]) => ({ kind, count })),
+        stops: [...[...stops].map(([kind, count]) => ({ kind, count })), ...work],
         ...(notDeclared.size === 0 ? {} : { notDeclared: [...notDeclared].sort() }),
       },
     };
@@ -567,6 +658,8 @@ export interface OffboardingExecuteInput {
   transaction: RunInTransaction;
   registry: AccessRegistry;
   body: OffboardingExecuteBody;
+  /** The product's own step. Missing = none. */
+  leaving?: LeavingStep;
   now?: () => Date;
   log: Log;
 }
@@ -610,17 +703,30 @@ export async function offboardingExecute(input: OffboardingExecuteInput): Promis
   const now = input.now ?? (() => new Date());
   const caller = systemCaller("offboarding", organisationId);
 
+  // A refusal of the product undoes what its step wrote, so it leaves the transaction as an error. It is
+  // kept here and not in the error: a product's runner may wrap what it sees, or try again.
+  const product: { refusal: OffboardingRefusal | null } = { refusal: null };
   const first = await transaction(async (tx) => {
+    product.refusal = null;
     const refused = await openCase(tx, body);
     if (refused !== null) return refused;
     if ((await marked(tx, body, MARK.listed)) === 0) return no(409, "INVENTORY_REQUIRED");
-    if (successorUserId !== null) return null;
-    const waiting = await tx.query(
-      `SELECT 1 FROM access_offboarding_items
-        WHERE case_id = $1::text::uuid AND organisation_id = $2 AND item_group = 'shared' AND state IN ('listed', 'changed') LIMIT 1`,
-      [caseId, organisationId],
-    );
-    return waiting.length > 0 ? no(400, "SUCCESSOR_REQUIRED") : null;
+    if (successorUserId === null) {
+      const waiting = await tx.query(
+        `SELECT 1 FROM access_offboarding_items
+          WHERE case_id = $1::text::uuid AND organisation_id = $2 AND item_group = 'shared' AND state IN ('listed', 'changed') LIMIT 1`,
+        [caseId, organisationId],
+      );
+      if (waiting.length > 0) return no(400, "SUCCESSOR_REQUIRED");
+    }
+    const step = input.leaving?.execute?.bind(input.leaving);
+    if (step === undefined) return null;
+    product.refusal = refusalOf(await askProduct("execute", input.log, () => step(tx, { caseId, organisationId, userId, successorUserId })));
+    if (product.refusal !== null) throw new Error("The product refuses to let this person go now.");
+    return null;
+  }).catch((error: unknown) => {
+    if (product.refusal !== null) return product.refusal;
+    throw error;
   });
   if (first !== null) return first;
 
@@ -812,13 +918,17 @@ export interface OffboardingReinstateInput {
   transaction: RunInTransaction;
   registry: AccessRegistry;
   body: OffboardingReinstateBody;
+  /** The product's own step. Missing = none. */
+  leaving?: LeavingStep;
   now?: () => Date;
+  /** Only for a step that fails. */
+  log?: Log;
 }
 
 /** The person is back within 30 days: what was locked opens, his keys work. What was handed over stays there. */
 export async function offboardingReinstate(input: OffboardingReinstateInput): Promise<Result<OffboardingReinstateAnswer>> {
   const { transaction, registry, body } = input;
-  const { caseId, organisationId } = body;
+  const { caseId, organisationId, userId } = body;
   if (!wellFormed(body)) return no(400, "VALIDATION");
   const now = input.now ?? (() => new Date());
   const caller = systemCaller("offboarding", organisationId);
@@ -860,6 +970,12 @@ export async function offboardingReinstate(input: OffboardingReinstateInput): Pr
     if (page.length < PAGE) break;
   }
   return transaction(async (tx) => {
+    const step = input.leaving?.reinstate?.bind(input.leaving);
+    if (step !== undefined) {
+      const refused = await openCase(tx, body, true);
+      if (refused !== null) return refused;
+      await askProduct("reinstate", input.log, () => step(tx, { caseId, organisationId, userId }));
+    }
     const rows = await tx.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM access_offboarding_items
         WHERE case_id = $1::text::uuid AND organisation_id = $2 AND state = 'reinstated'

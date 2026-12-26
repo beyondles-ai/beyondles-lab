@@ -88,13 +88,20 @@ export type MigrationCode =
   | "NO_EXPORT"
   | "NOT_QUIET"
   | "HOLD_WITHOUT_FINAL"
+  | "BRAIN_FILE_WRONG"
   | "DATABASES_WRONG"
   | "NOT_COMPLETE"
   | "NO_SLOTS_FILE"
   | "SLOTS_CHECKSUM"
   | "SLOTS_WRONG"
   | "SLOTS_TOO_LATE"
-  | "SLOTS_THING_UNKNOWN";
+  | "SLOTS_THING_UNKNOWN"
+  | "SINCE_IN_FUTURE"
+  | "ORGANISATION_UNKNOWN"
+  | "OUTSIDERS_UNREADABLE"
+  | "OUTSIDERS_FILE_THERE"
+  | "NO_LINES_FILE"
+  | "LINES_WRONG";
 
 export class MigrationError extends Error {
   constructor(
@@ -154,6 +161,8 @@ export interface MigrationRun {
   /** The accepted entries nobody has decided yet. Printed on every run. */
   ownChoice: AcceptedDifference[];
   ok: boolean;
+  /** Where the files of this run lie: the work folder, or beside it for a dry run while a final run is held. */
+  folder: string;
 }
 
 /* ------------------------------------------------------------------------------ export */
@@ -276,8 +285,15 @@ function circleToday(user: Planned, states: ReadonlyMap<string, Planned>, config
 
 /* --------------------------------------------------------------------------------- run */
 
+/**
+ * Export, report and the file for The Brain of a held run are read again after the switch. A dry run in
+ * between computes with a newer export and would put its own in their place, and nobody could take the
+ * final run again once `complete` has passed. So it writes into this folder in the work folder.
+ */
+const WHILE_HELD = "dry-run-while-held";
+
 export async function migrate(
-  config: MigrationConfig,
+  given: MigrationConfig,
   organisationId: string,
   mode: MigrationMode,
   options: {
@@ -287,6 +303,7 @@ export async function migrate(
     hold?: boolean;
   } = {},
 ): Promise<MigrationRun> {
+  let config = given;
   const run = config.transaction(organisationId);
   const clock = config.now ?? (() => new Date());
   const startedAt = clock();
@@ -309,7 +326,9 @@ export async function migrate(
     if (config.quiet !== undefined) await waitUntilQuiet(config, run, config.quiet.waitMs);
   }
 
-  const { exported, checksum } = options.keepExport === true ? readExport(config, organisationId) : await takeExport(config, organisationId);
+  const kept = options.keepExport === true ? readExport(config, organisationId) : null;
+  if (mode === "dry-run" && (await run((tx) => isHeld(tx, organisationId)))) config = { ...given, workFolder: join(given.workFolder, WHILE_HELD) };
+  const { exported, checksum } = kept ?? (await takeExport(config, organisationId));
   const report: MigrationReport = {
     organisationId,
     product: config.registry.productKey,
@@ -381,7 +400,12 @@ export async function migrate(
   }
   mkdirSync(config.workFolder, { recursive: true });
   writeFileSync(reportFile(config.workFolder, organisationId), `${JSON.stringify(report, null, 2)}\n`);
-  return { report, ok, ownChoice: forProduct(accepted, config.registry.productKey).filter((one) => one.status === "own_choice") };
+  return { report, ok, ownChoice: forProduct(accepted, config.registry.productKey).filter((one) => one.status === "own_choice"), folder: config.workFolder };
+}
+
+async function isHeld(tx: SqlExecutor, organisationId: string): Promise<boolean> {
+  const rows = await tx.query("SELECT 1 FROM access_migration WHERE organisation_id = $1 AND report -> 'held' IS NOT NULL", [organisationId]);
+  return rows.length > 0;
 }
 
 class RolledBack extends Error {}
@@ -660,6 +684,7 @@ export async function compareNow(
   accepted: readonly AcceptedDifference[],
 ): Promise<{ compared: CompareResult; consents: ConsentProblem[] }> {
   const { registry, rule, map } = config;
+  const { groupsWithoutPerson } = registry;
   const { organisationId } = exported;
   const totals: CompareResult = { compared: 0, differences: [], unexplained: [] };
   const machines = await config.machines?.(exported);
@@ -711,6 +736,7 @@ export async function compareNow(
       judge: map[type]?.legacy,
       labPrincipals: config.labPrincipals,
       adminLikeGroups: config.adminLikeGroups,
+      groupsWithoutPerson,
       companyKeyIds,
       machines,
     });
@@ -889,15 +915,30 @@ export async function namedDatabases(config: Pick<MigrationConfig, "databases">)
  * see nothing. Every database is looked at before the first is written. When it breaks between two databases,
  * the same call again completes the rest.
  *
+ * A map with `brainToday` also needs the file of each held run: it is handed on after the switch, and by then
+ * no final run could write it any more. So it is looked at here, while there is still a way.
+ *
  * The writes have to be closed since the runs were held. The kit cannot see that.
  */
-export async function completeHeld(config: Pick<MigrationConfig, "databases">): Promise<CompleteResult> {
+export async function completeHeld(
+  config: Pick<MigrationConfig, "databases"> & Partial<Pick<MigrationConfig, "map" | "workFolder">>,
+): Promise<CompleteResult> {
   const databases = await namedDatabases(config);
   const result: CompleteResult = { ok: false, completed: [], waiting: [] };
+  const sums = new Map<string, string>();
   for (const database of databases) {
-    result.waiting.push(...(await database.transaction((at) => stateOf(at, database, false))).waiting);
+    const state = await database.transaction((at) => stateOf(at, database, false));
+    result.waiting.push(...state.waiting);
+    for (const organisationId of state.held) sums.set(organisationId, state.checksums.get(organisationId) ?? "");
   }
   if (result.waiting.length > 0) return result;
+  const lost = [...sums].filter(([organisationId, checksum]) => !brainFileFits(config, organisationId, checksum)).map(([organisationId]) => organisationId);
+  if (lost.length > 0) {
+    throw new MigrationError(
+      "BRAIN_FILE_WRONG",
+      `The file for The Brain of the held run is missing, or not of that run: ${lost.join(", ")}. Nothing was completed. Use the work folder of the held run, or run migrate --final --hold again for them.`,
+    );
+  }
   for (const database of databases) {
     const { held, waiting } = await database.transaction(async (at) => {
       const state = await stateOf(at, database, true);
@@ -920,22 +961,35 @@ export async function completeHeld(config: Pick<MigrationConfig, "databases">): 
   return { ...result, ok: true };
 }
 
+/** Is the file of this held run there, as whoever opens the writes will need it? Without `brainToday` there is none. */
+function brainFileFits({ map, workFolder }: Partial<Pick<MigrationConfig, "map" | "workFolder">>, organisationId: string, checksum: string): boolean {
+  if (workFolder === undefined || !Object.values(map ?? {}).some((declared) => declared?.brainToday !== undefined)) return true;
+  try {
+    const file = JSON.parse(readFileSync(brainFile(workFolder, organisationId), "utf8")) as Partial<BrainAfterMove> | null;
+    return file?.mode === "final" && file.organisationId === organisationId && file.exportChecksum === checksum;
+  } catch {
+    return false;
+  }
+}
+
 /** Who of a database is held, and who is neither held nor complete. An organisation nobody named counts as well. */
 async function stateOf(
   at: (organisationId: string) => Promise<SqlExecutor>,
   { organisations }: MigrationDatabase,
   lock: boolean,
-): Promise<{ held: string[]; waiting: string[] }> {
+): Promise<{ held: string[]; waiting: string[]; checksums: Map<string, string> }> {
+  const checksums = new Map<string, string>();
   const known = new Map<string, "held" | "complete" | "waiting">(organisations.map((one) => [one, "waiting"]));
   // In one order, so that two calls at once wait for each other.
   for (const organisationId of [...organisations].sort()) {
-    const rows = await (await at(organisationId)).query<{ org: string; completed: boolean; held: boolean }>(
-      `SELECT organisation_id::text AS org, completed_at IS NOT NULL AS completed, report -> 'held' IS NOT NULL AS held
+    const rows = await (await at(organisationId)).query<{ org: string; completed: boolean; held: boolean; sum: string }>(
+      `SELECT organisation_id::text AS org, completed_at IS NOT NULL AS completed, report -> 'held' IS NOT NULL AS held, export_checksum AS sum
          FROM access_migration ORDER BY organisation_id${lock ? " FOR UPDATE" : ""}`,
       [],
     );
+    for (const row of rows) checksums.set(row.org, row.sum);
     for (const row of rows) known.set(row.org, row.completed ? "complete" : row.held && organisations.includes(row.org) ? "held" : "waiting");
   }
   const all = (state: string) => [...known].filter(([, one]) => one === state).map(([org]) => org).sort();
-  return { held: all("held"), waiting: all("waiting") };
+  return { held: all("held"), waiting: all("waiting"), checksums };
 }

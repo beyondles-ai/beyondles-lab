@@ -31,7 +31,7 @@ export * from "./registry";
 // through `writeAccess` and the consent functions only. A product that settles agreements of its own
 // (`askConsent`) writes their events with `recordConsentChanges(consentSave(...), changes)`.
 // `noteNobodyAsked` is the one exception (24w.5): for a move tool only, never for a request.
-export { assertInTransaction, fromPg, fromPrisma, isUuid, loadEntries, loadThing, type LoadedThing } from "./executor";
+export { assertInTransaction, fromPg, fromPrisma, isUuid, keptAmong, loadEntries, loadThing, type LoadedThing } from "./executor";
 export { accessIds, judgedIds, listPlan } from "./ids";
 export {
   ENTRY_CONSENT,
@@ -90,7 +90,7 @@ export {
   type AccessPlatformClientOptions,
   type AccessProductClientOptions,
 } from "./platform";
-export { accessNoticeDefinitions, recordAccessEvent, type AccessNoticeDefinitions } from "./notices";
+export { accessNoticeDefinitions, recordAccessEvent, recordOutsiderData, type AccessNoticeDefinitions } from "./notices";
 export { accessOutboxHealth, deleteDeliveredEvents, deliverAccessEvents, startAccessOutboxLoop } from "./outbox";
 export {
   checkConsentLocally,
@@ -105,6 +105,8 @@ export {
   ownedSharedThings,
   personDeletion,
   purgeDue,
+  type Leaver,
+  type LeavingStep,
   type OffboardingExecuteInput,
   type OffboardingInventoryInput,
   type OffboardingRefusal,

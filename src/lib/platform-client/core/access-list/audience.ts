@@ -15,7 +15,7 @@
 import { isPersonId, loadThing, loadThings, type LoadedThing } from "./executor";
 import { atRest, countingKeys, decodeParsed, levelJudge, reaches } from "./levels";
 import { each, logCutList, membersReader } from "./members";
-import { P, keyPrincipals, parsePrincipal, servicePrincipals } from "./principals";
+import { P, keyPrincipals, parsePrincipal, servicePrincipals, withLabGroups } from "./principals";
 import { typeOf } from "./registry";
 import {
   AccessUsageError,
@@ -225,7 +225,7 @@ export async function principalMay(
     keyId === null
       ? // The company and nothing else: the job's own principal must not open anything here.
         { ...servicePrincipals(registry.productKey, organisationId), principals: [P.org(organisationId)] }
-      : keyPrincipals({ id: keyId, organisationId, scopes: [] });
+      : withLabGroups(keyPrincipals({ id: keyId, organisationId, scopes: [] }), registry);
   if (!reaches(levelJudge(organisationId, caller)(loaded.thing, loaded.parent), min)) return "no";
   return bothSay(log, parsed.kind, [
     ...(keyId === null ? [] : [keyIsLive ? () => keyIsLive(organisationId, keyId) : null]),

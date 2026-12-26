@@ -14,6 +14,8 @@ import { usePrincipalName } from './use-principal-name';
 interface RowFrameProps {
   kind: PrincipalKind | 'hidden';
   name: string;
+  /** what is read instead of the bare name */
+  text?: string;
   lines?: ReactNode[];
   busy?: boolean;
   right?: ReactNode;
@@ -21,7 +23,7 @@ interface RowFrameProps {
   onRemove?(): void;
 }
 
-export function RowFrame({ kind, name, lines = [], busy, right, onRemove }: RowFrameProps): JSX.Element {
+export function RowFrame({ kind, name, text, lines = [], busy, right, onRemove }: RowFrameProps): JSX.Element {
   const t = useTranslations('share');
   const shown = lines.filter(Boolean);
   return (
@@ -34,7 +36,7 @@ export function RowFrame({ kind, name, lines = [], busy, right, onRemove }: RowF
     >
       <PrincipalIcon kind={kind} />
       <div className="min-w-0 flex-1">
-        <p className="break-words text-sm text-content-primary">{name}</p>
+        <p className="break-words text-sm text-content-primary">{text ?? name}</p>
         {shown.map((line, index) => (
           <p key={index} className="break-words text-xs text-content-tertiary">
             {line}
@@ -65,6 +67,8 @@ export interface AccessEntryRowProps {
   /** false: the row is shown without controls */
   mayEdit: boolean;
   busy: boolean;
+  /** The entry of what the thing lies in: how it is called, and whether this person may set its level. */
+  container?: { name: string; mayLevel: boolean };
   onLevel(level: StoredLevel): void;
   onRemove(): void;
 }
@@ -75,12 +79,13 @@ export function AccessEntryRow({
   productName,
   mayEdit,
   busy,
+  container,
   onLevel,
   onRemove,
 }: AccessEntryRowProps): JSX.Element {
   const t = useTranslations('share');
   const nameOf = usePrincipalName();
-  const name = nameOf(entry.principal, entry.label);
+  const name = container?.name ?? nameOf(entry.principal, entry.label);
   const editable = mayEdit && entry.canEdit && !entry.inheritedFrom;
 
   const lines: ReactNode[] = [];
@@ -114,11 +119,12 @@ export function AccessEntryRow({
     <RowFrame
       kind={entry.kind}
       name={name}
+      text={container && t('access.container.works', { container: name })}
       lines={lines}
       busy={busy}
       onRemove={editable ? onRemove : undefined}
       right={
-        editable && !entry.archived ? (
+        editable && !entry.archived && container?.mayLevel !== false ? (
           <LevelSelect
             label={t('access.levelOf', { name })}
             value={entry.level}

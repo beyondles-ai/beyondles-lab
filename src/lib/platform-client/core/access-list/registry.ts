@@ -161,6 +161,10 @@ function checkOptions(name: string, type: ThingType): void {
   if (type.askBeforeTrash === true && type.beforeChange === undefined) {
     throw wrong(`Type ${name}: askBeforeTrash needs beforeChange, or nobody is asked.`);
   }
+  if (type.titlesOf !== undefined) {
+    if (typeof type.titlesOf !== "function") throw wrong(`Type ${name}: titlesOf is a function.`);
+    if (type.titleColumn !== null) throw wrong(`Type ${name}: a title comes from titleColumn or from titlesOf, not from both.`);
+  }
   if (type.transferable !== undefined && typeof type.transferable !== "boolean") {
     throw wrong(`Type ${name}: transferable is true or false.`);
   }
@@ -421,6 +425,15 @@ export function allowedLevel(
 ): StoredLevel | null {
   const allowed = typeOf(registry, type).allowed ?? DEFAULT_ALLOWED;
   return has(allowed, kind) ? (allowed[kind] ?? null) : null;
+}
+
+/**
+ * The kinds a person may name on such a thing (24z.15 d), or `null` when persons, teams and the company
+ * are all among them: then the dialog says what it always said.
+ */
+export function kindsOffered(registry: AccessRegistry, type: string): PrincipalKind[] | null {
+  const kinds = (HUMAN_KINDS as readonly PrincipalKind[]).filter((kind) => allowedLevel(registry, type, kind) !== null);
+  return ["user", "team", "org"].every((kind) => kinds.includes(kind as PrincipalKind)) ? null : kinds;
 }
 
 /** "The Lab place" (4): who manages what a machine created without an owner. */

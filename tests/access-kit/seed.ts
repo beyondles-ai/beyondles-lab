@@ -33,6 +33,29 @@ export interface SeedOptions {
   caps?: readonly number[];
   /** A pool for "50 persons at once". Without it that number is left out. */
   pool?: RunInTransaction;
+  /** Things made from several of the things above (5.4). The product writes and lists them itself. */
+  derived?: SeedDerived;
+}
+
+/** One thing made from others: write it with exactly these sources. The id is a uuid and the same in every run. */
+export interface SeedDerivedRow {
+  id: string;
+  n: number;
+  organisationId: string;
+  sources: readonly string[];
+}
+
+export interface SeedDerived {
+  /** The name the manifest gives them. */
+  name: string;
+  /** Sources of each one. The contract measures 3. */
+  each: number;
+  /** Writes these rows and their sources. A row that is there already stays (`ON CONFLICT DO NOTHING`). */
+  insert(tx: SqlExecutor, rows: readonly SeedDerivedRow[]): Promise<void>;
+  /** The product's own list for this caller, its first page as the product asks for it. Answers the rows. */
+  list(tx: SqlExecutor, caller: Caller): Promise<readonly unknown[]>;
+  /** The tables `insert` writes to, for fresh statistics. */
+  tables?: readonly string[];
 }
 
 const number = (head: string, n: number) => `${head}${String(n).padStart(12, "0")}`;
@@ -50,9 +73,12 @@ export const SEED_PEOPLE = {
 export const SEED_TEAM = "5eed0002-0000-4000-8000-000000000001";
 const SEES = 20;
 const ENTRIES = 5_000;
+/** How many things made from others: as many as things, at most these. */
+const DERIVED = 20_000;
+const TEAMS = 400;
 
-export const seedId = (kind: "thing" | "contained", n: number) =>
-  number(kind === "thing" ? "5eed0003-0000-4000-8000-" : "5eed0004-0000-4000-8000-", n);
+const HEADS = { thing: "5eed0003-0000-4000-8000-", contained: "5eed0004-0000-4000-8000-", derived: "5eed0006-0000-4000-8000-" } as const;
+export const seedId = (kind: keyof typeof HEADS, n: number) => number(HEADS[kind], n);
 const person = (n: number) => number("5eed0005-0000-4000-8000-", n);
 const team = (n: number) => number("5eed0002-0000-4000-8000-", n);
 
@@ -60,10 +86,22 @@ export interface Seeded {
   database: string;
   things: number;
   contained: number;
+  /** Only with the option `derived`. */
+  derived?: number;
 }
 
 /** Why the load test cannot take these types, or `null`. Asked before anything is written. */
-export function seedProblem(registry: AccessRegistry, options: Pick<SeedOptions, "type" | "contained">): string | null {
+export function seedProblem(registry: AccessRegistry, options: Pick<SeedOptions, "type" | "contained" | "derived" | "things">): string | null {
+  const made = options.derived;
+  if (made !== undefined) {
+    const total = options.things ?? 100_000;
+    if (!Number.isSafeInteger(made.each) || made.each < 1 || made.each > total) {
+      return `access-kit: derived.each is a whole number from 1 to the number of things (${total}).`;
+    }
+    if (Object.prototype.hasOwnProperty.call(registry.types, made.name) && typeOf(registry, made.name).sources === undefined) {
+      return `access-kit: derived names "${made.name}", but "${made.name}" has a list of its own and is not made from others.`;
+    }
+  }
   const derived = [options.type, options.contained].find((type) => type !== undefined && typeOf(registry, type).sources !== undefined);
   return derived === undefined
     ? null
@@ -99,7 +137,7 @@ export async function seed(
     const entries: EntryInput[] = [];
     if (n === 1) for (let one = 1; one <= ENTRIES; one += 1) entries.push({ principal: `user:${person(one)}`, level: "see" });
     if (n % every === 0) entries.push({ principal: `user:${SEED_PEOPLE.few}`, level: "use" });
-    if (n % 10 === 0) entries.push({ principal: `team:${team((n / 10) % 400)}`, level: "change" });
+    if (n % 10 === 0) entries.push({ principal: `team:${team((n / 10) % TEAMS)}`, level: "change" });
     if (n % 1_000 === 0) entries.push({ principal: `team:${SEED_TEAM}`, level: "see" });
     return entries;
   };
@@ -164,7 +202,39 @@ export async function seed(
     for (const declared of [top, inside]) if (declared !== null) await tx.query(`ANALYZE ${quoted(declared.table)}`, []);
     await tx.query("ANALYZE access_entries", []);
   });
-  return { database, things: total, contained: inside === null ? 0 : total };
+  const filled = { database, things: total, contained: inside === null ? 0 : total };
+  return options.derived === undefined ? filled : { ...filled, derived: await fillDerived(run, organisationId, options.derived, total, size) };
+}
+
+/**
+ * What the things made from others stand on. Every other one stands on things of one team, so its
+ * members see it; the rest on things from everywhere, which hardly anybody sees all of. A list then
+ * has both to find and to leave out.
+ */
+function sourcesOf(n: number, each: number, total: number): string[] {
+  const chosen = new Set<number>();
+  for (let index = 0; index < each; index += 1) {
+    // Things a multiple of 10 * TEAMS apart are shared with the same team.
+    let one = n % 2 === 0 ? ((10 * (n / 2) + 10 * TEAMS * index - 1) % total) + 1 : ((n * 7 + index * 7_919) % total) + 1;
+    while (chosen.has(one)) one = (one % total) + 1;
+    chosen.add(one);
+  }
+  return [...chosen].map((one) => seedId("thing", one));
+}
+
+async function fillDerived(run: RunInTransaction, organisationId: string, derived: SeedDerived, total: number, size: number): Promise<number> {
+  const count = Math.min(DERIVED, total);
+  for (let from = 1; from <= count; from += size) {
+    const rows = Array.from({ length: Math.min(size, count - from + 1) }, (_, index): SeedDerivedRow => {
+      const n = from + index;
+      return { id: seedId("derived", n), n, organisationId, sources: sourcesOf(n, derived.each, total) };
+    });
+    await run((tx) => derived.insert(tx, rows));
+  }
+  await run(async (tx) => {
+    for (const table of derived.tables ?? []) await tx.query(`ANALYZE ${quoted(table)}`, []);
+  });
+  return count;
 }
 
 /** One in fifty belongs to somebody else, so `many` sees almost all and not all. */
@@ -354,6 +424,16 @@ export async function measure(
       );
     }
     lines.push({ name: `${options.type}: 50 persons at once, listPlan and list of 50`, ...summary(took), errors });
+  }
+
+  /* ---- the product's own list of the things made from others. Budget 250 ms, as for every list. */
+  if (options.derived !== undefined) {
+    const { derived } = options;
+    const [who, asked] = people[2] as [string, Caller];
+    const list = () => run((tx) => derived.list(tx, asked));
+    // How many it found stands beside the time: a list that finds nothing says little.
+    const found = await list().then((rows) => `${rows.length} rows`, () => "failed");
+    await timed(`${derived.name}, ${who}: the product's list`, list, found);
   }
   return lines;
 }

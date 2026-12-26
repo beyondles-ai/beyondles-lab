@@ -8,7 +8,7 @@
  */
 import { assertInTransaction, lockThing } from "./executor";
 import { levelOf, reaches } from "./levels";
-import { insertAccessEvent } from "./notices";
+import { insertAccessEvent, isEventThing } from "./notices";
 import { typeOf } from "./registry";
 import {
   AccessUsageError,
@@ -122,6 +122,9 @@ export async function recordWithheld(
   typeOf(registry, ref.type);
   if (typeof what !== "string" || !WORD.test(what)) {
     throw wrongQuestion("What was withheld is one word (^[a-z_]{2,40}$), never a part of the result.");
+  }
+  if (!isEventThing(ref)) {
+    throw wrongQuestion("The platform takes no such id of a thing (^[a-z0-9_-]{1,128}$).");
   }
   if (caller.organisationId !== ref.organisationId) {
     throw wrongQuestion("The line belongs into the protocol of the caller's own organisation.");

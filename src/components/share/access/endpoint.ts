@@ -93,6 +93,14 @@ export interface EmergencyEndpoint {
   emergencyUnshare(thing: AccessThingRef): Promise<void>;
 }
 
+/**
+ * The search for one type of thing: only who can stand on its list, the groups of the product
+ * included. Not a member of `AccessEndpoint` either: without it the dialog asks `people`.
+ */
+export interface TypeSearchEndpoint {
+  peopleFor(type: string, query: string): Promise<PeopleResult[]>;
+}
+
 function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -141,6 +149,7 @@ export function readAccessState(value: unknown): AccessState | null {
     beyondParent: list(full.beyondParent) as FullAccessState['beyondParent'],
     childrenWithOwnAccess: full.childrenWithOwnAccess ?? 0,
     levelsOffered: Array.isArray(full.levelsOffered) ? full.levelsOffered : ['see', 'change'],
+    kindsOffered: Array.isArray(full.kindsOffered) ? full.kindsOffered : undefined,
     orgSharingAllowed: full.orgSharingAllowed === true,
     usedIn: full.usedIn ?? null,
     usedThings: full.usedThings ?? null,
@@ -184,7 +193,7 @@ const CODE_OF_STATUS: Record<number, string> = {
 
 export function createAccessEndpoint(
   baseUrl = '/api/access'
-): AccessEndpoint & EmergencyEndpoint {
+): AccessEndpoint & EmergencyEndpoint & TypeSearchEndpoint {
   const base = baseUrl.replace(/\/+$/, '');
 
   function path(...parts: string[]): string {
@@ -258,6 +267,15 @@ export function createAccessEndpoint(
     return read;
   }
 
+  async function search(query: string, type?: string): Promise<PeopleResult[]> {
+    const q = query.trim();
+    if (q === '') return [];
+    const only = type === undefined ? '' : `&type=${encodeURIComponent(type)}`;
+    const data = await call('GET', `${path('people')}?q=${encodeURIComponent(q)}${only}`);
+    if (!isObject(data) || !Array.isArray(data.results)) throw new AccessError(200, 'BAD_ANSWER');
+    return data.results as PeopleResult[];
+  }
+
   return {
     load: (thing) => state('GET', path(thing.type, thing.id)),
     save: (thing, patch) => state('PUT', path(thing.type, thing.id), patch),
@@ -274,13 +292,8 @@ export function createAccessEndpoint(
       };
     },
 
-    async people(query) {
-      const q = query.trim();
-      if (q === '') return [];
-      const data = await call('GET', `${path('people')}?q=${encodeURIComponent(q)}`);
-      if (!isObject(data) || !Array.isArray(data.results)) throw new AccessError(200, 'BAD_ANSWER');
-      return data.results as PeopleResult[];
-    },
+    people: (query) => search(query),
+    peopleFor: (type, query) => search(query, type),
 
     async requestAccess(thing, input) {
       const data = await call('POST', path(thing.type, thing.id, 'requests'), input);

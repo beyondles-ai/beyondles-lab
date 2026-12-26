@@ -9,6 +9,7 @@ import { quoteIdentifier } from "./filters";
 import { parsePrincipal } from "./principals";
 import { thingFromRow, typeOf } from "./registry";
 import {
+  AccessUnavailableError,
   AccessUsageError,
   type AccessEntry,
   type AccessRegistry,
@@ -129,9 +130,15 @@ async function selectRow(
   return rows[0] ?? null;
 }
 
+/** A row of a catalogue: its table has organisations and this row has none. No access list knows it. */
+function ofNobody(declared: RegisteredType, row: Record<string, unknown>): boolean {
+  const { organisationId } = declared.columns;
+  return organisationId !== null && row[organisationId] === null;
+}
+
 /**
  * The parent, whatever organisation it is in: the rule answers "nothing" for a foreign one, and
- * it can only do so when it sees it.
+ * it can only do so when it sees it. One without an organisation counts as not there.
  */
 async function selectParent(
   tx: SqlExecutor,
@@ -144,7 +151,37 @@ async function selectParent(
   if (declared.parent === undefined) return null;
   const above = typeOf(registry, declared.parent.type);
   const row = await selectRow(tx, above, parentId, null, lock);
-  return row === null ? null : thingFromRow(registry, declared.parent.type, row, orgId);
+  return row === null || ofNobody(above, row) ? null : thingFromRow(registry, declared.parent.type, row, orgId);
+}
+
+const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
+
+/**
+ * What the product calls these things (`titlesOf`), or nothing for a type that does not name them
+ * itself. An outage is told: a page without titles would look as if nothing had one. The error of the
+ * product goes along as the cause and into no answer, because it may quote a title.
+ */
+export async function titlesFrom(
+  tx: SqlExecutor,
+  declared: RegisteredType,
+  ids: readonly string[],
+): Promise<ReadonlyMap<string, string>> {
+  const titles = new Map<string, string>();
+  if (declared.titlesOf === undefined || ids.length === 0) return titles;
+  let answer: ReadonlyMap<string, unknown>;
+  try {
+    answer = await declared.titlesOf(tx, [...ids]);
+  } catch (error) {
+    const failed = new AccessUnavailableError("The product could not name its things.", error);
+    // Where the signal of a framework is looked for (24m.5).
+    throw Object.assign(failed, { cause: error });
+  }
+  if (!(answer instanceof Map)) throw new AccessUnavailableError("The product named its things with something that is no map.");
+  for (const id of ids) {
+    const title = text(answer.get(id));
+    if (title !== null) titles.set(id, title);
+  }
+  return titles;
 }
 
 function loaded(
@@ -155,7 +192,6 @@ function loaded(
   parent: AccessThing | null,
 ): LoadedThing {
   const { columns } = declared;
-  const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
   const first = row[columns.firstSharedAt];
   const thing = thingFromRow(registry, ref.type, row, ref.organisationId);
   return {
@@ -242,22 +278,77 @@ async function oneWithSources(tx: SqlExecutor, registry: AccessRegistry, ref: Th
 /**
  * One thing with its parent and its sources, without a lock, or `null` when there is none in this organisation.
  * A thing whose parent row is gone is `null` as well: nobody has a level on it.
+ *
+ * `title` as a question is put when the thing is loaded: a product is asked for the title only when
+ * the answer is yes. Give the level of the reader, or an outage of `titlesOf` tells him that a thing
+ * he may not see is there.
  */
 export async function loadThing(
   tx: SqlExecutor,
   registry: AccessRegistry,
   ref: ThingRef,
-  options: { title?: boolean } = {},
+  options: { title?: boolean | ((one: LoadedThing) => boolean) } = {},
 ): Promise<LoadedThing | null> {
   const declared = typeOf(registry, ref.type);
+  const { title: wanted = false } = options;
+  const withTitle = wanted !== false;
   if (!isUuid(ref.organisationId) || !isThingId(declared, ref.id)) return null;
-  const row = await selectRow(tx, declared, ref.id, ref.organisationId, "", options.title === true);
+  const row = await selectRow(tx, declared, ref.id, ref.organisationId, "", withTitle);
   if (row === null) return null;
   const { parentId } = thingFromRow(registry, ref.type, row, ref.organisationId);
   const parent =
     parentId === null ? null : await selectParent(tx, registry, declared, parentId, ref.organisationId, "");
   if (parentId !== null && parent === null) return null;
-  return oneWithSources(tx, registry, ref, loaded(registry, ref, declared, row, parent));
+  // The sources first: they may take away the level the question is about.
+  const one = await oneWithSources(tx, registry, ref, loaded(registry, ref, declared, row, parent));
+  if (typeof wanted === "function" && !wanted(one)) return { ...one, title: null };
+  if (!withTitle || declared.titlesOf === undefined) return one;
+  return { ...one, title: (await titlesFrom(tx, declared, [one.thing.id])).get(one.thing.id) ?? null };
+}
+
+/** Which of these are a person's own outside account (18.1)? What the product says nothing about is none. */
+export async function personalAmong(
+  tx: SqlExecutor,
+  declared: RegisteredType,
+  ids: readonly string[],
+): Promise<ReadonlySet<string>> {
+  if (ids.length === 0 || declared.offboardingFacts === undefined) return new Set();
+  const facts = await declared.offboardingFacts(tx, ids);
+  return new Set(ids.filter((id) => facts.get(id)?.personal === true));
+}
+
+/**
+ * Which of these things are never erased: their type is kept, or a part of a kept type lies in them.
+ * `purge` refuses exactly those with `MUST_KEEP`, so a part in the trash counts too. A person's own
+ * outside account is not kept by its type: it goes with the person (24z.16).
+ */
+export async function keptAmong(
+  tx: SqlExecutor,
+  registry: AccessRegistry,
+  type: string,
+  ids: readonly string[],
+): Promise<ReadonlySet<string>> {
+  const declared = typeOf(registry, type);
+  const kept = new Set<string>();
+  if (ids.length === 0) return kept;
+  if (declared.retention === "keep") {
+    const accounts = await personalAmong(tx, declared, ids);
+    for (const id of ids) if (!accounts.has(id)) kept.add(id);
+    if (accounts.size === 0) return kept;
+  }
+  const cast = declared.idType === "uuid" ? "$1::text[]::uuid[]" : "$1::text[]";
+  for (const inside of Object.values(registry.types)) {
+    if (inside.parent?.type !== type || inside.retention !== "keep") continue;
+    const above = quoteIdentifier(inside.parent.column);
+    const rows = await tx.query<{ part: string; id: string }>(
+      `SELECT ${quoteIdentifier(inside.columns.id)}::text AS part, ${above}::text AS id
+         FROM ${quoteIdentifier(inside.table)} WHERE ${above} = ANY(${cast})`,
+      [[...ids]],
+    );
+    const accounts = await personalAmong(tx, inside, rows.map(({ part }) => part));
+    for (const { part, id } of rows) if (!accounts.has(part)) kept.add(id);
+  }
+  return kept;
 }
 
 /**
@@ -291,6 +382,7 @@ async function loadPlain(
   if (above !== null) {
     const wanted = rows.map((row) => thingFromRow(registry, type, row, orgId).parentId);
     for (const row of await selectRows(tx, above, wanted.filter((id): id is string => id !== null), null)) {
+      if (ofNobody(above, row)) continue;
       const parent = thingFromRow(registry, above.name, row, orgId);
       parents.set(parent.id, parent);
     }

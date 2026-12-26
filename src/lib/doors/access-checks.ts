@@ -63,6 +63,12 @@ export interface AccessManifestOptions {
   requireAccess?: boolean;
   /** The types of the product's access registry. Given: rule 4 is checked. */
   registryTypes?: readonly string[];
+  /**
+   * Things made from several things that have no list and are no type of the registry (a report over
+   * several products): the same names as in `derived` of the leak suite. A type that declares
+   * `sources` stays in `registryTypes`.
+   */
+  derivedTypes?: readonly string[];
   /** Rule 5: functions that look like one of the four kinds and are none, or run without a person. */
   humanOnlyExempt?: ReasonList;
   /** Rule 7: functions that look like writing ones and only read. */
@@ -197,6 +203,14 @@ function typesOf(access: AccessRequirement): string[] {
   }
 }
 
+/** What nobody can keep about a thing made from others: it has no owner, no place and no address (5.4, 24h.3). */
+function derivedProblem(access: AccessRequirement, derived: ReadonlySet<string>): string | null {
+  if (!("type" in access) || !derived.has(access.type)) return null;
+  if (access.kind === "public") return `"${access.type}" is made from others and never public`;
+  if (access.kind === "company-thing") return `"${access.type}" is made from others and not the one thing of a company`;
+  return levelIn(access) === "own" ? `nobody owns a "${access.type}", which is made from others; no level "own" can be met` : null;
+}
+
 const levelIn = (access: AccessRequirement | undefined): string | null => (access && "level" in access ? access.level : null);
 
 const restOf = (entry: AnyEntry): { method: string; path: string } | null =>
@@ -282,6 +296,7 @@ function scopesDecide(entry: AnyEntry): boolean {
 export function accessManifestProblems(functions: AccessFunctions, options: AccessManifestOptions = {}): string[] {
   const problems: string[] = [];
   const registry = options.registryTypes ? new Set(options.registryTypes) : null;
+  const derived = new Set(options.derivedTypes ?? []);
   const seen = new Set<string>();
   const usedHumanOnly = new Set<string>();
   const usedReadOnly = new Set<string>();
@@ -302,9 +317,11 @@ export function accessManifestProblems(functions: AccessFunctions, options: Acce
       if (level === "see" && access.kind !== "public") seen.add((access as { type: string }).type);
       if (registry) {
         for (const type of new Set(typesOf(access))) {
-          if (!registry.has(type)) problems.push(`(access 4) ${id}: type "${type}" is not in the access registry`);
+          if (!registry.has(type) && !derived.has(type)) problems.push(`(access 4) ${id}: type "${type}" is not in the access registry`);
         }
       }
+      const promised = derivedProblem(access, derived);
+      if (promised) problems.push(`(access 4) ${id}: ${promised}`);
     }
 
     const effects: readonly unknown[] = entry.effects ?? [];
@@ -334,6 +351,10 @@ export function accessManifestProblems(functions: AccessFunctions, options: Acce
 
   for (const type of registry ?? []) {
     if (!seen.has(type)) problems.push(`(access 4) registry type "${type}" has no function with level "see"`);
+  }
+  for (const type of derived) {
+    if (registry?.has(type)) problems.push(`(access 4) derived type "${type}" is in the access registry; remove it from derivedTypes`);
+    else if (!seen.has(type)) problems.push(`(access 4) derived type "${type}" has no function with level "see"`);
   }
   problems.push(...reasonProblems("(access 5)", "exemption", options.humanOnlyExempt, usedHumanOnly));
   problems.push(...reasonProblems("(access 7)", "exemption", options.readOnlyExempt, usedReadOnly));

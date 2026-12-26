@@ -131,6 +131,8 @@ export interface AccessActions {
   transfer: boolean;
   trash: boolean;
   purge: boolean;
+  /** May this person let what the thing lies in work with it? Left out: the type does not offer it. */
+  container?: boolean;
 }
 
 export interface MyRequest {
@@ -169,6 +171,8 @@ export interface FullAccessState extends AccessStateBase {
   beyondParent: AccessBeyondParent[];
   childrenWithOwnAccess: number;
   levelsOffered: StoredLevel[];
+  /** The kinds the type takes. Missing: persons, teams and the company, or an older server. */
+  kindsOffered?: PrincipalKind[];
   orgSharingAllowed: boolean;
   usedIn: AccessUsedIn | null;
   usedThings: AccessUsedThing[] | { unavailable: true } | null;
@@ -177,6 +181,8 @@ export interface FullAccessState extends AccessStateBase {
   requests: AccessRequestView[];
   derived: { sourceCount: number; visibleToCaller: number } | null;
   actions: AccessActions;
+  /** Only with `actions.container`: the entry to send for it, and its highest level. */
+  container?: { principal: string; level: StoredLevel };
   /** The change is stored, the names could not be loaded. */
   namesUnavailable?: boolean;
   /** A draft, or paused: for now only the owner and who manages it get in. The list counts afterwards. */
@@ -264,6 +270,8 @@ export interface TrashItem {
   canRestore: boolean;
   canPurge: boolean;
   waitsForOwner: boolean;
+  /** This kind of thing is never erased. Then there is no day, and nobody is waited for. */
+  kept?: true;
 }
 
 export interface TrashPage {

@@ -32,8 +32,10 @@ import {
   allAnswered,
   answersPatch,
   codeOf,
+  containerLevels,
   errorKey,
   inversePatch,
+  isContainer,
   isFull,
   isGone,
   isOnlyOwner,
@@ -128,10 +130,10 @@ function OpenDialog({
 }: Omit<AccessDialogProps, 'open'>): JSX.Element {
   const t = useTranslations('share');
   const format = useFormatter();
-  const nameOf = usePrincipalName();
 
   const [phase, setPhase] = useState<'loading' | 'ready' | 'error' | 'gone'>('loading');
   const [state, setState] = useState<AccessState | null>(null);
+  const nameOf = usePrincipalName(isFull(state) ? state : null);
   const [busy, setBusy] = useState<readonly string[]>([]);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [question, setQuestion] = useState<Question | null>(null);
@@ -738,12 +740,15 @@ function OpenDialog({
                 .filter((entry) => entry.kind !== 'public')
                 .map((entry) => {
                   const name = nameOf(entry.principal, entry.label);
+                  const container = !entry.inheritedFrom && isContainer(full, entry.principal);
+                  const mayLevel = full.actions.container === true;
                   const key = `${entry.inheritedFrom ? 'parent' : 'own'}|${entry.principal}`;
                   return (
                     <AccessEntryRow
                       key={key}
                       entry={entry}
-                      levelsOffered={full.levelsOffered}
+                      levelsOffered={container ? containerLevels(full) : full.levelsOffered}
+                      container={container ? { name, mayLevel } : undefined}
                       productName={productName}
                       mayEdit={mayShare}
                       busy={isBusy(key)}
@@ -765,6 +770,8 @@ function OpenDialog({
                           key,
                           changes: { remove: [entry.principal] },
                           mayLoseAccess: true,
+                          // Only the owner can put it there again.
+                          noUndo: container && !mayLevel,
                           done: (_before, after) =>
                             t(isFull(after) && after.held === true ? 'access.held.removed' : 'access.removed', { name }),
                         })

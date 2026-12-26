@@ -9,6 +9,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { changedSince, changedSinceProblem, type ChangedSinceOptions } from "./changed-since";
+import { checkLines } from "./check-lines";
 import { compareRoutes, forProduct, loadAccepted, type AcceptedDifference, type CompareResult, type Difference } from "./compare";
 import { importSlots, momentOf } from "./import-slots";
 import {
@@ -30,7 +32,7 @@ import { recordAnswers, type Recorded, type RecordWorld } from "./record";
 import type { Manifest } from "./rule";
 import { measure, seed, seedProblem, type SeedOptions } from "./seed";
 
-export interface AccessKitConfig extends MigrationConfig, NothingToMoveOptions {
+export interface AccessKitConfig extends MigrationConfig, NothingToMoveOptions, ChangedSinceOptions {
   manifest: Manifest;
   /** Needed by `record`. */
   record?: RecordWorld;
@@ -51,6 +53,9 @@ export const USAGE = `access-kit <command> --org <organisation id>
           [--apply]             writes it
   nothing-to-move               is there no row of the old way at all? Then one release is enough
           --all                 instead of --org: every organisation of config.databases
+  changed-since <moment with its zone>
+                                what people outside did since the backup, as a file to replay after a restore
+  check-lines <file>            does every line another product needs stand here, and is every id there?
   compare                       today's rule against the new one, and before against after
   restore-owners                takes the final run back and opens the writes
   seed [--measure]              the data of the load test, only in a database with _h1 in its name`;
@@ -61,10 +66,14 @@ const FLAGS: Record<string, readonly string[]> = {
   complete: [],
   "import-slots": ["--switched", "--apply"],
   "nothing-to-move": ["--all"],
+  "changed-since": [],
+  "check-lines": [],
   compare: [],
   "restore-owners": [],
   seed: ["--measure"],
 };
+/** They take a file or a moment, and take it first. */
+const WITH_FIRST = ["import-slots", "changed-since", "check-lines"];
 const WITH_VALUE = ["--org", "--as", "--switched"];
 
 export type Say = (line: string) => void;
@@ -75,8 +84,7 @@ export async function runAccessKit(
   say: Say = (line) => console.log(line),
 ): Promise<number> {
   const [command, ...rest] = argv;
-  // The one command that takes a file, and takes it first.
-  const file = command === "import-slots" && rest[0]?.startsWith("--") === false ? rest.shift() : undefined;
+  const first = command !== undefined && WITH_FIRST.includes(command) && rest[0]?.startsWith("--") === false ? rest.shift() : undefined;
   const allowed = command === undefined ? undefined : FLAGS[command];
   const values = new Map<string, string>();
   for (let at = 0; at < rest.length; at += 1) {
@@ -90,8 +98,9 @@ export async function runAccessKit(
   if (allowed === undefined || (all && values.has("--org"))) return usage(say);
   if (command !== "complete" && !all && !/^[0-9a-f-]{36}$/.test(org)) return usage(say);
   if (values.has("--final") && (values.has("--dry-run") || values.has("--keep-export"))) return usage(say);
-  const switched = momentOf(values.get("--switched"));
-  if (command === "import-slots" && (file === undefined || switched === null)) return usage(say);
+  if (command !== undefined && WITH_FIRST.includes(command) && first === undefined) return usage(say);
+  const moment = momentOf(command === "changed-since" ? first : values.get("--switched"));
+  if ((command === "import-slots" || command === "changed-since") && moment === null) return usage(say);
   if (values.has("--hold") && !values.has("--final")) return usage(say);
 
   try {
@@ -106,14 +115,18 @@ export async function runAccessKit(
         }
         const mode = values.has("--final") ? "final" : values.has("--dry-run") ? "dry-run" : "rehearsal";
         const run = await migrate(config, org, mode, { keepExport: values.has("--keep-export"), hold: values.has("--hold") });
-        return tell(run, config, org, say);
+        return tell(run, org, say);
       }
       case "complete":
         return await complete(config, say);
       case "import-slots":
-        return await takeSlots(config, org, file as string, switched as Date, values.has("--apply"), say);
+        return await takeSlots(config, org, first as string, moment as Date, values.has("--apply"), say);
       case "nothing-to-move":
         return await proveNothing(config, all ? "all" : org, say);
+      case "changed-since":
+        return await outsidersSince(config, org, moment as Date, say);
+      case "check-lines":
+        return await linesOfOthers(config, org, first as string, say);
       case "compare":
         return await compare(config, org, say);
       case "restore-owners": {
@@ -216,6 +229,31 @@ async function takeSlots(config: AccessKitConfig, org: string, file: string, swi
   return 0;
 }
 
+async function outsidersSince(config: AccessKitConfig, org: string, since: Date, say: Say): Promise<number> {
+  const problem = changedSinceProblem(config);
+  if (problem !== null) {
+    say(problem);
+    return 2;
+  }
+  const { file, doors } = await changedSince(config, org, since);
+  for (const { door, rows } of doors) say(`  ${door}: ${rows}`);
+  say(`Written to ${file}. It holds personal data: replay it after the restore. Delete it as soon as that is done, or no restore is needed any more.`);
+  return 0;
+}
+
+async function linesOfOthers(config: AccessKitConfig, org: string, file: string, say: Say): Promise<number> {
+  const { product, checked, missing, unknown, settled } = await checkLines(config, org, file);
+  say(`from ${product}: lines checked ${checked}, missing ${missing.length}, ids that do not exist ${unknown.length}.`);
+  const name = (found: readonly string[], word: string, more: string): void => {
+    for (const one of found.slice(0, 50)) say(`  ${word}: ${one}`);
+    if (found.length > 50) say(`  and ${found.length - 50} more that ${more}`);
+  };
+  name(missing.map(({ type, id, principal }) => `${type} ${id} ${principal}`), "missing", "are missing");
+  name(unknown.map(({ type, id }) => `${type} ${id}`), "does not exist", "do not exist");
+  if (!settled) say("No final run has passed here yet, and the next run writes the lines anew. After the final run, run it again.");
+  return missing.length === 0 && unknown.length === 0 ? 0 : 1;
+}
+
 const recordFile = (folder: string, org: string, as: string) => join(folder, `access-record.${as}.${org}.json`);
 
 async function record(config: AccessKitConfig, org: string, as: string | undefined, say: Say): Promise<number> {
@@ -238,7 +276,7 @@ async function record(config: AccessKitConfig, org: string, as: string | undefin
   return 0;
 }
 
-function tell({ report, ok, ownChoice }: MigrationRun, config: AccessKitConfig, org: string, say: Say): number {
+function tell({ report, ok, ownChoice, folder }: MigrationRun, org: string, say: Say): number {
   say(`${report.mode}: ${report.written} things written, ${report.ownersBefore} old owners kept.`);
   for (const [type, cases] of Object.entries(report.cases)) {
     for (const [name, count] of Object.entries(cases)) say(`  ${type}: ${name}: ${count}`);
@@ -253,7 +291,7 @@ function tell({ report, ok, ownChoice }: MigrationRun, config: AccessKitConfig, 
     for (const one of comparison.consents.slice(0, 50)) say(`  ${one.type} ${one.id}: ${one.problem} (${one.usedBy})`);
   }
   openBlock(ownChoice, say);
-  say(`report: ${reportFile(config.workFolder, org)}`);
+  say(`report: ${reportFile(folder, org)}`);
   if (report.mode === "final") {
     say(
       ok && report.held === true
@@ -317,7 +355,8 @@ async function fillForLoad(config: AccessKitConfig, org: string, measured: boole
   }
   const run = config.transaction(org);
   const filled = await seed(run, config.rule, config.registry, org, config.seed);
-  say(`${filled.things} things and ${filled.contained} contained things in ${filled.database}.`);
+  const made = filled.derived === undefined ? "" : `, ${filled.derived} made from them`;
+  say(`${filled.things} things and ${filled.contained} contained things${made} in ${filled.database}.`);
   if (!measured) return 0;
   for (const line of await measure(run, config.rule, config.registry, org, config.seed)) {
     say(`${line.name}: mean ${line.mean.toFixed(1)} ms, p95 ${line.p95.toFixed(1)} ms, errors ${line.errors}${line.plan === undefined ? "" : `, ${line.plan}`}`);
