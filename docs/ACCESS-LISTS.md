@@ -443,9 +443,14 @@ does not know what a thing is made from.
 - `reinstate`: takes it back.
 
 Each runs in a transaction and can run again for the same case, so it must reach
-the same end: write the case id next to every row you change, and take back only
-those rows. No network call. If somebody can have open work and own nothing, also
-write `personHadAccess`. `tests/db/lab-groups.db.test.ts` shows it.
+the same end. `execute` writes the case id next to every row it moves, and to whom
+the row went. `reinstate` takes back only rows with this case id that are still
+where the case put them, and empties both columns: work that the successor gave to
+somebody else since, or that another case moved, stays. A second `execute` without
+a successor takes nothing back. No network call. If somebody can have open work
+and own nothing, also write `personHadAccess`. The mocked `leaving` in
+`tests/db/lab-groups.db.test.ts` is the pattern to copy, with a test for each of
+these.
 
 ## People who are not here
 

@@ -47,7 +47,13 @@ const h = vi.hoisted(() => {
     steps: [] as string[],
     execute: null as null | (() => null | { code: string }),
     onlyOpenWork: null as string | null,
+    /** Work of this Lab that somebody has to do. No thing, so it has no list. */
+    workTable: "lab_groups_open_work",
+    /** So far ahead the clock of this file is: the steps are counted per hour. */
+    ahead: 0,
   };
+  const now = Date.now;
+  Date.now = () => now() + state.ahead;
   const names = { leads: "Leads", readers: "Readers" } as const;
   const groupOf = (name: string, organisationId: string) =>
     `group:examplelab:${name}:${organisationId}`;
@@ -79,29 +85,37 @@ vi.mock("@/lib/access/lab-principals", async () => {
   const { AccessUnavailableError } =
     await import("@/lib/platform-client/core/access-list");
   const { state, groups } = h;
-  const work = (userId: string) => `open-work-${userId}`;
+  /**
+   * THE PATTERN FOR A LAB. The platform may call each function again for a case
+   * that is done. So `execute` writes two columns next to each row it moves: the
+   * case, and to whom it went. `reinstate` takes back only what this case moved and
+   * what is still where the case put it. Work that the successor gave to somebody
+   * else since, or that another case moved, stays where it is.
+   */
   const leaving: LeavingStep = {
-    async inventory(tx, { userId }) {
+    async inventory(tx, { organisationId, userId }) {
       state.steps.push("inventory");
       const rows = await tx.query(
-        `SELECT 1 FROM job_runs WHERE name = $1 AND "lastStatus" = $2`,
-        [work(userId), userId],
+        `SELECT 1 FROM ${state.workTable} WHERE organisation_id = $1 AND holder = $2`,
+        [organisationId, userId],
       );
       return { open_work: rows.length };
     },
-    async execute(tx, { userId, successorUserId }) {
+    async execute(tx, { caseId, organisationId, userId, successorUserId }) {
       state.steps.push("execute");
       await tx.query(
-        `UPDATE job_runs SET "lastStatus" = $3 WHERE name = $1 AND "lastStatus" = $2 RETURNING 1`,
-        [work(userId), userId, successorUserId ?? "the place"],
+        `UPDATE ${state.workTable} SET holder = $3, left_case = $4, left_to = $3
+          WHERE organisation_id = $1 AND holder = $2 RETURNING 1`,
+        [organisationId, userId, successorUserId ?? "the place", caseId],
       );
       return state.execute === null ? null : state.execute();
     },
-    async reinstate(tx, { userId }) {
+    async reinstate(tx, { caseId, organisationId, userId }) {
       state.steps.push("reinstate");
       await tx.query(
-        `UPDATE job_runs SET "lastStatus" = $2 WHERE name = $1 RETURNING 1`,
-        [work(userId), userId],
+        `UPDATE ${state.workTable} SET holder = $2, left_case = NULL, left_to = NULL
+          WHERE organisation_id = $1 AND left_case = $3 AND holder = left_to RETURNING 1`,
+        [organisationId, userId, caseId],
       );
     },
   };
@@ -308,23 +322,32 @@ describe.skipIf(!url)("a Lab with groups of its own", () => {
   const levelFor = async (caller: Caller | null, id: string) =>
     (await withAccessTx((sql) => openThing(sql, caller as Caller, "note", id)))
       ?.level ?? null;
+  /** Who has the work now that `userId` began. */
   const workOf = async (userId: string) =>
     (
-      await db.jobRun.findUniqueOrThrow({
-        where: { name: `open-work-${userId}` },
-      })
-    ).lastStatus;
+      await client.query<{ holder: string }>(
+        `SELECT holder FROM ${h.state.workTable} WHERE begun_by = $1`,
+        [userId],
+      )
+    ).rows[0]?.holder;
   const giveWork = (userId: string) =>
-    db.jobRun.create({
-      data: {
-        name: `open-work-${userId}`,
-        lastRunAt: new Date(),
-        lastStatus: userId,
-      },
-    });
+    client.query(
+      `INSERT INTO ${h.state.workTable} (organisation_id, begun_by, holder) VALUES ($1, $2, $2)`,
+      [org.id, userId],
+    );
+  /** The Lab's own function: somebody gives his work to a colleague. */
+  const passOn = (userId: string, to: string) =>
+    client.query(
+      `UPDATE ${h.state.workTable} SET holder = $2 WHERE begun_by = $1`,
+      [userId, to],
+    );
 
   beforeAll(async () => {
     await client.connect();
+    await client.query(
+      `CREATE TABLE IF NOT EXISTS ${h.state.workTable}
+         (organisation_id text NOT NULL, begun_by text PRIMARY KEY, holder text NOT NULL, left_case text, left_to text)`,
+    );
     org = await seedOrg(client);
     other = await seedOrg(client);
     leads = h.groupOf("leads", org.id);
@@ -361,11 +384,10 @@ describe.skipIf(!url)("a Lab with groups of its own", () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     setAccessLoop(undefined);
-    await db.jobRun.deleteMany({
-      where: { name: { startsWith: "open-work-" } },
-    });
+    await client.query(`DELETE FROM ${h.state.workTable}`);
   });
   afterAll(async () => {
+    await client.query(`DROP TABLE ${h.state.workTable}`);
     await dropOrg(client, org);
     await dropOrg(client, other);
     await client.end();
@@ -579,6 +601,9 @@ describe.skipIf(!url)("a Lab with groups of its own", () => {
   });
 
   describe("a person leaves", () => {
+    beforeEach(() => {
+      h.state.ahead += 3_600_000;
+    });
     const caseOf = (userId: string) => ({
       caseId: randomUUID(),
       organisationId: org.id,
@@ -610,6 +635,55 @@ describe.skipIf(!url)("a Lab with groups of its own", () => {
       expect((await step("reinstate", ids)).status).toBe(200);
       expect(await workOf(userId)).toBe(userId);
       expect(h.state.steps).toEqual(["inventory", "execute", "reinstate"]);
+    });
+
+    it("each function runs again for a case that is done, and reaches the same end", async () => {
+      const { userId, ids } = await leaver();
+      await listed(ids);
+      const execute = (successorUserId: string | null) =>
+        step("execute", { ...ids, successorUserId });
+      // Without a successor in a later call, nothing is taken from the first one.
+      for (const to of [ben, ben, null]) {
+        expect((await execute(to)).status).toBe(200);
+        expect(await workOf(userId)).toBe(ben);
+      }
+      for (let run = 0; run < 2; run += 1) {
+        expect((await step("reinstate", ids)).status).toBe(200);
+        expect(await workOf(userId)).toBe(userId);
+      }
+      // Back at work he passes it on. The call that comes a third time takes nothing back.
+      await passOn(userId, cem);
+      expect((await step("reinstate", ids)).status).toBe(200);
+      expect(await workOf(userId)).toBe(cem);
+      expect(h.state.steps.filter((one) => one === "execute")).toHaveLength(3);
+      expect(h.state.steps.filter((one) => one === "reinstate")).toHaveLength(
+        3,
+      );
+    });
+
+    it("work that was passed on since stays where it is when he comes back", async () => {
+      const { userId, ids } = await leaver();
+      await listed(ids);
+      await step("execute", { ...ids, successorUserId: ben });
+      await passOn(userId, cem);
+      expect((await step("reinstate", ids)).status).toBe(200);
+      expect(await workOf(userId)).toBe(cem);
+    });
+
+    it("what another case moved is not taken back by this one", async () => {
+      const { userId, ids } = await leaver();
+      await listed(ids);
+      await step("execute", { ...ids, successorUserId: ben });
+      const second = caseOf(ben);
+      world.people.set(ben, { gone: true });
+      await listed(second);
+      const moved = await step("execute", { ...second, successorUserId: cem });
+      expect(moved.status).toBe(200);
+      expect(await workOf(userId)).toBe(cem);
+      expect((await step("reinstate", ids)).status).toBe(200);
+      expect(await workOf(userId)).toBe(cem);
+      expect((await step("reinstate", second)).status).toBe(200);
+      expect(await workOf(userId)).toBe(ben);
     });
 
     it("the admin hears how many people a shared thing reaches through a group, and no title he may not see", async () => {
