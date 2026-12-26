@@ -1905,11 +1905,13 @@ or `require(` count too) than `import type` from `@/lib/api-auth`, uses
 async, `fetch`, `process` in any form (`process["env"]` too) or
 `globalThis`, or does not export `TOOL_EXTRA_RIGHTS`, and fails any other
 file than the describe route that reads it. A Lab whose own door at `/api/v1`
-is narrower than the one of the frame finds two facts on the caller:
-`keyOfOtherEnvironment` (the key row names another `environment` than this
-deployment) and `beyondlesKeyId` together with `via: "api-key"` (a Beyondles key
-sent as it is, which the frame's door exchanged). Its rule answers no for what
-its own door refuses.
+is narrower than the one of the frame finds a fact on the caller:
+`beyondlesKeyId` together with `via: "api-key"` (a Beyondles key sent as it is,
+which the frame's door exchanged). Its rule answers no for what its own door
+refuses. A key whose row names another `environment` than this deployment needs
+no rule: `requireApiKey` refuses it like an unknown key, at every machine door
+and in the description. A Lab that keeps no `environment` on its keys notices
+nothing.
 
 **One mail door (check 35m).** The platform mail door offers attachments (at
 most 10, 7 MB in total, plain file names), the acting person's `userId` and a

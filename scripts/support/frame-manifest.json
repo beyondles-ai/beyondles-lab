@@ -96,7 +96,7 @@
     "src/lib/access/public-switch.ts": "68473a7da16114bd10225c624884df8cc02b35a62e8d32e19cb7a4e855ccf252",
     "src/lib/access/write.ts": "0df227b425362414e806ee6aa46283f3bb32386a9add93300b795a051db0658f",
     "src/lib/actor.ts": "5114ff038bb9f614ecacb9e296a6454e4db2d51d5db8d0e46cd5992328a1db95",
-    "src/lib/api-auth.ts": "424ae935cb83c1f8a448db1af578eb16050c9149ec0f1584fe44ee4727a48935",
+    "src/lib/api-auth.ts": "02f289fb0355b6e46308bff0e04e96df85c5874621467b8291e81d6bcdffecfb",
     "src/lib/api-errors.ts": "32a09f221f55ca7f7c939483d0439c607213be9bf09ba33fd389b03e98cb043c",
     "src/lib/api-keys.ts": "ba1b84f4bf490135b101d71cd140bc3605e5e851db13f3552ea3711890798fa2",
     "src/lib/auth.ts": "4f814be1d7e8238d836b6adfef8e89d1810f37115198fead1bd3556a0f8fbbc3",

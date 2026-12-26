@@ -125,12 +125,6 @@ export interface ApiKeyContext {
   scopes: GrantedScopes;
   /** The Beyondles key behind the request (sent as `x-api-key` or as a key token), else `null`. */
   beyondlesKeyId: string | null;
-  /**
-   * True only for a key of this Lab whose row names another `environment` than
-   * this deployment's. For the tool description of a Lab that stores one and
-   * refuses such a key at a door of its own; this door does not decide by it.
-   */
-  keyOfOtherEnvironment?: boolean;
 }
 
 /**
@@ -141,7 +135,7 @@ export interface ApiKeyContext {
 export type DescribeCaller = Readonly<
   Pick<
     ApiKeyContext,
-    "via" | "kind" | "createdByUserId" | "access" | "scopes" | "beyondlesKeyId" | "keyOfOtherEnvironment"
+    "via" | "kind" | "createdByUserId" | "access" | "scopes" | "beyondlesKeyId"
   >
 >;
 
@@ -232,7 +226,11 @@ const DENIALS: Record<MachineDenyReason, string> = {
 export const KEY_FROZEN =
   "This key is frozen. A product admin of your organisation can create a new one in the Lab's settings.";
 
-/** Reads the `environment` a Lab may keep on its keys; the template keeps none. */
+/**
+ * Reads the `environment` a Lab may keep on its keys; the template keeps none. A
+ * key of staging is no key of production, and the other way round. A deployment
+ * that cannot name its own environment refuses nobody by it.
+ */
 function keyOfOtherEnvironment(row: object): boolean {
   const named = (row as { environment?: unknown }).environment;
   if (typeof named !== "string") return false;
@@ -282,8 +280,8 @@ function refusedTokenChallenge(request: Request, verifier: BearerVerifier): Reco
 
 /**
  * Reads the credential, checks it and returns organisation plus view.
- * Key path: 401 for missing, unknown or revoked (all three answer the same, so
- * a guessed key learns nothing). 403/503 only after that.
+ * Key path: 401 for missing, unknown, revoked or of another environment (they
+ * answer the same, so a guessed key learns nothing). 403/503 only after that.
  */
 export async function requireApiKey(request: Request): Promise<ApiKeyContext> {
   // The one reader of the credential (src/lib/credential.ts, check 35a).
@@ -313,7 +311,7 @@ export async function requireApiKey(request: Request): Promise<ApiKeyContext> {
   // The whole row: a Lab may keep columns of its own on a key (`keyOfOtherEnvironment`).
   const row = await db.apiKey.findUnique({ where: { keyHash: hash } });
 
-  if (!row || row.revokedAt || !hashEquals(row.keyHash, hash)) {
+  if (!row || row.revokedAt || !hashEquals(row.keyHash, hash) || keyOfOtherEnvironment(row)) {
     throw new ApiError(401, "unauthorized", "API key invalid.");
   }
   // Only whoever holds the right key reads this.
@@ -365,7 +363,6 @@ export async function requireApiKey(request: Request): Promise<ApiKeyContext> {
     onBehalf: null,
     scopes: row.scopes,
     beyondlesKeyId: null,
-    keyOfOtherEnvironment: keyOfOtherEnvironment(row),
   };
 }
 
