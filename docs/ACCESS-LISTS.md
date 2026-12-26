@@ -1,6 +1,6 @@
 # How a Lab moves to the access lists
 
-Checked on: 2026-12-25
+Checked on: 2026-12-26
 
 For a Lab that still decides with `visibility`, `ownerUserId` and
 `collectionId`. A Lab built from this template today starts with the lists and
@@ -26,6 +26,12 @@ code.
 Two releases. **Release 1** is the old behaviour on the new tables and is safe
 to run alone for weeks. **Release 2** switches the code to the lists. Between
 them the data is moved. Do not mix a step of release 2 into release 1.
+
+**One release is enough** where no organisation has a row of the old way.
+`npm run access:kit -- nothing-to-move --all` proves it: it counts every listed
+table with its trash, and the `oldTables` of `config.ts`. Run it once before you
+decide and again when the writes are closed. Only the second run is the proof,
+because somebody can make a row in between. One row, and it is two releases.
 
 ### Release 1: the old rule on the new schema
 
@@ -264,12 +270,27 @@ and the tenant export holds what they see. Use them for reading. A name in
 
 ## A new thing for the place, or for one person
 
-Who may create a thing of the place is your check: put the role into the
-manifest and into the service.
+**Who may create a thing of the place is your check: put the role into the
+manifest and into the service.** The shared package does not ask it.
 
+- **A type that always belongs to the place** (a company profile) declares
+  `placeAtCreate` in the registry: who holds it and which list it starts with.
+  The type decides, never the call. When a person's action creates the thing,
+  the product gets no entry on it. When the product creates it without a person,
+  `svc:<lab>` gets change.
 - **An admin puts a normally personal thing into the place:** check his role,
   then `ownershipOfNew(ownJobCaller(org), type, { insideParent: false, askedBy: actor.caller })`.
   `askedBy` stands in the protocol only and gives nobody a right.
+
+  ```ts
+  if (!isProductAdmin(actor.access))
+    throw new ServiceError("forbidden", "Only an admin may do this.");
+  const ownership = await ownershipOfNew(ownJobCaller(org), "note", {
+    insideParent: false,
+    askedBy: actor.caller,
+  });
+  ```
+
 - **A job makes something for one person:**
   `ownershipOfNew(ownJobCaller(org), type, { insideParent: false, forPersonUserId })`.
   A former member gets nothing: it answers `forbidden`.
@@ -297,7 +318,7 @@ kept by law, is used by something others can use, or has a history nobody knows.
   Such a part needs the person in its owner column, and it is erased before what
   contains it is handed over: keep contained types first in `PERSON_PLAN`.
 - **A type with `outsideErase`** is erased before the transaction, thing by
-  thing. The outside step must be repeatable, and it can only delay.
+  thing: see "Erasing something that also lies outside".
 - **Somebody with more than 200 things, shared or not:** they are erased and
   handed over in small transactions first, for about a minute together with the
   outside steps. What has to stay goes to the successor in the same step in which
@@ -308,6 +329,104 @@ kept by law, is used by something others can use, or has a history nobody knows.
   template and hand `soleUses` to `eraseNeverShared` and `handOver`. Without the
   call before the transaction a type with `outsideErase` is refused with
   `OUTSIDE_FIRST`.
+
+## Erasing something that also lies outside
+
+A file store, an account at a provider: `outsideErase` in the registry, with
+`begin` and `run`. Every way that erases takes the same three steps:
+
+1. In a transaction the package checks that nothing stands against the erasing,
+   and `begin` sets your mark on the row.
+2. Outside of every transaction `run` erases what lies outside. Only `"done"`
+   lets the row go. `{ later: "CODE" }`, an error and an answer that comes too
+   late all mean: not now.
+3. In a second transaction the package checks again and erases the row.
+
+**Your outside step must be repeatable:** every try starts at step 1, also after
+step 2 has worked. It can only delay, never skip a check. While the mark stands,
+`beforeRestore` answers `{ code: "ERASING" }`, on this type and on the type it
+lies in, and `beforeChange` lets `purge` through.
+
+**The Brain: forget first, then write.** What stands there for another circle
+than the list names now is forgotten before anything new is written. The runner
+does it in this order. A Lab only sets the mark (`markForBrain`) and never calls
+`remember` itself.
+
+## Deletable, expires, keep
+
+`retention` of a type says what may happen to it for good.
+
+| Value               | Owner deletes for good | Night, after 30 days in the trash | Product erases it as expired | A person is erased, never shared | The organisation is erased |
+| ------------------- | ---------------------- | --------------------------------- | ---------------------------- | -------------------------------- | -------------------------- |
+| `"deletable"`       | yes                    | yes                               | no                           | erased                           | erased                     |
+| `{ expires: true }` | yes                    | yes                               | yes                          | erased                           | erased                     |
+| `"keep"`            | no, 409 `MUST_KEEP`    | no, counted as skipped            | no                           | goes to the successor            | erased                     |
+
+**Choose keep only if the law asks for it, because the owner cannot erase it
+either.** `trashable: false` is a separate choice: nobody can delete the thing at
+all (409 `NOT_TRASHABLE`), and the trash does not list the type.
+
+The trash says of a kept thing that it is kept, and shows no day. A thing that
+contains a part of a kept type is kept as well. A Lab whose own words promise 30
+days (in the template `deleteHint` of a note and the `intro` of the trash page)
+changes them for a kept type.
+
+## Rows of a catalogue beside listed rows
+
+A table may hold rows for every customer beside the rows of one organisation. A
+catalogue row has the organisation NULL (never an empty text), no owner, no place
+and no list. The package does not know it: every access route answers 404 as for
+an unknown id, and the nights leave it alone.
+
+- **Read it apart.** The catalogue with a query of its own,
+  `organisationId: null`, listed in `ACCESS_UNFILTERED` with the reason. The
+  listed rows with `whereAccess` in a second query. Never put both into one `OR`.
+- **Two rules belong into the migration**, `catalogueRules` in
+  `tests/support/fixture-registry.ts` shows them: a check that a row without an
+  organisation has no owner, no place and an empty `accessKeys`, and a trigger
+  that refuses a change between the two sides. The check alone does not stop a
+  row of one customer whose owner and list are emptied in the same statement:
+  every customer would read it.
+- **The foreign key to the organisation** is `ON DELETE CASCADE`, never
+  `SET NULL`.
+- **Clean the catalogue rows that exist** before the first night, or the job
+  writes keys for their old owner.
+
+**A type without a title column** has `titleColumn: null` and
+`titlesOf(tx, ids)`. It only reads. If it throws, who sees the thing gets 503 and
+everybody else the usual 404.
+
+`tests/db/catalogue-rows.db.test.ts` shows both.
+
+## A number per group
+
+The filter stands in the `WHERE` of the counted rows, before the `GROUP BY`, and
+never in a `HAVING`. There it would only choose the groups, and each number would
+tell about rows this person does not see.
+
+```ts
+const { text, params } = sqlAccess(orgId, caller, "see", {
+  alias: "n",
+  columns: accessRegistry.types.note.columns,
+  firstParam: 1,
+});
+const perMonth = await sql.query<{ month: string; number: number }>(
+  `SELECT to_char(n."createdAt", 'YYYY-MM') AS month, count(*)::int AS number
+     FROM notes n
+    WHERE ${text}
+    GROUP BY month
+    ORDER BY month`,
+  params,
+);
+```
+
+Each number is then as long as his own list for that group, and a group in which
+he sees nothing does not appear. Parameters of your own start at `nextParam`. A
+contained type joins its parent and hands it in as `parent`. A type with
+`sources` is counted over the ids of `listPlan` (`n.id = ANY(...)`): the filter
+does not know what a thing is made from.
+
+`tests/db/grouped-counts.db.test.ts` runs this very example.
 
 ## A step of your own when a person leaves
 
@@ -328,8 +447,9 @@ write `personHadAccess`. `tests/db/lab-groups.db.test.ts` shows it.
 `src/lib/access/people.ts` answers `personsMay`, `principalMay`, `peopleBehind`
 and `whoHears`, and `callerOfStored` gives the caller of a stored person or key.
 `null` or "no" means gone. "unknown", `complete: false` or a thrown
-`AccessUnavailableError` means that nobody could tell: wait, and never treat it as
-a no. Only services and jobs import the file, never a page, route, action or
+`AccessUnavailableError` means that nobody could tell. **Unknown never sends and
+never deletes:** wait, and never treat it as a no. The answers say who has access,
+so they never go to a browser. Only services and jobs import the file, never a page, route, action or
 browser file; `tests/unit/parity.test.ts` checks it.
 
 ## After a slow or paid call
@@ -364,6 +484,25 @@ list, in the trash and erased read the same, and shared again the id is back.
   Lab must want that.
 - **The proof** is `probePointing` (`tests/support/pointing-probe.ts`), with
   `filter` and `words`. `tests/db/pointing.db.test.ts` shows it.
+
+## Things made from other things
+
+A summary over several notes. As a type of the registry it declares `sources`, as
+a report that is no type its follower has `madeFrom`. Nobody sees more of it than
+of every source.
+
+If the Lab writes it into The Brain, the follower of **every** source type names
+it in `alsoMark`. Else it stays in the brain of the company after one source was
+narrowed. Which follower names what only the Lab knows, so it proves it on real
+rows: one test in `tests/db` for each such type, with a source of every type it
+can have.
+
+```ts
+expect(await madeFromGaps(sql, brainFollowers, ref)).toEqual([]);
+```
+
+`madeFromGaps` is in `tests/support/made-from-check.ts`. A Lab without the call
+is red in `tests/unit/parity.test.ts`. `tests/db/made-from.db.test.ts` shows it.
 
 ## Open to people without an account
 
@@ -429,6 +568,22 @@ document) follows these rules of the shared package; the whole text is
 - **A number of people** with `morePeople` set is a lower bound: "At least 12
   people", "Mindestens 12 Personen", never "More than".
 
+## Five words of the manifest
+
+The level on a thing says most. For the rest, one example each; the rules stand in
+`src/lib/doors/door-contract.md`.
+
+- **`and`**, a step on top of the level:
+  `{ kind: "thing", type: "post", level: "change", idParam: "postId", and: { needs: "publish-right", present: true } }`
+- **`raise`**, a parameter that asks for more:
+  `{ kind: "thing", type: "conversation", level: "use", idParam: "id", raise: [{ param: "format", equals: "csv", level: "change" }] }`
+- **`company-thing`**, the one thing of a company, without an id:
+  `{ kind: "company-thing", type: "company_profile", level: "see" }`
+- **`credential`**, a key of the organisation and no thing:
+  `{ kind: "credential", reason: "the site of the company sends its events" }`
+- **`platform-operator`**, at the screen only, with `humanOnly`:
+  `{ kind: "role", needs: "platform-operator" }`
+
 ## A Lab without any listed type
 
 It keeps the frame and the checks. Its `src/lib/access/registry.ts` holds
@@ -439,7 +594,9 @@ registry. `hasTrash()` is false then, so the shell shows no trash.
 
 Write the reason once (at least 10 characters) and hand it as `noTables` to
 `unfilteredAccessProblems` and to the access kit. With a type in the registry the
-same line is a mistake. `tests/leak/no-types.test.ts` shows the nightly jobs and
+same line is a mistake. A Lab that writes into The Brain needs at least 60,
+exported as `NO_TABLES` from the registry file, or block 14 of the frame check
+stays red. `tests/leak/no-types.test.ts` shows the nightly jobs and
 the leak suite over an empty registry.
 
 ## Mistakes the template already made for you
