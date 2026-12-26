@@ -12,7 +12,12 @@ import {
   vi,
 } from "vitest";
 
-import type { SqlExecutor } from "@/lib/platform-client/core/access-list";
+import {
+  levelOf,
+  loadThing,
+  offboardingInventory,
+  type SqlExecutor,
+} from "@/lib/platform-client/core/access-list";
 
 import { actorOf, seedThing, type ThingSeed } from "./actors";
 import { testDatabaseUrl } from "./database-url";
@@ -42,7 +47,7 @@ if (url) process.env.DATABASE_URL = url;
 
 const { db } = await import("@/lib/db");
 const { withAccessTx } = await import("@/lib/access/executor");
-const { eraseNeverShared, handOver, neverShared } =
+const { eraseNeverShared, handOver, neverShared, settleInBatches } =
   await import("@/lib/access/hand-over");
 const { closeWrites, forgetMaintenance, openWrites } =
   await import("@/lib/access/maintenance");
@@ -50,6 +55,7 @@ const { ownershipOfNew } = await import("@/lib/access/ownership");
 const { accessRegistry } = await import("@/lib/access/registry");
 const { writeThing } = await import("@/lib/access/write");
 const platformAccess = await import("@/lib/platform/access");
+const { resetBrainClientForTests } = await import("@/lib/platform/memory");
 const { pendingSources } = await import("@/server/access/sources");
 const { accessPurgeJob } = await import("@/server/jobs/access-purge");
 const { deletePerson, PERSON_EXECUTORS } =
@@ -514,7 +520,433 @@ describe.skipIf(!url)("a person is erased", () => {
     }
   }, 60_000);
 
+  describe("a container that stays, and what follows its list", () => {
+    const reasons: [string, (note: string) => Promise<void>][] = [
+      [
+        "data of outsiders",
+        async (note) => {
+          types.note.offboardingFacts = facts((id) => ({
+            holdsOutsiderData: id === note,
+          }));
+        },
+      ],
+      [
+        "something planned",
+        async (note) => {
+          types.note.offboardingFacts = facts((id) => ({
+            hasScheduled: id === note,
+          }));
+        },
+      ],
+      [
+        "the law",
+        async () => {
+          types.note.retention = "keep";
+        },
+      ],
+      [
+        "a capability that others may use",
+        (note) =>
+          seedEntry(client, org, "note", note, `cap:${randomUUID()}`, "see"),
+      ],
+      [
+        "a history nobody knows",
+        async (note) => {
+          await client.query(
+            `UPDATE notes SET "privateHistory" = 'unknown' WHERE id = $1`,
+            [note],
+          );
+        },
+      ],
+    ];
+    it.each(reasons)(
+      "%s: the text stays in the note, also when another section in it was shared or is somebody else's",
+      async (_name, keep) => {
+        const note = await mine();
+        const follows = await mine({ noteId: note, inherits: true });
+        const secret = await mine({ noteId: note });
+        const shared = await mine({
+          noteId: note,
+          entries: [[`user:${colleague}`, "see"]],
+        });
+        const foreign = await seedThing(client, org, {
+          noteId: note,
+          ownerUserId: colleague,
+        });
+        await keep(note);
+        expect((await erase()).failures).toEqual([]);
+        for (const id of [note, follows, shared])
+          expect(await ownerOf(id)).toBe(successor);
+        expect(await ownerOf(secret)).toBeUndefined();
+        expect(await ownerOf(foreign)).toBe(colleague);
+        // The question left no trace on what is not his.
+        const { rows } = await client.query(
+          `SELECT "managedBy", "accessVersion" FROM note_sections WHERE id = $1`,
+          [foreign],
+        );
+        expect(rows).toEqual([{ managedBy: null, accessVersion: 1 }]);
+      },
+    );
+
+    it("nothing demands that it stays: what only he saw in it goes with him", async () => {
+      const note = await mine();
+      const follows = await mine({ noteId: note, inherits: true });
+      await mine({ noteId: note, entries: [[`user:${colleague}`, "see"]] });
+      expect((await erase()).failures).toEqual([]);
+      expect(await ownerOf(note)).toBe(successor);
+      expect(await ownerOf(follows)).toBeUndefined();
+    });
+
+    it.each([false, true])(
+      "attack: his own outside account in it is never handed on (with a step outside: %s)",
+      async (withOutside) => {
+        const note = await mine();
+        const account = await mine({ noteId: note, inherits: true });
+        const text = await mine({ noteId: note, inherits: true });
+        const ran = withOutside
+          ? outside(types.note_section, () => "done")
+          : null;
+        types.note.offboardingFacts = facts(() => ({
+          holdsOutsiderData: true,
+        }));
+        types.note_section.offboardingFacts = facts((id) => ({
+          personal: id === account,
+        }));
+        expect((await erase()).failures).toEqual([]);
+        for (const id of [note, text])
+          expect(await ownerOf(id)).toBe(successor);
+        expect(await ownerOf(account)).toBeUndefined();
+        if (ran) expect(ran).toEqual([account]);
+      },
+    );
+
+    it("attack: a Lab that hands over the note first is stopped while his account is still in it", async () => {
+      const note = await mine();
+      const account = await mine({ noteId: note, inherits: true });
+      types.note.offboardingFacts = facts(() => ({ holdsOutsiderData: true }));
+      types.note_section.offboardingFacts = facts(() => ({ personal: true }));
+      await expect(
+        withAccessTx((sql) =>
+          handOver(sql, {
+            organisationId: org.id,
+            type: "note",
+            fromUserId: leaver,
+            toUserId: successor,
+            everSharedOnly: true,
+          }),
+        ),
+      ).rejects.toThrow(/private account/);
+      for (const id of [note, account]) expect(await ownerOf(id)).toBe(leaver);
+    });
+
+    it.each(["retention", "offboardingFacts"] as const)(
+      "a note without %s: its sections do not go either, with a step outside",
+      async (missing) => {
+        const note = await mine();
+        const part = await mine({ noteId: note, inherits: true });
+        const ran = outside(types.note_section, () => "done");
+        types.note[missing] = undefined;
+        expect((await erase()).ok).toBe(false);
+        expect(ran).toEqual([]);
+        for (const id of [note, part]) expect(await ownerOf(id)).toBe(leaver);
+      },
+    );
+  });
+
+  describe("after an offboarding locked what looked private", () => {
+    const leave = async () => {
+      const answer = await offboardingInventory({
+        transaction: (work) => withAccessTx((sql) => work(sql)),
+        registry: accessRegistry,
+        body: {
+          caseId: randomUUID(),
+          organisationId: org.id,
+          userId: leaver,
+          adminUserId: successor,
+          ordinaryMember: true,
+        },
+        admin: null,
+        products: null,
+        log: () => undefined,
+      });
+      expect(answer.ok).toBe(true);
+    };
+    const marksOf = async (id: string) =>
+      (
+        await client.query(
+          `SELECT "lockedAt", "deletedAt", "purgeAfter" FROM notes WHERE id = $1
+           UNION ALL SELECT "lockedAt", "deletedAt", "purgeAfter" FROM note_sections WHERE id = $1`,
+          [id],
+        )
+      ).rows[0];
+    const levelOfSuccessor = async (
+      type: "note" | "note_section",
+      id: string,
+    ) => {
+      const { caller } = await actorOf(org.id, { userId: successor });
+      const found = await withAccessTx((sql) =>
+        loadThing(sql, accessRegistry, { type, id, organisationId: org.id }),
+      );
+      return found && levelOf(found.thing, org.id, caller, found.parent);
+    };
+
+    it("what has to stay is open for the successor and survives the night", async () => {
+      const [plain, unknown, outsiders, planned] = [
+        await mine(),
+        await mine(),
+        await mine(),
+        await mine(),
+      ];
+      const part = await mine({ noteId: outsiders, inherits: true });
+      await client.query(
+        `UPDATE notes SET "privateHistory" = 'unknown' WHERE id = $1`,
+        [unknown],
+      );
+      await leave();
+      for (const id of [plain, unknown, outsiders, planned, part])
+        expect((await marksOf(id)).lockedAt).not.toBeNull();
+      // Both came up after the lock.
+      types.note.offboardingFacts = facts((id) => ({
+        holdsOutsiderData: id === outsiders,
+        hasScheduled: id === planned,
+      }));
+      expect((await erase()).failures).toEqual([]);
+      const { counts } = await accessPurgeJob(new Date(Date.now() + 31 * DAY));
+      expect(counts).toEqual({ purged: 0, skipped: 0, waiting: 0 });
+      expect(await ownerOf(plain)).toBeUndefined();
+      for (const id of [unknown, outsiders, planned, part]) {
+        expect(await ownerOf(id)).toBe(successor);
+        expect(await marksOf(id)).toEqual({
+          lockedAt: null,
+          deletedAt: null,
+          purgeAfter: null,
+        });
+        expect(
+          await levelOfSuccessor(id === part ? "note_section" : "note", id),
+        ).toBe("owner");
+      }
+      // Nothing waits for a purge any more, so no row of the case keeps his id.
+      const { rows } = await client.query(
+        `SELECT 1 FROM access_offboarding_items WHERE user_id = $1`,
+        [leaver],
+      );
+      expect(rows).toEqual([]);
+    });
+
+    it("a date he set himself in his trash stays", async () => {
+      const [deletedAt, purgeAfter, lockedAt] = [
+        new Date(Date.now() - DAY),
+        new Date(Date.now() + 5 * DAY),
+        new Date(),
+      ];
+      const id = await mine({ deletedAt, purgeAfter, lockedAt });
+      types.note.offboardingFacts = facts(() => ({ holdsOutsiderData: true }));
+      expect((await erase()).failures).toEqual([]);
+      expect(await ownerOf(id)).toBe(successor);
+      expect(await marksOf(id)).toEqual({
+        lockedAt: null,
+        deletedAt,
+        purgeAfter,
+      });
+    });
+
+    it("attack: the hand-over of everything, which judges nothing, opens nothing", async () => {
+      const id = await mine({ lockedAt: new Date() });
+      await withAccessTx((sql) =>
+        handOver(sql, {
+          organisationId: org.id,
+          type: "note",
+          fromUserId: leaver,
+          toUserId: successor,
+        }),
+      );
+      expect(await levelOfSuccessor("note", id)).toBeNull();
+    });
+  });
+
+  describe("somebody with very many things", () => {
+    const LAST_LINE = "api_keys_worker";
+    const many = async (
+      count: number,
+      type: "note" | "note_section" = "note",
+      noteId?: string,
+    ) => {
+      const ids = Array.from({ length: count }, () => randomUUID());
+      await client.query(
+        `INSERT INTO ${type}s (id, "organisationId", ${noteId ? `"noteId", "inherits",` : ""} title, body, "ownerUserId", "createdBy", "accessKeys", "updatedAt")
+         SELECT id, $2, ${noteId ? "$4, true," : ""} 'Many', '', $3, $3, ARRAY['user:' || $3], now() FROM unnest($1::text[]) AS t(id)`,
+        [ids, org.id, leaver, ...(noteId ? [noteId] : [])],
+      );
+      return ids;
+    };
+    const left = async () =>
+      (
+        await client.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM (SELECT 1 FROM notes WHERE "ownerUserId" = $1
+             UNION ALL SELECT 1 FROM note_sections WHERE "ownerUserId" = $1) AS his`,
+          [leaver],
+        )
+      ).rows[0]!.n;
+
+    it("a run that breaks off is not lost: the next one finds less, and what stays is the successor's", async () => {
+      const ids = await many(230);
+      const kept = ids.slice(0, 40);
+      const parts = await many(30, "note_section", kept[0]);
+      types.note.offboardingFacts = facts((id) => ({
+        holdsOutsiderData: kept.includes(id),
+      }));
+      const shared = await mine({ entries: [[`user:${colleague}`, "see"]] });
+      vi.spyOn(PERSON_EXECUTORS, LAST_LINE).mockRejectedValueOnce(
+        new Error("the last line fails"),
+      );
+      const broken = await erase();
+      expect(broken.ok).toBe(false);
+      expect(broken.failures.join()).not.toContain("nothing was erased");
+      expect(broken.items).toContainEqual(
+        expect.objectContaining({
+          target: "notes.ownerUserId",
+          action: "delete_rows",
+          itemCount: 190,
+          outcome: "success",
+        }),
+      );
+      expect(broken.items).toContainEqual(
+        expect.objectContaining({
+          target: "notes.ownerUserId",
+          action: "reassign_rows",
+          itemCount: 41,
+          outcome: "success",
+        }),
+      );
+      expect(await left()).toBe(0);
+      for (const id of [...kept, ...parts, shared])
+        expect(await ownerOf(id)).toBe(successor);
+      expect((await erase()).failures).toEqual([]);
+    }, 60_000);
+
+    it("the time is up: not done, with the number, nothing handed over, and every run comes further", async () => {
+      await many(60);
+      const shared = await mine({ entries: [[`user:${colleague}`, "see"]] });
+      const run = () =>
+        settleInBatches({
+          organisationId: org.id,
+          userId: leaver,
+          toUserId: successor,
+          types: ["note_section", "note"],
+          until: 0,
+          log: () => undefined,
+        });
+      expect(await run()).toEqual({
+        settled: [{ type: "note", erased: 25, handedOver: 0 }],
+        open: "NOT_ASKED",
+      });
+      expect(await ownerOf(shared)).toBe(leaver);
+      for (const erased of [25, 10])
+        expect(await run()).toMatchObject({ settled: [{ erased }] });
+      expect(await run()).toEqual({
+        settled: [{ type: "note", erased: 0, handedOver: 1 }],
+        open: null,
+      });
+      expect(await left()).toBe(0);
+    });
+
+    it("the writes close: not done, nothing more is touched", async () => {
+      await many(201);
+      await closeWrites(org.id, { wait: async () => undefined });
+      expect(
+        await settleInBatches({
+          organisationId: org.id,
+          userId: leaver,
+          toUserId: successor,
+          types: ["note_section", "note"],
+          until: Date.now() + 60_000,
+          log: () => undefined,
+        }),
+      ).toEqual({ settled: [], open: "PAUSED" });
+      expect(await left()).toBe(201);
+      await openWrites(org.id);
+    });
+  });
+
+  it("the writes close while the other product is asked: not done, every thing untouched", async () => {
+    const [used, plain] = [await mine(), await mine()];
+    await seedEntry(client, org, "note", used, `cap:${randomUUID()}`, "see");
+    Object.assign(pendingSources, {
+      products: {
+        thingsSummary: async () => {
+          await closeWrites(org.id, { wait: async () => undefined });
+          return { items: [] };
+        },
+      },
+    });
+    const answer = await erase();
+    expect(answer.failures.join()).toContain("changes are paused");
+    for (const id of [used, plain]) expect(await ownerOf(id)).toBe(leaver);
+    await openWrites(org.id);
+  });
+
+  it("the text in The Brain is gone and the transaction fails: it does not say that nothing was erased", async () => {
+    resetBrainClientForTests();
+    vi.stubEnv("BRAIN_API_URL", "https://brain-api.test");
+    vi.stubEnv("PLATFORM_API_URL", "https://platform.test");
+    vi.stubEnv("PLATFORM_API_KEY", "lab-service-key");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) =>
+        Response.json({
+          success: true,
+          data: String(input).endsWith("/api/on-behalf/token")
+            ? {
+                token: "obo",
+                expiresAt: new Date(Date.now() + 300_000).toISOString(),
+              }
+            : { deleted: 1 },
+        }),
+      ),
+    );
+    try {
+      const note = await mine();
+      vi.spyOn(PERSON_EXECUTORS, "api_keys_worker").mockRejectedValueOnce(
+        new Error("the last line fails"),
+      );
+      const answer = await erase();
+      expect(answer.ok).toBe(false);
+      expect(answer.items).toContainEqual(
+        expect.objectContaining({ store: "brain", outcome: "success" }),
+      );
+      expect(answer.failures.join()).toContain("transaction rolled back");
+      expect(answer.failures.join()).not.toContain("nothing was erased");
+      expect(await ownerOf(note)).toBe(leaver);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+      resetBrainClientForTests();
+    }
+  });
+
   describe("with a step outside", () => {
+    it("two types with one: they share the time, it is not counted anew for each", async () => {
+      const [note, section] = [
+        await mine(),
+        await mine({
+          noteId: await seedThing(client, org, { ownerUserId: colleague }),
+        }),
+      ];
+      const start = Date.now();
+      let clock = 0;
+      vi.spyOn(Date, "now").mockImplementation(() => start + clock);
+      outside(types.note_section, () => {
+        clock = 61_000;
+        return "done";
+      });
+      const ran = outside(types.note, () => "done");
+      const answer = await erase();
+      expect(answer.failures.join()).toContain("NOT_ASKED");
+      expect(ran).toEqual([]);
+      expect(await ownerOf(section)).toBeUndefined();
+      expect(await ownerOf(note)).toBe(leaver);
+    });
+
     it("it says later: not done, the successor got nothing, and the next run completes it", async () => {
       let up = false;
       const [slow, quick] = [await mine(), await mine()];

@@ -5,7 +5,13 @@ import type { Prisma } from "@prisma/client";
 import { brainFollowers } from "@/lib/access/hooks";
 import { forgetErased } from "@/lib/access/brain-follow";
 import { markThing, withAddresses } from "@/lib/access/brain-marks";
-import { eraseNeverShared, eraseOutsideFirst, handOver, neverShared } from "@/lib/access/hand-over";
+import {
+  eraseNeverShared,
+  eraseOutsideFirst,
+  handOver,
+  neverShared,
+  settleInBatches,
+} from "@/lib/access/hand-over";
 import { writesClosed } from "@/lib/access/maintenance";
 import { accessRegistry, type AccessType } from "@/lib/access/registry";
 import { db } from "@/lib/db";
@@ -61,8 +67,14 @@ import { brainDeletionItem, type DeletionItem } from "@/server/services/platform
  * It goes to the successor like a shared thing. A type without `retention` or
  * `offboardingFacts` stops the whole deletion, because nobody may guess.
  *
- * ONE transaction, all of it or nothing, except for a type with a step outside
- * (`outsideErase`): its private things go before it, one by one (24y.5).
+ * ONE transaction, all of it or nothing, with two exceptions that go before it:
+ *  - a type with a step outside (`outsideErase`): its private things one by one
+ *    (24y.5);
+ *  - a person with more private things than AT_ONCE: all of his things in small
+ *    transactions (`settleInBatches`). In one they would hit its time limit, roll
+ *    back, and every repeat would end the same way.
+ * Both together have one minute. What is left then is "failed", with the number of
+ * what is gone, and the platform asks again.
  *
  * The access lists (contract 18.5): entries, waiting entries and blocked marks
  * of the person go, the person leaves every circle, and whoever granted, asked
@@ -537,6 +549,12 @@ async function askWhoUsesThem(scope: PersonScope): Promise<readonly string[] | u
   });
 }
 
+/** So many private things of one person go in the one transaction. With more of them they go before it. */
+const AT_ONCE = 200;
+
+/** As long as this everything that goes before the transaction, all types together. The platform waits two minutes. */
+const BEFORE_THE_DELETION_MS = 60_000;
+
 /** Rows of one type that went, or did not go, before the transaction. */
 const goneBefore = (type: AccessType, itemCount: number, open: string | null): DeletionItem => ({
   store: "postgres",
@@ -555,17 +573,50 @@ const goneBefore = (type: AccessType, itemCount: number, open: string | null): D
  * item stops the run: nothing is handed over while something of the person that
  * nobody else ever saw is still there. The types that went before stay erased.
  */
-async function eraseWhatLiesOutside(scope: PersonScope): Promise<DeletionItem[]> {
+async function eraseWhatLiesOutside(scope: PersonScope, until: number): Promise<DeletionItem[]> {
   const items: DeletionItem[] = [];
   const { organisationId, userId, soleUses } = scope;
   for (const type of typesInsideFirst()) {
     if (!hasOutsideErase(accessRegistry, type)) continue;
-    const { erased, open } = await eraseOutsideFirst({ organisationId, type, userId }, { soleUses, log: accessLog });
+    const { erased, open } = await eraseOutsideFirst({ organisationId, type, userId }, { soleUses, log: accessLog, until });
     const why = open.length === 0 ? null : [...new Set(open)].join(", ");
     if (erased > 0 || why !== null) items.push(goneBefore(type, erased, why));
     if (why !== null) break;
   }
   return items;
+}
+
+/** Somebody with very many things: they go before the transaction, and a run that ends early is not lost. */
+async function settleManyFirst(scope: PersonScope, until: number): Promise<DeletionItem[]> {
+  const his = await onlyHis(fromPrisma(db), scope, typesInsideFirst());
+  if (his.reduce((sum, { refs }) => sum + refs.length, 0) <= AT_ONCE) return [];
+  const { settled, open } = await settleInBatches({ ...scope, types: typesInsideFirst(), until, log: accessLog });
+  const line = (type: AccessType, action: "delete_rows" | "reassign_rows", itemCount: number, detail: string): DeletionItem => ({
+    store: "postgres",
+    target: `${accessRegistry.types[type].table}.ownerUserId`,
+    action,
+    itemCount,
+    outcome: "success",
+    detail: `${detail}, in small steps because there were so many`,
+  });
+  return [
+    ...settled.flatMap(({ type, erased, handedOver }) => [
+      ...(erased > 0 ? [line(type, "delete_rows", erased, "never shared, erased")] : []),
+      ...(handedOver > 0 ? [line(type, "reassign_rows", handedOver, "ever shared, or has to stay, owner set to the successor")] : []),
+    ]),
+    ...(open === null
+      ? []
+      : [
+          {
+            store: "postgres",
+            target: "all person columns",
+            action: "delete_rows",
+            itemCount: null,
+            outcome: "failed" as const,
+            detail: `not everything is done yet (${open}), ask again in a few minutes`,
+          },
+        ]),
+  ];
 }
 
 /**
@@ -700,30 +751,36 @@ export async function deletePerson(
   // While the organisation moves to the lists nothing may change under the run
   // (src/lib/access/maintenance.ts). A failed item: the platform asks again.
   // What went before the transaction is gone for good, so "nothing was erased" is said only when it is true.
-  let before: DeletionItem[] = [];
-  const stopped = (why: string): PersonDeletion =>
-    result([
-      ...before,
+  const before: DeletionItem[] = [];
+  let files: DeletionItem[] = [];
+  const stopped = (why: string): PersonDeletion => {
+    const gone = [...files, ...before].filter((item) => item.outcome === "success" && item.itemCount !== 0);
+    return result([
+      ...gone,
       {
         store: "postgres",
         target: "all person columns",
         action: "delete_rows",
         itemCount: null,
         outcome: "failed",
-        detail: `${why}, ${before.length === 0 ? "nothing was erased" : "only what is listed here was erased"}`,
+        detail: `${why}, ${gone.length === 0 ? "nothing was erased" : "only what is listed here was erased"}`,
       },
     ]);
+  };
   const PAUSED = "changes are paused while the organisation moves to the access lists";
   if (await writesClosed(scope.organisationId)) return stopped(PAUSED);
 
-  const files = await erasePersonalFiles(scope);
+  files = await erasePersonalFiles(scope);
   if (files.some((item) => item.outcome === "failed")) return result(files);
   // That step can take long, so the question is asked again.
   if (await writesClosed(scope.organisationId)) return stopped(PAUSED);
 
+  const until = Date.now() + BEFORE_THE_DELETION_MS;
   scope.soleUses = await askWhoUsesThem(scope);
-  before = await eraseWhatLiesOutside(scope);
-  if (before.some((item) => item.outcome === "failed")) return result([...files, ...before]);
+  for (const step of [eraseWhatLiesOutside, settleManyFirst]) {
+    before.push(...(await step(scope, until)));
+    if (before.some((item) => item.outcome === "failed")) return result([...files, ...before]);
+  }
   if (await writesClosed(scope.organisationId)) return stopped(PAUSED);
 
   let items: DeletionItem[];
