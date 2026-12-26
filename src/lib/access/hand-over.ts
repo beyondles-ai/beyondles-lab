@@ -495,7 +495,12 @@ export async function handOver(
   // Without `everSharedOnly` nobody judged them: what is locked stays unseen.
   const locked = new Set<string>();
   if (input.everSharedOnly) {
-    await noAccountInside(sql, { organisationId, type, userId: from }, ids);
+    await noAccountInside(
+      sql,
+      { organisationId, type, userId: from },
+      ids,
+      input.soleUses ?? [],
+    );
     for (const { id } of await sql.query<{ id: string }>(
       `SELECT id FROM "${table}" WHERE id::text = ANY($1::text[]) AND "${accessRegistry.types[type].columns.lockedAt}" IS NOT NULL`,
       [ids],
@@ -557,12 +562,14 @@ export async function handOver(
 /**
  * Once a container is the successor's, what follows its list counts as seen by
  * him and would be handed over too. So whoever hands over the container first,
- * with a private account of the person still in it, is stopped.
+ * with a private account of the person still in it, is stopped. One that has to
+ * stay (the law keeps it) goes with the container.
  */
 async function noAccountInside(
   sql: SqlExecutor,
   whose: Whose,
   ids: readonly string[],
+  soleUses: readonly string[],
 ): Promise<void> {
   for (const type of typesInside(whose.type)) {
     const { table, columns, parent } = accessRegistry.types[type];
@@ -575,11 +582,12 @@ async function noAccountInside(
     const parts = rows.map(({ id }) => id);
     const personal = await personalAmong(sql, type, parts);
     if (personal.size === 0) continue;
-    const own = await neverShared(sql, { ...whose, type }, [...personal]);
-    if (own.length > 0)
-      throw new Error(
-        `A ${whose.type} still holds a private account of the person: erase the ${type} first.`,
-      );
+    const part = { ...whose, type };
+    for (const id of await neverShared(sql, part, [...personal]))
+      if (!(await mustStay(sql, part, id, soleUses)))
+        throw new Error(
+          `A ${whose.type} still holds a private account of the person: erase the ${type} first.`,
+        );
   }
 }
 

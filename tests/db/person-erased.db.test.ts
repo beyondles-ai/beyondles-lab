@@ -850,6 +850,25 @@ describe.skipIf(!url)("a person is erased", () => {
       expect(await left()).toBe(0);
     });
 
+    it("his own account in a kept note, which the law keeps too: it goes with the note, and no run is stopped by it", async () => {
+      const note = await mine();
+      const account = await mine({ noteId: note, inherits: true });
+      types.note.offboardingFacts = facts(() => ({ holdsOutsiderData: true }));
+      types.note_section.offboardingFacts = facts(() => ({ personal: true }));
+      types.note_section.retention = "keep";
+      const { open } = await settleInBatches({
+        organisationId: org.id,
+        userId: leaver,
+        toUserId: successor,
+        types: ["note_section", "note"],
+        until: Date.now() + 60_000,
+        log: () => undefined,
+      });
+      expect(open).toBeNull();
+      for (const id of [note, account])
+        expect(await ownerOf(id)).toBe(successor);
+    });
+
     it("the writes close: not done, nothing more is touched", async () => {
       await many(201);
       await closeWrites(org.id, { wait: async () => undefined });
