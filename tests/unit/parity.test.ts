@@ -164,6 +164,34 @@ function madeFromProblems(
     );
 }
 
+/**
+ * That SOME follower names it says nothing about the right one. `madeFromGaps`
+ * asks on real rows, so a Lab with such a thing has to call it in `tests/db`: with
+ * its own `brainFollowers`, and with the type in the same file.
+ */
+function madeFromProofProblems(
+  followers: Followers,
+  withSources: readonly string[],
+  databaseTests: readonly string[],
+): string[] {
+  const proofs = databaseTests
+    .map(withoutComments)
+    .filter((text) =>
+      /\bmadeFromGaps\s*\(\s*\w+\s*,\s*brainFollowers\b/.test(text),
+    );
+  return Object.entries(followers)
+    .filter(
+      ([name, one]) =>
+        one.entriesOf !== undefined &&
+        (one.madeFrom !== undefined || withSources.includes(name)) &&
+        !proofs.some((text) => new RegExp(`["'\`]${name}["'\`]`).test(text)),
+    )
+    .map(
+      ([name]) =>
+        `${name} is made from other things and written into The Brain, but no test in tests/db asks madeFromGaps (tests/support/made-from-check.ts) about it`,
+    );
+}
+
 /** The access lists (Dev #453): what `src/lib/doors/door-contract.md` checks, on this Lab. */
 describe("the access checks", () => {
   const files = nodeSourceFiles(path.resolve(__dirname, "..", ".."));
@@ -384,6 +412,54 @@ describe("the access checks", () => {
     expect(
       madeFromProblems(
         { note: writes, report: { ...report, entriesOf: undefined } },
+        [],
+      ),
+    ).toEqual([]);
+  });
+
+  it("what is made from things is proven on real rows to be marked with each of them", () => {
+    const withSources = Object.values(accessRegistry.types)
+      .filter(({ sources }) => sources !== undefined)
+      .map(({ name }) => name);
+    const databaseTests = files
+      .list("tests/db")
+      .filter((file) => file.endsWith(".test.ts"))
+      .map((file) => files.read(`tests/db/${file}`));
+    expect(databaseTests.length).toBeGreaterThan(0);
+    expect(
+      madeFromProofProblems(brainFollowers, withSources, databaseTests),
+    ).toEqual([]);
+
+    const writes = {
+      addressesOf: async () => [],
+      entriesOf: async () => [],
+    };
+    const report = { ...writes, madeFrom: async () => [] };
+    const asked =
+      'const ref = { type: "report", id };\nexpect(await madeFromGaps(sql, brainFollowers, ref)).toEqual([]);';
+    const red = [expect.stringContaining("report is made from")];
+    for (const [followers, sources] of [
+      [{ note: writes, report }, []],
+      [{ note: writes, report: writes }, ["report"]],
+    ] as [Followers, string[]][]) {
+      expect(madeFromProofProblems(followers, sources, [asked])).toEqual([]);
+      for (const tests of [
+        [],
+        // The example of the template is about followers of its own.
+        databaseTests,
+        [asked.replace("brainFollowers", "others")],
+        [asked.replace("expect(", "// expect(")],
+        [asked.replace("report", "digest")],
+        // The type in one file and the call in another prove nothing together.
+        asked.split("\n"),
+      ])
+        expect(madeFromProofProblems(followers, sources, tests)).toEqual(red);
+    }
+    expect(madeFromProofProblems({ note: writes }, [], [])).toEqual([]);
+    expect(
+      madeFromProofProblems(
+        { report: { ...report, entriesOf: undefined } },
+        [],
         [],
       ),
     ).toEqual([]);

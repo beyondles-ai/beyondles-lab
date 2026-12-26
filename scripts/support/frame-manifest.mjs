@@ -213,6 +213,7 @@ export const FRAME_FILES = [
   "tests/support/brain-after-move.ts",
   "tests/support/hidden-check.ts",
   "tests/support/lab-groups-check.ts",
+  "tests/support/made-from-check.ts",
   "tests/support/outside.ts",
   "tests/support/pause-check.ts",
   "tests/support/people-check.ts",
