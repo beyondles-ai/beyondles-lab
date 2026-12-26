@@ -95,11 +95,11 @@ jobs:
             DATABASE_URL=postgresql://build:build@localhost:5432/build
             JWT_SECRET=build-only-placeholder
             ALLOW_LOCAL_JWT=true
-      # Dev #453: the shared code is synced from this reviewed commit of 1.19.0,
-      # which has no release tag yet. At the hand-over this goes back to the tag
-      # v1.19.0, together with scripts/support/doors-pins.json made from that tag.
+      # Dev #453: this is the commit of the frozen copy the shared code is synced
+      # from, a reviewed state of 1.19.0 without a release tag. It moves with every
+      # sync, together with scripts/support/doors-pins.json made from it.
       - name: Shared code is unchanged
-        uses: beyondles-ai/beyondles-shared/check@e8130e7193c10f7eae9deb49ed2044e2fb7cace5
+        uses: beyondles-ai/beyondles-shared/check@30b4e33dee9bc204fa78604b6be8b12040fc844b
 
   # Inside beyondles-ai only (external builders have no cards): the PR title
   # names its type and the card, e.g. "feat(#123): ..." or "fix(notes #123): ...".

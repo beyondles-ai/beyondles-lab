@@ -445,13 +445,13 @@
     {
       "from": "1.19.0",
       "to": null,
-      "commit": "e8130e7193c10f7eae9deb49ed2044e2fb7cace5",
-      "source": "beyondles-shared commit e8130e7, not yet the release tag v1.19.0: generate again from the tag",
+      "commit": "30b4e33dee9bc204fa78604b6be8b12040fc844b",
+      "source": "beyondles-shared commit 30b4e33, not yet the release tag v1.19.0: generate again from the tag",
       "ts": {
-        "access-checks.ts": "825650f175fef976fd6ae75070a6115f6f240be4ce4fb76def5d554e5dd67f63",
+        "access-checks.ts": "2946ed1a4c4f80a59e8d317a4e402d1c8d71bc82686f18292b7c5c3716b631b4",
         "areas.ts": "f139ec2d239d29377f2cac17604bdb7653ceabd539b038dde52a17911773ba18",
         "catalogue.ts": "266ae531e2ce9532773fd40ef0b677d83a3f3c2633bf934ca5548a8c52dc6247",
-        "door-contract.md": "52ad4a7e30907606d57bab5b5201676f78744b5143547ba3090774fe6593bc86",
+        "door-contract.md": "5e40b267d9d815351f71da7c359f403928d323506309ff2c59c3854330a1afab",
         "door-host.ts": "be91d0975478660f2ec0e6f47853be0c409392e3c8e73a2995f9c6bc3f33438e",
         "exclusions.ts": "c6abe070acc215b28633d37c218009cafc847e4f2856fe1416b9d94286b2415a",
         "index.ts": "99c20d5b02b3952ad9ba1907f8d5f50330b0f6bfc102e346d3c0e90732c3f853",
@@ -473,10 +473,10 @@
         "tool-door/release-gate.ts": "6fc658dd26dbeb466d6f368795154f2e75d3efed788e85a82cbd738f6cb02793"
       },
       "ts+.js": {
-        "access-checks.ts": "c334d9b7b5c9277145377db013b75443294779d3e98206d30b140226dfacce96",
+        "access-checks.ts": "262e25c597529a1788e8b974511ff8da10b77c748bf0a7093b4282f74b06daea",
         "areas.ts": "f139ec2d239d29377f2cac17604bdb7653ceabd539b038dde52a17911773ba18",
         "catalogue.ts": "91a4c2c28e9179646873357eb8443cecf943f91c63a130f46937b4ff6bb6500f",
-        "door-contract.md": "52ad4a7e30907606d57bab5b5201676f78744b5143547ba3090774fe6593bc86",
+        "door-contract.md": "5e40b267d9d815351f71da7c359f403928d323506309ff2c59c3854330a1afab",
         "door-host.ts": "be91d0975478660f2ec0e6f47853be0c409392e3c8e73a2995f9c6bc3f33438e",
         "exclusions.ts": "a84b8fc152a81020cddc72dfd37892c197b1b2b6ac59f6de5a93ddf5d954324c",
         "index.ts": "6510f92ccae299dc3fb0e35943a8826bf8a297cceb5dced592763748a170b085",
@@ -498,13 +498,13 @@
         "tool-door/release-gate.ts": "c2dc3dd736a9c685e1df8e9e6922361a67a2b474de69248ecdec168cef8eaf96"
       },
       "cjs": {
-        "access-checks.d.ts": "728d204282dfe58a7435604b89f37b06f461c385d7dbee253e28a033e1a4b4f1",
-        "access-checks.js": "86b3aabe154b27700d9dbe448eb1b413a9685222236c1bd67dbec828d3773ef8",
+        "access-checks.d.ts": "6a980e2ca739ba53ad049eeeb18ae53770c08eeb4b0ee8bf88a06c369f997e7e",
+        "access-checks.js": "4bcbba05193b16344c418fdb1b28af2bbd6d383098c115078174890e53542414",
         "areas.d.ts": "cfe81058cd6bfc4eb6743cd3ef10720db95446037365f944ac2b08c96026b167",
         "areas.js": "90cbcd3e11582032e8651ddd8d136b6894337693deb79450c98b0127de220760",
         "catalogue.d.ts": "dcd0c5b22f455785b4d3c97449b2c2a58074f7600c6403f09dd0026ca7e654db",
         "catalogue.js": "d007a64baa25bc23f561d6ef446d681993e2cb76690d09373a1bb4ec2d364a98",
-        "door-contract.md": "52ad4a7e30907606d57bab5b5201676f78744b5143547ba3090774fe6593bc86",
+        "door-contract.md": "5e40b267d9d815351f71da7c359f403928d323506309ff2c59c3854330a1afab",
         "door-host.d.ts": "749d62875dfd7fc64c1db503f5c50aef26e1b429bc45f86aa12031c6449b9edf",
         "door-host.js": "420622e5fd43cdc71bffe9aa412cd7825f25167533d84b4bd428374d127b3cf5",
         "exclusions.d.ts": "c35fe74d68177d1f1d61c92b598cc6925243d22503c84c3700cab995a3976e26",
