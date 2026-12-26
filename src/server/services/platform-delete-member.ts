@@ -754,7 +754,14 @@ export async function deletePerson(
   const before: DeletionItem[] = [];
   let files: DeletionItem[] = [];
   const stopped = (why: string): PersonDeletion => {
-    const gone = [...files, ...before].filter((item) => item.outcome === "success" && item.itemCount !== 0);
+    const wentWell = (items: DeletionItem[]) => items.filter((item) => item.outcome === "success" && item.itemCount !== 0);
+    const [forgotten, gone] = [wentWell(files), wentWell(before)];
+    const erased = [
+      ...(gone.length > 0 ? ["only what is listed here was erased"] : []),
+      ...(forgotten.length > 0
+        ? [`The Brain has already forgotten what it held of his private things (${forgotten.map(({ target }) => target).join(", ")})`]
+        : []),
+    ];
     return result([
       ...gone,
       {
@@ -763,7 +770,7 @@ export async function deletePerson(
         action: "delete_rows",
         itemCount: null,
         outcome: "failed",
-        detail: `${why}, ${gone.length === 0 ? "nothing was erased" : "only what is listed here was erased"}`,
+        detail: `${why}, ${erased.length === 0 ? "nothing was erased" : erased.join(", ")}`,
       },
     ]);
   };

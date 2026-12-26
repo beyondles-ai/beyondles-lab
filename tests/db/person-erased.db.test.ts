@@ -793,7 +793,7 @@ describe.skipIf(!url)("a person is erased", () => {
       const kept = ids.slice(0, 40);
       const parts = await many(30, "note_section", kept[0]);
       types.note.offboardingFacts = facts((id) => ({
-        holdsOutsiderData: kept.includes(id),
+        holdsOutsiderData: kept.some((one) => one === id),
       }));
       const shared = await mine({ entries: [[`user:${colleague}`, "see"]] });
       vi.spyOn(PERSON_EXECUTORS, LAST_LINE).mockRejectedValueOnce(
@@ -930,8 +930,8 @@ describe.skipIf(!url)("a person is erased", () => {
       );
       const answer = await erase();
       expect(answer.ok).toBe(false);
-      expect(answer.items).toContainEqual(
-        expect.objectContaining({ store: "brain", outcome: "success" }),
+      expect(answer.failures.join()).toContain(
+        "The Brain has already forgotten",
       );
       expect(answer.failures.join()).toContain("transaction rolled back");
       expect(answer.failures.join()).not.toContain("nothing was erased");
