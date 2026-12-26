@@ -813,8 +813,9 @@ async function accountsIn(
 /**
  * Once a container is the successor's, what follows its list counts as seen by
  * him and would be handed over too. So whoever hands over the container first,
- * with a private account of the person still in it, is stopped. One that has to
- * stay (the law keeps it) goes with the container.
+ * with a private account of the person still in it, is stopped. That its type is
+ * kept (`retention: "keep"`) does not save it: `personal` is asked first. Only one
+ * that has to stay for another reason goes with the container.
  */
 async function noAccountInside(
   sql: SqlExecutor,

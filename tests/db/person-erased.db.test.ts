@@ -1008,7 +1008,7 @@ describe.skipIf(!url)("a person is erased", () => {
       for (const id of ids) expect(await ownerOf(id)).toBe(successor);
     }, 60_000);
 
-    it("his own account in a kept note, which the law keeps too: it goes with the note, and no run is stopped by it", async () => {
+    it("his own account of a kept type in a kept note: it is erased, the note goes to the successor, and no run is stopped by it", async () => {
       const note = await mine();
       const account = await mine({ noteId: note, inherits: true });
       types.note.offboardingFacts = facts(() => ({ holdsOutsiderData: true }));
@@ -1023,8 +1023,8 @@ describe.skipIf(!url)("a person is erased", () => {
         log: () => undefined,
       });
       expect(open).toBeNull();
-      for (const id of [note, account])
-        expect(await ownerOf(id)).toBe(successor);
+      expect(await ownerOf(note)).toBe(successor);
+      expect(await ownerOf(account)).toBeUndefined();
     });
 
     it("the writes close: not done, nothing more is touched", async () => {

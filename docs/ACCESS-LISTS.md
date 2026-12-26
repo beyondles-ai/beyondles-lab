@@ -275,8 +275,8 @@ kept by law, is used by something others can use, or has a history nobody knows.
   successor. A lock that an offboarding set before is opened, or he would never
   see it and the night would erase it.
 - **The person's own outside account** (`offboardingFacts` says `personal`) is
-  never handed over while nobody else could use it. Only a type with
-  `retention: "keep"` stays all the same, so do not declare that for a sign-in.
+  never handed over while nobody else could use it. `personal` is asked before
+  `retention: "keep"`, so such an account is erased with the person as well.
   Such a part needs the person in its owner column, and it is erased before what
   contains it is handed over: keep contained types first in `PERSON_PLAN`.
 - **A type with `outsideErase`** is erased before the transaction, thing by
