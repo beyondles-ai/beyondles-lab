@@ -2,6 +2,12 @@ import "server-only";
 
 import { resolveLocale } from "@/i18n/locale";
 import { withAccessTx } from "@/lib/access/executor";
+import {
+  checkLabGroups,
+  labGroupLabels,
+  labGroups,
+  membersOf,
+} from "@/lib/access/lab-principals";
 import { accessChanged } from "@/lib/access/loop";
 import { accessLinkSecret, accessPlatform } from "@/lib/access/platform";
 import { accessRegistry } from "@/lib/access/registry";
@@ -36,6 +42,10 @@ const routes = createAccessRoutes({
   platform: accessPlatform(),
   linkSecret: accessLinkSecret(),
   pending: pendingSources,
+  membersOf,
+  labGroupLabels,
+  checkLabGroups,
+  labGroups,
   onChanged: accessChanged,
   service: serviceMayWrite(accessService),
   language: () => resolveLocale(),

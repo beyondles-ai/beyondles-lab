@@ -1,6 +1,7 @@
 import "server-only";
 
 import { withAccessTx } from "@/lib/access/executor";
+import { membersOf } from "@/lib/access/lab-principals";
 import { accessLoop, setAccessLoop } from "@/lib/access/loop";
 import { accessLinkProofs, accessPlatform } from "@/lib/access/platform";
 import { accessRegistry } from "@/lib/access/registry";
@@ -39,6 +40,7 @@ export function accessOutboxInput(): AccessOutboxLoopInput {
       callerOf: (organisationId, userId) =>
         callerOfPerson(organisationId, userId),
       link: linkOf,
+      membersOf,
     },
     pending: pendingSources,
     heartbeat: recordOutboxRun,

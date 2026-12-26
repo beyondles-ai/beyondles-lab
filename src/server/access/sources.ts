@@ -2,6 +2,7 @@ import "server-only";
 
 import { withAccessTx } from "@/lib/access/executor";
 import { writesClosed } from "@/lib/access/maintenance";
+import { membersOf } from "@/lib/access/lab-principals";
 import { accessPlatform } from "@/lib/access/platform";
 import { accessRegistry } from "@/lib/access/registry";
 import { db } from "@/lib/db";
@@ -36,8 +37,8 @@ export const pendingSources: PendingSources = {
 /**
  * For "who may still see this" when nobody is asking: a mail, an assignment, a
  * stored job (contract 24x.21). Used through `src/lib/access/people.ts` only. A
- * Lab with groups of its own adds `membersOf`; without it nobody knows who is
- * in them, and such an answer is "unknown".
+ * Lab with groups of its own writes `membersOf` in `lab-principals.ts`; without
+ * it nobody knows who is in them, and such an answer is "unknown".
  */
 export const audienceSources: AudienceSources = {
   registry: accessRegistry,
@@ -61,5 +62,6 @@ export const audienceSources: AudienceSources = {
     return live > 0;
   },
   organisationHasProduct,
+  membersOf,
   log: accessLog,
 };

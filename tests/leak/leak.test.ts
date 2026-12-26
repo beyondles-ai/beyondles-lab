@@ -55,8 +55,12 @@ const rule = await import("@/lib/platform-client/core/access-list");
 const { accessRegistry } = await import("@/lib/access/registry");
 // The options the doors of this Lab use, so test and product cannot differ.
 const { CALLER_OPTIONS } = await import("@/lib/platform/access");
-const { labPrincipals, adminLikeGroups, oldSightWithoutPerson } =
-  CALLER_OPTIONS;
+const {
+  labPrincipals,
+  adminLikeGroups,
+  groupsWithoutPerson,
+  oldSightWithoutPerson,
+} = CALLER_OPTIONS;
 const { db } = await import("@/lib/db");
 const { onBehalfScopes } = await import("@/lib/scopes");
 const { FUNCTIONS } = await import("@/server/functions.manifest");
@@ -192,6 +196,7 @@ describe.skipIf(!url)("nobody learns of a thing he may not see", () => {
           productKey: "examplelab",
           labPrincipals: labPrincipals as never,
           adminLikeGroups,
+          groupsWithoutPerson,
           oldSightWithoutPerson,
           coveredCapability: (org, capability, starter) =>
             world.database(org)((tx) =>

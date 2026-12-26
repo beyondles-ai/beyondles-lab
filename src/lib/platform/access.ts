@@ -1,4 +1,5 @@
 import { ADMIN_LIKE_GROUPS, labPrincipals } from "@/lib/access/lab-principals";
+import { GROUPS_WITHOUT_PERSON } from "@/lib/access/machine-groups";
 import type { OnBehalfClaimsAny } from "@/lib/doors/on-behalf";
 import {
   AccessRefusedError,
@@ -8,6 +9,7 @@ import {
   keyPrincipals,
   principalsOf,
   servicePrincipals,
+  withLabGroups,
   type Caller,
   type PersonAndProduct,
   type PrincipalsMode,
@@ -328,11 +330,12 @@ export async function getOnBehalfAccessContext(input: {
  */
 export const CALLER_OPTIONS: Pick<
   RunPrincipalsOptions,
-  "productKey" | "labPrincipals" | "adminLikeGroups" | "oldSightWithoutPerson"
+  "productKey" | "labPrincipals" | "adminLikeGroups" | "groupsWithoutPerson" | "oldSightWithoutPerson"
 > = {
   productKey: LAB_KEY,
   labPrincipals,
   adminLikeGroups: ADMIN_LIKE_GROUPS,
+  groupsWithoutPerson: GROUPS_WITHOUT_PERSON,
   // Another product that asks with a classic token and without a person sees what stands on the
   // list for that product (`svc:<product>`), and no company things. A Lab that other products read
   // that way today switches the old sight on here, until the last step of the access lists
@@ -365,9 +368,9 @@ export async function personCaller(
   }
 }
 
-/** A WORKER key: the key itself and the company, never the view of who made it. */
+/** A WORKER key: the key itself, the company and the groups machines carry, never the view of who made it. */
 export function companyKeyCaller(key: { id: string; organisationId: string; scopes: readonly string[] }): Caller {
-  return keyPrincipals(key);
+  return withLabGroups(keyPrincipals(key), CALLER_OPTIONS);
 }
 
 /**

@@ -1,5 +1,6 @@
 import "server-only";
 
+import { leaving, personHadAccess } from "@/lib/access/lab-principals";
 import { verifySuiteTokenState } from "@/lib/auth";
 import { LAB_KEY } from "@/lib/lab";
 import {
@@ -100,4 +101,6 @@ export const accessService: AccessServiceConfig = {
   userToken,
   callerOf: (organisationId, userId) => callerOfPerson(organisationId, userId),
   health: accessHealth,
+  personHadAccess,
+  leaving,
 };

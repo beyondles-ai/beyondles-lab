@@ -1,5 +1,6 @@
 import { memoryHooks } from "@/lib/access/hooks";
 import { ADMIN_LIKE_GROUPS } from "@/lib/access/lab-principals";
+import { GROUPS_WITHOUT_PERSON } from "@/lib/access/machine-groups";
 import { LAB_KEY } from "@/lib/lab";
 import {
   defineAccessRegistry,
@@ -35,6 +36,7 @@ async function plainFacts(
 export const accessRegistry = defineAccessRegistry({
   productKey: LAB_KEY,
   adminLikeGroups: ADMIN_LIKE_GROUPS,
+  groupsWithoutPerson: GROUPS_WITHOUT_PERSON,
   types: {
     note: {
       table: "notes",
