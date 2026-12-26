@@ -9,6 +9,7 @@ import { hashApiKey } from "@/lib/api-keys";
 import { withAccessTx } from "@/lib/access/executor";
 import { withErrorEnvelope, apiJson } from "@/lib/api-errors";
 import { API_KEY_PREFIX, LAB_KEY } from "@/lib/lab";
+import { ALL_SCOPES } from "@/lib/scopes";
 import {
   SERVICE_ERROR_STATUS,
   type ServiceErrorCode,
@@ -36,7 +37,12 @@ import SettingsPage from "@/app/(app)/settings/page";
 import PublicNotePage from "@/app/p/[id]/page";
 
 import type { Actor, Cast, LeakWorld, ThingRef } from "../access-kit";
-import { ORG1, ORG2 } from "../access-kit/actors";
+import {
+  COMPANY_KEY_ID,
+  ORG1,
+  ORG2,
+  PERSONAL_KEY_ID,
+} from "../access-kit/actors";
 import { APP } from "../db/access-world";
 import { ACCESS_TABLES } from "../db/seed";
 import { signToken } from "../support/on-behalf";
@@ -57,6 +63,16 @@ export interface Reply {
   status: number;
   body: unknown;
 }
+
+/**
+ * The kit reads the scopes from the manifest. The key form offers `ALL_SCOPES`, and
+ * a door may open for one that no function names (contract 24z.14 c). So whoever
+ * may do everything carries both here.
+ */
+const withKeyForm = (scopes: readonly string[]): string[] => [
+  ...new Set([...scopes, ...ALL_SCOPES]),
+];
+const MAY_DO_EVERYTHING = [PERSONAL_KEY_ID, COMPANY_KEY_ID];
 
 /** One call for the record of the suite's own checks. */
 export interface Call extends Reply {
@@ -155,6 +171,8 @@ export interface LabWorld extends LeakWorld {
   /** Every note that was made, by organisation. */
   notes: Map<string, string[]>;
   platform(): PlayedPlatform;
+  /** The scopes the tokens were signed with, one line for each set. */
+  tokenScopes: Set<string>;
   close(): Promise<void>;
 }
 
@@ -164,6 +182,7 @@ export function labWorld(url: string, machines: "rest" | "mcp"): LabWorld {
   const calls: Call[] = [];
   const noteOf = new Map<string, string>();
   const notes = new Map<string, string[]>();
+  const tokenScopes = new Set<string>();
   let played: PlayedPlatform;
   let tokens = 0;
 
@@ -176,8 +195,11 @@ export function labWorld(url: string, machines: "rest" | "mcp"): LabWorld {
     if (signIn.kind !== "token") return {};
     tokens += 1;
     if (tokens % FORGET_AFTER === 0) __resetOboDoorForTests();
-    const { typ, cp, org, sub, agt, scp, via, cap, owner, reach, thing } =
+    const { typ, cp, org, sub, agt, via, cap, owner, reach, thing } =
       signIn.claims;
+    // The kit gives a token every scope or none.
+    const scp = signIn.claims.scp && withKeyForm(signIn.claims.scp);
+    if (scp !== undefined) tokenScopes.add(scp.join(" "));
     // Who starts a chat or a run always says which one it is.
     const run = via === undefined && cap === undefined ? undefined : "leak-run";
     const extra = Object.fromEntries(
@@ -393,6 +415,7 @@ export function labWorld(url: string, machines: "rest" | "mcp"): LabWorld {
     calls,
     noteOf,
     notes,
+    tokenScopes,
     platform: () => played,
     database: () => (work) => withAccessTx((sql) => work(sql)),
 
@@ -426,7 +449,14 @@ export function labWorld(url: string, machines: "rest" | "mcp"): LabWorld {
       for (const { id, organisationId, scopes, kind, by } of keys) {
         await client.query(
           `INSERT INTO api_keys (id, name, "keyHash", "organisationId", "createdByUserId", kind, scopes) VALUES ($1, 'leak', $2, $3, $4, $5::"ApiKeyKind", $6)`,
-          [id, hashApiKey(plainKey(id)), organisationId, by, kind, scopes],
+          [
+            id,
+            hashApiKey(plainKey(id)),
+            organisationId,
+            by,
+            kind,
+            MAY_DO_EVERYTHING.includes(id) ? withKeyForm(scopes) : scopes,
+          ],
         );
       }
       played = playPlatform(cast, route);

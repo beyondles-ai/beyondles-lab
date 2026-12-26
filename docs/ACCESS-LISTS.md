@@ -104,6 +104,10 @@ file that still imports the old rule. That list is the plan for release 2.
     one thing (the sections of a note) names that thing in the manifest:
     `access: { kind: "list", type, level, inside }`. A job of the worker key is
     asked as well, so `params` in `tests/leak/world.ts` asks for its dry run.
+    **Every scope the key form offers is on a key of the suite**, also one that no
+    function names: a door of your own may open for it. The shared kit reads the
+    manifest only, so `withKeyForm` in `tests/leak/world.ts` adds `ALL_SCOPES`, and
+    a test in `tests/leak/leak.test.ts` is red without it.
 
 ## The mapping
 

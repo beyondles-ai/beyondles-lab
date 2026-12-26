@@ -62,7 +62,7 @@ const {
   oldSightWithoutPerson,
 } = CALLER_OPTIONS;
 const { db } = await import("@/lib/db");
-const { onBehalfScopes } = await import("@/lib/scopes");
+const { ALL_SCOPES, onBehalfScopes } = await import("@/lib/scopes");
 const { FUNCTIONS } = await import("@/server/functions.manifest");
 const { ACCESS_EXCLUSIONS } = await import("@/server/access-exclusions");
 
@@ -96,12 +96,14 @@ const EXTRA_SCOPE = Object.entries(FUNCTIONS)
   )
   .map(([fn]) => fn);
 
+/** What the key form offers, and what a function names. A door of its own may read a scope no function names. */
 const words = [
-  ...new Set(
-    Object.values(FUNCTIONS).flatMap(
+  ...new Set([
+    ...ALL_SCOPES,
+    ...Object.values(FUNCTIONS).flatMap(
       (entry) => entry.scopes as readonly string[],
     ),
-  ),
+  ]),
 ].sort();
 const scopes = { allScopes: words, readScopes: ["read"] };
 const cast = leakCast(scopes);
@@ -168,6 +170,21 @@ describe.skipIf(!url)("nobody learns of a thing he may not see", () => {
     it.each(Object.keys(FUNCTIONS))("%s", (fn) =>
       none((leak) => leak.fn === fn),
     );
+
+    it("a key and a token that may do everything carry every scope of the key form", async () => {
+      const keys = await db.apiKey.findMany({
+        where: { organisationId: ORG1, name: "leak" },
+      });
+      const full = keys.filter(({ scopes: held }) =>
+        words.every((scope) => held.includes(scope)),
+      );
+      // One of a person and one of the company. The read-only ones stay read-only.
+      expect(full.map(({ kind }) => kind).sort()).toEqual(["USER", "WORKER"]);
+      expect(keys.some(({ scopes: held }) => held.length === 1)).toBe(true);
+      expect(world.tokenScopes.size).toBeGreaterThan(0);
+      for (const held of world.tokenScopes)
+        expect(held.split(" ")).toEqual(expect.arrayContaining(words));
+    });
 
     it("who has nobody behind it is refused by the scope, with the same bytes for every id", () => {
       for (const fn of EXTRA_SCOPE.filter((one) => one !== "expireNotes")) {
