@@ -28,6 +28,10 @@ decision: until the customer signs them off they stay in docs/OFFEN.md.
 - `access_offboarding_items`: What an offboarding case listed, by id; removed with the person (platform-delete-member).
 - `access_migration`: One row per organisation about its move to the access lists: counts, ids and times.
 
+## Tenant tables that only hold open work
+
+- `brain_marks`: What The Brain still has to forget or to be told anew, by id and address, never a title or a text; a row goes as soon as The Brain has done it, and all of them with the organisation (platform-delete), except that one row with nothing but its id may stay a few minutes while a request is on its way.
+
 ## Backups
 
 Every production deploy writes a pre-deploy safety dump of the whole database (all tenants) before the

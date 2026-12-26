@@ -140,6 +140,15 @@ export const NO_PERSONAL_DATA: Readonly<Record<string, string>> = {
 };
 
 /**
+ * Tenant tables that hold work and no data: a row goes when its work is done. They
+ * stand in no export (`LEFT_OUT_OF_THE_EXPORT`), so each says here when it ends.
+ */
+export const WORK_LISTS: Readonly<Record<string, string>> = {
+  brain_marks:
+    "What The Brain still has to forget or to be told anew, by id and address, never a title or a text; a row goes as soon as The Brain has done it, and all of them with the organisation (platform-delete), except that one row with nothing but its id may stay a few minutes while a request is on its way.",
+};
+
+/**
  * Pre-deploy safety dumps (ops/deploy/production-deploy.sh) hold ALL tenants,
  * including rows deleted or redacted since. Default maximum age in days; the
  * host setting `PRE_DEPLOY_DUMP_MAX_DAYS` overrides it. Keep in sync with the
