@@ -281,11 +281,13 @@ kept by law, is used by something others can use, or has a history nobody knows.
   contains it is handed over: keep contained types first in `PERSON_PLAN`.
 - **A type with `outsideErase`** is erased before the transaction, thing by
   thing. The outside step must be repeatable, and it can only delay.
-- **Somebody with more than 200 private things:** they are erased and handed over
-  in small transactions first, for at most a minute together with the outside
-  steps. What is left is "failed, ask again", and the next run goes on from there.
+- **Somebody with more than 200 things, shared or not:** they are erased and
+  handed over in small transactions first, for about a minute together with the
+  outside steps. What has to stay goes to the successor in the same step in which
+  it is found, so every run comes further. What is left is "failed, ask again",
+  and the next run goes on from there.
 - `src/server/services/platform-delete-member.ts` belongs to the Lab. Take
-  `askWhoUsesThem`, `eraseWhatLiesOutside` and `settleManyFirst` over from the
+  `askWhoUsesThem`, `hasVeryMany`, `eraseWhatLiesOutside` and `settleManyFirst` over from the
   template and hand `soleUses` to `eraseNeverShared` and `handOver`. Without the
   call before the transaction a type with `outsideErase` is refused with
   `OUTSIDE_FIRST`.

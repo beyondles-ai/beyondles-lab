@@ -11,6 +11,7 @@ import {
   handOver,
   neverShared,
   settleInBatches,
+  type Settled,
 } from "@/lib/access/hand-over";
 import { writesClosed } from "@/lib/access/maintenance";
 import { accessRegistry, type AccessType } from "@/lib/access/registry";
@@ -549,8 +550,22 @@ async function askWhoUsesThem(scope: PersonScope): Promise<readonly string[] | u
   });
 }
 
-/** So many private things of one person go in the one transaction. With more of them they go before it. */
+/** So many things of one person go in the one transaction. With more of them they go before it, in small steps. */
 const AT_ONCE = 200;
+
+/** Everything he owns counts, shared or not: each of them is erased or handed over. */
+async function hasVeryMany({ organisationId, userId }: PersonScope): Promise<boolean> {
+  const sql = fromPrisma(db);
+  let count = 0;
+  for (const { table } of Object.values(accessRegistry.types)) {
+    const rows = await sql.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM "${table}" WHERE lower("organisationId") = $1 AND lower("ownerUserId") = $2`,
+      [organisationId.toLowerCase(), userId.toLowerCase()],
+    );
+    count += rows[0]?.n ?? 0;
+  }
+  return count > AT_ONCE;
+}
 
 /** As long as this everything that goes before the transaction, all types together. The platform waits two minutes. */
 const BEFORE_THE_DELETION_MS = 60_000;
@@ -568,29 +583,8 @@ const goneBefore = (type: AccessType, itemCount: number, open: string | null): D
       : `${itemCount} are erased, the rest is not (${open}), ask again in a few minutes`,
 });
 
-/**
- * Types with a step outside, before the transaction (contract 24y.5). A failed
- * item stops the run: nothing is handed over while something of the person that
- * nobody else ever saw is still there. The types that went before stay erased.
- */
-async function eraseWhatLiesOutside(scope: PersonScope, until: number): Promise<DeletionItem[]> {
-  const items: DeletionItem[] = [];
-  const { organisationId, userId, soleUses } = scope;
-  for (const type of typesInsideFirst()) {
-    if (!hasOutsideErase(accessRegistry, type)) continue;
-    const { erased, open } = await eraseOutsideFirst({ organisationId, type, userId }, { soleUses, log: accessLog, until });
-    const why = open.length === 0 ? null : [...new Set(open)].join(", ");
-    if (erased > 0 || why !== null) items.push(goneBefore(type, erased, why));
-    if (why !== null) break;
-  }
-  return items;
-}
-
-/** Somebody with very many things: they go before the transaction, and a run that ends early is not lost. */
-async function settleManyFirst(scope: PersonScope, until: number): Promise<DeletionItem[]> {
-  const his = await onlyHis(fromPrisma(db), scope, typesInsideFirst());
-  if (his.reduce((sum, { refs }) => sum + refs.length, 0) <= AT_ONCE) return [];
-  const { settled, open } = await settleInBatches({ ...scope, types: typesInsideFirst(), until, log: accessLog });
+/** What went in small steps, one line for each type and what happened to it. */
+const inSteps = (settled: readonly Settled[]): DeletionItem[] => {
   const line = (type: AccessType, action: "delete_rows" | "reassign_rows", itemCount: number, detail: string): DeletionItem => ({
     store: "postgres",
     target: `${accessRegistry.types[type].table}.ownerUserId`,
@@ -599,11 +593,42 @@ async function settleManyFirst(scope: PersonScope, until: number): Promise<Delet
     outcome: "success",
     detail: `${detail}, in small steps because there were so many`,
   });
+  return settled.flatMap(({ type, erased, handedOver }) => [
+    ...(erased > 0 ? [line(type, "delete_rows", erased, "never shared, erased")] : []),
+    ...(handedOver > 0 ? [line(type, "reassign_rows", handedOver, "ever shared, or has to stay, owner set to the successor")] : []),
+  ]);
+};
+
+/**
+ * Types with a step outside, before the transaction (contract 24y.5). A failed
+ * item stops the run: nothing that others saw is handed over while something of
+ * the person that nobody else ever saw is still there. The types that went
+ * before stay erased. `veryMany`: what has to stay goes to the successor on the
+ * way, or a run would never get past it.
+ */
+async function eraseWhatLiesOutside(scope: PersonScope, until: number, veryMany: boolean): Promise<DeletionItem[]> {
+  const items: DeletionItem[] = [];
+  const { organisationId, userId, toUserId, soleUses } = scope;
+  for (const type of typesInsideFirst()) {
+    if (!hasOutsideErase(accessRegistry, type)) continue;
+    const { erased, settled, open } = await eraseOutsideFirst(
+      { organisationId, type, userId },
+      { soleUses, log: accessLog, until, ...(veryMany ? { toUserId } : {}) },
+    );
+    const why = open.length === 0 ? null : [...new Set(open)].join(", ");
+    if (erased > 0 || why !== null) items.push(goneBefore(type, erased, why));
+    items.push(...inSteps(settled));
+    if (why !== null) break;
+  }
+  return items;
+}
+
+/** Somebody with very many things: they go before the transaction, and a run that ends early is not lost. */
+async function settleManyFirst(scope: PersonScope, until: number, veryMany: boolean): Promise<DeletionItem[]> {
+  if (!veryMany) return [];
+  const { settled, open } = await settleInBatches({ ...scope, types: typesInsideFirst(), until, log: accessLog });
   return [
-    ...settled.flatMap(({ type, erased, handedOver }) => [
-      ...(erased > 0 ? [line(type, "delete_rows", erased, "never shared, erased")] : []),
-      ...(handedOver > 0 ? [line(type, "reassign_rows", handedOver, "ever shared, or has to stay, owner set to the successor")] : []),
-    ]),
+    ...inSteps(settled),
     ...(open === null
       ? []
       : [
@@ -782,10 +807,12 @@ export async function deletePerson(
   // That step can take long, so the question is asked again.
   if (await writesClosed(scope.organisationId)) return stopped(PAUSED);
 
-  const until = Date.now() + BEFORE_THE_DELETION_MS;
   scope.soleUses = await askWhoUsesThem(scope);
+  const veryMany = await hasVeryMany(scope);
+  // Only now: with very many things the question itself takes long, and no run may end before its first step.
+  const until = Date.now() + BEFORE_THE_DELETION_MS;
   for (const step of [eraseWhatLiesOutside, settleManyFirst]) {
-    before.push(...(await step(scope, until)));
+    before.push(...(await step(scope, until, veryMany)));
     if (before.some((item) => item.outcome === "failed")) return result([...files, ...before]);
   }
   if (await writesClosed(scope.organisationId)) return stopped(PAUSED);

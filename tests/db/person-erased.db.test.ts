@@ -47,8 +47,13 @@ if (url) process.env.DATABASE_URL = url;
 
 const { db } = await import("@/lib/db");
 const { withAccessTx } = await import("@/lib/access/executor");
-const { eraseNeverShared, handOver, neverShared, settleInBatches } =
-  await import("@/lib/access/hand-over");
+const {
+  eraseNeverShared,
+  eraseOutsideFirst,
+  handOver,
+  neverShared,
+  settleInBatches,
+} = await import("@/lib/access/hand-over");
 const { closeWrites, forgetMaintenance, openWrites } =
   await import("@/lib/access/maintenance");
 const { ownershipOfNew } = await import("@/lib/access/ownership");
@@ -849,6 +854,159 @@ describe.skipIf(!url)("a person is erased", () => {
       });
       expect(await left()).toBe(0);
     });
+
+    const step = () =>
+      settleInBatches({
+        organisationId: org.id,
+        userId: leaver,
+        toUserId: successor,
+        types: ["note_section", "note"],
+        until: 0,
+        log: () => undefined,
+      });
+
+    it("only things that have to stay, and no time: every run hands some over", async () => {
+      const ids = await many(60);
+      await client.query(
+        `UPDATE notes SET "privateHistory" = 'unknown' WHERE id = ANY($1)`,
+        [ids],
+      );
+      for (const rest of [35, 10, 0]) {
+        expect((await step()).settled).toEqual([
+          { type: "note", erased: 0, handedOver: rest === 0 ? 10 : 25 },
+        ]);
+        expect(await left()).toBe(rest);
+      }
+      expect(await step()).toEqual({ settled: [], open: null });
+      for (const id of ids) expect(await ownerOf(id)).toBe(successor);
+    });
+
+    it("the text of a kept note, and no time: every run comes further, and his accounts in it are never handed on", async () => {
+      const note = await mine();
+      const parts = await many(60, "note_section", note);
+      const accounts = await many(5, "note_section", note);
+      const secret = await mine({ noteId: note });
+      types.note.offboardingFacts = facts((id) => ({
+        holdsOutsiderData: id === note,
+      }));
+      types.note_section.offboardingFacts = facts((id) => ({
+        personal: accounts.some((one) => one === id),
+      }));
+      for (let before = await left(), runs = 0; before > 0; runs += 1) {
+        expect(runs).toBeLessThan(6);
+        await step();
+        const after = await left();
+        expect(after).toBeLessThan(before);
+        before = after;
+      }
+      for (const id of [note, ...parts])
+        expect(await ownerOf(id)).toBe(successor);
+      for (const id of [...accounts, secret])
+        expect(await ownerOf(id)).toBeUndefined();
+    });
+
+    /** What goes before the transaction for types with a step outside. Every look at the clock takes a second. */
+    const outsideFirst = async (seconds: number) => {
+      const start = Date.now();
+      let clock = 0;
+      const now = vi
+        .spyOn(Date, "now")
+        .mockImplementation(() => start + 1000 * clock++);
+      try {
+        const answers = [];
+        for (const type of ["note_section", "note"] as const) {
+          const answer = await eraseOutsideFirst(
+            { organisationId: org.id, type, userId: leaver },
+            {
+              toUserId: successor,
+              log: () => undefined,
+              until: start + 1000 * seconds,
+            },
+          );
+          answers.push(answer);
+          if (answer.open.length > 0) break;
+        }
+        return answers;
+      } finally {
+        now.mockRestore();
+      }
+    };
+
+    it("with a step outside, only things that have to stay, and too little time: every run hands some over", async () => {
+      const ids = await many(60);
+      const ran = outside(types.note, () => "done");
+      types.note.offboardingFacts = facts(() => ({ hasScheduled: true }));
+      for (let before = 60, runs = 0; before > 0; runs += 1) {
+        expect(runs).toBeLessThan(60);
+        await outsideFirst(30);
+        const after = await left();
+        expect(after).toBeLessThan(before);
+        before = after;
+      }
+      expect(ran).toEqual([]);
+      for (const id of ids) expect(await ownerOf(id)).toBe(successor);
+    });
+
+    it("attack: with a step outside, a kept note never goes while an account in it is still there", async () => {
+      const note = await mine();
+      const parts = await many(40, "note_section", note);
+      const accounts = await many(30, "note_section", note);
+      let up = false;
+      const ran = outside(types.note_section, (id) =>
+        up || id !== accounts[0] ? "done" : { later: "PROVIDER_DOWN" },
+      );
+      types.note.offboardingFacts = facts((id) => ({
+        holdsOutsiderData: id === note,
+      }));
+      types.note_section.offboardingFacts = facts((id) => ({
+        personal: accounts.some((one) => one === id),
+      }));
+      const [first] = await outsideFirst(100_000);
+      expect(first).toMatchObject({ erased: 29, open: ["ERASE_LATER"] });
+      for (const id of [note, accounts[0]!, ...parts])
+        expect(await ownerOf(id)).toBe(leaver);
+      up = true;
+      for (const { open } of await outsideFirst(100_000))
+        expect(open).toEqual([]);
+      expect(await ownerOf(note)).toBe(successor);
+      // From here on the other parts follow the successor, and go with what others saw.
+      while ((await step()).open !== null)
+        expect(await left()).toBeLessThan(40);
+      for (const id of parts) expect(await ownerOf(id)).toBe(successor);
+      expect(new Set(ran)).toEqual(new Set(accounts));
+      expect(await left()).toBe(0);
+    }, 60_000);
+
+    it("the whole deletion with a step outside: a line says what was handed over", async () => {
+      await many(201);
+      outside(types.note, () => "done");
+      types.note.offboardingFacts = facts(() => ({ hasScheduled: true }));
+      const answer = await erase();
+      expect(answer.failures).toEqual([]);
+      expect(answer.items).toContainEqual(
+        expect.objectContaining({
+          target: "notes.ownerUserId",
+          action: "reassign_rows",
+          itemCount: 201,
+          detail: expect.stringContaining("small steps"),
+        }),
+      );
+      expect(await left()).toBe(0);
+    }, 60_000);
+
+    it("very many shared things go in small steps too, not all in the last transaction", async () => {
+      const ids = await many(201);
+      await client.query(
+        `UPDATE notes SET "firstSharedAt" = now() WHERE id = ANY($1)`,
+        [ids],
+      );
+      vi.spyOn(PERSON_EXECUTORS, LAST_LINE).mockRejectedValueOnce(
+        new Error("the last line fails"),
+      );
+      expect((await erase()).ok).toBe(false);
+      expect(await left()).toBe(0);
+      for (const id of ids) expect(await ownerOf(id)).toBe(successor);
+    }, 60_000);
 
     it("his own account in a kept note, which the law keeps too: it goes with the note, and no run is stopped by it", async () => {
       const note = await mine();

@@ -307,25 +307,32 @@ export async function eraseNeverShared(
   whose: Whose,
   soleUses: readonly string[] = [],
 ): Promise<number> {
-  return eraseAmong(sql, whose, soleUses);
+  return (await eraseAmong(sql, whose, soleUses)).erased;
 }
 
-/** `only`: of these. */
+/** `only`: of these. `kept`: what has to stay of them. */
 async function eraseAmong(
   sql: SqlExecutor,
   whose: Whose,
   soleUses: readonly string[],
   only?: readonly string[],
-): Promise<number> {
+): Promise<{ erased: number; kept: string[] }> {
   const { type } = whose;
   const ids = await neverShared(sql, whose, only);
   const inside = await stayInside(sql, whose, ids, soleUses);
+  const kept: string[] = [];
   let erased = 0;
   for (const id of ids) {
-    if (inside.has(id)) continue;
+    if (inside.has(id)) {
+      kept.push(id);
+      continue;
+    }
     if (hasOutsideErase(accessRegistry, type)) {
       // `eraseOutsideFirst` took everything else. This one came up since.
-      if (await mustStay(sql, whose, id, soleUses)) continue;
+      if (await mustStay(sql, whose, id, soleUses)) {
+        kept.push(id);
+        continue;
+      }
       throw new Error(`Erasing a ${type} was refused: OUTSIDE_FIRST`);
     }
     const result = await writeAccess(sql, accessRegistry, {
@@ -334,10 +341,10 @@ async function eraseAmong(
       soleUses,
     });
     if (result.ok) erased += 1;
-    else if (result.code !== "MUST_KEEP")
-      throw new Error(`Erasing a ${type} was refused: ${result.code}`);
+    else if (result.code === "MUST_KEEP") kept.push(id);
+    else throw new Error(`Erasing a ${type} was refused: ${result.code}`);
   }
-  return erased;
+  return { erased, kept };
 }
 
 /** As long as this one thing waits for what lies outside. */
@@ -352,9 +359,52 @@ const inBatches = (ids: readonly string[]): string[][] =>
     ids.slice(at * BATCH, (at + 1) * BATCH),
   );
 
+export interface Settled {
+  type: AccessType;
+  erased: number;
+  handedOver: number;
+}
+
+/** Sums up what was committed, by type. */
+class Tally {
+  private readonly byType = new Map<AccessType, Settled>();
+
+  add(lines: readonly Settled[]): void {
+    for (const { type, erased, handedOver } of lines) {
+      const sum = this.byType.get(type) ?? { type, erased: 0, handedOver: 0 };
+      sum.erased += erased;
+      sum.handedOver += handedOver;
+      this.byType.set(type, sum);
+    }
+  }
+
+  get lines(): Settled[] {
+    return [...this.byType.values()].filter(
+      (one) => one.erased + one.handedOver > 0,
+    );
+  }
+}
+
+/**
+ * One small transaction of its own. Not `withAccessTx`: The Brain would be waited for after every one.
+ * The marks stand all the same, and the deletion asks about them at its end.
+ */
+async function inOneStep<T>(
+  organisationId: string,
+  work: (sql: SqlExecutor) => Promise<T>,
+): Promise<T> {
+  await assertWritesOpen(organisationId);
+  return db.$transaction((tx) => work(fromPrisma(tx)), {
+    maxWait: 10_000,
+    timeout: 30_000,
+  });
+}
+
 export interface ErasedOutside {
   /** Gone for good, whatever happens to the rest of the deletion. */
   erased: number;
+  /** Only with `toUserId`: what went along with it, for good too. */
+  settled: Settled[];
   /** Why the others are still there, one code each. Not empty = the deletion of the person is not done. */
   open: string[];
 }
@@ -367,6 +417,10 @@ export interface ErasedOutside {
  *
  * `until`: the end of the time for ALL types, in milliseconds since 1970. The
  * caller sets it once, or every type gets the whole time again.
+ *
+ * `toUserId`: for a person with very many things. What has to stay goes to him
+ * in small steps as soon as it is found, or every run would ask all of it again
+ * and never come to an end. Without it, it waits for the transaction.
  */
 export async function eraseOutsideFirst(
   whose: Whose,
@@ -374,57 +428,201 @@ export async function eraseOutsideFirst(
     soleUses = [],
     log,
     until = Date.now() + ALL_OUTSIDE_MS,
-  }: { soleUses?: readonly string[]; log: Log; until?: number },
+    toUserId,
+  }: {
+    soleUses?: readonly string[];
+    log: Log;
+    until?: number;
+    toUserId?: string;
+  },
 ): Promise<ErasedOutside> {
-  const result: ErasedOutside = { erased: 0, open: [] };
-  if (!hasOutsideErase(accessRegistry, whose.type)) return result;
-  const all = await withAccessTx((sql) => neverShared(sql, whose));
+  const tally = new Tally();
+  let erased = 0;
+  const open: string[] = [];
+  const answer = (): ErasedOutside => ({ erased, settled: tally.lines, open });
+  if (!hasOutsideErase(accessRegistry, whose.type)) return answer();
+  // All that has to stay, and what of it is still to be handed over.
+  const stay = new Set<string>();
+  let waiting: string[] = [];
+  const passOn = async () => {
+    if (toUserId === undefined || waiting.length === 0) return;
+    const done = await inOneStep(whose.organisationId, (sql) =>
+      passOnKept(sql, whose, { toUserId, kept: waiting, soleUses, stay }),
+    );
+    tally.add(done.settled);
+    waiting = done.waiting;
+  };
+  const all = await withAccessTx(async (sql) =>
+    accountsFirst(sql, whose.type, await neverShared(sql, whose)),
+  );
   for (const batch of inBatches(all)) {
-    // Which of them stay is asked in portions: a person may have thousands.
-    let inside: ReadonlySet<string> | null = null;
-    for (const id of batch) {
-      const left = until - Date.now();
-      if (left <= 0) {
-        result.open.push("NOT_ASKED");
-        return result;
-      }
-      try {
-        inside ??= await withAccessTx((sql) =>
-          stayInside(sql, whose, batch, soleUses),
-        );
-        if (inside.has(id)) continue;
-        const answer = await eraseThing({
-          ...erasing(whose, id),
-          registry: accessRegistry,
-          products: answering(soleUses),
-          waitMs: Math.min(left, ONE_OUTSIDE_MS),
-          transaction: async (work) => {
-            await assertWritesOpen(whose.organisationId);
-            return withAccessTx((sql) => work(sql));
-          },
-          log,
+    let at: string | null = null;
+    let late = false;
+    try {
+      // Which of them stay is asked in portions: a person may have thousands.
+      let asked: { his: string[]; inside: ReadonlySet<string> } | null = null;
+      for (const id of batch) {
+        const left = until - Date.now();
+        if (left <= 0) {
+          late = true;
+          break;
+        }
+        at = id;
+        // Asked anew: what follows a note that went to the successor is not only his any more.
+        asked ??= await withAccessTx(async (sql) => {
+          const his = await neverShared(sql, whose, batch);
+          return { his, inside: await stayInside(sql, whose, his, soleUses) };
         });
-        if (answer.ok) result.erased += 1;
-        else if (answer.code !== "MUST_KEEP") result.open.push(answer.code);
-      } catch (error) {
-        // What went before is gone for good, so the caller has to hear the number.
-        result.open.push(endedByPause(error) ? "PAUSED" : "FAILED");
-        log({
-          level: "error",
-          code: "ACCESS_ERASE_FAILED",
-          message:
-            "A thing of a person who is erased could not be erased. The platform asks again.",
-          detail: {
-            type: whose.type,
-            id,
-            error: error instanceof Error ? error.name : "unknown",
-          },
-        });
-        return result;
+        if (!asked.his.includes(id)) continue;
+        let kept = asked.inside.has(id);
+        if (!kept) {
+          const result = await eraseThing({
+            ...erasing(whose, id),
+            registry: accessRegistry,
+            products: answering(soleUses),
+            waitMs: Math.min(left, ONE_OUTSIDE_MS),
+            transaction: async (work) => {
+              await assertWritesOpen(whose.organisationId);
+              return withAccessTx((sql) => work(sql));
+            },
+            log,
+          });
+          if (result.ok) erased += 1;
+          else if (result.code === "MUST_KEEP") kept = true;
+          else open.push(result.code);
+        }
+        if (kept) {
+          stay.add(id);
+          waiting.push(id);
+        }
       }
+      // Also when the time is up, or what was asked is lost.
+      await passOn();
+    } catch (error) {
+      // What went before is gone for good, so the caller has to hear the number.
+      open.push(endedByPause(error) ? "PAUSED" : "FAILED");
+      log({
+        level: "error",
+        code: "ACCESS_ERASE_FAILED",
+        message:
+          "A thing of a person who is erased could not be erased. The platform asks again.",
+        detail: {
+          type: whose.type,
+          id: at,
+          error: error instanceof Error ? error.name : "unknown",
+        },
+      });
+      return answer();
+    }
+    if (late) {
+      open.push("NOT_ASKED");
+      return answer();
     }
   }
-  return result;
+  return answer();
+}
+
+/** His own outside accounts in front: a container that stays waits until they are gone. */
+async function accountsFirst(
+  sql: SqlExecutor,
+  type: AccessType,
+  ids: readonly string[],
+): Promise<string[]> {
+  if (accessRegistry.types[type].parent === undefined) return [...ids];
+  const personal = await personalAmong(sql, type, ids);
+  return [
+    ...ids.filter((id) => personal.has(id)),
+    ...ids.filter((id) => !personal.has(id)),
+  ];
+}
+
+/**
+ * Hands over at once what was just found to have to stay, inside the caller's
+ * transaction. If it lies in a container of the same person, that one stays too
+ * (the package never erases a container without its parts) and goes first: from
+ * then on the other parts follow the successor.
+ *
+ * The person's private accounts in a container are erased before it moves. Only
+ * one that needs its step outside first cannot go here: then the container and
+ * its parts come back as `waiting`. `stay`: known to have to stay, so nothing
+ * waits for them.
+ */
+async function passOnKept(
+  sql: SqlExecutor,
+  whose: Whose,
+  {
+    toUserId,
+    kept,
+    soleUses,
+    stay,
+  }: {
+    toUserId: string;
+    kept: readonly string[];
+    soleUses: readonly string[];
+    stay: ReadonlySet<string>;
+  },
+): Promise<{ settled: Settled[]; waiting: string[] }> {
+  const tally = new Tally();
+  if (kept.length === 0) return { settled: [], waiting: [] };
+  const { table, parent } = accessRegistry.types[whose.type];
+  const around =
+    parent === undefined ? null : { ...whose, type: parent.type as AccessType };
+  const containerOf = new Map<string, string>();
+  if (parent !== undefined && around !== null)
+    for (const { id, container } of await sql.query<{
+      id: string;
+      container: string;
+    }>(
+      `SELECT t.id::text AS id, a.id::text AS container
+         FROM "${table}" t JOIN "${accessRegistry.types[around.type].table}" a ON a.id = t."${parent.column}"
+        WHERE t.id::text = ANY($1::text[]) AND lower(a."organisationId") = $2 AND lower(a."ownerUserId") = $3`,
+      [kept, whose.organisationId.toLowerCase(), whose.userId.toLowerCase()],
+    ))
+      containerOf.set(id, container);
+
+  const blocked = new Set<string>();
+  const makeRoom = async (of: Whose, ids: readonly string[]) => {
+    for (const { type, id, container } of await accountsIn(sql, of, ids)) {
+      if (stay.has(id)) continue;
+      if (hasOutsideErase(accessRegistry, type)) {
+        blocked.add(container);
+        continue;
+      }
+      const { erased } = await eraseAmong(sql, { ...whose, type }, soleUses, [
+        id,
+      ]);
+      tally.add([{ type, erased, handedOver: 0 }]);
+    }
+  };
+  if (around !== null)
+    await makeRoom(around, [...new Set(containerOf.values())]);
+  await makeRoom(whose, kept);
+
+  const held = (id: string) =>
+    blocked.has(id) || blocked.has(containerOf.get(id) ?? "");
+  const move = {
+    organisationId: whose.organisationId,
+    fromUserId: whose.userId,
+    toUserId,
+    everSharedOnly: true,
+    soleUses,
+  };
+  const containers = [...new Set(containerOf.values())].filter(
+    (id) => !blocked.has(id),
+  );
+  if (around !== null && containers.length > 0) {
+    const handedOver = await handOver(sql, {
+      ...move,
+      type: around.type,
+      only: containers,
+    });
+    tally.add([{ type: around.type, erased: 0, handedOver }]);
+  }
+  const going = kept.filter((id) => !held(id));
+  await inOneSpelling(sql, whose);
+  const handedOver = await transfer(sql, { ...move, type: whose.type }, going);
+  tally.add([{ type: whose.type, erased: 0, handedOver }]);
+  return { settled: tally.lines, waiting: kept.filter(held) };
 }
 
 /** What `eraseNeverShared` leaves: nobody else ever saw it, and it has to stay all the same. */
@@ -464,15 +662,8 @@ export async function handOver(
   const { table } = accessRegistry.types[type];
   const organisationId = input.organisationId.toLowerCase();
   const from = input.fromUserId.toLowerCase();
-  const to = input.toUserId.toLowerCase();
-  const now = input.now ?? new Date();
 
-  // Rows from before the lists may hold the id in another spelling. The rule compares exactly.
-  await sql.query(
-    `UPDATE "${table}" SET "ownerUserId" = $2
-      WHERE lower("organisationId") = $1 AND lower("ownerUserId") = $2 AND "ownerUserId" <> $2 RETURNING 1`,
-    [organisationId, from],
-  );
+  await inOneSpelling(sql, { organisationId, type, userId: from });
   const things = await sql.query<{ id: string }>(
     `SELECT t.id FROM "${table}" t
       WHERE lower(t."organisationId") = $1 AND t."ownerUserId" = $2 ${input.only ? AMONG : ""} ${input.everSharedOnly ? `AND ${seenByOthers(type)}` : ""} ORDER BY t.id`,
@@ -490,8 +681,38 @@ export async function handOver(
         )
       ).map((id) => ({ id })),
     );
-  if (things.length === 0) return 0;
-  const ids = things.map((thing) => thing.id);
+  return transfer(
+    sql,
+    input,
+    things.map((thing) => thing.id),
+  );
+}
+
+/** Rows from before the lists may hold the id in another spelling. The rule compares exactly. */
+async function inOneSpelling(
+  sql: SqlExecutor,
+  { organisationId, type, userId }: Whose,
+): Promise<void> {
+  await sql.query(
+    `UPDATE "${accessRegistry.types[type].table}" SET "ownerUserId" = $2
+      WHERE lower("organisationId") = $1 AND lower("ownerUserId") = $2 AND "ownerUserId" <> $2 RETURNING 1`,
+    [organisationId.toLowerCase(), userId.toLowerCase()],
+  );
+}
+
+/** Exactly these. With `everSharedOnly` somebody judged each of them before. */
+async function transfer(
+  sql: SqlExecutor,
+  input: Omit<HandOver, "only">,
+  ids: readonly string[],
+): Promise<number> {
+  if (ids.length === 0) return 0;
+  const { type } = input;
+  const { table } = accessRegistry.types[type];
+  const organisationId = input.organisationId.toLowerCase();
+  const from = input.fromUserId.toLowerCase();
+  const to = input.toUserId.toLowerCase();
+  const now = input.now ?? new Date();
   // Without `everSharedOnly` nobody judged them: what is locked stays unseen.
   const locked = new Set<string>();
   if (input.everSharedOnly) {
@@ -556,7 +777,37 @@ export async function handOver(
     `DELETE FROM access_offboarding_items WHERE case_id = $1::uuid RETURNING 1`,
     [caseId],
   );
-  return things.length;
+  return ids.length;
+}
+
+/** The person's own outside accounts that follow the list of one of these containers. */
+async function accountsIn(
+  sql: SqlExecutor,
+  whose: Whose,
+  ids: readonly string[],
+): Promise<{ type: AccessType; id: string; container: string }[]> {
+  const accounts = [];
+  for (const type of typesInside(whose.type)) {
+    const { table, columns, parent } = accessRegistry.types[type];
+    const rows = await sql.query<{ id: string; container: string }>(
+      `SELECT id::text AS id, "${parent?.column}"::text AS container FROM "${table}"
+        WHERE "${parent?.column}"::text = ANY($1::text[]) AND "${columns.inherits}" AND lower("${columns.ownerUserId}") = $2`,
+      [ids, whose.userId.toLowerCase()],
+    );
+    if (rows.length === 0) continue;
+    const personal = await personalAmong(
+      sql,
+      type,
+      rows.map(({ id }) => id),
+    );
+    if (personal.size === 0) continue;
+    const his = new Set(
+      await neverShared(sql, { ...whose, type }, [...personal]),
+    );
+    for (const { id, container } of rows)
+      if (his.has(id)) accounts.push({ type, id, container });
+  }
+  return accounts;
 }
 
 /**
@@ -571,39 +822,22 @@ async function noAccountInside(
   ids: readonly string[],
   soleUses: readonly string[],
 ): Promise<void> {
-  for (const type of typesInside(whose.type)) {
-    const { table, columns, parent } = accessRegistry.types[type];
-    const rows = await sql.query<{ id: string }>(
-      `SELECT id FROM "${table}" WHERE "${parent?.column}"::text = ANY($1::text[]) AND "${columns.inherits}"
-          AND lower("${columns.ownerUserId}") = $2`,
-      [ids, whose.userId],
-    );
-    if (rows.length === 0) continue;
-    const parts = rows.map(({ id }) => id);
-    const personal = await personalAmong(sql, type, parts);
-    if (personal.size === 0) continue;
-    const part = { ...whose, type };
-    for (const id of await neverShared(sql, part, [...personal]))
-      if (!(await mustStay(sql, part, id, soleUses)))
-        throw new Error(
-          `A ${whose.type} still holds a private account of the person: erase the ${type} first.`,
-        );
-  }
-}
-
-export interface Settled {
-  type: AccessType;
-  erased: number;
-  handedOver: number;
+  for (const { type, id } of await accountsIn(sql, whose, ids))
+    if (!(await mustStay(sql, { ...whose, type }, id, soleUses)))
+      throw new Error(
+        `A ${whose.type} still holds a private account of the person: erase the ${type} first.`,
+      );
 }
 
 /**
  * For a person with more things than one transaction can take: everything of
  * his goes in small transactions, each with its commit, so a run that ends
- * early is not lost and the next one goes on. First whatever is erased, in all
- * types; only when nothing of that is left, what goes to the successor. A
- * container goes before its parts then, because from that moment they follow
- * him; before that, parts go first, because they ask their container.
+ * early is not lost and the next one goes on. First what nobody else ever saw,
+ * in all types: it is erased, or handed over in the same step where it has to
+ * stay. Nothing is asked twice, so every run comes further. Only when nothing of
+ * that is left, what others saw. A container goes before its parts then, because
+ * from that moment they follow him; before that, parts go first, because they
+ * ask their container.
  *
  * `open`: why something is still there. `null` = nothing is, and the
  * transaction of the deletion finds only what came up since.
@@ -619,24 +853,8 @@ export async function settleInBatches(input: {
   log: Log;
 }): Promise<{ settled: Settled[]; open: string | null }> {
   const { organisationId, userId, toUserId, types, soleUses = [] } = input;
-  const settled = new Map<AccessType, Settled>(
-    types.map((type) => [type, { type, erased: 0, handedOver: 0 }]),
-  );
-  const answer = (open: string | null) => ({
-    settled: [...settled.values()].filter(
-      (one) => one.erased + one.handedOver > 0,
-    ),
-    open,
-  });
-  // Not `withAccessTx`: The Brain would be waited for after every batch. The marks stand all the same,
-  // and the deletion asks about them at its end.
-  const batch = async (work: (sql: SqlExecutor) => Promise<number>) => {
-    await assertWritesOpen(organisationId);
-    return db.$transaction((tx) => work(fromPrisma(tx)), {
-      maxWait: 10_000,
-      timeout: 30_000,
-    });
-  };
+  const tally = new Tally();
+  const answer = (open: string | null) => ({ settled: tally.lines, open });
   // One batch goes in any case, or a run that starts late would never come any further.
   let first = true;
   const late = () => !first && Date.now() >= input.until;
@@ -645,8 +863,22 @@ export async function settleInBatches(input: {
       const whose = { organisationId, type, userId };
       for (const ids of inBatches(await neverShared(fromPrisma(db), whose))) {
         if (late()) return answer("NOT_ASKED");
-        settled.get(type)!.erased += await batch((sql) =>
-          eraseAmong(sql, whose, soleUses, ids),
+        tally.add(
+          await inOneStep(organisationId, async (sql) => {
+            const { erased, kept } = await eraseAmong(
+              sql,
+              whose,
+              soleUses,
+              ids,
+            );
+            const { settled } = await passOnKept(sql, whose, {
+              toUserId,
+              kept,
+              soleUses,
+              stay: new Set(kept),
+            });
+            return [{ type, erased, handedOver: 0 }, ...settled];
+          }),
         );
         first = false;
       }
@@ -659,7 +891,7 @@ export async function settleInBatches(input: {
       );
       for (const only of inBatches(his.map(({ id }) => id))) {
         if (late()) return answer("NOT_ASKED");
-        settled.get(type)!.handedOver += await batch((sql) =>
+        const handedOver = await inOneStep(organisationId, (sql) =>
           handOver(sql, {
             organisationId,
             type,
@@ -670,6 +902,7 @@ export async function settleInBatches(input: {
             only,
           }),
         );
+        tally.add([{ type, erased: 0, handedOver }]);
         first = false;
       }
     }
