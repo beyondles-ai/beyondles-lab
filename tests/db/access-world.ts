@@ -55,6 +55,7 @@ export function setWorldEnv(): void {
 }
 
 export function accessWorld(org: () => string) {
+  const tokens = new Map<string, string>();
   const world = {
     people: new Map<string, Person>(),
     sent: [] as Sent[],
@@ -68,8 +69,16 @@ export function accessWorld(org: () => string) {
     released: true,
     /** Asked first for every path of the platform. */
     also: (() => undefined) as (path: string) => unknown,
-    tokenOf: (userId: string) =>
-      jwt.sign(
+    /**
+     * The cookie of a person: signed once and kept, as a browser keeps it. A
+     * new one per call would carry another `iat` as soon as the second changes,
+     * and the Lab would rightly ask the platform again who this is.
+     */
+    tokenOf: (userId: string): string => {
+      const key = `${org()}|${userId}`;
+      const kept = tokens.get(key);
+      if (kept !== undefined) return kept;
+      const token = jwt.sign(
         {
           type: "access",
           userId,
@@ -80,7 +89,10 @@ export function accessWorld(org: () => string) {
           name: "",
         },
         "suite-only",
-      ),
+      );
+      tokens.set(key, token);
+      return token;
+    },
   };
   const good = (data: unknown, status = 200) =>
     Response.json({ success: true, data }, { status });

@@ -1103,6 +1103,18 @@ describe.skipIf(!url)("the access routes", () => {
       expect(await aMinuteLater()).toBe(201);
     }, 60_000);
 
+    it("a second that passes between two calls does not ask again who the person is", async () => {
+      const person = fresh();
+      const asked = () =>
+        world.sent.filter(({ path }) => path.startsWith("/api/access/me"))
+          .length;
+      expect((await as(person)("GET", "people?q=an")).status).toBe(200);
+      expect(asked()).toBe(1);
+      h.ahead += 1_000;
+      expect((await as(person)("GET", "people?q=an")).status).toBe(200);
+      expect(asked()).toBe(1);
+    });
+
     it("60 searches for people", async () => {
       const searcher = fresh();
       const { aMinuteLater } = await usesUp({
