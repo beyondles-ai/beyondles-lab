@@ -24,6 +24,7 @@
  *   src/lib/scopes.ts                          LAB_SCOPES: the Lab's own scopes
  *   src/lib/access/registry.ts                 the Lab's own things that carry an access list (block 31)
  *   src/lib/access/lab-principals.ts           the groups only this Lab knows (block 31)
+ *   src/lib/access/machine-groups.ts           the names of own groups that machines carry
  *   src/lib/access/hooks.ts                    what this Lab does when a list changes (its followers for The Brain)
  *   src/lib/access/labels.ts                   how far each thing of a list reaches, typed on the Lab's own model
  *   src/server/access-exclusions.ts            the Lab's functions without a level, each with its reason
@@ -211,6 +212,7 @@ export const FRAME_FILES = [
   "scripts/support/messages.mjs",
   "tests/support/brain-after-move.ts",
   "tests/support/hidden-check.ts",
+  "tests/support/lab-groups-check.ts",
   "tests/support/outside.ts",
   "tests/support/pause-check.ts",
   "tests/support/people-check.ts",

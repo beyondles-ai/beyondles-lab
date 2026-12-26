@@ -24,9 +24,11 @@ import { assertNoManifestProblems } from "@/lib/doors/parity";
 import { nodeSourceFiles } from "@/lib/doors/readers/node-fs";
 import type { Followers } from "@/lib/access/brain-marks";
 import { brainFollowers } from "@/lib/access/hooks";
+import * as labPrincipalsFile from "@/lib/access/lab-principals";
 import { accessRegistry } from "@/lib/access/registry";
 import { TOOL_DEFINITIONS } from "@/lib/mcp/catalog";
 import { legacyToolProblems } from "@/lib/mcp/legacy-tools";
+import { CALLER_OPTIONS } from "@/lib/platform/access";
 import { ACCESS_EXCLUSIONS } from "@/server/access-exclusions";
 import { ACCESS_UNFILTERED } from "@/server/access-unfiltered";
 import { renderExclusions } from "@/server/exclusions";
@@ -45,6 +47,7 @@ import {
 } from "@/server/parity";
 import { noteEnvelope } from "@/server/schemas/notes";
 
+import { labGroupProblems } from "../support/lab-groups-check";
 import {
   exportedFunctions,
   readParitySources,
@@ -336,6 +339,18 @@ describe("the access checks", () => {
       `import { publicFollows } from "@/lib/access/public-follows";`,
     ])
       expect(withLine(hooks, line), line).toEqual([]);
+  });
+
+  it("a Lab that offers its groups in the search also guards them, and machines carry one list of names", () => {
+    expect(
+      labGroupProblems(labPrincipalsFile, {
+        registry: accessRegistry,
+        options: CALLER_OPTIONS,
+      }),
+    ).toEqual([]);
+    expect(
+      labGroupProblems({ labGroups: () => [] }, { registry: {}, options: {} }),
+    ).toHaveLength(3);
   });
 
   it("every type says what happens to it when its owner is erased", () => {
