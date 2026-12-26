@@ -64,6 +64,7 @@ vi.mock("@/lib/access/lab-principals", () => ({
   labPrincipals: () => (h.groups ? h.groups() : []),
 }));
 
+import { POST as mcpRoute } from "@/app/api/mcp/route";
 import { machineActor } from "@/lib/actor";
 import { requireApiKey, type ApiKeyContext } from "@/lib/api-auth";
 import { ApiError } from "@/lib/api-errors";
@@ -409,6 +410,22 @@ describe("keys of this Lab", () => {
       });
     }
     expect(h.db.apiKey.update).not.toHaveBeenCalled();
+  });
+
+  it("a frozen key hears the same at both doors, and neither why nor of whom", async () => {
+    storedKey({ frozenAt: new Date() });
+    const { message } = await refusal(withKey());
+    const mcp = await mcpRoute(
+      new NextRequest(`${APP}/api/mcp`, {
+        method: "POST",
+        headers: { "x-api-key": PLAIN },
+        body: "{}",
+      }),
+    );
+    expect(mcp.status).toBe(401);
+    expect(await mcp.json()).toMatchObject({ error: { message } });
+    expect(message).toMatch(/^This key is frozen\./);
+    expect(message).not.toMatch(/person|created it|left|return/i);
   });
 
   it("a revoked key stays an unknown key, also when it is frozen", async () => {

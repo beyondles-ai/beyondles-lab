@@ -19,6 +19,7 @@ import {
   type AccessContext,
   type MachineDenyReason,
 } from "@/lib/platform/access";
+import { labEnvironment } from "@/lib/platform/memory";
 import {
   clientAddressOf,
   exchangeBeyondlesKey,
@@ -124,10 +125,25 @@ export interface ApiKeyContext {
   scopes: GrantedScopes;
   /** The Beyondles key behind the request (sent as `x-api-key` or as a key token), else `null`. */
   beyondlesKeyId: string | null;
+  /**
+   * True only for a key of this Lab whose row names another `environment` than
+   * this deployment's. For the tool description of a Lab that stores one and
+   * refuses such a key at a door of its own; this door does not decide by it.
+   */
+  keyOfOtherEnvironment?: boolean;
 }
 
-/** What a Lab's describe rule may read about the caller (src/lib/describe-extra.ts). */
-export type DescribeCaller = Readonly<Pick<ApiKeyContext, "via" | "kind" | "createdByUserId" | "access" | "scopes">>;
+/**
+ * What a Lab's describe rule may read about the caller (src/lib/describe-extra.ts).
+ * `via: "api-key"` with a `beyondlesKeyId` is a Beyondles key sent as it is, which
+ * this door exchanged: a Lab whose own door exchanges none answers "no" for it.
+ */
+export type DescribeCaller = Readonly<
+  Pick<
+    ApiKeyContext,
+    "via" | "kind" | "createdByUserId" | "access" | "scopes" | "beyondlesKeyId" | "keyOfOtherEnvironment"
+  >
+>;
 
 /**
  * 403 `insufficient_scope` unless the credential covers the function's scopes:
@@ -209,8 +225,20 @@ const DENIALS: Record<MachineDenyReason, string> = {
     "The access of this key could not be checked right now. Unchecked is not served — try again later.",
 };
 
-const KEY_FROZEN =
-  "This key is frozen because the person who created it left. It works again when the person returns; otherwise create a new one.";
+/**
+ * No reason and no person: whoever holds a key learns nothing about who left.
+ * Exported so that a door of a Lab's own says the same.
+ */
+export const KEY_FROZEN =
+  "This key is frozen. A product admin of your organisation can create a new one in the Lab's settings.";
+
+/** Reads the `environment` a Lab may keep on its keys; the template keeps none. */
+function keyOfOtherEnvironment(row: object): boolean {
+  const named = (row as { environment?: unknown }).environment;
+  if (typeof named !== "string") return false;
+  const here = labEnvironment();
+  return here !== "unknown" && named !== here;
+}
 
 /** The Lab's own groups could not be read: "we could not ask" is a 503, never a caller without groups. */
 async function orUnavailable<T>(build: () => Promise<T>, code: ApiErrorCode, message: string): Promise<T> {
@@ -282,22 +310,8 @@ export async function requireApiKey(request: Request): Promise<ApiKeyContext> {
   if (!plaintext.startsWith(API_KEY_PREFIX)) throw new ApiError(401, "unauthorized", "API key invalid.");
 
   const hash = hashApiKey(plaintext);
-  const row = await db.apiKey.findUnique({
-    where: { keyHash: hash },
-    select: {
-      id: true,
-      name: true,
-      organisationId: true,
-      keyHash: true,
-      createdByUserId: true,
-      kind: true,
-      createdAt: true,
-      revokedAt: true,
-      frozenAt: true,
-      lastUsedAt: true,
-      scopes: true,
-    },
-  });
+  // The whole row: a Lab may keep columns of its own on a key (`keyOfOtherEnvironment`).
+  const row = await db.apiKey.findUnique({ where: { keyHash: hash } });
 
   if (!row || row.revokedAt || !hashEquals(row.keyHash, hash)) {
     throw new ApiError(401, "unauthorized", "API key invalid.");
@@ -351,6 +365,7 @@ export async function requireApiKey(request: Request): Promise<ApiKeyContext> {
     onBehalf: null,
     scopes: row.scopes,
     beyondlesKeyId: null,
+    keyOfOtherEnvironment: keyOfOtherEnvironment(row),
   };
 }
 

@@ -16,6 +16,10 @@ import type { DescribeCaller } from "@/lib/api-auth";
  * @/lib/api-auth, uses async, fetch or process.env, and fails any other file
  * than the describe route that reads it.
  *
+ * Two facts are there for a Lab whose own door at /api/v1 is narrower than the
+ * one of the frame: `keyOfOtherEnvironment`, and `beyondlesKeyId` together with
+ * `via: "api-key"` for a Beyondles key that was sent as it is.
+ *
  * Example (not active):
  *   lab_publish_post: (caller) => caller.via === "api-key" && caller.kind === "user",
  */
