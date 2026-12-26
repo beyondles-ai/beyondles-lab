@@ -152,7 +152,8 @@ How the example object uses it, and every Lab after it:
 - **Which things carry a list** stands in the Lab-owned
   `src/lib/access/registry.ts`: table, title column, link, the thing it lies
   in, who may stand on the list and how high. The groups only this Lab knows
-  (its own roles) stand in the Lab-owned `src/lib/access/lab-principals.ts`.
+  (its own roles) stand in the Lab-owned `src/lib/access/lab-principals.ts`, the
+  names of those that machines carry in `src/lib/access/machine-groups.ts`.
 - **One thing:** `requireThing(sql, caller, type, id, level)` from
   `src/lib/access/load.ts`. It loads the thing together with the one it lies
   in. Not visible answers 404, visible with too low a level 403.
@@ -2224,6 +2225,16 @@ hidden rule never was. The old `SEE_ONLY_RULES` of `src/lib/access-extra.ts`
 went with the old rule; a Lab that still has the file moves its rules into
 entries and groups first (`docs/ACCESS-LISTS.md`).
 
+The same file exports what the dialog, the messages and the leaving of a person
+need: `membersOf`, `labGroupLabels`, `checkLabGroups`, `labGroups`, `leaving` and
+`personHadAccess`. The template leaves them `undefined`; `src/server/access`
+passes them on. `GROUPS_WITHOUT_PERSON` in the Lab-owned
+`src/lib/access/machine-groups.ts` names the groups that company keys and runs
+without a person carry. The frame file `tests/support/lab-groups-check.ts`,
+called in `tests/unit/parity.test.ts`, refuses a search for groups without its
+guard, and two different lists of names. How to write them:
+`docs/ACCESS-LISTS.md`, "Groups only this Lab knows".
+
 ## 8. What the frame does NOT do
 
 It does not write your product. Replace `Note` with your objects, give each
@@ -2542,8 +2553,8 @@ test; only the rest is review.
   that needs something else writes it into `docs/OFFEN.md`; the change is
   made in the template and reaches every Lab from there. The unit test of the
   file comes along in the same commit: block 18 lists no `*.test.ts`, only the
-  helpers `brain-after-move.ts`, `hidden-check.ts`, `outside.ts`,
-  `pause-check.ts`, `people-check.ts`, `pointing-probe.ts` and
+  helpers `brain-after-move.ts`, `hidden-check.ts`, `lab-groups-check.ts`,
+  `outside.ts`, `pause-check.ts`, `people-check.ts`, `pointing-probe.ts` and
   `registry-imports.ts` in `tests/support/`, and
   the Lab's older copy tests the older rule and goes red. For
   `src/lib/platform/register.ts` that makes three files: the file itself,
@@ -2816,14 +2827,14 @@ test; only the rest is review.
   alert and erasure frame files, the frame routes and pages, the three
   workflows, the two door-contract probes `src/server/jobs/contract-edges.ts`
   and `scripts/simulate.ts`, the test helpers `brain-after-move.ts`,
-  `hidden-check.ts`, `outside.ts`, `pause-check.ts`, `people-check.ts`,
+  `hidden-check.ts`, `lab-groups-check.ts`, `outside.ts`, `pause-check.ts`, `people-check.ts`,
   `pointing-probe.ts` and `registry-imports.ts` in `tests/support/`, `scripts/rename-lab.mjs`, the frame check
   itself with every `scripts/support/*.mjs` and `doors-pins.json`, and
   `LICENSE`). Not in the list, each for a reason written in
   `scripts/support/frame-manifest.mjs`: `src/middleware.ts` and
   `src/lib/api-errors.ts` (no extension point yet for public paths and error
   codes), `src/lib/scopes.ts` (the Lab's scopes),
-  `src/lib/access/registry.ts`, `lab-principals.ts`, `labels.ts` and `hooks.ts`
+  `src/lib/access/registry.ts`, `lab-principals.ts`, `machine-groups.ts`, `labels.ts` and `hooks.ts`
   (the Lab's things, groups and what follows a change),
   `src/server/access/sources.ts` (who this Lab asks about people) and
   `tests/access-migration/` (its own move),

@@ -245,6 +245,23 @@ imports, mails, publishes or pays never stands there.
 `tests/unit/hidden-rows.test.ts` finds every such query. It reads text and errs
 on the side of red.
 
+## Groups only this Lab knows
+
+Write the functions in `src/lib/access/lab-principals.ts`; `src/server/access`
+passes them on. `labPrincipals` says which groups a person has. `checkLabGroups`
+is the guard at every save: answer ok only for a group of
+`caller.organisationId`. `labGroups` gives names to the search, only those the
+caller may know, never a right. Whoever offers it also writes `checkLabGroups`,
+`labGroupLabels` and `membersOf`, else `tests/unit/parity.test.ts` is red. The
+type needs `lab_group` in `allowed`. A share with a group sends no message, as
+with the whole company; the members of a group that manages a thing are told.
+
+Machines without a person: put the names into `GROUPS_WITHOUT_PERSON` in
+`src/lib/access/machine-groups.ts`, once. Every company key and every run of a
+team or the company carries these groups, at whatever level a list gives them,
+and the tenant export holds what they see. Use them for reading. A name in
+`ADMIN_LIKE_GROUPS` is refused.
+
 ## A new thing for the place, or for one person
 
 Who may create a thing of the place is your check: put the role into the
@@ -291,6 +308,20 @@ kept by law, is used by something others can use, or has a history nobody knows.
   template and hand `soleUses` to `eraseNeverShared` and `handOver`. Without the
   call before the transaction a type with `outsideErase` is refused with
   `OUTSIDE_FIRST`.
+
+## A step of your own when a person leaves
+
+`leaving` in `src/lib/access/lab-principals.ts` has three functions:
+
+- `inventory`: numbers under your own words, never a type name.
+- `execute`: runs before anything is handed over. `{ code }` refuses with 409 and
+  undoes its writes. Without a successor the work goes to the place.
+- `reinstate`: takes it back.
+
+Each runs in a transaction and can run again for the same case, so it must reach
+the same end: write the case id next to every row you change, and take back only
+those rows. No network call. If somebody can have open work and own nothing, also
+write `personHadAccess`. `tests/db/lab-groups.db.test.ts` shows it.
 
 ## People who are not here
 
