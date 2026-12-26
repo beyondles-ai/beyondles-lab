@@ -48,6 +48,12 @@ describe.each(Object.entries(LANGUAGES))(
       expect(at(tree, key), key).toEqual(expect.stringMatching(/\S/));
     });
 
+    it("a frozen key hears neither why nor of whom", () => {
+      expect(at(tree, "notes.errors.key_frozen")).not.toMatch(
+        /person|created it|erstellt hat|left|nicht mehr da|return|zurück|because|weil/i,
+      );
+    });
+
     it("gives every refusal its own words", () => {
       const errors = Object.values((at(tree, "notes.errors") ?? {}) as Tree);
       expect(new Set(errors).size).toBe(errors.length);

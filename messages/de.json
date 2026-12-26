@@ -68,7 +68,7 @@
       "container_required": "Bitte wählen Sie, wer die Notiz sehen darf.",
       "internal_error": "Etwas ist schiefgegangen. Bitte versuchen Sie es noch einmal.",
       "maintenance": "Änderungen sind für ein paar Minuten angehalten, weil die Zugriffsrechte umgestellt werden. Bitte versuchen Sie es gleich noch einmal.",
-      "key_frozen": "Dieser Schlüssel ruht, weil die Person, die ihn erstellt hat, nicht mehr da ist. Eine Administratorin oder ein Administrator kann darüber entscheiden.",
+      "key_frozen": "Dieser Schlüssel ist eingefroren. Eine Produkt-Administratorin oder ein Produkt-Administrator Ihrer Organisation kann in den Einstellungen des Labs einen neuen erstellen.",
       "ai_not_configured": "Die KI-Funktionen sind hier noch nicht eingerichtet. Bitte wenden Sie sich an Ihre Administratorin oder Ihren Administrator.",
       "ai_unavailable": "Die KI-Funktionen stehen im Moment nicht zur Verfügung. Bitte versuchen Sie es später noch einmal.",
       "rate_limited": "Das war viel in kurzer Zeit. Bitte warten Sie eine Minute und versuchen Sie es dann noch einmal.",

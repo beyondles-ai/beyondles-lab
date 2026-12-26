@@ -68,7 +68,7 @@
       "container_required": "Please choose who may see the note.",
       "internal_error": "Something went wrong. Please try again.",
       "maintenance": "Changes are paused for a few minutes while access rights are being updated. Please try again shortly.",
-      "key_frozen": "This key is paused because the person who created it has left. An administrator can decide what happens to it.",
+      "key_frozen": "This key is frozen. A product admin of your organisation can create a new one in the Lab's settings.",
       "ai_not_configured": "AI features are not set up here yet. Please talk to your administrator.",
       "ai_unavailable": "AI features are not available at the moment. Please try again later.",
       "rate_limited": "That was a lot in a short time. Please wait a minute and try again.",
