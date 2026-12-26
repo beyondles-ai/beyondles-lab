@@ -271,12 +271,23 @@ kept by law, is used by something others can use, or has a history nobody knows.
 - **A Lab whose things are used by other products** sets `products` in
   `pendingSources` (`src/server/access/sources.ts`). Without it everything used
   stays and goes to the successor.
+- **What stays, stays whole:** the sections that follow a note go with it to the
+  successor. A lock that an offboarding set before is opened, or he would never
+  see it and the night would erase it.
+- **The person's own outside account** (`offboardingFacts` says `personal`) is
+  never handed over while nobody else could use it. Such a part needs the person
+  in its owner column, and it is erased before what contains it is handed over:
+  keep contained types first in `PERSON_PLAN`.
 - **A type with `outsideErase`** is erased before the transaction, thing by
   thing. The outside step must be repeatable, and it can only delay.
+- **Somebody with more than 200 private things:** they are erased and handed over
+  in small transactions first, for at most a minute together with the outside
+  steps. What is left is "failed, ask again", and the next run goes on from there.
 - `src/server/services/platform-delete-member.ts` belongs to the Lab. Take
-  `askWhoUsesThem` and `eraseWhatLiesOutside` over from the template and hand
-  `soleUses` to `eraseNeverShared` and `handOver`. Without the call before the
-  transaction a type with `outsideErase` is refused with `OUTSIDE_FIRST`.
+  `askWhoUsesThem`, `eraseWhatLiesOutside` and `settleManyFirst` over from the
+  template and hand `soleUses` to `eraseNeverShared` and `handOver`. Without the
+  call before the transaction a type with `outsideErase` is refused with
+  `OUTSIDE_FIRST`.
 
 ## People who are not here
 
@@ -328,7 +339,8 @@ Never decide by the column alone.
 
 - **Declare** one `PublicSwitch` per type in a file the registry can load, with
   the types from `src/lib/access/public-follows.ts`, never from
-  `public-switch.ts`: that one is for the server only.
+  `public-switch.ts`: that one is for the server only, and
+  `tests/unit/parity.test.ts` refuses it anywhere the registry reaches.
 - **When the entry goes, the column goes off.** Hang `publicFollows(sw)` on
   `onAccessChanged` of the type, after the memory hook if the type has one:
 

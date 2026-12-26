@@ -25,7 +25,7 @@
     "scripts/support/doors-pins-generate.mjs": "3de97424bca6e983240e039653781fcd173ea8644d942654a42ac80aa88998a8",
     "scripts/support/doors-pins.json": "7ba38b5c053407e07e1045fd1d4fd8c65ef264f1f2711eabdceff2a4eb1a0c55",
     "scripts/support/driver.mjs": "3aa637e152209735892a688a2e8feffc262cfd07ee0d0fb8c73524a2a5478b20",
-    "scripts/support/frame-manifest.mjs": "733cf2d0087d77ff4b32831083cba8b0e84ba93b41ae07be9324b949b085b08a",
+    "scripts/support/frame-manifest.mjs": "78fdf782975eb46e0ce5f1f551b5f8e3fa0b462d0605777b3f43902cd1f29da6",
     "scripts/support/frame-rules.mjs": "bf4a6b59b67f99d982198260566ab3dfd1f825161987992b77985fae5cfb258e",
     "scripts/support/hygiene.mjs": "719d56a5f298f81284a2e65931bd50e6e49a475404cf4c69b097ee76ebcd7510",
     "scripts/support/informal-address.mjs": "d40bfe43a31e62b4c3787c4836bdd80c93b3de21151b0f49a4688445900505f2",
@@ -82,7 +82,7 @@
     "src/lib/access/executor.ts": "6cb2bd5a15e682f26b494904ecae94f6df0f2605dd3fb5f007467be58f690d2c",
     "src/lib/access/export-rows.ts": "5003021336537dde52192fbbdce73062f1e6c51ae4e5af2953d02ec5f704a983",
     "src/lib/access/export-scope.ts": "c919a857cdf68d0ee389fbdc1cf251a65b58beed73a9003ebf4533f4ff04630c",
-    "src/lib/access/hand-over.ts": "73df05e1eb7c9fa8721ef611a6f9dd4fa2b2d554e69154052ad05f2ee8e4f3e8",
+    "src/lib/access/hand-over.ts": "c7d62789361bc5a84aa5b1413c24f35fabe7f0250ccbcadeca4b8ec02be73d48",
     "src/lib/access/jobs-wait.ts": "1b35d4da31d06fc50976250e316eb8fa63decea4db80b225f160fe450033eb30",
     "src/lib/access/load.ts": "176203a6383d52e2a6d74f8e035e8f0e64efffaed8beb6dce35337225f284f89",
     "src/lib/access/loop.ts": "3af762db553e959ddbff3ca5d025579ee704214a252e4deff81182db81dcf5ab",
@@ -157,7 +157,8 @@
     "tests/support/outside.ts": "21b111f2ee6749b90f886d56c19502c33664990b190c8d8fbb73cd250915c00a",
     "tests/support/pause-check.ts": "d1a33efb0e9d176597fc97227b63e4ec9108f7db806bbb9b4cada46e8a349db9",
     "tests/support/people-check.ts": "e50d09636e341f9fffac1e56420dbe9d5d514f8a186690d4bc28374e741735f7",
-    "tests/support/pointing-probe.ts": "d92e7c431a253635a2229ed94b0e4a84b8c4751ae2cb5476789585ee144c4356"
+    "tests/support/pointing-probe.ts": "d92e7c431a253635a2229ed94b0e4a84b8c4751ae2cb5476789585ee144c4356",
+    "tests/support/registry-imports.ts": "3baa6f28687008a360f0b40b1d222256e0068e39ebdda157de127ce4585f6a94"
   },
   "allowedEdits": {
     "src/instrumentation.ts": "ea6657c3b234ec01271b7bd73de185903ba21b365f7d8d45bc4e8bc04c7fcdd0"

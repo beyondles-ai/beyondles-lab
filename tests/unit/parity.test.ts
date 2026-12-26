@@ -55,6 +55,7 @@ import {
   peopleImportProblems,
   withoutComments,
 } from "../support/people-check";
+import { registryImportProblems } from "../support/registry-imports";
 
 /**
  * THE PARITY CHECK. Fails the build when the functions manifest and the code
@@ -288,6 +289,53 @@ describe("the access checks", () => {
         [page]: `import { whoHears } from "@/lib/access/people";\n${sources[page]}`,
       }),
     ).toEqual([expect.stringContaining(page)]);
+  });
+
+  it("the registry reaches nothing that is for the server alone, however far away", () => {
+    const sources = Object.fromEntries(
+      files
+        .list("src")
+        .map((file) => `src/${file.replaceAll("\\", "/")}`)
+        .filter((file) => /\.[cm]?[jt]sx?$/.test(file))
+        .map((file) => [file, files.read(file)]),
+    );
+    expect(registryImportProblems(sources)).toEqual([]);
+    const hooks = "src/lib/access/hooks.ts";
+    const [registry, follows] = [
+      "src/lib/access/registry.ts",
+      "src/lib/access/public-follows.ts",
+    ];
+    const withLine = (file: string, line: string) =>
+      registryImportProblems({
+        ...sources,
+        [file]: `${line}\n${sources[file]}`,
+      });
+    for (const [file, line] of [
+      [registry, `import { openToPublic } from "@/lib/access/public-switch";`],
+      [
+        hooks,
+        `import {\n  type PublicSwitch,\n  switchPublic,\n} from "./public-switch";`,
+      ],
+      [hooks, `export * from "@/lib/access/public-switch";`],
+      [hooks, `import { withAccessTx } from "@/lib/access/executor";`],
+    ] as const)
+      expect(withLine(file, line), line).toEqual([
+        expect.stringContaining(`${registry}`),
+      ]);
+    // Two steps away, and what leaves nothing behind when the code runs.
+    expect(
+      registryImportProblems({
+        ...sources,
+        [hooks]: `import { publicFollows } from "@/lib/access/public-follows";\n${sources[hooks]}`,
+        [follows]: `import "server-only";\n${sources[follows]}`,
+      }),
+    ).toEqual([expect.stringContaining(`${hooks} > ${follows} > server-only`)]);
+    for (const line of [
+      `import type { PublicSwitch } from "@/lib/access/public-switch";`,
+      `import { type PublicSwitch } from "@/lib/access/public-switch";`,
+      `import { publicFollows } from "@/lib/access/public-follows";`,
+    ])
+      expect(withLine(hooks, line), line).toEqual([]);
   });
 
   it("every type says what happens to it when its owner is erased", () => {

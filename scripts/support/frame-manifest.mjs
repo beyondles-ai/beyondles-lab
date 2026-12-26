@@ -215,6 +215,7 @@ export const FRAME_FILES = [
   "tests/support/pause-check.ts",
   "tests/support/people-check.ts",
   "tests/support/pointing-probe.ts",
+  "tests/support/registry-imports.ts",
   "LICENSE",
 ];
 

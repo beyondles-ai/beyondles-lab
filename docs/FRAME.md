@@ -2543,8 +2543,8 @@ test; only the rest is review.
   made in the template and reaches every Lab from there. The unit test of the
   file comes along in the same commit: block 18 lists no `*.test.ts`, only the
   helpers `brain-after-move.ts`, `hidden-check.ts`, `outside.ts`,
-  `pause-check.ts`, `people-check.ts` and `pointing-probe.ts` in
-  `tests/support/`, and
+  `pause-check.ts`, `people-check.ts`, `pointing-probe.ts` and
+  `registry-imports.ts` in `tests/support/`, and
   the Lab's older copy tests the older rule and goes red. For
   `src/lib/platform/register.ts` that makes three files: the file itself,
   `scripts/support/frame-manifest.json` and
@@ -2816,8 +2816,8 @@ test; only the rest is review.
   alert and erasure frame files, the frame routes and pages, the three
   workflows, the two door-contract probes `src/server/jobs/contract-edges.ts`
   and `scripts/simulate.ts`, the test helpers `brain-after-move.ts`,
-  `hidden-check.ts`, `outside.ts`, `pause-check.ts`, `people-check.ts` and
-  `pointing-probe.ts` in `tests/support/`, `scripts/rename-lab.mjs`, the frame check
+  `hidden-check.ts`, `outside.ts`, `pause-check.ts`, `people-check.ts`,
+  `pointing-probe.ts` and `registry-imports.ts` in `tests/support/`, `scripts/rename-lab.mjs`, the frame check
   itself with every `scripts/support/*.mjs` and `doors-pins.json`, and
   `LICENSE`). Not in the list, each for a reason written in
   `scripts/support/frame-manifest.mjs`: `src/middleware.ts` and

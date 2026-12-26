@@ -294,17 +294,18 @@ describe.skipIf(!url)("the public switch", () => {
     id: string,
     on: boolean,
     between: () => Promise<unknown>,
+    kind: Kind = "show",
   ) =>
     withAccessTx(async (sql) => {
       const opened = await requireThing(
         sql,
         caller,
-        "show" as AccessType,
+        kind as AccessType,
         id,
         "see",
       );
       await between();
-      return switchPublic(sql, caller, opened, switches.show, on);
+      return switchPublic(sql, caller, opened, switches[kind], on);
     });
   /** The dialog. */
   const dialog = async (
@@ -520,6 +521,45 @@ describe.skipIf(!url)("the public switch", () => {
         expect((await rowOf(id)).active).toBe(false);
       },
     );
+
+    it("the list changed: the owner opens it only over the list he saw", async () => {
+      const id = await add();
+      const owner = await callerOf(anna);
+      const before = await rowOf(id);
+      await expect(
+        turnAfter(owner, id, true, () =>
+          mark(id, "accessVersion", before.accessVersion + 1),
+        ),
+      ).rejects.toMatchObject({ code: "conflict" });
+      expect(await publicOf(id)).toBeNull();
+      expect((await rowOf(id)).active).toBe(false);
+    });
+
+    it("it was moved into something else: 409, for on and for off", async () => {
+      const [from, to] = [await add(), await add()];
+      const id = await add({ showId: from, entries: [["public", "see"]] });
+      const owner = await callerOf(anna);
+      for (const on of [true, false]) {
+        await client.query(
+          `UPDATE ${tables.episodes} SET "noteId" = $2, active = $3 WHERE id = $1`,
+          [id, from, !on],
+        );
+        await expect(
+          turnAfter(
+            owner,
+            id,
+            on,
+            () =>
+              client.query(
+                `UPDATE ${tables.episodes} SET "noteId" = $2 WHERE id = $1`,
+                [id, to],
+              ),
+            "episode",
+          ),
+        ).rejects.toMatchObject({ code: "conflict" });
+        expect((await rowOf(id, "episode")).active).toBe(!on);
+      }
+    });
 
     it("the level went away: 404 without one, 403 with a lower one, whatever the opened thing says", async () => {
       const id = await add({ entries: [PUBLIC] });
