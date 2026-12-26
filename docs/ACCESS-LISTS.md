@@ -313,8 +313,13 @@ kept by law, is used by something others can use, or has a history nobody knows.
   successor. A lock that an offboarding set before is opened, or he would never
   see it and the night would erase it.
 - **The person's own outside account** (`offboardingFacts` says `personal`) is
-  never handed over while nobody else could use it. `personal` is asked before
-  `retention: "keep"`, so such an account is erased with the person as well.
+  handed over only while somebody else can use it today: an entry on it, on what
+  it lies in, or on a part nobody owns. That it was shared once, was shared by the
+  old column, or holds data of outsiders does not count. `personal` is asked before
+  `retention: "keep"`, so such an account is erased with the person as well. If the
+  shared package refuses that (`PRIVATE_ACCOUNT_WAS_SHARED`,
+  `PRIVATE_ACCOUNT_MUST_KEEP`), the answer is "failed, ask again": the account
+  stays his, and stays locked.
   Such a part needs the person in its owner column, and it is erased before what
   contains it is handed over: keep contained types first in `PERSON_PLAN`.
 - **A type with `outsideErase`** is erased before the transaction, thing by

@@ -21,6 +21,11 @@ import {
   type SqlExecutor,
   type SystemCaller,
 } from "@/lib/platform-client/core/access-list";
+// Not in the barrel. What counts as "somebody else" on a list is said there, once.
+import {
+  meansOthers,
+  namesOf,
+} from "@/lib/platform-client/core/access-list/using";
 
 export interface HandOver {
   organisationId: string;
@@ -101,25 +106,114 @@ function seenThroughParent(type: AccessType, at: string): string {
 const AMONG = `AND t.id::text = ANY($3::text[])`;
 
 /**
- * The things of a person that nobody else ever saw, with nothing in or around it that concerns
- * somebody else. `only`: of these.
+ * What goes with the person: his things that nobody else ever saw, with nothing in or around it that
+ * concerns somebody else, and his own outside accounts that nobody else can use today (`hisAlone`).
+ * `only`: of these.
  */
 export async function neverShared(
   sql: SqlExecutor,
   { organisationId, type, userId }: Whose,
   only?: readonly string[],
 ): Promise<string[]> {
-  const rows = await sql.query<{ id: string }>(
-    `SELECT t.id FROM "${accessRegistry.types[type].table}" t
-      WHERE lower(t."organisationId") = $1 AND lower(t."ownerUserId") = $2 ${only ? AMONG : ""} AND NOT ${seenByOthers(type)} ORDER BY t.id`,
+  const rows = await sql.query<{ id: string; seen: boolean }>(
+    `SELECT t.id, ${seenByOthers(type)} AS seen FROM "${accessRegistry.types[type].table}" t
+      WHERE lower(t."organisationId") = $1 AND lower(t."ownerUserId") = $2 ${only ? AMONG : ""} ORDER BY t.id`,
     [
       organisationId.toLowerCase(),
       userId.toLowerCase(),
       ...(only ? [only] : []),
     ],
   );
-  return rows.map((row) => row.id);
+  const accounts = await hisAlone(
+    sql,
+    { organisationId, type, userId },
+    rows.filter(({ seen }) => seen).map(({ id }) => id),
+  );
+  return rows
+    .filter(({ id, seen }) => !seen || accounts.has(id))
+    .map(({ id }) => id);
 }
+
+/**
+ * Which of these are the person's own outside account (a sign-in, a mailbox) that nobody else can use
+ * today? Such an account is never handed over and never opened (contract 18.1, 24z.16). The same
+ * question as `groupOf` of the shared package asks: is there an entry for somebody else on it, on the
+ * container whose list it follows, or on a part of it that nobody owns, or is that container somebody
+ * else's? That it was shared once, what the old column says and what lies in it do not matter here.
+ */
+async function hisAlone(
+  sql: SqlExecutor,
+  { organisationId, type, userId }: Whose,
+  ids: readonly string[],
+): Promise<ReadonlySet<string>> {
+  const personal = [...(await personalAmong(sql, type, ids))];
+  if (personal.length === 0) return new Set();
+  const [org, person] = [organisationId.toLowerCase(), userId.toLowerCase()];
+  const { table, columns, parent } = accessRegistry.types[type];
+  const used = new Set<string>();
+  const look = async (
+    of: AccessType,
+    rows: readonly { account: string; id: string }[],
+  ) => {
+    const { entries } = await namesOf(sql, org, of, [
+      ...new Set(rows.map(({ id }) => id)),
+    ]);
+    for (const { account, id } of rows)
+      if ((entries.get(id) ?? []).some((name) => meansOthers(name, person)))
+        used.add(account);
+  };
+  await look(
+    type,
+    personal.map((id) => ({ account: id, id })),
+  );
+  if (parent !== undefined) {
+    const name = parent.type as AccessType;
+    const above = accessRegistry.types[name];
+    const rows = await sql.query<{
+      account: string;
+      id: string;
+      owner: string | null;
+    }>(
+      `SELECT t.id::text AS account, a.id::text AS id, lower(a."${above.columns.ownerUserId}") AS owner
+         FROM "${table}" t JOIN "${above.table}" a ON a.id = t."${parent.column}"
+        WHERE t.id::text = ANY($1::text[]) AND t."${columns.inherits}"`,
+      [personal],
+    );
+    for (const { account, owner } of rows)
+      if (owner !== person) used.add(account);
+    await look(name, rows);
+  }
+  for (const name of typesInside(type)) {
+    const inside = accessRegistry.types[name];
+    await look(
+      name,
+      await sql.query<{ account: string; id: string }>(
+        `SELECT "${inside.parent?.column}"::text AS account, id::text AS id FROM "${inside.table}"
+          WHERE "${inside.parent?.column}"::text = ANY($1::text[])
+            AND "${inside.columns.ownerUserId}" IS NULL AND "${inside.columns.managedBy}" IS NULL`,
+        [personal],
+      ),
+    );
+  }
+  return new Set(personal.filter((id) => !used.has(id)));
+}
+
+/**
+ * The person's own outside account can neither be erased nor handed over, so the deletion of the person
+ * is not done. `message` holds the codes, and no id. `platform-delete-member.ts` knows it by its name.
+ */
+export class PrivateAccountError extends Error {
+  override readonly name = "PrivateAccountError";
+}
+
+/**
+ * Two refusals of the package mean "hand it over" for every other thing. For a private account they
+ * mean "not done": it was shared once, or it holds something that has to stay.
+ */
+const accountCode = (code: string): string =>
+  code === "WAS_SHARED" || code === "MUST_KEEP"
+    ? `PRIVATE_ACCOUNT_${code}`
+    : code;
 
 /** For the package: who else can use them was asked before the transaction, and this is what came back. */
 const answering = (soleUses: readonly string[]) =>
@@ -236,10 +330,7 @@ async function mustStay(
   }
 }
 
-/**
- * Which of these are the person's own outside account (a sign-in, a mailbox)?
- * Never handed over while nobody else could use it (contract 18.1).
- */
+/** Which of these are the person's own outside account (a sign-in, a mailbox)? */
 async function personalAmong(
   sql: SqlExecutor,
   type: AccessType,
@@ -296,8 +387,9 @@ async function stayInside(
  * Answers how many.
  *
  * What has to stay (`mustStay`) is left where it is, and `handOver` with
- * `everSharedOnly` takes it right after. Every other refusal throws: the
- * deletion of a person happens as a whole, or not at all.
+ * `everSharedOnly` takes it right after. Every other refusal throws, and so does
+ * every refusal for his own outside account: the deletion of a person happens as
+ * a whole, or not at all.
  *
  * `soleUses`: from `askSoleUses`, before the transaction. Without it whatever
  * another product works with stays.
@@ -307,20 +399,28 @@ export async function eraseNeverShared(
   whose: Whose,
   soleUses: readonly string[] = [],
 ): Promise<number> {
-  return (await eraseAmong(sql, whose, soleUses)).erased;
+  const { erased, refused } = await eraseAmong(sql, whose, soleUses);
+  if (refused.length > 0)
+    throw new PrivateAccountError([...new Set(refused)].join(", "));
+  return erased;
 }
 
-/** `only`: of these. `kept`: what has to stay of them. */
+/**
+ * `only`: of these. `kept`: what has to stay of them. `refused`: a code for each private account that
+ * could not be erased. It stays his, and whoever calls says "not done".
+ */
 async function eraseAmong(
   sql: SqlExecutor,
   whose: Whose,
   soleUses: readonly string[],
   only?: readonly string[],
-): Promise<{ erased: number; kept: string[] }> {
+): Promise<{ erased: number; kept: string[]; refused: string[] }> {
   const { type } = whose;
   const ids = await neverShared(sql, whose, only);
+  const accounts = await hisAlone(sql, whose, ids);
   const inside = await stayInside(sql, whose, ids, soleUses);
   const kept: string[] = [];
+  const refused: string[] = [];
   let erased = 0;
   for (const id of ids) {
     if (inside.has(id)) {
@@ -329,7 +429,7 @@ async function eraseAmong(
     }
     if (hasOutsideErase(accessRegistry, type)) {
       // `eraseOutsideFirst` took everything else. This one came up since.
-      if (await mustStay(sql, whose, id, soleUses)) {
+      if (!accounts.has(id) && (await mustStay(sql, whose, id, soleUses))) {
         kept.push(id);
         continue;
       }
@@ -341,10 +441,11 @@ async function eraseAmong(
       soleUses,
     });
     if (result.ok) erased += 1;
+    else if (accounts.has(id)) refused.push(accountCode(result.code));
     else if (result.code === "MUST_KEEP") kept.push(id);
     else throw new Error(`Erasing a ${type} was refused: ${result.code}`);
   }
-  return { erased, kept };
+  return { erased, kept, refused };
 }
 
 /** As long as this one thing waits for what lies outside. */
@@ -441,13 +542,12 @@ export async function eraseOutsideFirst(
   const open: string[] = [];
   const answer = (): ErasedOutside => ({ erased, settled: tally.lines, open });
   if (!hasOutsideErase(accessRegistry, whose.type)) return answer();
-  // All that has to stay, and what of it is still to be handed over.
-  const stay = new Set<string>();
+  // What has to stay and is still to be handed over.
   let waiting: string[] = [];
   const passOn = async () => {
     if (toUserId === undefined || waiting.length === 0) return;
     const done = await inOneStep(whose.organisationId, (sql) =>
-      passOnKept(sql, whose, { toUserId, kept: waiting, soleUses, stay }),
+      passOnKept(sql, whose, { toUserId, kept: waiting, soleUses }),
     );
     tally.add(done.settled);
     waiting = done.waiting;
@@ -460,7 +560,11 @@ export async function eraseOutsideFirst(
     let late = false;
     try {
       // Which of them stay is asked in portions: a person may have thousands.
-      let asked: { his: string[]; inside: ReadonlySet<string> } | null = null;
+      let asked: {
+        his: string[];
+        inside: ReadonlySet<string>;
+        accounts: ReadonlySet<string>;
+      } | null = null;
       for (const id of batch) {
         const left = until - Date.now();
         if (left <= 0) {
@@ -471,7 +575,11 @@ export async function eraseOutsideFirst(
         // Asked anew: what follows a note that went to the successor is not only his any more.
         asked ??= await withAccessTx(async (sql) => {
           const his = await neverShared(sql, whose, batch);
-          return { his, inside: await stayInside(sql, whose, his, soleUses) };
+          return {
+            his,
+            inside: await stayInside(sql, whose, his, soleUses),
+            accounts: await hisAlone(sql, whose, his),
+          };
         });
         if (!asked.his.includes(id)) continue;
         let kept = asked.inside.has(id);
@@ -488,13 +596,11 @@ export async function eraseOutsideFirst(
             log,
           });
           if (result.ok) erased += 1;
+          else if (asked.accounts.has(id)) open.push(accountCode(result.code));
           else if (result.code === "MUST_KEEP") kept = true;
           else open.push(result.code);
         }
-        if (kept) {
-          stay.add(id);
-          waiting.push(id);
-        }
+        if (kept) waiting.push(id);
       }
       // Also when the time is up, or what was asked is lost.
       await passOn();
@@ -542,10 +648,10 @@ async function accountsFirst(
  * (the package never erases a container without its parts) and goes first: from
  * then on the other parts follow the successor.
  *
- * The person's private accounts in a container are erased before it moves. Only
- * one that needs its step outside first cannot go here: then the container and
- * its parts come back as `waiting`. `stay`: known to have to stay, so nothing
- * waits for them.
+ * The person's private accounts in a container are erased before it moves. One
+ * that needs its step outside first, or that the package refuses, cannot go here:
+ * then the container and its parts come back as `waiting`. So do the parts of a
+ * container that is such an account itself.
  */
 async function passOnKept(
   sql: SqlExecutor,
@@ -554,12 +660,10 @@ async function passOnKept(
     toUserId,
     kept,
     soleUses,
-    stay,
   }: {
     toUserId: string;
     kept: readonly string[];
     soleUses: readonly string[];
-    stay: ReadonlySet<string>;
   },
 ): Promise<{ settled: Settled[]; waiting: string[] }> {
   const tally = new Tally();
@@ -583,19 +687,25 @@ async function passOnKept(
   const blocked = new Set<string>();
   const makeRoom = async (of: Whose, ids: readonly string[]) => {
     for (const { type, id, container } of await accountsIn(sql, of, ids)) {
-      if (stay.has(id)) continue;
       if (hasOutsideErase(accessRegistry, type)) {
         blocked.add(container);
         continue;
       }
-      const { erased } = await eraseAmong(sql, { ...whose, type }, soleUses, [
-        id,
-      ]);
+      const { erased, refused } = await eraseAmong(
+        sql,
+        { ...whose, type },
+        soleUses,
+        [id],
+      );
+      if (refused.length > 0) blocked.add(container);
       tally.add([{ type, erased, handedOver: 0 }]);
     }
   };
-  if (around !== null)
-    await makeRoom(around, [...new Set(containerOf.values())]);
+  if (around !== null) {
+    const all = [...new Set(containerOf.values())];
+    for (const id of await hisAlone(sql, around, all)) blocked.add(id);
+    await makeRoom(around, all);
+  }
   await makeRoom(whose, kept);
 
   const held = (id: string) =>
@@ -625,7 +735,10 @@ async function passOnKept(
   return { settled: tally.lines, waiting: kept.filter(held) };
 }
 
-/** What `eraseNeverShared` leaves: nobody else ever saw it, and it has to stay all the same. */
+/**
+ * What `eraseNeverShared` leaves: nobody else ever saw it, and it has to stay all the same. His own
+ * outside account is never among it: while one is there, nothing is handed over.
+ */
 async function keptAlthoughPrivate(
   sql: SqlExecutor,
   whose: Whose,
@@ -633,6 +746,7 @@ async function keptAlthoughPrivate(
   only?: readonly string[],
 ): Promise<string[]> {
   const ids = await neverShared(sql, whose, only);
+  await noAccountAmong(sql, whose, ids);
   const inside = await stayInside(sql, whose, ids, soleUses);
   const kept: string[] = [];
   for (const id of ids)
@@ -670,6 +784,7 @@ export async function handOver(
     [organisationId, from, ...(input.only ? [input.only] : [])],
   );
   // Asked before the first one moves: a section in the hands of the successor changes the answer for its note.
+  // It throws while a private account is among them, so what was found above holds none.
   if (input.everSharedOnly)
     things.push(
       ...(
@@ -716,12 +831,9 @@ async function transfer(
   // Without `everSharedOnly` nobody judged them: what is locked stays unseen.
   const locked = new Set<string>();
   if (input.everSharedOnly) {
-    await noAccountInside(
-      sql,
-      { organisationId, type, userId: from },
-      ids,
-      input.soleUses ?? [],
-    );
+    const whose = { organisationId, type, userId: from };
+    await noAccountAmong(sql, whose, ids);
+    await noAccountInside(sql, whose, ids);
     for (const { id } of await sql.query<{ id: string }>(
       `SELECT id FROM "${table}" WHERE id::text = ANY($1::text[]) AND "${accessRegistry.types[type].columns.lockedAt}" IS NOT NULL`,
       [ids],
@@ -795,14 +907,10 @@ async function accountsIn(
       [ids, whose.userId.toLowerCase()],
     );
     if (rows.length === 0) continue;
-    const personal = await personalAmong(
+    const his = await hisAlone(
       sql,
-      type,
+      { ...whose, type },
       rows.map(({ id }) => id),
-    );
-    if (personal.size === 0) continue;
-    const his = new Set(
-      await neverShared(sql, { ...whose, type }, [...personal]),
     );
     for (const { id, container } of rows)
       if (his.has(id)) accounts.push({ type, id, container });
@@ -810,24 +918,31 @@ async function accountsIn(
   return accounts;
 }
 
+/** The last guard: nobody gets a working sign-in of somebody who left, whoever put it on the list. */
+async function noAccountAmong(
+  sql: SqlExecutor,
+  whose: Whose,
+  ids: readonly string[],
+): Promise<void> {
+  if ((await hisAlone(sql, whose, ids)).size > 0)
+    throw new PrivateAccountError("PRIVATE_ACCOUNT_NOT_ERASED");
+}
+
 /**
  * Once a container is the successor's, what follows its list counts as seen by
  * him and would be handed over too. So whoever hands over the container first,
- * with a private account of the person still in it, is stopped. That its type is
- * kept (`retention: "keep"`) does not save it: `personal` is asked first. Only one
- * that has to stay for another reason goes with the container.
+ * with a private account of the person still in it, is stopped. No reason to keep
+ * something changes that: `personal` is asked first.
  */
 async function noAccountInside(
   sql: SqlExecutor,
   whose: Whose,
   ids: readonly string[],
-  soleUses: readonly string[],
 ): Promise<void> {
-  for (const { type, id } of await accountsIn(sql, whose, ids))
-    if (!(await mustStay(sql, { ...whose, type }, id, soleUses)))
-      throw new Error(
-        `A ${whose.type} still holds a private account of the person: erase the ${type} first.`,
-      );
+  for (const { type } of await accountsIn(sql, whose, ids))
+    throw new Error(
+      `A ${whose.type} still holds a private account of the person: erase the ${type} first.`,
+    );
 }
 
 /**
@@ -841,7 +956,9 @@ async function noAccountInside(
  * ask their container.
  *
  * `open`: why something is still there. `null` = nothing is, and the
- * transaction of the deletion finds only what came up since.
+ * transaction of the deletion finds only what came up since. A private account
+ * that the package does not erase stops nothing else that is his alone, and
+ * nothing that others saw is handed over then.
  */
 export async function settleInBatches(input: {
   organisationId: string;
@@ -859,6 +976,7 @@ export async function settleInBatches(input: {
   // One batch goes in any case, or a run that starts late would never come any further.
   let first = true;
   const late = () => !first && Date.now() >= input.until;
+  const stuck = new Set<string>();
   try {
     for (const type of types) {
       const whose = { organisationId, type, userId };
@@ -866,17 +984,17 @@ export async function settleInBatches(input: {
         if (late()) return answer("NOT_ASKED");
         tally.add(
           await inOneStep(organisationId, async (sql) => {
-            const { erased, kept } = await eraseAmong(
+            const { erased, kept, refused } = await eraseAmong(
               sql,
               whose,
               soleUses,
               ids,
             );
+            for (const code of refused) stuck.add(code);
             const { settled } = await passOnKept(sql, whose, {
               toUserId,
               kept,
               soleUses,
-              stay: new Set(kept),
             });
             return [{ type, erased, handedOver: 0 }, ...settled];
           }),
@@ -884,6 +1002,7 @@ export async function settleInBatches(input: {
         first = false;
       }
     }
+    if (stuck.size > 0) return answer([...stuck].join(", "));
     for (const type of [...types].reverse()) {
       const his = await fromPrisma(db).query<{ id: string }>(
         `SELECT t.id::text AS id FROM "${accessRegistry.types[type].table}" t

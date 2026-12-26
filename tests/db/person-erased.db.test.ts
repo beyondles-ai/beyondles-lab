@@ -1045,6 +1045,181 @@ describe.skipIf(!url)("a person is erased", () => {
     });
   });
 
+  describe("attack: his own outside account that nobody else can use today", () => {
+    const setUp = async (shape: string) => {
+      const ofPerson = new Set<string>();
+      const about = facts((id) => ({
+        personal: ofPerson.has(id),
+        holdsOutsiderData: id === part,
+      }));
+      let part: string | null = null;
+      types.note.offboardingFacts = about;
+      types.note_section.offboardingFacts = about;
+      const note = await mine();
+      let account = note;
+      if (shape === "shared once")
+        await client.query(
+          `UPDATE notes SET "firstSharedAt" = now() WHERE id = $1`,
+          [note],
+        );
+      if (shape === "in a note that was shared once") {
+        account = await mine({ noteId: note, inherits: true });
+        await client.query(
+          `UPDATE notes SET "firstSharedAt" = now() WHERE id = $1`,
+          [note],
+        );
+      }
+      if (shape === "with a part that holds data of outsiders")
+        part = await seedThing(client, org, { noteId: note });
+      if (shape === "shared by the old column")
+        await client.query(
+          `UPDATE notes SET visibility = 'ORGANISATION' WHERE id = $1`,
+          [note],
+        );
+      ofPerson.add(account);
+      return { account, note, part };
+    };
+    const lock = async (id: string) => {
+      for (const table of ["notes", "note_sections"])
+        await client.query(
+          `UPDATE ${table} SET "lockedAt" = now(), "purgeAfter" = now() + interval '30 days' WHERE id = $1`,
+          [id],
+        );
+    };
+    const lockOf = async (id: string) =>
+      (
+        await client.query<{ locked: Date | null }>(
+          `SELECT "lockedAt" AS locked FROM notes WHERE id = $1
+           UNION ALL SELECT "lockedAt" FROM note_sections WHERE id = $1`,
+          [id],
+        )
+      ).rows[0]?.locked;
+    const filler = async (count: number) => {
+      const ids = Array.from({ length: count }, () => randomUUID());
+      await client.query(
+        `INSERT INTO notes (id, "organisationId", title, body, "ownerUserId", "createdBy", "accessKeys", "updatedAt")
+         SELECT id, $2, 'Many', '', $3, $3, ARRAY['user:' || $3], now() FROM unnest($1::text[]) AS t(id)`,
+        [ids, org.id, leaver],
+      );
+      return ids;
+    };
+
+    // The package refuses to erase these. Until it does not, "not done" is the only right answer.
+    const REFUSED = [
+      ["shared once", "PRIVATE_ACCOUNT_WAS_SHARED"],
+      ["in a note that was shared once", "PRIVATE_ACCOUNT_WAS_SHARED"],
+      ["with a part that holds data of outsiders", "PRIVATE_ACCOUNT_MUST_KEEP"],
+    ] as const;
+
+    it.each(
+      REFUSED.flatMap(([shape, code]) =>
+        [false, true].map((step) => [shape, step, code] as const),
+      ),
+    )(
+      "%s (with a step outside: %s): not done, still his and still locked",
+      async (shape, withOutside, code) => {
+        const { account, note } = await setUp(shape);
+        const ran = withOutside
+          ? outside(
+              account === note ? types.note : types.note_section,
+              () => "done",
+            )
+          : [];
+        await lock(account);
+        const answer = await erase();
+        expect(answer.ok).toBe(false);
+        expect(answer.failures.join()).toContain(code);
+        expect(ran).toEqual([]);
+        for (const id of [account, note])
+          expect(await ownerOf(id)).toBe(leaver);
+        expect(await lockOf(account)).toBeInstanceOf(Date);
+      },
+    );
+
+    it.each(REFUSED)(
+      "%s, and more than 200 things: the others go, the account stays his and locked",
+      async (shape, code) => {
+        const { account, note } = await setUp(shape);
+        await lock(account);
+        const plain = await filler(201);
+        const shared = await mine({ entries: [[`user:${colleague}`, "see"]] });
+        const answer = await erase();
+        expect(answer.failures.join()).toContain(code);
+        expect(await lockOf(account)).toBeInstanceOf(Date);
+        for (const id of [account, note, shared])
+          expect(await ownerOf(id)).toBe(leaver);
+        for (const id of plain) expect(await ownerOf(id)).toBeUndefined();
+      },
+      60_000,
+    );
+
+    it.each([0, 201])(
+      "shared by the old column, which nobody reads any more: erased (beside %i others)",
+      async (others) => {
+        const { account } = await setUp("shared by the old column");
+        await filler(others);
+        await lock(account);
+        expect((await erase()).failures).toEqual([]);
+        expect(await ownerOf(account)).toBeUndefined();
+      },
+      60_000,
+    );
+
+    it.each(REFUSED)(
+      "%s: a Lab that only hands over is stopped too",
+      async (shape) => {
+        const { account, note } = await setUp(shape);
+        await lock(account);
+        for (const type of ["note", "note_section"] as const)
+          await withAccessTx((sql) =>
+            handOver(sql, {
+              organisationId: org.id,
+              type,
+              fromUserId: leaver,
+              toUserId: successor,
+              everSharedOnly: true,
+            }),
+          ).catch((error: Error) => error);
+        for (const id of [account, note])
+          expect(await ownerOf(id)).toBe(leaver);
+        expect(await lockOf(account)).toBeInstanceOf(Date);
+      },
+    );
+
+    it("a kept part he owns himself does not take the account along", async () => {
+      const account = await mine();
+      const part = await mine({ noteId: account, inherits: true });
+      const about = facts((id) => ({
+        personal: id === account,
+        holdsOutsiderData: id === part,
+      }));
+      types.note.offboardingFacts = about;
+      types.note_section.offboardingFacts = about;
+      expect((await erase()).ok).toBe(false);
+      await filler(201);
+      expect((await erase()).ok).toBe(false);
+      expect(await ownerOf(account)).toBe(leaver);
+    }, 60_000);
+
+    it("what he shares today goes to the successor: by its own list, by the note around it, by a part nobody owns", async () => {
+      const see: ThingSeed["entries"] = [[`user:${colleague}`, "see"]];
+      const listed = await mine({ entries: see });
+      const around = await mine({ entries: see });
+      const inside = await mine({ noteId: around, inherits: true });
+      const holder = await mine();
+      await seedThing(client, org, {
+        noteId: holder,
+        entries: see,
+      });
+      const accounts = [listed, inside, holder];
+      const about = facts((id) => ({ personal: accounts.includes(id) }));
+      types.note.offboardingFacts = about;
+      types.note_section.offboardingFacts = about;
+      expect((await erase()).failures).toEqual([]);
+      for (const id of accounts) expect(await ownerOf(id)).toBe(successor);
+    });
+  });
+
   it("the writes close while the other product is asked: not done, every thing untouched", async () => {
     const [used, plain] = [await mine(), await mine()];
     await seedEntry(client, org, "note", used, `cap:${randomUUID()}`, "see");

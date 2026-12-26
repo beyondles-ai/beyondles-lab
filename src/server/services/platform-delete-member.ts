@@ -65,7 +65,9 @@ import { brainDeletionItem, type DeletionItem } from "@/server/services/platform
  * The erasing goes through the shared package, which has the last word (contract
  * 24z.3): what holds data of outsiders, has something planned, is kept by law, is
  * used by something others can use, or has a history nobody knows is not erased.
- * It goes to the successor like a shared thing. A type without `retention` or
+ * It goes to the successor like a shared thing. The person's own outside account
+ * that nobody else can use today never does (18.1, 24z.16): when the package does
+ * not erase it, the deletion is not done. A type without `retention` or
  * `offboardingFacts` stops the whole deletion, because nobody may guess.
  *
  * ONE transaction, all of it or nothing, with two exceptions that go before it:
@@ -857,7 +859,13 @@ export async function deletePerson(
     );
   } catch (error) {
     console.error("[platform/delete-member] transaction failed:", error);
-    return stopped("transaction rolled back");
+    // By its name: only then the message is made of codes.
+    const account = error instanceof Error && error.name === "PrivateAccountError";
+    return stopped(
+      account
+        ? `an outside account of the person can neither be erased nor handed over (${error.message}), transaction rolled back`
+        : "transaction rolled back",
+    );
   }
   items.unshift(...before);
 
