@@ -19,7 +19,10 @@
  *     export `PERSON_DELETION_FORGETS_NOTHING` with a written reason (at
  *     least 60 characters) when no Brain entry holds a person. A thing with an
  *     access list leaves through the shared package (trash, lock, purge) and
- *     changes its circle there, so its registry carries hooks that forget.
+ *     changes its circle there, so its registry carries hooks that forget. A
+ *     Lab without things (`types: {}`) has none to hook: it exports the reason
+ *     as `NO_TABLES` (at least 60 characters) next to the empty registry. The
+ *     delete paths forget there too.
  *  5. In a Lab with followers (`brainHooks(` in src/lib/access/hooks.ts) nothing
  *     but the runner writes into The Brain (`remember`, the outbox, `share`, also
  *     taken off the client first): it looks at the list first. A file
@@ -297,6 +300,30 @@ export function constObject(source, name) {
   return at ? balancedObject(text, at.index + at[0].length) : null;
 }
 
+/**
+ * A Lab without things (contract 24z.14 a): the object handed to
+ * `defineAccessRegistry` says `types: {}`, once and with nothing spread over
+ * it, and the file exports the written reason `NO_TABLES`.
+ */
+function hasNoThings(source) {
+  const text = blankComments(source);
+  const reason = /^\s*export\s+const\s+NO_TABLES\b[^=]*=\s*(["'`])([\s\S]*?)\1/m.exec(text);
+  if (!reason || reason[2].trim().length < 60) return false;
+  const at = /\bdefineAccessRegistry\s*\(\s*(?=\{)/.exec(text);
+  const registry = at && balancedObject(text, at.index + at[0].length);
+  if (!registry) return false;
+  const { keys, spreads } = objectTopLevel(registry);
+  if (spreads.length > 0 || keys.filter((key) => key === "types").length !== 1) return false;
+  // Every `types` in it is the empty one, so an empty object further in does not speak for the registry.
+  const words = registry.replace(/(["'`])(?:\\.|(?!\1)[^\\])*\1/g, '""');
+  const named = words.match(/\btypes\s*:/g) ?? [];
+  const empty = words.match(/\btypes\s*:\s*\{\s*\}/g) ?? [];
+  return (
+    empty.length === named.length &&
+    objectEntries(registry).some((entry) => entry.name === "types")
+  );
+}
+
 /** `{ spec, imported }` of the value import that brings `name` into `source`, or null. */
 function importOf(source, name) {
   for (const m of source.matchAll(/\bimport\s+(?!type\s)\{([^}]*)\}\s*from\s*["']([^"']+)["']/g))
@@ -480,7 +507,7 @@ export function memoryDoorFindings(io) {
       if (DELETE_STATEMENT.test(text) && !FORGET_CALL.test(text) && !MARK_CALL.test(text))
         fail(`${rel} writes to The Brain and deletes rows, but never forgets (call forgetDeletedObjects after the delete)`);
     }
-    if (io.exists(REGISTRY)) {
+    if (io.exists(REGISTRY) && !hasNoThings(io.read(REGISTRY))) {
       const registry = code(io.read(REGISTRY));
       const hooks = io.exists(HOOKS) ? code(io.read(HOOKS)) : "";
       if (!/\bhooks\b\s*[:,}]/.test(registry) || !(FORGET_CALL.test(`${registry}\n${hooks}`) || FOLLOWER_HOOKS.test(hooks)))

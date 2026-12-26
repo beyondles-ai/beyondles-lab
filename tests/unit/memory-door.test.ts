@@ -141,6 +141,74 @@ describe("memory door rule (check:frame block 14)", () => {
     expect(memoryDoorFindings(repoWith({ ...writing, [REGISTRY]: null, [HOOKS]: null }))).toEqual([]);
   });
 
+  describe("a Lab without things that still writes into The Brain (contract 24z.14 a)", () => {
+    const REASON =
+      "Events belong to an organisation and the weekly digest to the whole company; no row of this Lab has an owner.";
+    const TENANT = "src/server/services/platform-delete.ts";
+    const PERSON = "src/server/services/platform-delete-member.ts";
+    const registry = (types: string, after: string) =>
+      `import { defineAccessRegistry } from "@/lib/platform-client/core/access-list";
+export const accessRegistry = defineAccessRegistry({
+  productKey: LAB_KEY,
+  ${types},
+  companyKeys: { table: "api_keys" },
+});
+export type AccessType = string;
+${after}`;
+    const said = (reason: string) => `export const NO_TABLES =\n  "${reason}";\n`;
+    const found = (types: string, after: string, more: Record<string, string> = {}) =>
+      memoryDoorFindings(
+        repoWith({ [MANIFEST]: listNotesWrites, [HOOKS]: null, [REGISTRY]: registry(types, after), ...more }),
+      );
+    const wantsHooks = [expect.stringMatching(/^src\/lib\/access\/registry\.ts: .*no type has hooks that forget/)];
+    const withoutForget = (rel: string) => ({
+      [rel]: real.read(rel).replace(/\b(forgetMemoryMany|forgetMemory|forgetDeletedObjects)\s*\(/g, "noop("),
+    });
+
+    it("passes with an empty registry and the written reason: there is no type to hook", () => {
+      expect(found("types: {}", said(REASON))).toEqual([]);
+      expect(found("types: {\n    // none\n  }", `export const NO_TABLES: string = \`${REASON}\`;\n`)).toEqual([]);
+    });
+
+    it("fails without a reason", () => {
+      expect(found("types: {}", "")).toEqual(wantsHooks);
+      // Not exported is not said: the guard of unfiltered queries could not read it.
+      expect(found("types: {}", said(REASON).replace("export ", ""))).toEqual(wantsHooks);
+    });
+
+    it("fails with a reason under 60 characters, spaces around it not counted", () => {
+      expect(found("types: {}", said("x".repeat(59)))).toEqual(wantsHooks);
+      expect(found("types: {}", said(`${"x".repeat(59)}${" ".repeat(20)}`))).toEqual(wantsHooks);
+      expect(found("types: {}", said("x".repeat(60)))).toEqual([]);
+    });
+
+    it("fails with a reason that only stands in a comment", () => {
+      expect(found("types: {}", `// ${said(REASON).replace("\n", " ")}`)).toEqual(wantsHooks);
+      expect(found("types: {}", `/*\n${said(REASON)}*/\n`)).toEqual(wantsHooks);
+    });
+
+    it("fails with a type that has no hooks, whatever the reason says", () => {
+      const event = 'event: { table: "events" }';
+      expect(found(`types: { ${event} }`, said(REASON))).toEqual(wantsHooks);
+      // The empty form elsewhere in the file does not speak for the registry.
+      expect(found(`// types: {}\n  types: { ${event} }`, said(REASON))).toEqual(wantsHooks);
+      expect(found(`note: "types: {}",\n  types: { ${event} }`, said(REASON))).toEqual(wantsHooks);
+      expect(found(`types: { ${event} }`, `${said(REASON)}export const other = { types: {} };\n`)).toEqual(wantsHooks);
+      expect(found(`types: { ${event} },\n  more: { types: {} }`, said(REASON))).toEqual(wantsHooks);
+      expect(found(`"types": { ${event} },\n  more: { types: {} }`, said(REASON))).toEqual(wantsHooks);
+      expect(found("types: {},\n  ...moreOfIt", said(REASON))).toEqual(wantsHooks);
+      expect(found("types: { ...EVENTS }", said(REASON))).toEqual(wantsHooks);
+      expect(found("types", said(REASON))).toEqual(wantsHooks);
+    });
+
+    it("fails when either delete path does not forget: that stays a duty", () => {
+      for (const rel of [TENANT, PERSON])
+        expect(found("types: {}", said(REASON), withoutForget(rel)), rel).toEqual([
+          `${rel} deletes without forgetting in The Brain (call forgetMemory/forgetMemoryMany from src/lib/platform/memory.ts)`,
+        ]);
+    });
+  });
+
   it("accepts hooks of the older form, and `brainHooks(` nowhere but in the hooks", () => {
     const writing = { [MANIFEST]: listNotesWrites };
     const older = "export const memoryHooks = { onHidden: async () => void (await forgetDeletedObjects(o, r)) };";
