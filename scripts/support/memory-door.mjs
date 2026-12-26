@@ -300,28 +300,66 @@ export function constObject(source, name) {
   return at ? balancedObject(text, at.index + at[0].length) : null;
 }
 
+/** `src` with the text of every string blanked to spaces, the quotes kept. For code whose comments are blank. */
+function blankStrings(src) {
+  let out = "";
+  for (let i = 0; i < src.length; ) {
+    const c = src[i];
+    if (c !== '"' && c !== "'" && c !== "`") {
+      out += c;
+      i += 1;
+      continue;
+    }
+    const end = skipString(src, i);
+    out += c + src.slice(i + 1, end - 1).replace(/[^\n]/g, " ") + src.slice(Math.max(end - 1, i + 1), end);
+    i = end;
+  }
+  return out;
+}
+
+/** The members of an object literal, split at the commas of its top level. Comments and strings are blank already. */
+function objectMembers(body) {
+  const members = [];
+  let depth = 0;
+  let from = 1;
+  for (let i = 1; i < body.length - 1; i += 1) {
+    if ("{[(".includes(body[i])) depth += 1;
+    else if ("}])".includes(body[i])) depth -= 1;
+    else if (body[i] === "," && depth === 0) {
+      members.push(body.slice(from, i).trim());
+      from = i + 1;
+    }
+  }
+  return [...members, body.slice(from, -1).trim()].filter(Boolean);
+}
+
+/** The one form this rule reads. Whatever is built in another way is judged like a registry with things. */
+const EXPORTED_REGISTRY = /(?:^|[;}\n])\s*export\s+const\s+accessRegistry\b[^=;]*=\s*defineAccessRegistry\s*\(\s*(?=\{)/;
+const END_OF_STATEMENT = /^\s*,?\s*\)\s*(?:;|$|(?=(?:export|import|const|let|type|interface|function|async|class|enum|declare)\b))/;
+
 /**
- * A Lab without things (contract 24z.14 a): the object handed to
- * `defineAccessRegistry` says `types: {}`, once and with nothing spread over
- * it, and the file exports the written reason `NO_TABLES`.
+ * A Lab without things (contract 24z.14 a): the registry THIS FILE EXPORTS says
+ * `types: {}`, and the file exports the written reason `NO_TABLES`. The export is
+ * the direct call of `defineAccessRegistry` and the only one in the file, and
+ * every member of the object has a plain name, so nothing can lay types over the
+ * empty ones. `tests/unit/access-wiring.test.ts` asks the loaded registry too.
  */
 function hasNoThings(source) {
   const text = blankComments(source);
-  const reason = /^\s*export\s+const\s+NO_TABLES\b[^=]*=\s*(["'`])([\s\S]*?)\1/m.exec(text);
+  const words = blankStrings(text);
+  const reason = /^[ \t]*export\s+const\s+NO_TABLES\b[^=]*=\s*(["'`])([\s\S]*?)\1/m.exec(text);
   if (!reason || reason[2].trim().length < 60) return false;
-  const at = /\bdefineAccessRegistry\s*\(\s*(?=\{)/.exec(text);
-  const registry = at && balancedObject(text, at.index + at[0].length);
-  if (!registry) return false;
-  const { keys, spreads } = objectTopLevel(registry);
-  if (spreads.length > 0 || keys.filter((key) => key === "types").length !== 1) return false;
-  // Every `types` in it is the empty one, so an empty object further in does not speak for the registry.
-  const words = registry.replace(/(["'`])(?:\\.|(?!\1)[^\\])*\1/g, '""');
-  const named = words.match(/\btypes\s*:/g) ?? [];
-  const empty = words.match(/\btypes\s*:\s*\{\s*\}/g) ?? [];
-  return (
-    empty.length === named.length &&
-    objectEntries(registry).some((entry) => entry.name === "types")
-  );
+  // Not a line inside a string.
+  if (!/^[ \t]*export\b/.test(words.slice(reason.index))) return false;
+  const used = words.replace(/\bimport\b[^;"'`]*\bfrom\b/g, "").match(/\bdefineAccessRegistry\b/g) ?? [];
+  const at = EXPORTED_REGISTRY.exec(words);
+  const start = at ? at.index + at[0].length : 0;
+  const registry = at && balancedObject(words, start);
+  if (used.length !== 1 || !registry || !END_OF_STATEMENT.test(words.slice(start + registry.length))) return false;
+  const members = objectMembers(registry).map((member) => /^([A-Za-z_$][\w$]*)\s*(?::([\s\S]*))?$/.exec(member));
+  if (members.includes(null)) return false;
+  const types = members.filter((member) => member[1] === "types");
+  return types.length === 1 && /^\s*\{\s*\}\s*$/.test(types[0][2] ?? "");
 }
 
 /** `{ spec, imported }` of the value import that brings `name` into `source`, or null. */

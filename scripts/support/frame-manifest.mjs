@@ -211,6 +211,7 @@ export const FRAME_FILES = [
   "scripts/support/memory-door.mjs",
   "scripts/support/messages.mjs",
   "tests/support/brain-after-move.ts",
+  "tests/support/brain-wiring-check.ts",
   "tests/support/hidden-check.ts",
   "tests/support/lab-groups-check.ts",
   "tests/support/made-from-check.ts",
@@ -219,6 +220,7 @@ export const FRAME_FILES = [
   "tests/support/people-check.ts",
   "tests/support/pointing-probe.ts",
   "tests/support/registry-imports.ts",
+  "tests/unit/access-wiring.test.ts",
   "LICENSE",
 ];
 

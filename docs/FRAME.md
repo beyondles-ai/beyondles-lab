@@ -611,8 +611,11 @@ contact lists, drafts or e-mail addresses.
   and `tests/unit/parity.test.ts` fails a Lab that writes something made from
   things while no follower does. Whether it is the right follower shows only on
   real rows: `madeFromGaps` (frame file `tests/support/made-from-check.ts`) asks
-  every source, and the same test fails a Lab that does not call it in `tests/db`
-  (`docs/ACCESS-LISTS.md`, "Things made from other things").
+  the follower of every source, and the frame file
+  `tests/unit/access-wiring.test.ts` fails a Lab that does not assert it in
+  `tests/db` (`docs/ACCESS-LISTS.md`, "Things made from other things"). The same
+  file asks every type on its own: one with a follower and without all five hooks
+  is red, and so is one that a writing function names and nobody follows.
 - **Deleting an object forgets it.** The trash, a lock and the final delete set
   the same mark through the hooks of the registry. The tenant deletion erases the
   marks and forgets one prefix after the other (`MEMORY_REF_PREFIXES`, after the
@@ -2244,7 +2247,7 @@ need: `membersOf`, `labGroupLabels`, `checkLabGroups`, `labGroups`, `leaving` an
 passes them on. `GROUPS_WITHOUT_PERSON` in the Lab-owned
 `src/lib/access/machine-groups.ts` names the groups that company keys and runs
 without a person carry. The frame file `tests/support/lab-groups-check.ts`,
-called in `tests/unit/parity.test.ts`, refuses a search for groups without its
+called in the frame file `tests/unit/access-wiring.test.ts`, refuses a search for groups without its
 guard, and two different lists of names. How to write them:
 `docs/ACCESS-LISTS.md`, "Groups only this Lab knows".
 
@@ -2565,8 +2568,9 @@ test; only the rest is review.
 - A frame file changes only by copying the template's version of it. A Lab
   that needs something else writes it into `docs/OFFEN.md`; the change is
   made in the template and reaches every Lab from there. The unit test of the
-  file comes along in the same commit: block 18 lists no `*.test.ts`, only the
-  helpers `brain-after-move.ts`, `hidden-check.ts`, `lab-groups-check.ts`,
+  file comes along in the same commit: block 18 lists one `*.test.ts`,
+  `tests/unit/access-wiring.test.ts`, because a Lab that lacks it gets no sign of
+  what it forgot. Beyond that only the helpers `brain-after-move.ts`, `brain-wiring-check.ts`, `hidden-check.ts`, `lab-groups-check.ts`,
   `made-from-check.ts`, `outside.ts`, `pause-check.ts`, `people-check.ts`, `pointing-probe.ts` and
   `registry-imports.ts` in `tests/support/`, and
   the Lab's older copy tests the older rule and goes red. For
@@ -2839,7 +2843,8 @@ test; only the rest is review.
   digest after the Lab's name is normalised (the auth, access, door, job,
   alert and erasure frame files, the frame routes and pages, the three
   workflows, the two door-contract probes `src/server/jobs/contract-edges.ts`
-  and `scripts/simulate.ts`, the test helpers `brain-after-move.ts`,
+  and `scripts/simulate.ts`, the test `tests/unit/access-wiring.test.ts` (what a Lab wires itself and can
+  forget), the test helpers `brain-after-move.ts`, `brain-wiring-check.ts`,
   `hidden-check.ts`, `lab-groups-check.ts`, `made-from-check.ts`, `outside.ts`,
   `pause-check.ts`, `people-check.ts`,
   `pointing-probe.ts` and `registry-imports.ts` in `tests/support/`, `scripts/rename-lab.mjs`, the frame check

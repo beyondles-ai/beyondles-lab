@@ -258,7 +258,7 @@ passes them on. `labPrincipals` says which groups a person has. `checkLabGroups`
 is the guard at every save: answer ok only for a group of
 `caller.organisationId`. `labGroups` gives names to the search, only those the
 caller may know, never a right. Whoever offers it also writes `checkLabGroups`,
-`labGroupLabels` and `membersOf`, else `tests/unit/parity.test.ts` is red. The
+`labGroupLabels` and `membersOf`, else `tests/unit/access-wiring.test.ts` is red. The
 type needs `lab_group` in `allowed`. A share with a group sends no message, as
 with the whole company; the members of a group that manages a thing are told.
 
@@ -503,11 +503,25 @@ rows: one test in `tests/db` for each such type, with a source of every type it
 can have.
 
 ```ts
-expect(await madeFromGaps(sql, brainFollowers, ref)).toEqual([]);
+expect(
+  await madeFromGaps(sql, brainFollowers, {
+    type: "report",
+    id,
+    organisationId,
+  }),
+).toEqual([]);
 ```
 
-`madeFromGaps` is in `tests/support/made-from-check.ts`. A Lab without the call
-is red in `tests/unit/parity.test.ts`. `tests/db/made-from.db.test.ts` shows it.
+**A container names it too, also when its parts do.** A report over notes and
+their sections: the follower of a note names the report itself. That a section
+names it does not help a note without sections, so `madeFromGaps` judges every
+source by its own follower.
+
+`madeFromGaps` is in `tests/support/made-from-check.ts`. A Lab without the call is
+red in `tests/unit/access-wiring.test.ts`. It wants exactly this form: the type
+written into the call, the answer asserted, and nothing skipped in that file but
+for a missing database (`describe.skipIf(!url)`). `tests/db/made-from.db.test.ts`
+shows it with followers of its own.
 
 ## Open to people without an account
 
@@ -601,7 +615,9 @@ Write the reason once (at least 10 characters) and hand it as `noTables` to
 `unfilteredAccessProblems` and to the access kit. With a type in the registry the
 same line is a mistake. A Lab that writes into The Brain needs at least 60,
 exported as `NO_TABLES` from the registry file, or block 14 of the frame check
-stays red. `tests/leak/no-types.test.ts` shows the nightly jobs and
+stays red. That block reads one form only: `export const accessRegistry =
+defineAccessRegistry({ ..., types: {}, ... });`, the one call in the file, with
+plain names and nothing spread in. `tests/leak/no-types.test.ts` shows the nightly jobs and
 the leak suite over an empty registry.
 
 ## Mistakes the template already made for you

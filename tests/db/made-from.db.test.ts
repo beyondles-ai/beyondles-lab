@@ -137,18 +137,37 @@ describe.skipIf(!url)(
         ]);
       });
 
-      it("a part that names it speaks for the note around it too", async () => {
+      it("attack: a part that names it does not speak for the note around it, whatever the example holds", async () => {
         const also = { ...writes, alsoMark: names(type) };
-        expect(
-          await gaps(
-            {
-              note: { ...writes, alsoMark: names("letter") },
-              note_section: also,
-              letter: writes,
-            },
-            type,
-          ),
-        ).toEqual([]);
+        const red = [expect.stringContaining(`note does not name ${type}`)];
+        const bare = await seedThing(client, org, {
+          ownerUserId: randomUUID(),
+        });
+        // A note without sections would mark nothing, so a note with one is no excuse.
+        for (const id of [note, bare])
+          for (const alsoMark of [
+            undefined,
+            names("letter"),
+            // As the template's note does: its sections, and they name the thing.
+            async () => [
+              { type: "note_section", id: part, organisationId: org.id },
+            ],
+          ]) {
+            lab.sources = [
+              { type: "note", id },
+              { type: "note_section", id: part },
+            ];
+            expect(
+              await gaps(
+                {
+                  note: { ...writes, alsoMark },
+                  note_section: also,
+                  letter: also,
+                },
+                type,
+              ),
+            ).toEqual(red);
+          }
       });
 
       it("a source that names another thing of the same type does not count", async () => {

@@ -201,6 +201,44 @@ ${after}`;
       expect(found("types", said(REASON))).toEqual(wantsHooks);
     });
 
+    it("fails when the empty registry is not the one the file exports", () => {
+      const event = '{ event: { table: "events" } }';
+      const file = (body: string) =>
+        memoryDoorFindings(
+          repoWith({ [MANIFEST]: listNotesWrites, [HOOKS]: null, [REGISTRY]: `${body}\n${said(REASON)}` }),
+        );
+      const real = `export const accessRegistry = defineAccessRegistry({ productKey: K, types: ${event} });`;
+      const empty = "defineAccessRegistry({ productKey: K, types: {} })";
+      expect(file(`export const accessRegistry = ${empty};`)).toEqual([]);
+      expect(file(`export const accessRegistry: AccessRegistry = ${empty}`)).toEqual([]);
+      expect(file(`export const accessRegistry = defineAccessRegistry({ types: {} , } );`)).toEqual([]);
+      // The word in a string or a comment is no second call.
+      expect(file(`// defineAccessRegistry( comes from the package\nconst why = "defineAccessRegistry(x)";\nexport const accessRegistry = ${empty};`)).toEqual([]);
+      for (const body of [
+        `const none = ${empty};\n${real}`,
+        `${real}\nconst none = ${empty};`,
+        `const said = 'defineAccessRegistry({ types: {} })';\n${real}`,
+        "const said = `export const accessRegistry = defineAccessRegistry({ types: {} });`;\n" + real,
+        `const said = 'export const accessRegistry = defineAccessRegistry({ types: {} });';\n${real}`,
+        `export const accessRegistry = defineAccessRegistry({ types: {}, types });`,
+        `export const accessRegistry = defineAccessRegistry({ types: {}, ["types"]: EVENTS });`,
+        `export const accessRegistry = defineAccessRegistry({ types: {}, [name]: EVENTS });`,
+        `export const accessRegistry = defineAccessRegistry({ types: {}, "types": EVENTS });`,
+        `export const accessRegistry = defineAccessRegistry({ types: {}, get types() { return EVENTS; } });`,
+        `export const accessRegistry = defineAccessRegistry({ types: {} && withThings });`,
+        `export const accessRegistry = defineAccessRegistry({ types: {} as Things });`,
+        `export const accessRegistry = withEvents(${empty});`,
+        `export const accessRegistry = ${empty}.with(EVENTS);`,
+        `export const accessRegistry = ${empty} && REAL;`,
+        `export const accessRegistry = defineAccessRegistry({ types: {} }, EVENTS);`,
+        `const none = ${empty};\nexport { real as accessRegistry };`,
+        `const none = ${empty};\nexport const accessRegistry = defineAccessRegistry<X>({ types: ${event} });`,
+        `const make = defineAccessRegistry;\nconst none = ${empty};\nexport const accessRegistry = make({ types: ${event} });`,
+        `const make = defineAccessRegistry;\nexport const other = make({ types: ${event} });\nexport const accessRegistry = ${empty};`,
+      ])
+        expect(file(body), body).toEqual(wantsHooks);
+    });
+
     it("fails when either delete path does not forget: that stays a duty", () => {
       for (const rel of [TENANT, PERSON])
         expect(found("types: {}", said(REASON), withoutForget(rel)), rel).toEqual([
