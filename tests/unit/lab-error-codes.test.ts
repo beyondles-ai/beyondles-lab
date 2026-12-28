@@ -86,7 +86,7 @@ describe("check 35k: Lab error codes stay narrow", () => {
   });
 
   it("fails the frame codes of the access lists", () => {
-    for (const code of ["maintenance", "key_frozen"]) {
+    for (const code of ["maintenance", "key_frozen", "key_audience_ended"]) {
       expect(labErrorCodeFindings(file(`export const LAB_ERROR_CODES = {\n  ${code}: 503,\n};`)).join(), code).toContain(
         "is a frame code",
       );
