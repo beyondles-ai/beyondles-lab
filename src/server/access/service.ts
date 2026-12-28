@@ -13,6 +13,7 @@ import { reassignKeyFromEnv } from "@/lib/platform-reassign-auth";
 import {
   accessClient,
   callerOfPerson,
+  getTokenAccess,
   localAccessContext,
   personCaller,
 } from "@/lib/platform/access";
@@ -60,17 +61,22 @@ async function serviceToken(
     : { organisationId: claims.org, callingProduct: claims.cp };
 }
 
+/**
+ * The caller comes from the verified claims, as at every other door. So a token
+ * of Beyondles HorAIzon loses the admin roles of its person here as well: a
+ * chat of an administrator gives no yes in the name of a place (contract 8.2,
+ * 24z.22 m). The leak suite asks for it (tests/leak/register-door.test.ts).
+ */
 async function personToken(
   token: string,
 ): Promise<{ caller: Caller; callingProduct: string } | null> {
   const claims = await productToken(token);
   if (claims === null || claims.sub === undefined) return null;
-  const caller = await callerOfPerson(
-    claims.org,
-    claims.sub,
-    new Date(claims.iat * 1000),
-  );
-  return caller === null ? null : { caller, callingProduct: claims.cp };
+  const access = await getTokenAccess(claims);
+  if (access.ok) return { caller: access.caller, callingProduct: claims.cp };
+  if (access.reason === "KEY_CHECK_UNAVAILABLE")
+    throw new AccessUnavailableError();
+  return null;
 }
 
 /** The person's own Suite token, checked exactly as the cookie is. */
