@@ -19,36 +19,69 @@ const WRITE =
   /^(create|createMany|createManyAndReturn|update|updateMany|updateManyAndReturn|upsert|delete|deleteMany)$/;
 const RAW = /^\$(executeRaw|executeRawUnsafe|queryRaw|queryRawUnsafe|transaction)$/;
 
+/** Every single write of the two files, in the order of the code. */
+const KNOWN: Readonly<Record<string, readonly string[]>> = {
+  "src/lib/rbac.ts": [
+    "ensureOrganisation organisation.upsert",
+    "ensureOrganisation organisation.update",
+    "ensureOrganisationById organisation.update",
+    "ensureOrganisationById organisation.upsert",
+  ],
+  "src/lib/api-auth.ts": ["rememberUse apiKey.update"],
+};
+
 interface Write {
   inside: string;
   model: string;
+  method: string;
   fields: string[];
 }
 
-/** Every write through `db` in a file: the function it stands in, the model, and the fields it names. */
-function writesOf(file: string): Write[] {
-  const text = readFileSync(
-    path.resolve(__dirname, "..", "..", file),
-    "utf8",
-  );
+const read = (file: string): string =>
+  readFileSync(path.resolve(__dirname, "..", "..", file), "utf8");
+
+/** The name behind the last dot, also written as `x["name"]`. */
+function lastName(node: ts.Node): string | undefined {
+  if (ts.isPropertyAccessExpression(node)) return node.name.text;
+  if (
+    ts.isElementAccessExpression(node) &&
+    ts.isStringLiteralLike(node.argumentExpression)
+  )
+    return node.argumentExpression.text;
+  return undefined;
+}
+
+/**
+ * Every write in a file, whatever the client is called (`db`, `tx`, `prisma`):
+ * the function it stands in, the model, and the fields it names.
+ */
+function writesOf(file: string, text = read(file)): Write[] {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   const found: Write[] = [];
   const walk = (node: ts.Node, inside: string): void => {
     const here =
       ts.isFunctionDeclaration(node) && node.name ? node.name.text : inside;
-    if (ts.isPropertyAccessExpression(node)) {
-      const { expression: owner, name } = node;
-      if (owner.getText(source) === "db" && RAW.test(name.text))
-        found.push({ inside: here, model: name.text, fields: [] });
-      if (
-        ts.isPropertyAccessExpression(owner) &&
-        owner.expression.getText(source) === "db" &&
-        WRITE.test(name.text)
-      )
+    const method = lastName(node);
+    if (
+      method !== undefined &&
+      (ts.isPropertyAccessExpression(node) ||
+        ts.isElementAccessExpression(node))
+    ) {
+      const owner = node.expression;
+      const called =
+        ts.isCallExpression(node.parent) && node.parent.expression === node;
+      // `note.update(…)` with a model taken out of the client before; without a call it is any word.
+      const model =
+        lastName(owner) ??
+        (ts.isIdentifier(owner) && called ? owner.text : undefined);
+      if (RAW.test(method))
+        found.push({ inside: here, model: "raw", method, fields: [] });
+      else if (model !== undefined && WRITE.test(method))
         found.push({
           inside: here,
-          model: owner.name.text,
-          fields: fieldsOf(node.parent),
+          model,
+          method,
+          fields: called ? fieldsOf(node.parent as ts.CallExpression) : [UNKNOWN],
         });
     }
     ts.forEachChild(node, (child) => walk(child, here));
@@ -57,17 +90,85 @@ function writesOf(file: string): Write[] {
   return found;
 }
 
-/** The names in `create`, `update` and `data`, as far as they are written out there. */
-function fieldsOf(call: ts.Node): string[] {
-  const input = ts.isCallExpression(call) ? call.arguments[0] : undefined;
-  if (input === undefined || !ts.isObjectLiteralExpression(input)) return [];
-  return input.properties.flatMap((part) =>
-    ts.isPropertyAssignment(part) &&
-    /^(create|update|data)$/.test(part.name.getText()) &&
-    ts.isObjectLiteralExpression(part.initializer)
-      ? part.initializer.properties.map((one) => one.name?.getText() ?? "...")
-      : [],
-  );
+/** What this check cannot read is no known field, so it is red. */
+const UNKNOWN = "(not written out)";
+
+/** The names in `create`, `update` and `data`. */
+function fieldsOf(call: ts.CallExpression): string[] {
+  const [input] = call.arguments;
+  if (input === undefined || !ts.isObjectLiteralExpression(input))
+    return [UNKNOWN];
+  return input.properties.flatMap((part) => {
+    if (part.name === undefined) return [UNKNOWN];
+    if (!/^(create|update|data)$/.test(part.name.getText())) return [];
+    if (ts.isShorthandPropertyAssignment(part)) return namesBehind(part.name);
+    return ts.isPropertyAssignment(part)
+      ? namesIn(part.initializer)
+      : [UNKNOWN];
+  });
+}
+
+function namesIn(value: ts.Expression): string[] {
+  if (ts.isIdentifier(value)) return namesBehind(value);
+  return ts.isObjectLiteralExpression(value)
+    ? value.properties.map((one) => one.name?.getText() ?? UNKNOWN)
+    : [UNKNOWN];
+}
+
+/** The fields of a constant of the same function: its type, its first value, and every `x.field`. */
+function namesBehind(used: ts.Identifier): string[] {
+  let scope: ts.Node = used;
+  while (!ts.isFunctionDeclaration(scope) && !ts.isSourceFile(scope))
+    scope = scope.parent;
+  const names: string[] = [];
+  let declared = false;
+  const walk = (node: ts.Node): void => {
+    ts.forEachChild(node, walk);
+    if (!ts.isIdentifier(node) || node.text !== used.text || node === used)
+      return;
+    const { parent } = node;
+    if (ts.isPropertyAccessExpression(parent)) {
+      // `x.data` is a word of something else, `data.x` is a field.
+      if (parent.expression === node) names.push(parent.name.text);
+    } else if (ts.isVariableDeclaration(parent) && parent.name === node) {
+      declared = true;
+      const { type, initializer } = parent;
+      if (type !== undefined)
+        names.push(
+          ...(ts.isTypeLiteralNode(type)
+            ? type.members.map((one) => one.name?.getText() ?? UNKNOWN)
+            : [UNKNOWN]),
+        );
+      if (initializer !== undefined) names.push(...namesIn(initializer));
+    } else if (
+      !(ts.isPropertyAssignment(parent) && parent.name === node) &&
+      !(
+        ts.isCallExpression(parent) &&
+        parent.expression.getText() === "Object.keys"
+      )
+    ) {
+      // Handed on, spread or replaced: somebody else may add a field.
+      names.push(UNKNOWN);
+    }
+  };
+  walk(scope);
+  return declared ? names : [UNKNOWN];
+}
+
+/** What a file writes beyond its line: a write that is not known, or a field that is not named. */
+function strays(file: string, text?: string): string[] {
+  const left = [...(KNOWN[file] ?? [])];
+  const fields =
+    PAUSE_EXCEPTIONS.find((one) => one.file === file)?.fields ?? [];
+  return writesOf(file, text).flatMap((one) => {
+    const name = `${one.inside} ${one.model}.${one.method}`;
+    const at = left.indexOf(name);
+    if (at === -1) return [name];
+    left.splice(at, 1);
+    return one.fields
+      .filter((field) => !fields.includes(field))
+      .map((field) => `${name}: ${field}`);
+  });
 }
 
 describe("what is written although the writes are closed", () => {
@@ -102,6 +203,75 @@ describe("what is written although the writes are closed", () => {
       expect(new Set(writes.map((one) => one.model))).toEqual(new Set([model]));
       for (const one of writes)
         for (const field of one.fields) expect(fields).toContain(field);
+      expect(writes).toHaveLength(KNOWN[file]?.length ?? 0);
+      expect(strays(file)).toEqual([]);
     }
+  });
+
+  const RBAC = "src/lib/rbac.ts";
+  const SAVE = "await db.organisation.update({ where: { id }, data });";
+  const FIELD = "data.name = name;";
+  const inUpdate = (field: string) =>
+    `ensureOrganisation organisation.update: ${field}`;
+
+  it.each([
+    [
+      "a field set on the constant",
+      FIELD,
+      `${FIELD}\n  data.plan = "x";`,
+      [inUpdate("plan")],
+    ],
+    [
+      "a field in the type of the constant",
+      "const data: { slug?: string;",
+      "const data: { plan?: string; slug?: string;",
+      [inUpdate("plan")],
+    ],
+    [
+      "a constant somebody else fills",
+      FIELD,
+      `${FIELD}\n  Object.assign(data, more);`,
+      [inUpdate(UNKNOWN)],
+    ],
+    [
+      "a field beside the spread constant",
+      SAVE,
+      "await db.organisation.update({ where: { id }, data: { ...data, plan } });",
+      [inUpdate(UNKNOWN), inUpdate("plan")],
+    ],
+    [
+      "a write through tx",
+      SAVE,
+      `${SAVE}\n  await tx.note.updateMany({ data: { title } });`,
+      ["ensureOrganisation note.updateMany"],
+    ],
+    [
+      "a write through prisma, written with brackets",
+      SAVE,
+      `${SAVE}\n  await prisma["note"].delete({ where: { id } });`,
+      ["ensureOrganisation note.delete"],
+    ],
+    [
+      "a write through a model taken out of the client",
+      SAVE,
+      `${SAVE}\n  await note.create({ data: { title } });`,
+      ["ensureOrganisation note.create"],
+    ],
+    [
+      "raw SQL through tx",
+      SAVE,
+      `${SAVE}\n  await tx.$executeRaw\`DELETE FROM notes\`;`,
+      ["ensureOrganisation raw.$executeRaw"],
+    ],
+    [
+      "one more write of the same row",
+      SAVE,
+      `${SAVE}\n  await db.organisation.updateMany({ data: { name } });`,
+      ["ensureOrganisation organisation.updateMany"],
+    ],
+  ])("the check finds %s", (_what, from, to, found) => {
+    const text = read(RBAC);
+    expect(text).toContain(from);
+    expect(strays(RBAC, text.replace(from, () => to))).toEqual(found);
   });
 });
