@@ -1031,7 +1031,11 @@ export async function forgetErased(
   const sql = fromPrisma(db);
   // Due now, also one that failed a moment ago and would wait for its next try.
   const erased = await marksOfErased(sql, org);
-  for (const ref of erased) await markForBrain(sql, ref, []);
+  for (const ref of erased) {
+    // Closed meanwhile: each has its mark since its row went, so it still counts as open below.
+    if (!(await jobMayRun(org))) break;
+    await markForBrain(sql, ref, []);
+  }
   await followSoon(org, { first: [...erased, ...also] });
   const open = new Set(
     (await marksOfErased(sql, org)).map(({ type, id }) => `${type}\n${id}`),

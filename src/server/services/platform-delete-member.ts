@@ -899,7 +899,13 @@ async function leaveToTheNight({ organisationId, userId }: PersonScope): Promise
   let last: Date | null = null;
   let without = false;
   let failed = false;
+  let paused = false;
   const notSet = (error: unknown) => {
+    // No failure: the writes closed meanwhile, and whoever asks again after the opening gets the date.
+    if (endedByPause(error)) {
+      paused = true;
+      return;
+    }
     failed = true;
     console.error(
       `[platform/delete-member] account-date=failed organisation=${organisationId} reason=${error instanceof Error ? error.name : "unknown"}`,
@@ -923,6 +929,7 @@ async function leaveToTheNight({ organisationId, userId }: PersonScope): Promise
         else if (last === null || dated.purgeAfter > last) last = dated.purgeAfter;
       } catch (error) {
         notSet(error);
+        if (paused) break;
       }
   } catch (error) {
     notSet(error);
@@ -931,6 +938,7 @@ async function leaveToTheNight({ organisationId, userId }: PersonScope): Promise
     ...(last === null ? [] : [`; the nightly job erases it after ${last.toISOString().slice(0, 10)}`]),
     ...(without ? ["; an account can be given no date while something in it has to stay, somebody has to look"] : []),
     ...(failed ? ["; an account could not be given a date for the nightly job, ask again"] : []),
+    ...(paused ? ["; changes are paused, so an account could not be given a date for the nightly job yet, ask again"] : []),
   ].join("");
 }
 

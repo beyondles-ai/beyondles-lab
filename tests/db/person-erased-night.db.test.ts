@@ -534,7 +534,14 @@ describe.skipIf(!url)("a person is erased, and something has to wait", () => {
       expect(answer.ok).toBe(false);
       expect(answer.failures.join()).toContain("could not be given a date");
       expect((await stateOf(account))?.due).toBeNull();
+      // It waits: that is said, and no line calls it a failure.
+      expect(answer.failures.join()).toContain("changes are paused");
+      expect(
+        vi.mocked(console.error).mock.calls.map((call) => String(call[0])),
+      ).not.toContainEqual(expect.stringContaining("account-date=failed"));
       await openWrites(org.id);
+      await erase();
+      expect((await stateOf(account))?.due).toBeInstanceOf(Date);
     });
 
     it("a deletion that fails for another reason gives no date and hides nothing", async () => {

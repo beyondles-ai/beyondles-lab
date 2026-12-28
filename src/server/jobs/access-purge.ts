@@ -58,21 +58,39 @@ export async function accessPurgeJob(
     later?: number;
   } = { purged: 0, skipped: 0, waiting: 0 };
   for (const organisationId of await organisationsWithDue(registry, now)) {
+    let paused = false;
+    /** Was the transaction asked for last refused because the writes are closed? */
+    let refused = false;
+    const mayWrite = async () => {
+      refused = false;
+      try {
+        await assertWritesOpen(organisationId);
+      } catch (error) {
+        refused = endedByPause(error);
+        paused ||= refused;
+        throw error;
+      }
+    };
     try {
-      await assertWritesOpen(organisationId);
+      await mayWrite();
       const {
         purged,
         skipped,
         later = 0,
       } = await purgeDue({
         transaction: async (work) => {
-          await assertWritesOpen(organisationId);
+          await mayWrite();
           return withAccessTx((sql) => work(sql));
         },
         registry: asksBeforeOutside(registry),
         organisationId,
         now,
-        log: accessLog,
+        log: (entry) => {
+          // The package tries each thing of a batch alone and reports every refusal as an error, up to
+          // 200 lines. What waits is no failure: it is counted, and the next run erases it.
+          if (entry.code === "ACCESS_PURGE_FAILED" && refused) return;
+          accessLog(entry);
+        },
       });
       counts.purged += purged;
       counts.skipped += skipped.length;
@@ -80,9 +98,9 @@ export async function accessPurgeJob(
     } catch (error) {
       if (!endedByPause(error)) throw error;
     }
-    // The switch is asked, not the error: the package may log a refusal and go on. What was erased
+    // The switch is asked as well: a step outside that was put off throws nothing. What was erased
     // before the writes closed may be missing in `purged` then.
-    if (await writesClosed(organisationId)) counts.waiting += 1;
+    if (paused || (await writesClosed(organisationId))) counts.waiting += 1;
   }
   return { counts };
 }

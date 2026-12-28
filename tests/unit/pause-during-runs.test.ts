@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
   AccessRegistry,
@@ -59,6 +59,7 @@ vi.mock("@/server/access/health", () => ({
 
 import { asksBeforeOutside } from "@/lib/access/jobs-wait";
 import { accessRegistry } from "@/lib/access/registry";
+import { accessPurgeJob } from "@/server/jobs/access-purge";
 import { accessReconcileJob } from "@/server/jobs/access-reconcile";
 
 beforeEach(() => {
@@ -101,6 +102,57 @@ describe("an erasing with a step outside", () => {
 
   it("without such a type the registry stays the same object", () => {
     expect(asksBeforeOutside(accessRegistry)).toBe(accessRegistry);
+  });
+});
+
+describe("access-purge", () => {
+  const now = new Date("2026-12-28T01:20:00Z");
+  /** Two notes are due. `then` happens when their page is read, `rest` answers what comes after it. */
+  const twoDue = (then: () => void, rest: () => unknown[]) => {
+    h.onStatement = (text) => {
+      if (text.includes("SELECT DISTINCT")) return [{ id: ORG }];
+      if (!text.includes("AS since FROM")) return rest();
+      if (!text.includes(`FROM "${accessRegistry.types.note.table}"`))
+        return [];
+      then();
+      return ["n1", "n2"].map((id) => ({ id, org: ORG, since: now }));
+    };
+  };
+  const errors = () =>
+    vi.mocked(console.error).mock.calls.map((call) => String(call[0]));
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("the writes close between two transactions: what is due waits, and no line calls it a failure", async () => {
+    let late = 0;
+    twoDue(
+      () => h.closed.add(ORG),
+      () => {
+        late += 1;
+        return [];
+      },
+    );
+    expect(await accessPurgeJob(now)).toEqual({
+      counts: { purged: 0, skipped: 0, waiting: 1 },
+    });
+    expect(late).toBe(0);
+    expect(errors()).toEqual([]);
+  });
+
+  it("a thing that cannot be erased while the writes are open is still an error of its own", async () => {
+    twoDue(
+      () => undefined,
+      () => {
+        throw new Error("the row is broken");
+      },
+    );
+    expect((await accessPurgeJob(now)).counts).toMatchObject({ waiting: 0 });
+    expect(errors()).toEqual([
+      expect.stringContaining("ACCESS_PURGE_FAILED"),
+      expect.stringContaining("ACCESS_PURGE_FAILED"),
+    ]);
   });
 });
 

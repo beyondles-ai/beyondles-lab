@@ -49,8 +49,13 @@ const { handOver } = await import("@/lib/access/hand-over");
 const { closeWrites, forgetMaintenance, openWrites } =
   await import("@/lib/access/maintenance");
 const marksModule = await import("@/lib/access/brain-marks");
-const { LEASE_MS, REQUEST_LIMIT_MS, brainFollowJob, followMarks } =
-  await import("@/lib/access/brain-follow");
+const {
+  LEASE_MS,
+  REQUEST_LIMIT_MS,
+  brainFollowJob,
+  followMarks,
+  forgetErased,
+} = await import("@/lib/access/brain-follow");
 const { markForBrain, markThing } = marksModule;
 const { resetBrainClientForTests } = await import("@/lib/platform/memory");
 const { fromPg } = await import("@/lib/platform-client/core/access-list");
@@ -1139,6 +1144,20 @@ describe.skipIf(!url)("marks for The Brain", () => {
         onRequest = (_request, apply) => apply();
         await openWrites(org.id);
         expect((await run({ now: inHours(1) })).done).toBe(1);
+      });
+
+      it("closed after a person was erased: his marks are not touched, and they count as open", async () => {
+        const gone = { type: "note", id: "gone", organisationId: org.id };
+        await markForBrain(sql, gone, ["note:gone"]);
+        const before = await markOf("gone");
+        await closing();
+        expect(await forgetErased(org.id)).toBe(1);
+        expect(await markOf("gone")).toEqual(before);
+        expect(requests).toEqual([]);
+
+        await openWrites(org.id);
+        expect(await forgetErased(org.id)).toBe(0);
+        expect(await markOf("gone")).toBeUndefined();
       });
     });
 
