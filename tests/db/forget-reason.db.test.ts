@@ -154,9 +154,10 @@ describe.skipIf(!url)("why The Brain is told to forget", () => {
     /**
      * The proof for the team of The Brain: the references named before the
      * transaction are those of everything nobody else ever saw, and some of
-     * those are handed over. So none of them may be called `leaver_private`.
+     * those are handed over. So none of them is called `leaver_private` there;
+     * only what the transaction erased gets that word, after the commit.
      */
-    it("names a private thing that is handed over among its references, and never as leaver_private", async () => {
+    it("names a private thing that is handed over among its references, and never calls it leaver_private", async () => {
       const [kept, plain] = [await mine(), await mine()];
       const shared = await mine({ entries: [[`user:${randomUUID()}`, "see"]] });
       // Something is planned with it, so it must not be erased (contract 24z.3).
@@ -167,8 +168,9 @@ describe.skipIf(!url)("why The Brain is told to forget", () => {
       expect(await ownerOf(kept)).toBe(successor);
       expect(await ownerOf(plain)).toBeUndefined();
       expect(await ownerOf(shared)).toBe(successor);
-      for (const id of [kept, plain]) expect(reasonsOf(`note:${id}`)).toEqual(["source_forbids"]);
-      expect(forgets().map((body) => body.reason)).not.toContain("leaver_private");
+      expect(reasonsOf(`note:${kept}`)).toEqual(["source_forbids"]);
+      expect(reasonsOf(`note:${plain}`)).toEqual(["source_forbids", "leaver_private"]);
+      for (const id of [kept, shared]) expect(reasonsOf(`note:${id}`)).not.toContain("leaver_private");
     });
   });
 });
