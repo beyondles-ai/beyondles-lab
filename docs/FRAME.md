@@ -650,7 +650,7 @@ contact lists, drafts or e-mail addresses.
   | Word | When |
   | --- | --- |
   | `source_forbids` | the default: an objection, the lock or trash of a job, everything no person decided, a word the runner does not know |
-  | `owner_deleted` | a person put the thing into the trash or erased it; names him, who is never kept in a mark; the hooks set it, a Lab does not |
+  | `owner_deleted` | a person put the thing into the trash or erased it; said about the thing he clicked alone, never about what goes with it (inside it or made from it); names him, who is never kept in a mark; the hooks set it, a Lab does not. It gives way to every other word, so a circle that still waited to get smaller is not lost |
   | `customer_leaves` | the whole organisation is erased |
   | `leaver_private` | a person is erased, only for what is gone for certain, never for what stays |
   | `person_request` | a person asked for the deletion of his data; a Lab sets it with `markForBrain` |
@@ -658,7 +658,9 @@ contact lists, drafts or e-mail addresses.
 
   (`tests/db/brain-mark-reason.db.test.ts`, `tests/unit/forget-reason.test.ts`).
   **`deleted` alone never means all gone:** ask `isForgotten`. `kept` is a
-  normal answer of `owner_deleted`, and it never counts as forgotten.
+  normal answer of `owner_deleted` while the row lies in the trash, and it never
+  counts as forgotten. Once the row is gone for good, an entry The Brain kept is
+  asked for again as `source_forbids`, and only that answer ends the mark.
 - **What an answer ends.** A reader who is not active (`READER_NOT_ACTIVE`) is
   done without him. A reader who is not confirmed (`READER_NOT_CONFIRMED`) leaves
   the mark "narrowed, readers pending": the same call goes out again, and after

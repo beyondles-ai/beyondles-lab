@@ -123,7 +123,12 @@ export const MARKS_OF_THINGS = `object_type <> '${ERASED}'`;
 export type MarkReason = Exclude<ForgetReason, "owner_deleted" | "retention">;
 
 export interface MarkOptions {
-  /** `source_forbids` when left out. A more exact word of an earlier mark stays. */
+  /**
+   * `source_forbids` when left out. A more exact word of an earlier mark stays.
+   * `owner_deleted` is the weakest word: it stands only while nothing else was
+   * asked for this mark, because The Brain may keep what it was said about, and
+   * a circle that waited to get smaller would then stay as it was.
+   */
   reason?: MarkReason | "owner_deleted";
 }
 
@@ -156,7 +161,9 @@ export async function markForBrain(
      VALUES (lower($1), $2, $3, $4::text[], $5)
      ON CONFLICT (organisation_id, object_type, object_id) DO UPDATE
         SET source_refs = ARRAY(SELECT DISTINCT unnest(m.source_refs || EXCLUDED.source_refs) ORDER BY 1),
-            forget_reason = CASE WHEN m.forget_reason = 'source_forbids' THEN EXCLUDED.forget_reason ELSE m.forget_reason END,
+            forget_reason = CASE WHEN EXCLUDED.forget_reason = 'owner_deleted' THEN m.forget_reason
+                                 WHEN m.forget_reason IN ('source_forbids', 'owner_deleted') THEN EXCLUDED.forget_reason
+                                 ELSE m.forget_reason END,
             generation = m.generation + 1,
             attempts = 0,
             next_try_at = now(),
@@ -288,7 +295,11 @@ export async function withAddresses(
   return all;
 }
 
-/** Marks a thing with everything its followers name with it, and says what that was. */
+/**
+ * Marks a thing with everything its followers name with it, and says what that
+ * was. `owner_deleted` is said about the thing itself alone: what goes with it is
+ * a cascade, which nobody decided about (24z.23 d). Every other word goes to all.
+ */
 export async function markThing(
   sql: SqlExecutor,
   followers: Followers,
@@ -297,7 +308,14 @@ export async function markThing(
 ): Promise<ThingRef[]> {
   const all = await linkedTo(sql, followers, ref);
   for (const { ref: one, follower } of all)
-    await markForBrain(sql, one, await follower.addressesOf(sql, one), options);
+    await markForBrain(
+      sql,
+      one,
+      await follower.addressesOf(sql, one),
+      options.reason === "owner_deleted" && keyOf(one) !== keyOf(ref)
+        ? {}
+        : options,
+    );
   return all.map((one) => one.ref);
 }
 
@@ -431,8 +449,8 @@ export function brainHooks(
       first: new Map<string, ThingRef>(),
     };
     collected.set(sql, { deciders, first });
-    if (userId !== null)
-      for (const one of marked) deciders.set(keyOf(one), userId);
+    // He decided about what he clicked, not about what goes with it.
+    if (userId !== null) deciders.set(keyOf(ref), userId);
     // The thing itself, then what is marked with it.
     for (const one of [ref, ...marked]) first.set(keyOf(one), one);
     afterCommit(sql, `brain:${ref.organisationId}`, () =>

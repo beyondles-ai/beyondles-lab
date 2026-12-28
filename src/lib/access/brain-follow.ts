@@ -505,18 +505,29 @@ async function write(
 const PLAIN: ForgetWhy = { reason: "source_forbids" };
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
+interface Why {
+  why: ForgetWhy;
+  /** No row of the thing was found: nothing can bring it back, so nothing may be kept of it. */
+  rowGone: boolean;
+}
+
 /**
  * The word of the mark, checked against the thing as it is now. `owner_deleted`
  * names who deleted: the person of the write while this process knows him, else
- * whoever put the thing, or what it lies in, into the trash. A mark keeps no
- * person. `leaver_private` is only for what is gone for certain.
+ * whoever put the thing into the trash. A mark keeps no person. What merely lies
+ * in a deleted thing was not decided about. `leaver_private` is only for what is
+ * gone for certain.
  */
-async function whyForget(mark: Mark, deciders?: Deciders): Promise<ForgetWhy> {
+async function whyForget(mark: Mark, deciders?: Deciders): Promise<Why> {
   const word = mark.reason;
   if (word !== "owner_deleted" && word !== "leaver_private")
-    return isForgetReason(word) && word !== "retention"
-      ? { reason: word as MarkReason }
-      : PLAIN;
+    return {
+      why:
+        isForgetReason(word) && word !== "retention"
+          ? { reason: word as MarkReason }
+          : PLAIN,
+      rowGone: false,
+    };
   // `undefined` = nobody can tell whether the thing is still there.
   let loaded;
   if (Object.hasOwn(accessRegistry.types, mark.ref.type))
@@ -531,14 +542,16 @@ async function whyForget(mark: Mark, deciders?: Deciders): Promise<ForgetWhy> {
       );
     }
   if (word === "leaver_private")
-    return loaded === null ? { reason: word } : PLAIN;
-  if (loaded && !loaded.thing.deletedAt && !loaded.parent?.deletedAt)
-    return PLAIN;
-  const by =
-    deciders?.get(keyOf(mark.ref)) ??
-    loaded?.thing.deletedBy ??
-    loaded?.parent?.deletedBy;
-  return by && UUID.test(by) ? { reason: word, decidedByUserId: by } : PLAIN;
+    return {
+      why: loaded === null ? { reason: word } : PLAIN,
+      rowGone: false,
+    };
+  if (loaded && !loaded.thing.deletedAt) return { why: PLAIN, rowGone: false };
+  const by = deciders?.get(keyOf(mark.ref)) ?? loaded?.thing.deletedBy;
+  return {
+    why: by && UUID.test(by) ? { reason: word, decidedByUserId: by } : PLAIN,
+    rowGone: !loaded,
+  };
 }
 
 /** What the answer to a deletion says is still there. Only a 200 gets here. */
@@ -581,7 +594,7 @@ async function erase(
   mark: Mark,
   what: Gone,
   why: ForgetWhy,
-): Promise<Failure | null> {
+): Promise<{ open: Failure | null; kept: boolean }> {
   const address = "sourceRef" in what ? what.sourceRef : what.sourceRefPrefix;
   try {
     const result = await inTime(
@@ -590,10 +603,34 @@ async function erase(
         { ...what, ...why },
       ),
     );
-    return notErased(result, why, address);
+    return {
+      open: notErased(result, why, address),
+      kept: !isForgotten(result),
+    };
   } catch (error) {
     throw failureOf("forget", error, mark, address, forgetMayArrive(error));
   }
+}
+
+/**
+ * One deletion, from the renewed lease on. The Brain may keep an entry for a
+ * person who deletes (his trash there, or only his access ends). Where the row is
+ * gone for good that is no end: nothing here could ever ask for it again, so it
+ * is asked at once as what it then is, a source that is not there any more.
+ */
+async function remove(
+  client: BrainClient,
+  mark: Mark,
+  what: Gone,
+  { why, rowGone }: Why,
+  holds: () => Promise<void>,
+): Promise<Failure | null> {
+  await holds();
+  const { open, kept } = await erase(client, mark, what, why);
+  if (open !== null || !rowGone || !kept || why.reason !== "owner_deleted")
+    return open;
+  await holds();
+  return (await erase(client, mark, what, PLAIN)).open;
 }
 
 /**
@@ -778,8 +815,7 @@ async function workOn(
   const why = await whyForget(mark, deciders);
   let kept: Failure | null = null;
   for (const what of gone) {
-    await holds();
-    const open = await erase(client, mark, what, why);
+    const open = await remove(client, mark, what, why, holds);
     kept ??= open;
   }
   // A kept entry holds every later write of this thing, also the narrowing one.
@@ -795,8 +831,7 @@ async function workOn(
   }
   for (const [sourceRef, [first, ...more]] of byAddress) {
     await narrow(door, mark, first, now.object, async () => {
-      await holds();
-      const open = await erase(client, mark, { sourceRef }, why);
+      const open = await remove(client, mark, { sourceRef }, why, holds);
       if (open !== null) throw open;
     });
     for (const entry of more) await write(door, mark, entry, now.object, false);

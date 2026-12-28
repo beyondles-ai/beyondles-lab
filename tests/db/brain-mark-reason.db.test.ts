@@ -350,20 +350,92 @@ describe.skipIf(!url)("what a mark says to The Brain", () => {
       );
     };
 
-    it("trash sends owner_deleted with who did it, also for what lies inside", async () => {
+    const forgetsOf = (address: string) =>
+      sent("forget").filter((body) => body.sourceRef === address);
+    /** What The Brain answers to a person who may not change the entry: only his access ends. */
+    const onlyHisAccess = () =>
+      answer({ deleted: 0, kept: 1, warnings: ["NOT_ALLOWED_TO_DELETE"] });
+
+    it("trash sends owner_deleted with who did it, for the thing he clicked alone", async () => {
       const id = await mine();
       const part = await seedThing(client, org, { noteId: id });
       await trash(id);
-      for (const address of [`note:${id}`, `note_section:${part}`])
-        expect(
-          sent("forget").filter((body) => body.sourceRef === address),
-        ).toEqual([
-          expect.objectContaining({
-            reason: "owner_deleted",
-            decidedByUserId: anna,
-          }),
-        ]);
+      expect(forgetsOf(`note:${id}`)).toEqual([
+        expect.objectContaining({
+          reason: "owner_deleted",
+          decidedByUserId: anna,
+        }),
+      ]);
+      // What goes with it is a cascade: nobody decided about it (24z.23 d).
+      expect(reasons(`note_section:${part}`)).toEqual(["source_forbids"]);
+      expect(forgetsOf(`note_section:${part}`)[0]).not.toHaveProperty(
+        "decidedByUserId",
+      );
       expect(await markRow(id)).toBeUndefined();
+    });
+
+    it("attack: a section of another owner goes with the note without the clicker's name", async () => {
+      const id = await mine();
+      const part = await seedThing(client, org, {
+        noteId: id,
+        ownerUserId: randomUUID(),
+      });
+      await trash(id);
+      expect(reasons(`note_section:${part}`)).toEqual(["source_forbids"]);
+      expect(forgetsOf(`note_section:${part}`)[0]).not.toHaveProperty(
+        "decidedByUserId",
+      );
+    });
+
+    it("attack: something made from the thing is not done when The Brain kept it", async () => {
+      followers.note.alsoMark = async (_tx, { id, organisationId }) => [
+        { type: "digest", id, organisationId },
+      ];
+      followers.digest = {
+        addressesOf: async (_tx, { id }) => [`digest:${id}`],
+      };
+      const id = await mine();
+      onRequest = ({ path, body }) =>
+        path === "forget" && body.sourceRef === `digest:${id}`
+          ? onlyHisAccess()
+          : null;
+      await trash(id);
+      expect(reasons(`digest:${id}`)).toEqual(["source_forbids"]);
+      expect(await markRow(id)).toMatchObject({ parked_reason: "KEPT" });
+    });
+
+    it("attack: purged for good and kept by The Brain, it is asked again without the person", async () => {
+      const id = await mine();
+      await trash(id);
+      requests = [];
+      onRequest = ({ path, body }) =>
+        path === "forget" && body.reason === "owner_deleted"
+          ? onlyHisAccess()
+          : null;
+      await purge(id);
+      expect(reasons(`note:${id}`)).toEqual([
+        "owner_deleted",
+        "source_forbids",
+      ]);
+      expect(await markRow(id)).toBeUndefined();
+    });
+
+    it("attack: purged and kept both times, the mark stays", async () => {
+      const id = await mine();
+      await trash(id);
+      onRequest = on("forget", onlyHisAccess);
+      await purge(id);
+      expect(await markRow(id)).toMatchObject({ parked_reason: "KEPT" });
+    });
+
+    it("attack: a circle that waited to get smaller is not lost by the trash", async () => {
+      const id = await mine();
+      // A share was taken away and the runner has not worked yet; then the owner trashes it.
+      await markForBrain(sql, ref(id), [`note:${id}`]);
+      onRequest = on("forget", onlyHisAccess);
+      await trash(id);
+      expect(reasons(`note:${id}`)).toEqual(["source_forbids"]);
+      expect(await markRow(id)).toMatchObject({ parked_reason: "KEPT" });
     });
 
     it("kept is a normal answer of owner_deleted", async () => {
