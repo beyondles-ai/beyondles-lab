@@ -1112,9 +1112,9 @@ describe.skipIf(!url)("a person is erased", () => {
     ] as const;
     /** No hand-over takes these, whatever the deletion does with them. */
     const NEVER_HANDED_OVER = [
-      ...REFUSED,
-      ["in a note that was shared once"],
-    ] as const;
+      ...REFUSED.map(([shape]) => shape),
+      "in a note that was shared once",
+    ];
 
     // Locked, only his own history counts: the note around it says nothing (contract 24z.18 c).
     it.each([false, true])(
