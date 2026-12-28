@@ -650,7 +650,7 @@ contact lists, drafts or e-mail addresses.
   | Word | When |
   | --- | --- |
   | `source_forbids` | the default: an objection, the lock or trash of a job, everything no person decided, a word the runner does not know |
-  | `owner_deleted` | a person put the thing into the trash or erased it; names him, who is never kept in a mark; the follower cannot choose it |
+  | `owner_deleted` | a person put the thing into the trash or erased it; names him, who is never kept in a mark; the hooks set it, a Lab does not |
   | `customer_leaves` | the whole organisation is erased |
   | `leaver_private` | a person is erased, only for what is gone for certain, never for what stays |
   | `person_request` | a person asked for the deletion of his data; a Lab sets it with `markForBrain` |
