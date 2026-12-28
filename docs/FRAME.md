@@ -68,10 +68,11 @@ shared number (section 7, block 24).
 - The Lab reads the Suite's sign-in cookie (`platform-auth-token`, named per
   environment, next item) and asks
   `GET <NEXT_PUBLIC_PLATFORM_URL>/api/auth/me` (`src/lib/auth.ts`). Each
-  environment asks ITS OWN Suite. Sign-in and the gate have no production
-  fallback (the middleware answers 503 and Compose refuses to start without
-  the variable); only the "back to Suite" links fall back to beyondles.ai
-  (`DEFAULT_SUITE_URL` in `src/lib/suite-url.ts`). Block 6 fails a literal
+  environment asks ITS OWN Suite. There is no production fallback anywhere:
+  the middleware answers 503 and Compose refuses to start without the
+  variable, and where a page is rendered without it all the same
+  (`suiteBaseUrl` in `src/lib/suite-url.ts` answers `null`), the links into the
+  Suite are left out or lead nowhere. Block 6 fails a literal
   `beyondles.ai/api/auth/me`, a concatenation that builds it, and a
   production fallback such as `?? "https://beyondles.ai"` in `src/`, `mcp/`
   and `scripts/`.

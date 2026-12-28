@@ -62,9 +62,11 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       <Panel title={t("programKeysTitle")}>
         <div className="space-y-3 p-5 md:px-[22px]">
           <p className="text-[15px] text-body">{t("programKeysNote")}</p>
-          <a className="by-app-text-link text-sm" href={`${suite}/settings/access`} target="_blank" rel="noopener">
-            {t("programKeysLink")} ↗
-          </a>
+          {suite ? (
+            <a className="by-app-text-link text-sm" href={`${suite}/settings/access`} target="_blank" rel="noopener">
+              {t("programKeysLink")} ↗
+            </a>
+          ) : null}
         </div>
       </Panel>
 
@@ -187,9 +189,11 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       <Panel title={t("teamTitle")}>
         <div className="space-y-3 p-5 md:px-[22px]">
           <p className="text-[15px] text-body">{t("teamBody")}</p>
-          <a className="by-app-text-link text-sm" href={`${suite}/settings/members`} target="_blank" rel="noopener">
-            {t("teamLink")} ↗
-          </a>
+          {suite ? (
+            <a className="by-app-text-link text-sm" href={`${suite}/settings/members`} target="_blank" rel="noopener">
+              {t("teamLink")} ↗
+            </a>
+          ) : null}
         </div>
       </Panel>
     </div>

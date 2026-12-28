@@ -11,24 +11,30 @@ import type { ShellLinks } from "@/components/app-shell/types";
  * loses the session. Pure functions, so tests can call them without Next.
  */
 
-/** Fallback when no Suite is configured (local development without a Suite). */
-export const DEFAULT_SUITE_URL = "https://beyondles.ai";
-
 /** Help and docs in the person menu. */
 export const HELP_URL = "https://docs.beyondles.ai";
 
 /** Support address of the error state ("Contact support"). */
 export const SUPPORT_MAILTO = "mailto:support@beyondles.ai";
 
-/** The Suite's base URL without a trailing slash. An empty value is not a set value. */
-export function suiteBaseUrl(platformUrl: string | null | undefined): string {
+/**
+ * The Suite's base URL without a trailing slash, or `null` without one. An
+ * empty value is not a set value. There is no default: a missing address gives
+ * no link and never the production Suite (contract 24z.24 (e)).
+ */
+export function suiteBaseUrl(platformUrl: string | null | undefined): string | null {
   const base = (platformUrl ?? "").trim().replace(/\/+$/, "");
-  return base || DEFAULT_SUITE_URL;
+  return base || null;
 }
 
-/** The Suite's account chooser; it sends the person back to `startUrl` after a switch. */
-export function switchAccountUrl(suite: string, startUrl: string | null): string {
-  const base = `${suiteBaseUrl(suite)}/accounts`;
+/**
+ * The Suite's account chooser; it sends the person back to `startUrl` after a
+ * switch. `undefined` without a Suite.
+ */
+export function switchAccountUrl(suite: string, startUrl: string | null): string | undefined {
+  const origin = suiteBaseUrl(suite);
+  if (!origin) return undefined;
+  const base = `${origin}/accounts`;
   return startUrl ? `${base}?callbackUrl=${encodeURIComponent(startUrl)}` : base;
 }
 
@@ -44,13 +50,15 @@ export function shellLinks(input: {
   /** Absolute URL of this Lab's start page, or `null` when unknown. */
   startUrl: string | null;
 }): ShellLinks {
-  const suite = suiteBaseUrl(input.platformUrl);
+  // The frame's types want a string for "Back to Suite" and "Sign out": the
+  // empty one leads nowhere. Every optional link is left out.
+  const suite = suiteBaseUrl(input.platformUrl) ?? "";
   return {
     suite,
-    profile: `${suite}/settings/profile`,
-    organisationSettings: input.isOrgAdmin ? `${suite}/admin/organisation` : undefined,
+    profile: suite ? `${suite}/settings/profile` : undefined,
+    organisationSettings: suite && input.isOrgAdmin ? `${suite}/admin/organisation` : undefined,
     help: HELP_URL,
-    signOut: `${suite}/logout`,
+    signOut: suite ? `${suite}/logout` : "",
     switchAccount: switchAccountUrl(suite, input.startUrl),
   };
 }
