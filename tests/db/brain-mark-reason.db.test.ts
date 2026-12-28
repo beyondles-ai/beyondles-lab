@@ -78,9 +78,7 @@ describe.skipIf(!url)("what a mark says to The Brain", () => {
       {
         status,
         headers:
-          retryAfter === undefined
-            ? {}
-            : { "Retry-After": String(retryAfter) },
+          retryAfter === undefined ? {} : { "Retry-After": String(retryAfter) },
       },
     );
   const stored = (more: Record<string, unknown> = {}) =>
@@ -585,7 +583,10 @@ describe.skipIf(!url)("what a mark says to The Brain", () => {
     );
 
     it.each([
-      ["WAITING_FOR_PLATFORM", { deleted: 0, warnings: ["WAITING_FOR_PLATFORM"] }],
+      [
+        "WAITING_FOR_PLATFORM",
+        { deleted: 0, warnings: ["WAITING_FOR_PLATFORM"] },
+      ],
       ["kept", { deleted: 0, kept: 1 }],
     ])(
       "five things answered %s do not stop the sixth, of the same company or of another",
@@ -602,7 +603,8 @@ describe.skipIf(!url)("what a mark says to The Brain", () => {
             [held],
           );
           onRequest = ({ path, body }) =>
-            path === "forget" && held.some((id) => body.sourceRef === `note:${id}`)
+            path === "forget" &&
+            held.some((id) => body.sourceRef === `note:${id}`)
               ? answer(data)
               : null;
           expect((await followMarks()).done).toBe(2);
@@ -681,15 +683,27 @@ describe.skipIf(!url)("what a mark says to The Brain", () => {
     it.each([
       ["created", {}],
       ["a reader added", { status: "reader_added" }],
-      ["knowledge switched off", { id: null, brainId: null, brainKind: null, status: "unchanged", noNodeBecause: "flow_off" }],
+      [
+        "knowledge switched off",
+        {
+          id: null,
+          brainId: null,
+          brainKind: null,
+          status: "unchanged",
+          noNodeBecause: "flow_off",
+        },
+      ],
       ["a brain nobody knows", { brainId: "somebody-elses" }],
-    ])("%s is a done write, whatever the brain it names", async (_name, more) => {
-      writes();
-      const id = await marked();
-      onRequest = on("remember", () => stored(more));
-      expect((await run()).done).toBe(1);
-      expect(await markRow(id)).toBeUndefined();
-    });
+    ])(
+      "%s is a done write, whatever the brain it names",
+      async (_name, more) => {
+        writes();
+        const id = await marked();
+        onRequest = on("remember", () => stored(more));
+        expect((await run()).done).toBe(1);
+        expect(await markRow(id)).toBeUndefined();
+      },
+    );
 
     it.each([
       [404, "NOT_FOUND", undefined],

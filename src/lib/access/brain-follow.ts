@@ -10,6 +10,7 @@ import {
   type BrainEntry,
   type BrainFollower,
   type Deciders,
+  type MarkReason,
 } from "@/lib/access/brain-marks";
 import { brainTargetOf, brainTargetOfAll } from "@/lib/access/brain-target";
 import { withAccessTx } from "@/lib/access/executor";
@@ -23,7 +24,6 @@ import {
   isBrainClientError,
   isForgetReason,
   isForgotten,
-  narrowAdvice,
   retryAdvice,
   type BrainClient,
   type ForgetResult,
@@ -40,11 +40,7 @@ import {
   type ThingRef,
 } from "@/lib/platform-client/core/access-list";
 import { readDoorConfig } from "@/lib/platform/door";
-import {
-  brain,
-  brainConfigState,
-  type ForgetWhy,
-} from "@/lib/platform/memory";
+import { brain, brainConfigState, type ForgetWhy } from "@/lib/platform/memory";
 import { createOnBehalfClient } from "@/lib/platform/on-behalf";
 import type { JobOutcome } from "@/server/jobs/run-job";
 
@@ -489,7 +485,7 @@ async function whyForget(mark: Mark, deciders?: Deciders): Promise<ForgetWhy> {
   const word = mark.reason;
   if (word !== "owner_deleted" && word !== "leaver_private")
     return isForgetReason(word) && word !== "retention"
-      ? { reason: word }
+      ? { reason: word as MarkReason }
       : PLAIN;
   // `undefined` = nobody can tell whether the thing is still there.
   const loaded = Object.hasOwn(accessRegistry.types, mark.ref.type)
@@ -505,9 +501,7 @@ async function whyForget(mark: Mark, deciders?: Deciders): Promise<ForgetWhy> {
     deciders?.get(keyOf(mark.ref)) ??
     loaded?.thing.deletedBy ??
     loaded?.parent?.deletedBy;
-  return by && UUID.test(by)
-    ? { reason: word, decidedByUserId: by }
-    : PLAIN;
+  return by && UUID.test(by) ? { reason: word, decidedByUserId: by } : PLAIN;
 }
 
 /** What the answer to a deletion says is still there. Only a 200 gets here. */
@@ -734,8 +728,7 @@ async function workOn(
       const open = await erase(client, mark, sourceRef, why);
       if (open !== null) throw open;
     });
-    for (const entry of more)
-      await write(door, mark, entry, now.object, false);
+    for (const entry of more) await write(door, mark, entry, now.object, false);
   }
 }
 

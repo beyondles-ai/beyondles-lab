@@ -275,11 +275,7 @@ export function brainHooks(followers: Followers): ThingHooks {
   };
   const changed = (sql: SqlExecutor, ref: ThingRef) => follow(sql, ref);
   /** Only a person who clicked decided (24z.23 d): no job, run or company key. */
-  const deleted = (
-    sql: SqlExecutor,
-    ref: ThingRef,
-    by?: ChangeContext["by"],
-  ) =>
+  const deleted = (sql: SqlExecutor, ref: ThingRef, by?: ChangeContext["by"]) =>
     follow(
       sql,
       ref,
