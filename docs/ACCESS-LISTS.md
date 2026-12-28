@@ -393,7 +393,8 @@ kept by law, is used by something others can use, or has a history nobody knows.
   with that part when the date comes. This stands in the shared package
   (`nightRefuses` and `mayPurge` in `write.ts`) and is corrected with its next
   copy, never in the Lab. Until then a test marked `it.fails` in
-  `tests/db/person-erased-night.db.test.ts` holds it.
+  `tests/db/person-erased-night.db.test.ts` holds it. That copy is a condition
+  before a Lab with outside accounts goes live.
 - **A type with `outsideErase`** is erased before the transaction, thing by
   thing: see "Erasing something that also lies outside".
 - **Somebody with more than 200 things, shared or not:** they are erased and
@@ -759,7 +760,12 @@ names, and every frame file (`node scripts/support/frame-manifest.mjs --list
    (`tests/db/person-erased.db.test.ts`). Take
    `tests/db/person-erased-products.db.test.ts` and point it at a type of the
    Lab. A test of the Lab that holds the old answer (a used thing always stays)
-   is replaced by these. Skip this step where no Capability can use a thing.
+   is replaced by these. A departure asks too: in `src/server/access/routes.ts`
+   import `accessProducts` and hand `products: accessProducts(),` to
+   `createAccessRoutes`, and take along the test "a departure asks the product
+   whose Capability works with a private note" of
+   `tests/db/access-routes.db.test.ts`, pointed at a type of the Lab. Skip this
+   step where no Capability can use a thing.
 10. `tests/access-migration/`: from `open-writes.ts` of the template the fifth
     parameter `start`, `startFollower`, `firstRun` and the two imports; in
     `run.ts` the arguments `undefined, undefined, startFollower`.
@@ -771,6 +777,13 @@ names, and every frame file (`node scripts/support/frame-manifest.mjs --list
     (docs/FRAME.md, section 4a).
 12. `CONNECTIONS_URL` in `.env.example` and in both services of
     `docker/docker-compose.yml`.
+13. Links: `linkOf` in `src/server/access/outbox.ts` and `linkToCopyOf` in
+    `src/components/access/access-server.ts` build the address with `addressOf`,
+    as in the template. Take `tests/unit/thing-links-suite.test.ts` along where
+    a type is opened in the Suite.
+14. `suiteBaseUrl` answers `null` without a Suite address. A page of the Lab that
+    links into the Suite leaves the link out then, as
+    `src/app/(app)/settings/page.tsx` of the template does.
 
 ## Mistakes the template already made for you
 
