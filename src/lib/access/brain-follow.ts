@@ -5,9 +5,11 @@ import { randomUUID } from "node:crypto";
 import {
   MARKS_OF_THINGS,
   followSoon,
+  keyOf,
   markForBrain,
   type BrainEntry,
   type BrainFollower,
+  type Deciders,
 } from "@/lib/access/brain-marks";
 import { brainTargetOf, brainTargetOfAll } from "@/lib/access/brain-target";
 import { withAccessTx } from "@/lib/access/executor";
@@ -19,8 +21,14 @@ import {
   brainOnBehalfCredentials,
   createBrainClient,
   isBrainClientError,
+  isForgetReason,
+  isForgotten,
+  narrowAdvice,
   retryAdvice,
+  type BrainClient,
+  type ForgetResult,
   type MemoryObject,
+  type NarrowResult,
   type OnBehalfTokenSource,
 } from "@/lib/brain-client";
 import { db } from "@/lib/db";
@@ -32,13 +40,22 @@ import {
   type ThingRef,
 } from "@/lib/platform-client/core/access-list";
 import { readDoorConfig } from "@/lib/platform/door";
-import { brain, brainConfigState } from "@/lib/platform/memory";
+import {
+  brain,
+  brainConfigState,
+  type ForgetWhy,
+} from "@/lib/platform/memory";
 import { createOnBehalfClient } from "@/lib/platform/on-behalf";
 import type { JobOutcome } from "@/server/jobs/run-job";
 
 /**
  * The runner behind the marks of brain-marks.ts (Dev #453, contract 24y.6): one
  * mark after the other, first forget, then write again for the circle of now.
+ *
+ * TWO KINDS OF FORGET (contract 24z.23 a). An address that is written again is a
+ * circle that gets smaller, never a deletion: the client's `narrow` sends a
+ * forget without a reason and then the whole new circle. An address that is
+ * written no more is a deletion and names its reason. Only a 200 ends either.
  *
  * WHY NOTHING STAYS FOR THE OLD CIRCLE. A mark is worked on under a lease with a
  * token. Before EVERY request the lease is renewed, and only while the token and
@@ -74,15 +91,20 @@ const OF_THE_EDGE: readonly string[] = [
   "RATE_LIMITED",
   "NOT_CONFIGURED",
 ];
-/** Refused for this one thing. The next thing of the same organisation may well pass. */
-const ofOneThing = ({ parked, code }: Failure) =>
-  parked && code !== "USAGE_LIMIT_REACHED";
+/** A 409 is a state of the company at The Brain: held, asked rarely, never refused for good. */
+const CONFLICT_AGAIN_MS = 6 * HOUR_MS;
+/** A reader who is not confirmed is asked for after 15 minutes, then hourly: after seven days somebody looks. */
+const PENDING_TRIES = 7 * 24;
+/** Refused or held for this one thing. The next thing of the same organisation may well pass. */
+const ofOneThing = ({ parked, code, oneThing }: Failure) =>
+  oneThing || (parked && code !== "USAGE_LIMIT_REACHED");
 
 interface Mark {
   ref: ThingRef;
   sourceRefs: string[];
   generation: string;
   attempts: number;
+  reason: string;
 }
 
 interface Row {
@@ -92,10 +114,11 @@ interface Row {
   source_refs: string[];
   generation: string;
   attempts: number;
+  forget_reason: string;
 }
 
 const COLUMNS =
-  "m.organisation_id, m.object_type, m.object_id, m.source_refs, m.generation::text AS generation, m.attempts";
+  "m.organisation_id, m.object_type, m.object_id, m.source_refs, m.generation::text AS generation, m.attempts, m.forget_reason";
 const IS_MINE =
   "organisation_id = $1 AND object_type = $2 AND object_id = $3 AND lease_token = $4::uuid";
 
@@ -108,6 +131,7 @@ const markOf = (row: Row): Mark => ({
   sourceRefs: row.source_refs,
   generation: row.generation,
   attempts: row.attempts,
+  reason: row.forget_reason,
 });
 
 /** Every statement stands alone. The clock is the one of the database, moved by `now` in a test. */
@@ -191,12 +215,14 @@ class Marks {
       : ", lease_token = NULL, leased_until = NULL";
     const rows = await this.sql.query(
       `UPDATE brain_marks
-          SET attempts = attempts + 1, next_try_at = ${this.in(failure.delayMs)}, parked_reason = $6${lease}
+          SET attempts = attempts + 1, next_try_at = ${this.in(failure.delayMs)}, parked_reason = $6,
+              narrow_state = COALESCE($7, narrow_state)${lease}
         WHERE ${IS_MINE} AND generation = $5::bigint RETURNING 1`,
       [
         ...this.mine(mark),
         mark.generation,
         failure.parked ? failure.code : null,
+        failure.narrowState,
       ],
     );
     return rows.length > 0;
@@ -224,6 +250,13 @@ class Marks {
 
 /** Why a mark stays. `code` goes into the log and the row: a word, never a content. */
 class Failure extends Error {
+  /** How far a circle that got smaller is, while it is not through (24z.26). */
+  narrowState: "taken_away" | "readers_pending" | null = null;
+  /** Says something about this thing alone, although it is not parked. */
+  oneThing = false;
+  /** Waits for somebody at The Brain: not counted as a try that went wrong. */
+  quiet = false;
+
   constructor(
     readonly step: "forget" | "write" | "read",
     readonly code: string,
@@ -253,12 +286,16 @@ function failureOf(
     : error instanceof Error && /^\w+$/.test(error.name)
       ? error.name
       : "UNKNOWN";
-  const parked = advice.action === "park" || advice.action === "drop";
+  const conflict = isBrainClientError(error) && error.status === 409;
+  const parked =
+    !conflict && (advice.action === "park" || advice.action === "drop");
   const delayMs = parked
     ? PARKED_FOR_MS
-    : advice.action === "edge_broken"
-      ? HOUR_MS
-      : (advice.delayMs ?? HOUR_MS);
+    : conflict
+      ? CONFLICT_AGAIN_MS
+      : advice.action === "edge_broken"
+        ? HOUR_MS
+        : (advice.delayMs ?? HOUR_MS);
   return new Failure(step, code, delayMs, parked, address, mayArrive);
 }
 
@@ -304,33 +341,9 @@ function tokenSource(): OnBehalfTokenSource {
   return tokens.source;
 }
 
-/**
- * One write. The circle named is the WHOLE circle of this address, never one
- * more: `readersMode: "replace"` goes with every write (the store of today does
- * not know the word and skips it, which is why the forget comes first). It is set
- * here instead of in the memory door of the Lab, so none can miss it, and an entry
- * that names a mode itself is not heard: the reason of the follower alone decides.
- */
-async function write(
-  baseUrl: string,
-  mark: Mark,
-  entry: BrainEntry,
-  object: MemoryObject,
-  follower: BrainFollower,
-): Promise<void> {
-  let sent = false;
-  const client = createBrainClient({
-    baseUrl,
-    productKey: LAB_KEY,
-    credentials: brainOnBehalfCredentials(tokenSource()),
-    timeoutMs: WRITE_LIMIT_MS,
-    fetch: (address, init) => {
-      sent = true;
-      return fetch(address, init);
-    },
-  });
-  // Whatever a Lab puts there against the types: the place, the writer and the readers before are not its choice.
-  const { source, target, readers, readersMode, ...said } =
+/** Whatever a Lab puts there against the types: the place, the writer and the readers before are not its choice. */
+function saidBy(entry: BrainEntry) {
+  const { source, target, readers, readersMode, dryRun, ...said } =
     entry as BrainEntry & {
       target?: unknown;
       readers?: unknown;
@@ -341,25 +354,265 @@ async function write(
   // Who reads is said by the list alone (24z.21 e): an entry never names a reader.
   void readers;
   void readersMode;
+  // A write that stores nothing would end the mark without an entry.
+  void dryRun;
+  return said;
+}
+
+/**
+ * A client for what is written. The lease is renewed before EVERY request, also
+ * between the two of a narrowing: what stops it is kept in `stopped`, because
+ * the client turns a throw of `fetch` into an answer that never came.
+ */
+function writingDoor(baseUrl: string, holds: () => Promise<void>) {
+  const state: { written: boolean; stopped: unknown } = {
+    written: false,
+    stopped: null,
+  };
+  const client = createBrainClient({
+    baseUrl,
+    productKey: LAB_KEY,
+    credentials: brainOnBehalfCredentials(tokenSource()),
+    timeoutMs: WRITE_LIMIT_MS,
+    fetch: async (address, init) => {
+      try {
+        await holds();
+      } catch (error) {
+        state.stopped = error;
+        throw error;
+      }
+      if (String(address).endsWith("/remember")) state.written = true;
+      return fetch(address, init);
+    },
+  });
+  return { client, state };
+}
+
+/** A write that left and got no answer may still arrive. */
+const mayStillArrive = (written: boolean, error: unknown) =>
+  written &&
+  !(
+    isBrainClientError(error) &&
+    !["UNREACHABLE", "BAD_RESPONSE"].includes(error.code)
+  );
+
+/** What an answer of a write may say and still be done (24z.26 a). */
+const DONE_WARNINGS = ["READER_NOT_ACTIVE", "DECIDER_NOT_CONFIRMED"];
+
+/** `<CODE>:<principal>`: the code stands before the first colon. A code nobody knows is not done. */
+function notDone(
+  warnings: readonly string[] | undefined,
+  mark: Mark,
+  address: string,
+): Failure | null {
+  const codes = (warnings ?? [])
+    .map((warning) => warning.split(":")[0])
+    .filter((code) => !DONE_WARNINGS.includes(code));
+  if (codes.length === 0) return null;
+  const unknown = codes.find((code) => code !== "READER_NOT_CONFIRMED");
+  const failure =
+    unknown === undefined
+      ? new Failure(
+          "write",
+          "READER_NOT_CONFIRMED",
+          mark.attempts > 0 ? HOUR_MS : HOUR_MS / 4,
+          mark.attempts >= PENDING_TRIES,
+          address,
+        )
+      : new Failure(
+          "write",
+          /^\w{1,60}$/.test(unknown) ? unknown : "UNKNOWN_WARNING",
+          HOUR_MS,
+          false,
+          address,
+        );
+  failure.oneThing = true;
+  if (unknown === undefined) {
+    failure.narrowState = "readers_pending";
+    failure.quiet = !failure.parked;
+  }
+  return failure;
+}
+
+/**
+ * One write. The circle named is the WHOLE circle of this address, never one
+ * more: `readersMode: "replace"` goes with every write (the store of today does
+ * not know the word and skips it, which is why the forget comes first). It is set
+ * here instead of in the memory door of the Lab, so none can miss it, and an entry
+ * that names a mode itself is not heard: the reason of the follower alone decides.
+ */
+async function write(
+  door: ReturnType<typeof writingDoor>,
+  mark: Mark,
+  entry: BrainEntry,
+  object: MemoryObject,
+  adds: boolean,
+): Promise<void> {
+  door.state.written = false;
+  let warnings: string[] | undefined;
   try {
-    await inTime(
-      client.remember(
+    ({ warnings } = await inTime(
+      door.client.remember(
         { organisationId: mark.ref.organisationId },
         {
-          ...said,
+          ...saidBy(entry),
           object,
-          ...(follower.addsReadersBecause
-            ? {}
-            : { readersMode: "replace" as const }),
+          ...(adds ? {} : { readersMode: "replace" as const }),
         },
+      ),
+    ));
+  } catch (error) {
+    if (door.state.stopped !== null) throw door.state.stopped;
+    throw failureOf(
+      "write",
+      error,
+      mark,
+      entry.sourceRef,
+      mayStillArrive(door.state.written, error),
+    );
+  }
+  const open = adds ? null : notDone(warnings, mark, entry.sourceRef);
+  if (open !== null) throw open;
+}
+
+/** The reason a deletion names when the mark carries none that holds for it (24z.23). */
+const PLAIN: ForgetWhy = { reason: "source_forbids" };
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/**
+ * The word of the mark, checked against the thing as it is now. `owner_deleted`
+ * names who deleted: the person of the write while this process knows him, else
+ * whoever put the thing, or what it lies in, into the trash. A mark keeps no
+ * person. `leaver_private` is only for what is gone for certain.
+ */
+async function whyForget(mark: Mark, deciders?: Deciders): Promise<ForgetWhy> {
+  const word = mark.reason;
+  if (word !== "owner_deleted" && word !== "leaver_private")
+    return isForgetReason(word) && word !== "retention"
+      ? { reason: word }
+      : PLAIN;
+  // `undefined` = nobody can tell whether the thing is still there.
+  const loaded = Object.hasOwn(accessRegistry.types, mark.ref.type)
+    ? await withAccessTx((sql) =>
+        loadThing(sql, accessRegistry, mark.ref),
+      ).catch(() => undefined)
+    : undefined;
+  if (word === "leaver_private")
+    return loaded === null ? { reason: word } : PLAIN;
+  if (loaded && !loaded.thing.deletedAt && !loaded.parent?.deletedAt)
+    return PLAIN;
+  const by =
+    deciders?.get(keyOf(mark.ref)) ??
+    loaded?.thing.deletedBy ??
+    loaded?.parent?.deletedBy;
+  return by && UUID.test(by)
+    ? { reason: word, decidedByUserId: by }
+    : PLAIN;
+}
+
+/** What the answer to a deletion says is still there. Only a 200 gets here. */
+function notErased(
+  result: ForgetResult,
+  why: ForgetWhy,
+  address: string,
+): Failure | null {
+  if (result.warnings?.includes("WAITING_FOR_PLATFORM")) {
+    const waiting = new Failure(
+      "forget",
+      "WAITING_FOR_PLATFORM",
+      HOUR_MS,
+      false,
+      address,
+    );
+    waiting.oneThing = true;
+    return waiting;
+  }
+  // To the trash of the person, or only his access ends: kept is what was asked.
+  const erased =
+    why.reason === "owner_deleted"
+      ? (result.warnings ?? []).every(
+          (warning) =>
+            warning === "NOT_ALLOWED_TO_DELETE" ||
+            warning === "finished_after_switch",
+        )
+      : isForgotten(result);
+  return erased
+    ? null
+    : new Failure("forget", "KEPT", PARKED_FOR_MS, true, address);
+}
+
+/** A deletion: it names its reason and ends only with an answer. */
+async function erase(
+  client: BrainClient,
+  mark: Mark,
+  sourceRef: string,
+  why: ForgetWhy,
+): Promise<Failure | null> {
+  try {
+    const result = await inTime(
+      client.forget(
+        { organisationId: mark.ref.organisationId },
+        { sourceRef, ...why },
+      ),
+    );
+    return notErased(result, why, sourceRef);
+  } catch (error) {
+    throw failureOf("forget", error, mark, sourceRef);
+  }
+}
+
+/**
+ * The circle of one address gets smaller, or stays: never a deletion (24z.23 a).
+ * The client forgets without a reason and writes the whole new circle.
+ */
+async function narrow(
+  door: ReturnType<typeof writingDoor>,
+  mark: Mark,
+  entry: BrainEntry,
+  object: MemoryObject,
+  unsent: () => Promise<void>,
+): Promise<void> {
+  const address = entry.sourceRef;
+  door.state.written = false;
+  let result: NarrowResult;
+  try {
+    result = await inTime(
+      door.client.narrow(
+        { organisationId: mark.ref.organisationId },
+        { ...saidBy(entry), object },
       ),
     );
   } catch (error) {
-    const answered =
-      isBrainClientError(error) &&
-      !["UNREACHABLE", "BAD_RESPONSE"].includes(error.code);
-    throw failureOf("write", error, mark, entry.sourceRef, sent && !answered);
+    // Nothing was sent, or nobody answered in time. What cannot be written takes the old entry away.
+    if (isBrainClientError(error) && error.code === "VALIDATION")
+      await unsent();
+    throw failureOf(
+      "write",
+      error,
+      mark,
+      address,
+      mayStillArrive(door.state.written, error),
+    );
   }
+  if (door.state.stopped !== null) throw door.state.stopped;
+  if (result.error !== null) {
+    const failure = failureOf(
+      result.forgotten === null ? "forget" : "write",
+      result.error,
+      mark,
+      address,
+      mayStillArrive(door.state.written, result.error),
+    );
+    if (result.state === "taken_away") failure.narrowState = "taken_away";
+    throw failure;
+  }
+  if (result.state === "narrowed") return;
+  const open = notDone(result.warnings, mark, address);
+  if (open !== null) throw open;
+  // An answer the client could not read.
+  const unread = new Failure("write", "UNCONFIRMED", HOUR_MS, false, address);
+  unread.oneThing = true;
+  throw unread;
 }
 
 /** Where the thing belongs right now. `null` = nowhere: it is gone, hidden, or nobody's. */
@@ -411,7 +664,11 @@ async function whatToWrite(
   });
 }
 
-async function workOn(marks: Marks, mark: Mark): Promise<void> {
+async function workOn(
+  marks: Marks,
+  mark: Mark,
+  deciders?: Deciders,
+): Promise<void> {
   const follower: BrainFollower | undefined = brainFollowers[mark.ref.type];
   const config = brainConfigState();
   const client = config.state === "ok" ? brain() : null;
@@ -433,27 +690,52 @@ async function workOn(marks: Marks, mark: Mark): Promise<void> {
             throw failureOf("read", error, mark, null);
           },
         );
-  for (const sourceRef of new Set([...mark.sourceRefs, ...today])) {
-    await holds();
-    try {
-      await inTime(
-        client.forget(
-          { organisationId: mark.ref.organisationId },
-          { sourceRef, reason: "source_forbids" },
-        ),
-      );
-    } catch (error) {
-      throw failureOf("forget", error, mark, sourceRef);
-    }
-  }
 
+  // Read first: what is written again is narrowed, only the rest is deleted. A
+  // read that fails deletes everything all the same, and then says so.
+  let unread: Failure | null = null;
   const now = await whatToWrite(mark, follower).catch((error: unknown) => {
-    throw failureOf("read", error, mark, null);
+    unread = failureOf("read", error, mark, null);
+    return null;
   });
-  if (now === null || follower === undefined) return;
-  for (const entry of now.entries) {
+  const adds = follower?.addsReadersBecause !== undefined;
+  const byAddress = new Map<string, BrainEntry[]>();
+  if (now !== null && !adds)
+    for (const entry of now.entries)
+      byAddress.set(entry.sourceRef, [
+        ...(byAddress.get(entry.sourceRef) ?? []),
+        entry,
+      ]);
+
+  const gone = [...new Set([...mark.sourceRefs, ...today])].filter(
+    (sourceRef) => !byAddress.has(sourceRef),
+  );
+  const why = await whyForget(mark, deciders);
+  let kept: Failure | null = null;
+  for (const sourceRef of gone) {
     await holds();
-    await write(config.baseUrl, mark, entry, now.object, follower);
+    const open = await erase(client, mark, sourceRef, why);
+    kept ??= open;
+  }
+  // A kept entry holds every later write of this thing, also the narrowing one.
+  if (kept !== null) throw kept;
+  if (unread !== null) throw unread;
+  if (now === null) return;
+
+  const door = writingDoor(config.baseUrl, holds);
+  if (adds) {
+    for (const entry of now.entries)
+      await write(door, mark, entry, now.object, true);
+    return;
+  }
+  for (const [sourceRef, [first, ...more]] of byAddress) {
+    await narrow(door, mark, first, now.object, async () => {
+      await holds();
+      const open = await erase(client, mark, sourceRef, why);
+      if (open !== null) throw open;
+    });
+    for (const entry of more)
+      await write(door, mark, entry, now.object, false);
   }
 }
 
@@ -466,12 +748,16 @@ function report({ ref }: Mark, { step, code, address }: Failure): void {
 
 type End = "done" | "gone" | Failure;
 
-async function handle(marks: Marks, first: Mark): Promise<End> {
+async function handle(
+  marks: Marks,
+  first: Mark,
+  deciders?: Deciders,
+): Promise<End> {
   let mark: Mark | null = first;
   // A thing somebody changes all the time goes back into the queue in between.
   for (let round = 0; mark !== null && round < 5; round += 1) {
     try {
-      await workOn(marks, mark);
+      await workOn(marks, mark, deciders);
       if (await marks.finish(mark)) return "done";
     } catch (error) {
       if (error instanceof Failure) {
@@ -513,6 +799,8 @@ export async function followMarks(
     now?: Date;
     /** No new mark after this; the one in hand comes to its end. */
     signal?: AbortSignal;
+    /** Who deleted, known right after the write (brain-marks.ts). */
+    deciders?: Deciders;
   } = {},
 ): Promise<FollowOutcome> {
   const organisationId = options.organisationId?.toLowerCase() ?? null;
@@ -532,13 +820,13 @@ export async function followMarks(
       ...tired,
     ]);
     if (mark === null) break;
-    const end = await handle(marks, mark);
+    const end = await handle(marks, mark, options.deciders);
     if (end === "done") {
       count.done += 1;
       failures.delete(mark.ref.organisationId);
       inARow = 0;
     } else if (end !== "gone") {
-      count.failed += 1;
+      if (!end.quiet) count.failed += 1;
       if (!ofOneThing(end))
         failures.set(
           mark.ref.organisationId,

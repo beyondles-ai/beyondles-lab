@@ -305,6 +305,8 @@ model BrainMark {
   leaseToken     String?   @map("lease_token") @db.Uuid
   leasedUntil    DateTime? @map("leased_until") @db.Timestamptz(6)
   parkedReason   String?   @map("parked_reason")
+  forgetReason   String    @default("source_forbids") @map("forget_reason")
+  narrowState    String?   @map("narrow_state")
 
   @@id([organisationId, objectType, objectId])
   @@index([nextTryAt], map: "brain_marks_due_idx")
