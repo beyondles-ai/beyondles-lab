@@ -250,6 +250,60 @@ describe("what the check finds", () => {
     ).toHaveLength(1);
   });
 
+  describe("what asks for its own later work", () => {
+    // As in the template: the registry holds the hooks, and after the commit they start the runner that asks.
+    const RUNNER = {
+      "src/lib/access/registry.ts":
+        'import { memoryHooks } from "@/lib/access/hooks";\nexport const accessRegistry = { types: { booking: { hooks: memoryHooks } } };',
+      "src/lib/access/hooks.ts":
+        'import { brainHooks } from "@/lib/access/brain-marks";\nexport const memoryHooks = brainHooks({});',
+      "src/lib/access/brain-marks.ts":
+        'export async function followSoon(id) { const { followMarks } = await import("@/lib/access/brain-follow"); await followMarks(id); }\nexport function brainHooks() { return { onPurge: (id) => followSoon(id) }; }',
+      "src/lib/access/brain-follow.ts":
+        'import { writesClosed } from "@/lib/access/maintenance";\nexport async function followMarks(id) { if (await writesClosed(id)) return; }',
+    };
+    const usesRegistry =
+      'import { accessRegistry } from "@/lib/access/registry";\n';
+
+    it.each([
+      [
+        "the registry",
+        `${usesRegistry}export async function book(who) { await writeAccess(accessRegistry, who); }`,
+      ],
+      [
+        "the hooks",
+        'import { memoryHooks } from "@/lib/access/hooks";\nexport async function book(who) { await save(who); await memoryHooks.onPurge(who); }',
+      ],
+      [
+        "the run after the commit",
+        'import { followSoon } from "@/lib/access/brain-marks";\nexport async function book(who) { await save(who); await followSoon(who); }',
+      ],
+    ])("is no guard of a function that uses %s", (_, text) => {
+      expect(lab({ ...RUNNER, [SERVICE]: text })).toEqual([
+        expect.stringMatching(/^\(pause\) book writes/),
+      ]);
+    });
+
+    it("does not hide the guard of a function that asks itself", () => {
+      expect(
+        lab({
+          ...RUNNER,
+          [SERVICE]: `${GUARD}${usesRegistry}export async function book(who) { await assertWritesOpen(who); await writeAccess(accessRegistry, who); }`,
+        }),
+      ).toEqual([]);
+    });
+
+    it("is the guard of a door that only starts the runner", () => {
+      expect(
+        lab({
+          ...RUNNER,
+          "src/app/api/worker/follow/route.ts":
+            'import { followMarks } from "@/lib/access/brain-follow";\nexport async function POST(request) { return followMarks(request); }',
+        }),
+      ).toEqual([]);
+    });
+  });
+
   it("the guard may stand in every door instead of the service, and then in every one", () => {
     const action =
       '"use server";\nimport { pausedCode } from "@/lib/access/action-guard";\nimport { book } from "@/server/services/bookings";\nexport async function bookAction(form) { if (await pausedCode(form)) return; await book(form); }';
