@@ -37,12 +37,7 @@ import SettingsPage from "@/app/(app)/settings/page";
 import PublicNotePage from "@/app/p/[id]/page";
 
 import type { Actor, Cast, LeakWorld, ThingRef } from "../access-kit";
-import {
-  COMPANY_KEY_ID,
-  ORG1,
-  ORG2,
-  PERSONAL_KEY_ID,
-} from "../access-kit/actors";
+import { ORG1, ORG2 } from "../access-kit/actors";
 import { APP } from "../db/access-world";
 import { ACCESS_TABLES } from "../db/seed";
 import { signToken } from "../support/on-behalf";
@@ -65,14 +60,14 @@ export interface Reply {
 }
 
 /**
- * The kit reads the scopes from the manifest. The key form offers `ALL_SCOPES`, and
- * a door may open for one that no function names (contract 24z.14 c). So whoever
- * may do everything carries both here.
+ * The keys of the cast carry every word of the key form already (`keyScopes`, see
+ * `key-form.ts`). The kit widens keys only, and reads the scopes of a token from
+ * the manifest: a token that may do everything gets the words of the form here
+ * (contract 24z.14 c).
  */
-const withKeyForm = (scopes: readonly string[]): string[] => [
+const withTokenForm = (scopes: readonly string[]): string[] => [
   ...new Set([...scopes, ...ALL_SCOPES]),
 ];
-const MAY_DO_EVERYTHING = [PERSONAL_KEY_ID, COMPANY_KEY_ID];
 
 /** One call for the record of the suite's own checks. */
 export interface Call extends Reply {
@@ -198,7 +193,7 @@ export function labWorld(url: string, machines: "rest" | "mcp"): LabWorld {
     const { typ, cp, org, sub, agt, via, cap, owner, reach, thing } =
       signIn.claims;
     // The kit gives a token every scope or none.
-    const scp = signIn.claims.scp && withKeyForm(signIn.claims.scp);
+    const scp = signIn.claims.scp && withTokenForm(signIn.claims.scp);
     if (scp !== undefined) tokenScopes.add(scp.join(" "));
     // Who starts a chat or a run always says which one it is.
     const run = via === undefined && cap === undefined ? undefined : "leak-run";
@@ -455,7 +450,7 @@ export function labWorld(url: string, machines: "rest" | "mcp"): LabWorld {
             organisationId,
             by,
             kind,
-            MAY_DO_EVERYTHING.includes(id) ? withKeyForm(scopes) : scopes,
+            scopes,
           ],
         );
       }

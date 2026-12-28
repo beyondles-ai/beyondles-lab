@@ -12,6 +12,7 @@ import {
 import { intlServer } from "../support/render-page";
 import { setWorldEnv } from "../db/access-world";
 import { testDatabaseUrl } from "../db/database-url";
+import { KEY_SCOPES } from "./key-form";
 import type { Leak } from "../access-kit";
 import type { Call, LabWorld } from "./world";
 
@@ -105,7 +106,11 @@ const words = [
     ),
   ]),
 ].sort();
-const scopes = { allScopes: words, readScopes: ["read"] };
+const scopes = {
+  allScopes: words,
+  readScopes: ["read"],
+  keyScopes: KEY_SCOPES,
+};
 const cast = leakCast(scopes);
 const actors = leakActors({
   ...scopes,
@@ -138,6 +143,7 @@ describe.skipIf(!url)("nobody learns of a thing he may not see", () => {
         registry: accessRegistry,
         rule: rule as never,
         world,
+        keyScopes: KEY_SCOPES,
         exclusions: ACCESS_EXCLUSIONS,
         fallback: SCOPE_FALLBACK,
         labPrincipals: labPrincipals as never,

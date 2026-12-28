@@ -11,6 +11,7 @@ import {
 import { intlServer } from "../support/render-page";
 import { setWorldEnv } from "../db/access-world";
 import { testDatabaseUrl } from "../db/database-url";
+import { KEY_SCOPES } from "./key-form";
 import type { LabWorld } from "./world";
 
 /**
@@ -109,6 +110,7 @@ describe.skipIf(!url)("a Lab without any listed type", () => {
         registry: accessRegistry,
         rule: rule as never,
         world: change(world),
+        keyScopes: KEY_SCOPES,
         labPrincipals: labPrincipals as never,
         adminLikeGroups: ADMIN_LIKE_GROUPS,
         log: (line) => void said.push(line),
