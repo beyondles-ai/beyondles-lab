@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { SqlExecutor } from "@/lib/platform-client/core/access-list";
+import type {
+  AccessRegistry,
+  SqlExecutor,
+} from "@/lib/platform-client/core/access-list";
 
 vi.mock("server-only", () => ({}));
 
@@ -54,6 +57,7 @@ vi.mock("@/server/access/health", () => ({
   recordKeysDrift: async (count: number) => void h.drift.push(count),
 }));
 
+import { asksBeforeOutside } from "@/lib/access/jobs-wait";
 import { accessRegistry } from "@/lib/access/registry";
 import { accessReconcileJob } from "@/server/jobs/access-reconcile";
 
@@ -62,6 +66,42 @@ beforeEach(() => {
   h.statements = [];
   h.onStatement = () => [];
   h.drift = [];
+});
+
+describe("an erasing with a step outside", () => {
+  const ref = (id: string) => ({ type: "note", id, organisationId: ORG });
+  const withOutside = (ran: string[]): AccessRegistry => ({
+    ...accessRegistry,
+    types: {
+      ...accessRegistry.types,
+      note: {
+        ...accessRegistry.types.note,
+        outsideErase: {
+          begin: async () => undefined,
+          run: async ({ id }) => {
+            ran.push(id);
+            // The first part takes its time, and the writes close.
+            if (id === "n1") h.closed.add(ORG);
+            return "done";
+          },
+        },
+      },
+    },
+  });
+
+  it("every part asks before it starts: the next one is not touched, and comes later", async () => {
+    const ran: string[] = [];
+    const { outsideErase } = asksBeforeOutside(withOutside(ran)).types.note;
+    expect(await outsideErase?.run(ref("n1"))).toBe("done");
+    expect(await outsideErase?.run(ref("n2"))).toEqual({ later: "PAUSED" });
+    expect(ran).toEqual(["n1"]);
+    h.closed.clear();
+    expect(await outsideErase?.run(ref("n2"))).toBe("done");
+  });
+
+  it("without such a type the registry stays the same object", () => {
+    expect(asksBeforeOutside(accessRegistry)).toBe(accessRegistry);
+  });
 });
 
 describe("access-reconcile", () => {

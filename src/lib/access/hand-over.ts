@@ -3,7 +3,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 
 import { withAccessTx } from "@/lib/access/executor";
-import { endedByPause } from "@/lib/access/jobs-wait";
+import { asksBeforeOutside, endedByPause } from "@/lib/access/jobs-wait";
 import { assertWritesOpen } from "@/lib/access/maintenance";
 import { ofOrganisation, ownedBy } from "@/lib/access/owned-by";
 import {
@@ -613,7 +613,7 @@ export async function eraseOutsideFirst(
         if (!kept) {
           const result = await eraseThing({
             ...erasing(whose, id),
-            registry: accessRegistry,
+            registry: asksBeforeOutside(accessRegistry),
             products: answering(soleUses),
             waitMs: Math.min(left, ONE_OUTSIDE_MS),
             transaction: async (work) => {

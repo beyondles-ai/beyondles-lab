@@ -1,5 +1,5 @@
 import { withAccessTx } from "@/lib/access/executor";
-import { endedByPause } from "@/lib/access/jobs-wait";
+import { asksBeforeOutside, endedByPause } from "@/lib/access/jobs-wait";
 import { assertWritesOpen, writesClosed } from "@/lib/access/maintenance";
 import { accessRegistry } from "@/lib/access/registry";
 import {
@@ -45,7 +45,8 @@ async function organisationsWithDue(
  * `later` stands in the counts only when something is due and what lies outside
  * of the Lab is not gone yet (`outsideErase`): it is asked again the next night.
  * An organisation whose writes are closed waits for the next night, also when
- * they close while this job is at work: every transaction asks again.
+ * they close while this job is at work: every transaction and every step outside
+ * asks again.
  *
  * It takes tables and columns from the registry, so it is the same in every Lab.
  */
@@ -68,7 +69,7 @@ export async function accessPurgeJob(
           await assertWritesOpen(organisationId);
           return withAccessTx((sql) => work(sql));
         },
-        registry,
+        registry: asksBeforeOutside(registry),
         organisationId,
         now,
         log: accessLog,

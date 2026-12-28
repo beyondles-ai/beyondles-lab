@@ -2,6 +2,10 @@ import "server-only";
 
 import { writesClosed } from "@/lib/access/maintenance";
 import { db } from "@/lib/db";
+import type {
+  AccessRegistry,
+  OutsideErase,
+} from "@/lib/platform-client/core/access-list";
 import { ServiceError } from "@/lib/service-errors";
 
 /**
@@ -76,6 +80,36 @@ export async function jobMayRun(organisationId: string): Promise<boolean> {
 /** Did this run end because the writes were closed meanwhile (`assertWritesOpen`)? */
 export function endedByPause(error: unknown): boolean {
   return error instanceof ServiceError && error.code === "maintenance";
+}
+
+/**
+ * For an erasing with a step outside (`outsideErase`): each `run` may take a
+ * minute, and the package takes one after the other. So every one asks before it
+ * starts; closed, the answer is "later", the thing stays in the trash and the
+ * next run comes back for it. Call it when the erasing starts, not once at the
+ * top of a module: it reads the types as they are then.
+ */
+export function asksBeforeOutside(registry: AccessRegistry): AccessRegistry {
+  const types = Object.entries(registry.types);
+  if (types.every(([, { outsideErase }]) => outsideErase === undefined))
+    return registry;
+  return {
+    ...registry,
+    types: Object.fromEntries(
+      types.map(([name, type]) => {
+        const { outsideErase } = type;
+        if (outsideErase === undefined) return [name, type];
+        const asking: OutsideErase = {
+          begin: (tx, ref) => outsideErase.begin(tx, ref),
+          run: async (ref) =>
+            (await jobMayRun(ref.organisationId))
+              ? outsideErase.run(ref)
+              : { later: "PAUSED" },
+        };
+        return [name, { ...type, outsideErase: asking }];
+      }),
+    ),
+  };
 }
 
 /**
