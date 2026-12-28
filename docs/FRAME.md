@@ -799,8 +799,8 @@ the parity test fails the build when it is not.
   that does not ask. The few exceptions stand in the Lab-owned
   `src/server/pause-open-doors.ts`. The same test holds
   `src/server/access/routes.ts` to its guard: each set of the shared handlers
-  passes `guarded`, and each proof, the transactions and the platform client their
-  wrappers from `src/server/access/maintenance.ts`. Only two writes never ask, and
+  passes `guarded`, and each proof, the transactions, the platform client and the
+  start of the deliverer (`onChanged`) their wrappers from `src/server/access/maintenance.ts`. Only two writes never ask, and
   no Lab adds a third (`PAUSE_EXCEPTIONS`, `tests/unit/pause-exceptions.test.ts`):
   the mirror row of the organisation and the last use of a key.
   **Mail links in the pause** (contract 24z.20 d): the door of a stop link and
