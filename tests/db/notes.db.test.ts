@@ -14,6 +14,8 @@ import {
 
 vi.mock("server-only", () => ({}));
 
+import type { ThingHooks } from "@/lib/platform-client/core/access-list";
+
 import { testDatabaseUrl } from "./database-url";
 import { actorOf, companyKeyActor, seedThing, type Who } from "./actors";
 import { dropOrg, seedOrg, type SeededOrg } from "./seed";
@@ -505,8 +507,9 @@ describe.skipIf(!url)("the notes functions on the access lists", () => {
           managedBy: org.place,
           createdAt: old,
         });
-      const hooks = accessRegistry.types.note.hooks!;
-      const real = hooks.onPurge!;
+      // The notes have every hook; the type of the package leaves each one open.
+      const hooks = accessRegistry.types.note.hooks as Required<ThingHooks>;
+      const real = hooks.onPurge;
       vi.spyOn(hooks, "onPurge").mockImplementationOnce(async (...input) => {
         await closeWrites(org.id, { wait: async () => undefined });
         return real(...input);
