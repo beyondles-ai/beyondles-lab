@@ -318,7 +318,7 @@ const FORGET_CONCURRENCY = 8;
  * caller's retry covers them. Without this, 10 000 expired notes against a
  * Brain that hangs would hold the worker for hours (10 s per call).
  */
-const EDGE_FAILURES: readonly ForgetFailureCode[] = [
+export const EDGE_FAILURES: readonly ForgetFailureCode[] = [
   "UNREACHABLE",
   "RATE_LIMITED",
   "UNAUTHORIZED",

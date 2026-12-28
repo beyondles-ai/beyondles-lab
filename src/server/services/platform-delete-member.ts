@@ -14,6 +14,7 @@ import {
   settleInBatches,
   type Settled,
 } from "@/lib/access/hand-over";
+import { endedByPause, jobMayRun } from "@/lib/access/jobs-wait";
 import { assertWritesOpen, writesClosed } from "@/lib/access/maintenance";
 import { ownedBy } from "@/lib/access/owned-by";
 import { accessRegistry, type AccessType } from "@/lib/access/registry";
@@ -31,7 +32,7 @@ import {
   type SystemCaller,
   type ThingRef,
 } from "@/lib/platform-client/core/access-list";
-import { forgetMemory, forgetMemoryMany, type ForgetManyOutcome, type ForgetWhy } from "@/lib/platform/memory";
+import { EDGE_FAILURES, forgetMemory, forgetMemoryMany, type ForgetManyOutcome, type ForgetWhy } from "@/lib/platform/memory";
 import { revokeCompanyKeysMadeBy } from "@/server/access/keys-without-maker";
 import { accessLog, pendingSources } from "@/server/access/sources";
 import { brainDeletionItem, type DeletionItem } from "@/server/services/platform-delete";
@@ -667,21 +668,43 @@ async function settleManyFirst(scope: PersonScope, until: number, veryMany: bool
   ];
 }
 
-/** So many starts of addresses are asked for at the same time. */
-const PREFIXES_AT_ONCE = 8;
+/** So many addresses, or starts of addresses, are asked for at the same time. */
+const FORGET_AT_ONCE = 8;
 
-/** Single addresses, then everything under the starts of addresses. After the first failure the rest waits for the next run. */
+/**
+ * Single addresses, then everything under the starts of addresses. When The Brain
+ * itself is not to be reached, or an address failed before the starts, the rest
+ * waits for the next run. Thousands of addresses take minutes, so every group asks
+ * whether the writes are open. `paused`: they are closed, and the rest was not
+ * sent. The next run asks for all of them once more, which changes nothing.
+ */
 async function forgetAll(
   organisationId: string,
   addresses: readonly string[],
   prefixes: readonly string[],
   why: ForgetWhy,
-): Promise<ForgetManyOutcome> {
-  const outcome = await forgetMemoryMany(organisationId, addresses, why);
-  for (let at = 0; at < prefixes.length; at += PREFIXES_AT_ONCE) {
+): Promise<ForgetManyOutcome & { paused: boolean }> {
+  const outcome: ForgetManyOutcome & { paused: boolean } = {
+    deleted: 0,
+    failed: [],
+    refused: [],
+    notConfigured: null,
+    paused: false,
+  };
+  for (let at = 0; at < addresses.length; at += FORGET_AT_ONCE) {
+    if (outcome.notConfigured !== null || outcome.failed.some(({ code }) => EDGE_FAILURES.includes(code))) break;
+    if (!(await jobMayRun(organisationId))) return { ...outcome, paused: true };
+    const group = await forgetMemoryMany(organisationId, addresses.slice(at, at + FORGET_AT_ONCE), why);
+    outcome.deleted += group.deleted;
+    outcome.failed.push(...group.failed);
+    outcome.refused.push(...group.refused);
+    outcome.notConfigured = group.notConfigured;
+  }
+  for (let at = 0; at < prefixes.length; at += FORGET_AT_ONCE) {
     if (outcome.failed.length > 0 || outcome.notConfigured !== null) break;
+    if (!(await jobMayRun(organisationId))) return { ...outcome, paused: true };
     await Promise.all(
-      prefixes.slice(at, at + PREFIXES_AT_ONCE).map(async (sourceRefPrefix) => {
+      prefixes.slice(at, at + FORGET_AT_ONCE).map(async (sourceRefPrefix) => {
         const one = await forgetMemory(organisationId, { sourceRefPrefix }, why);
         if (one.status === "forgotten") outcome.deleted += one.deleted;
         else if (one.status === "not_configured") outcome.notConfigured = one.detail;
@@ -706,8 +729,11 @@ async function forgetAll(
  * Not configured is "nothing there" only for types that never wrote (`neverWrote`,
  * src/lib/access/hooks.ts). For every other one a setting got lost and nobody can
  * forget, also when the Lab writes no more: then the item is failed.
+ *
+ * `paused`: the writes closed on the way, so not every address was asked for and
+ * the run must not go on, also if they open again a moment later.
  */
-async function erasePersonalFiles(scope: PersonScope): Promise<DeletionItem[]> {
+async function erasePersonalFiles(scope: PersonScope): Promise<{ items: DeletionItem[]; paused: boolean }> {
   const items: DeletionItem[] = [];
   const sql = fromPrisma(db);
   for (const { type, refs } of await goingWithThePerson(sql, scope)) {
@@ -735,6 +761,11 @@ async function erasePersonalFiles(scope: PersonScope): Promise<DeletionItem[]> {
     // holds what has to stay and goes to the successor (contract 24z.3), which is not known here yet.
     // For a Lab job both words erase the same, and the mark writes a kept thing again.
     const outcome = await forgetAll(scope.organisationId, [...addresses], [...prefixes], { reason: "source_forbids" });
+    if (outcome.paused) {
+      if (outcome.deleted > 0)
+        items.push(brainDeletionItem(`${target} in part`, { status: "forgotten", deleted: outcome.deleted }));
+      return { items, paused: true };
+    }
     if (outcome.failed.length > 0)
       items.push(brainDeletionItem(target, { status: "failed", code: outcome.failed[0].code, detail: "" }));
     else if (outcome.notConfigured !== null && mayLieThere)
@@ -745,7 +776,7 @@ async function erasePersonalFiles(scope: PersonScope): Promise<DeletionItem[]> {
       items.push(brainDeletionItem(target, { status: "refused", code: outcome.refused[0].code, detail: "" }));
     else items.push(brainDeletionItem(target, { status: "forgotten", deleted: outcome.deleted }));
   }
-  return items;
+  return { items, paused: false };
 }
 
 /** Which of these things have a row, by `keyOf`. */
@@ -882,6 +913,8 @@ async function leaveToTheNight({ organisationId, userId }: PersonScope): Promise
           without = true;
           continue;
         }
+        // The other products were asked in between.
+        await assertWritesOpen(organisationId);
         const dated = await db.$transaction((tx) => eraseByNight(fromPrisma(tx), accessRegistry, { ref, userId }), {
           maxWait: 10_000,
           timeout: 30_000,
@@ -1016,7 +1049,9 @@ export async function deletePerson(
   const PAUSED = "changes are paused while the organisation moves to the access lists";
   if (await writesClosed(scope.organisationId)) return stopped(PAUSED);
 
-  files = await erasePersonalFiles(scope);
+  const personal = await erasePersonalFiles(scope);
+  files = personal.items;
+  if (personal.paused) return stopped(PAUSED);
   if (files.some((item) => item.outcome === "failed")) return result(files);
   // That step can take long, so the question is asked again.
   if (await writesClosed(scope.organisationId)) return stopped(PAUSED);
@@ -1069,12 +1104,15 @@ export async function deletePerson(
           }
         }
         await sayWhatWent(sql, marked, going.before);
+        // This can take more than a minute. Closed meanwhile, all of it rolls back.
+        await assertWritesOpen(scope.organisationId);
         return lines;
       },
       // Prisma's default is 5 s; the platform allows 120 s.
       { maxWait: 10_000, timeout: 100_000 },
     );
   } catch (error) {
+    if (endedByPause(error)) return stopped(PAUSED);
     console.error("[platform/delete-member] transaction failed:", error);
     // By its name: only then the message is made of codes.
     const account = error instanceof Error && error.name === "PrivateAccountError";

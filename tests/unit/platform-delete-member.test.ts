@@ -44,6 +44,7 @@ vi.mock("@/lib/db", () => ({ db: h.dbMock }));
 vi.mock("@/lib/access/hand-over", () => ({ handOver: h.handOver, eraseNeverShared: h.erase, neverShared: h.neverShared }));
 
 import { DELETE } from "@/app/api/platform/member/route";
+import { forgetMaintenance } from "@/lib/access/maintenance";
 import { resetBrainClientForTests } from "@/lib/platform/memory";
 import {
   ADDRESS_EXECUTORS,
@@ -310,6 +311,69 @@ describe("deletePerson and the memory door", () => {
     expect(out.ok).toBe(true);
     expect(erase).toHaveBeenCalledTimes(2);
     expect(out.items.at(-1)).toMatchObject({ store: "brain", outcome: "skipped", detail: expect.stringMatching(/BRAIN_API_URL/) });
+  });
+
+  describe("the writes close while it is at work", () => {
+    const migration = h.dbMock.accessMigration as { findUnique: ReturnType<typeof vi.fn> };
+    const PAUSED = "changes are paused while the organisation moves to the access lists";
+    const close = () => {
+      migration.findUnique.mockResolvedValue({ report: { finalRun: {} } });
+      forgetMaintenance();
+    };
+    const open = () => {
+      migration.findUnique.mockResolvedValue(null);
+      forgetMaintenance();
+    };
+    beforeEach(open);
+    afterEach(open);
+
+    it("while The Brain forgets: the group under way is the last, nothing here is touched, and the next run asks for all", async () => {
+      const ids = Array.from({ length: 20 }, (_, i) => `n${i}`);
+      neverShared.mockImplementation(async (_sql, { type }) => (type === "note" ? ids : []));
+      let pausing = true;
+      const forgets = network(() => {
+        if (pausing) close();
+        return ok({ deleted: 1 });
+      });
+      const out = await deletePerson(ORG, USER, TO, RUN);
+      expect(forgets).toHaveLength(8);
+      expect(transaction).not.toHaveBeenCalled();
+      expect(out.ok).toBe(false);
+      expect(out.items).toEqual([
+        expect.objectContaining({
+          store: "postgres",
+          outcome: "failed",
+          detail: `${PAUSED}, The Brain has already forgotten what it held of his private things (memory note:* (private notes) in part)`,
+        }),
+      ]);
+
+      pausing = false;
+      open();
+      expect((await deletePerson(ORG, USER, TO, RUN)).ok).toBe(true);
+      expect(new Set(forgets.slice(8).map((f) => f.body.sourceRef)).size).toBe(20);
+    });
+
+    it("while the rows are erased: the transaction rolls back and the answer says that it waits", async () => {
+      neverShared.mockResolvedValue([]);
+      let commits = 0;
+      transaction.mockImplementation(async (fn) => {
+        const done = await fn(h.dbMock);
+        commits += 1;
+        return done;
+      });
+      apiKey.updateMany.mockImplementationOnce(async () => {
+        close();
+        return { count: 1 };
+      });
+      const out = await deletePerson(ORG, USER, TO, RUN);
+      expect(commits).toBe(0);
+      expect(out.items).toEqual([
+        expect.objectContaining({ outcome: "failed", detail: `${PAUSED}, nothing was erased` }),
+      ]);
+      open();
+      expect((await deletePerson(ORG, USER, TO, RUN)).ok).toBe(true);
+      expect(commits).toBe(1);
+    });
   });
 
   it("sends nothing to The Brain when the person has no private note", async () => {
