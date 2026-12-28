@@ -173,6 +173,17 @@ the registry; nothing has to be set.
   ended by `assertWritesOpen`, it goes back into the queue for 2 minutes with
   all its tries. A wait is no try in the Lab's own rows.
 - The transaction that saves asks `assertWritesOpen` again.
+- A long run asks per unit, not once at its start: one mark of The Brain, one
+  batch of `access-reconcile`, `access-purge` and `expire-notes`, one group of
+  addresses in the deletion of a person. Closed meanwhile, it stops between two
+  units, says `waiting` and is no failure; the next run goes on.
+- An erasing with a step outside hands `asksBeforeOutside(registry)` to the
+  package, so each part asks before it starts.
+- A transaction that may take longer than a few seconds asks once more as its
+  last statement, and rolls back.
+- An access route that writes asks before each of its transactions
+  (`assertStillOpen`). It may answer 503 although its first save stands; asking
+  again finds it done.
 - `putBack` must use a key the running job does not block: never the pg-boss
   policy `exclusive`, never `singletonSeconds`. Else the job is lost.
 - A job that sends a mail or pays for a call commits "is being sent" BEFORE the
