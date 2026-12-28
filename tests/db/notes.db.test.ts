@@ -29,6 +29,7 @@ if (url) process.env.DATABASE_URL = url;
 const { db } = await import("@/lib/db");
 const { __setAuditWriterForTests } = await import("@/lib/audit");
 const { accessRegistry } = await import("@/lib/access/registry");
+const { accessPlatform } = await import("@/lib/access/platform");
 const { forgetMaintenance, closeWrites, openWrites } =
   await import("@/lib/access/maintenance");
 const notes = await import("@/server/services/notes");
@@ -600,6 +601,36 @@ describe.skipIf(!url)("the notes functions on the access lists", () => {
         }),
       ).rejects.toMatchObject({ code: "forbidden" });
     });
+  });
+
+  it("makes no note when the writes close while the platform is asked about a capability", async () => {
+    const key = companyKeyActor(org.id);
+    const run = {
+      ...key,
+      caller: {
+        ...key.caller,
+        callerKind: "run",
+        reach: "org",
+        capabilityId: randomUUID(),
+      },
+    } as typeof key;
+    const asked = vi
+      .spyOn(accessPlatform(), "capabilityCircle")
+      .mockImplementationOnce(async () => {
+        await closeWrites(org.id, { wait: async () => {} });
+        return null;
+      });
+    try {
+      await expect(
+        notes.createNote(run, { title: "x", body: "" }),
+      ).rejects.toMatchObject({ code: "maintenance" });
+      expect(asked).toHaveBeenCalledTimes(1);
+      expect(await db.note.count({ where: { organisationId: org.id } })).toBe(
+        0,
+      );
+    } finally {
+      await openWrites(org.id);
+    }
   });
 
   it("refuses every write while the writes are closed, the same for a note nobody may know about, and reads go on", async () => {

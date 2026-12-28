@@ -141,6 +141,8 @@ export async function createNote(actor: Actor, input: NoteCreate): Promise<NoteV
   const ownership = await ownershipOfNew(caller, "note", { insideParent: false, companyWide: true });
   const container = containerOf(ownership.entries.map((entry) => entry.principal));
   assertSameContainer(input, container);
+  // For a capability the platform was asked who belongs to it, and that can take seconds.
+  await assertWritesOpen(organisationId);
   const row = await withAccessTx(async (sql, tx) => {
     const { id } = await tx.note.create({
       data: { organisationId, title: input.title, body: input.body, createdBy: ownership.createdBy },
