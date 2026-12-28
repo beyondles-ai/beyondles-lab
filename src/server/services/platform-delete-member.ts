@@ -22,11 +22,13 @@ import { LAB_KEY } from "@/lib/lab";
 import {
   askSoleUses,
   eraseByNight,
+  eraseThing,
   fromPrisma,
   hasOutsideErase,
   isUuid,
   personDeletion,
   type SqlExecutor,
+  type SystemCaller,
   type ThingRef,
 } from "@/lib/platform-client/core/access-list";
 import { forgetMemory, forgetMemoryMany, type ForgetManyOutcome, type ForgetWhy } from "@/lib/platform/memory";
@@ -793,11 +795,69 @@ async function sayWhatWent(sql: SqlExecutor, marked: readonly ThingRef[], before
 /** Refusals of the package that no later run of this door can end by itself. Codes of `hand-over.ts` and the package. */
 const ACCOUNT_STAYS = /\b(PRIVATE_ACCOUNT_\w+|CONTAINS_OTHER_OWNERS|RETENTION_MISSING|FACTS_MISSING)\b/;
 
+/** Carries the answer out of a transaction that is always taken back. */
+class Asked extends Error {
+  constructor(readonly answer: unknown) {
+    super("asked");
+  }
+}
+
+/**
+ * Does something in this outside account have to stay, above all data of
+ * outsiders? The nightly job does not ask that again: it erases what has a date.
+ * So the shared package is asked to erase now, in a transaction that is always
+ * taken back.
+ *
+ * It names "was shared once" first and would hide the rest behind it. So for the
+ * length of the question neither the account nor a part of it was ever shared.
+ * An account that lies in something else holds no parts, and nothing stays in it.
+ */
+async function holdsWhatStays(ref: ThingRef, userId: string): Promise<boolean> {
+  const inside = Object.values(accessRegistry.types).filter(({ parent }) => parent?.type === ref.type);
+  const { table, columns } = accessRegistry.types[ref.type as AccessType];
+  const caller: SystemCaller = { system: true, organisationId: ref.organisationId, service: "person-deletion" };
+  try {
+    await db.$transaction(
+      async (tx) => {
+        const sql = fromPrisma(tx);
+        await sql.query(`UPDATE "${table}" SET "${columns.firstSharedAt}" = NULL WHERE "${columns.id}"::text = $1 RETURNING 1`, [
+          ref.id,
+        ]);
+        for (const part of inside)
+          await sql.query(
+            `UPDATE "${part.table}" SET "${part.columns.firstSharedAt}" = NULL WHERE "${part.parent?.column}"::text = $1 RETURNING 1`,
+            [ref.id],
+          );
+        await eraseThing({
+          ref,
+          caller,
+          reason: "person-erased",
+          userId: userId.toLowerCase(),
+          registry: accessRegistry,
+          // Nobody is asked: another product that works with a part of it counts as a reason to stay.
+          products: null,
+          log: () => undefined,
+          transaction: async (work) => {
+            throw new Asked(await work(sql));
+          },
+        });
+      },
+      { maxWait: 10_000, timeout: 30_000 },
+    );
+  } catch (error) {
+    if (!(error instanceof Asked)) throw error;
+    const { answer } = error;
+    return typeof answer === "object" && answer !== null && "code" in answer && answer.code === "MUST_KEEP";
+  }
+  throw new Error("The package erased without asking first.");
+}
+
 /**
  * After a run that a private outside account of the person stopped: each of his
  * accounts gets the date from which the nightly job erases it (contract 24z.18 e).
  * Without one it would stay for ever. It is never handed over, and a date that is
- * there stays. In transactions of their own, because that of the deletion is
+ * there stays. One that holds what has to stay gets none: somebody has to look.
+ * In transactions of their own, because that of the deletion is
  * rolled back, and one for each, so that one that fails holds up no other.
  *
  * Answers what to say about it, with a day at most: no name, no id, no number.
@@ -818,6 +878,10 @@ async function leaveToTheNight({ organisationId, userId }: PersonScope): Promise
     for (const ref of await privateAccountsOf(fromPrisma(db), { organisationId, userId }))
       try {
         await assertWritesOpen(organisationId);
+        if (await holdsWhatStays(ref, userId)) {
+          without = true;
+          continue;
+        }
         const dated = await db.$transaction((tx) => eraseByNight(fromPrisma(tx), accessRegistry, { ref, userId }), {
           maxWait: 10_000,
           timeout: 30_000,

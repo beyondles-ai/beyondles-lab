@@ -313,6 +313,109 @@ describe.skipIf(!url)("a person is erased, and something has to wait", () => {
         expect(said).not.toContain(secret);
     });
 
+    describe("with data of outsiders in a part that names nobody", () => {
+      /** The part is the account itself: it has no owner of its own. */
+      const holding = async (seed: ThingSeed = {}) => {
+        const account = await mine(seed);
+        const part = await mine({
+          noteId: account,
+          ownerUserId: null,
+          inherits: true,
+        });
+        say([account], [part]);
+        return { account, part };
+      };
+
+      it("the deletion is refused, and no date is given or named", async () => {
+        const { account, part } = await holding();
+        for (let run = 0; run < 2; run += 1) {
+          const answer = await erase();
+          expect(answer.ok).toBe(false);
+          const said = answer.failures.join();
+          expect(said).toContain("PRIVATE_ACCOUNT_MUST_KEEP");
+          expect(said).toContain("can be given no date");
+          expect(said).not.toContain("the nightly job erases it");
+          expect(await stateOf(account)).toEqual({
+            owner: leaver,
+            deleted: null,
+            locked: null,
+            due: null,
+          });
+          expect(await stateOf(part)).toBeDefined();
+          for (const secret of [TITLE, account, part])
+            expect(JSON.stringify(answer)).not.toContain(secret);
+        }
+        await nightAfter(31);
+        expect(await stateOf(account)).toBeDefined();
+        expect(await stateOf(part)).toBeDefined();
+      });
+
+      it.each(["the account", "its part"] as const)(
+        "attack: %s was shared once, and that hides the reason: no date either",
+        async (what) => {
+          const { account, part } = await holding();
+          if (what === "the account") await sharedOnce(account);
+          else
+            await client.query(
+              `UPDATE note_sections SET "firstSharedAt" = now() WHERE id = $1`,
+              [part],
+            );
+          const answer = await erase();
+          expect(answer.ok).toBe(false);
+          expect(answer.failures.join()).toContain("can be given no date");
+          // The question left nothing behind.
+          expect(await stateOf(account)).toEqual({
+            owner: leaver,
+            deleted: null,
+            locked: null,
+            due: null,
+          });
+        },
+      );
+
+      /**
+       * Open in the shared package, not in this Lab: the nightly purge asks no
+       * facts (`mayPurge` in write.ts, the branch without a reason), so it takes
+       * such an account along once it has a date. `docs/ACCESS-LISTS.md`, "What
+       * is open". With the next shared copy this test passes: then take the
+       * `fails` away.
+       */
+      it.fails(
+        "the nightly job itself leaves it alone, whoever gave it the date",
+        async () => {
+          const { account } = await holding({
+            deletedAt: new Date(Date.now() - 31 * DAY),
+            purgeAfter: new Date(Date.now() - DAY),
+          });
+          await nightAfter(0);
+          expect(await stateOf(account)).toBeDefined();
+        },
+      );
+    });
+
+    it("the named day is the latest one: an account from a note that was shared once goes with the second run", async () => {
+      const note = await mine();
+      await sharedOnce(note);
+      const account = await mine({ noteId: note, inherits: true });
+      say([account]);
+      const first = await erase();
+      expect(first.ok).toBe(false);
+      expect(first.failures.join()).toContain("PRIVATE_ACCOUNT_WAS_SHARED");
+      const waiting = await stateOf(account);
+      expect(waiting).toMatchObject({
+        owner: leaver,
+        deleted: expect.any(Date),
+        due: expect.any(Date),
+      });
+      expect(first.failures.join()).toContain(
+        `erases it after ${dayOf(waiting!.due)}`,
+      );
+      // Nobody works with it any more, so the note around it says nothing (contract 24z.18 c).
+      expect((await erase()).failures).toEqual([]);
+      expect(await stateOf(account)).toBeUndefined();
+      expect((await stateOf(note))?.owner).toBe(successor);
+    });
+
     describe("the hand-over and the shared package judge alike", () => {
       /** What `eraseByNight` would answer, without leaving anything behind. */
       const nightWould = async (ref: ThingRef) => {

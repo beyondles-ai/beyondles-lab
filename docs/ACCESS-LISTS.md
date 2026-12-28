@@ -336,6 +336,16 @@ kept by law, is used by something others can use, or has a history nobody knows.
   An account that is a part of something else needs the person in its owner column,
   and it is erased before what contains it is handed over: keep contained types
   first in `PERSON_PLAN`.
+- **An outside account with something in it that has to stay**, above all data of
+  outsiders in a part nobody owns, gets no date from the deletion, and the answer
+  says so. Somebody has to look: move that part away, then ask again.
+
+  What is open: the nightly job does not ask this itself. An account that got its
+  date another way, from the lock of an offboarding or in the trash, is erased
+  with that part when the date comes. This stands in the shared package
+  (`nightRefuses` and `mayPurge` in `write.ts`) and is corrected with its next
+  copy, never in the Lab. Until then a test marked `it.fails` in
+  `tests/db/person-erased-night.db.test.ts` holds it.
 - **A type with `outsideErase`** is erased before the transaction, thing by
   thing: see "Erasing something that also lies outside".
 - **Somebody with more than 200 things, shared or not:** they are erased and
