@@ -1,6 +1,6 @@
 # The frame — what every Beyondles Lab guarantees
 
-Checked on: 2026-12-26
+Checked on: 2026-12-28
 
 This template is the executable form of the Lab frame. A Lab built from it
 passes `/lab-pipeline check` for everything that lives in the repo. The
@@ -177,6 +177,15 @@ How the example object uses it, and every Lab after it:
   `lab-nav.tsx` shows the trash only when `hasTrash()` says so. The Lab's own
   refusal codes go in as `extra` of `errorKeyOf` and as `refusals` of the button
   and the trash.
+- **The link of a thing** is built on `NEXT_PUBLIC_APP_URL` only, with no
+  default: without a usable address there is no link in a message, never one
+  into production (`tests/unit/thing-links.test.ts`).
+- **A link of a notice opens the dialog** (`?access=requests` or
+  `?access=consent`) through `useAccessLink`
+  (`src/components/share/access`, `tests/unit/access-link.test.ts`). The button
+  "Access" uses it. A Lab with a page of its own for a thing that opens the
+  dialog itself has to do the same; no check of the frame finds one that does
+  not.
 - **The locked page** says that a thing exists only to somebody whose way
   there proves it: a signed link or a thing he may see. Everybody else gets
   the not-found page, the same as for an unknown address. Title, owner and
@@ -413,6 +422,11 @@ in `app-shell/HOST-CONTRACT.md` in the shared repo.
   import the paid clients `@/lib/platform/llm`, `@/lib/platform/media` or
   `@/lib/platform/embeddings`: a page view or a crawler must never cost an
   AI call. An AI function returns before the door call on empty input.
+- **Connections** to a person's or company's accounts are asked through
+  `connections()` (`src/lib/platform/connections.ts`, frame file; address
+  `CONNECTIONS_URL`, of this environment only; a short on-behalf token, no key).
+  `null` means "nobody can tell", never "gone"
+  (`tests/unit/connections.test.ts`).
 - **No provider anywhere** (block 4): no AI or mail SDK in ANY `package.json`
   of the repo (root, `mcp/`, others), no Google or Microsoft account SDK
   (`googleapis`, `@azure/msal-*`, `@microsoft/microsoft-graph-client`:
@@ -778,6 +792,11 @@ the parity test fails the build when it is not.
   `src/server/pause-open-doors.ts`. The same test holds
   `src/server/access/routes.ts` to its guard: each set of the shared handlers
   passes `guarded`, each proof its wrapper from `src/server/access/maintenance.ts`.
+  **Mail links in the pause** (contract 24z.20 d): the door of a stop link and
+  of a confirm link stays open as ONE line of `PAUSE_OPEN_DOORS`. Its reason
+  says that it writes only rows the move does not compare, and the move document
+  says that a restore replays them. No Lab closes half of such a door with a
+  check the frame check cannot see.
 - **Audit**: the line (action, object, details) is identical across
   doors. It never names the title of a thing that has an access list
   (`recordAudit` drops it): organisation admins read the protocol, also about
@@ -870,6 +889,10 @@ Beyondles key is a key: release gate, rate limit per key (`key:<id>`), and
 exactly the scopes of its `scp` claim with the Lab prefix stripped
 (`examplelab:write` becomes `write`, `examplelab:notes:read` becomes
 `notes:read`); its owner is checked at the platform like every person.
+A frozen Beyondles key answers `401 key_frozen`. One that goes on, but not for
+this Lab, answers `403 key_audience_ended`. The Lab remembers both for up to
+60 seconds, also after the key was opened again. A key with more scopes than a
+token can carry is `401 unauthorized` (`tests/unit/key-refusals.test.ts`).
 
 - `POST /api/mcp` serves the tool catalogue (`src/lib/mcp/catalog.ts`) over
   Streamable HTTP; `mcp/server.mjs` is the stdio bridge for Claude Desktop/Code.
@@ -894,7 +917,11 @@ exactly the scopes of its `scp` claim with the Lab prefix stripped
   - Both together: `400 ambiguous_credential`. Without `ON_BEHALF_ISSUER` a
     token answers `503`; keys keep working.
   - A route reserved for WORKER keys also requires `via === "api-key"`: an
-    organisation agent gets the worker view but never a worker-only route.
+    organisation agent gets the worker view but never a worker-only route. A
+    Beyondles key is never a worker key of a Lab, at no header: one without a
+    person gets the view of a worker, and the door asks
+    `beyondlesKeyId === null` on top (`403 worker_only`,
+    `tests/db/beyondles-key-no-worker.db.test.ts`).
 - **Release gate (level 1 for machines).** A key works only for organisations
   the Lab is released for in the Suite (`src/lib/tool-door/release-gate.ts`,
   `GET /api/registry/released` at the platform, 60 s cache, 15 minutes of
@@ -1051,6 +1078,21 @@ rights. Every machine check of a function goes through `missingScopesFor` /
   key is bound to the one organisation it was created in, and a worker key
   owns nothing. A Lab never adds a second way to create keys (a tool, an API
   route, a job).
+- **A company key goes with its maker** (contract 24z.22 b). The key stores who
+  made it, from the session, never from the form; no door, answer or call log
+  names him. It gives him no right. His departure freezes it, unless he is an
+  administrator of the organisation; his return opens it again. The deletion of
+  the person revokes every company key he made, also one of an administrator,
+  before the maker is cleared. A scheduled job that uses such a key (for example
+  `ops/cron/expire-notes.sh`) then needs a new one. `reassign-owner` revokes
+  company keys too. Keys from before the maker was stored name nobody: the
+  inventory of a departure counts them as `company_keys_without_maker`, the log
+  code `ACCESS_KEYS_WITHOUT_MAKER` names them, and they go on until an admin
+  replaces them (`src/server/access/keys-without-maker.ts`, frame file;
+  `tests/db/company-key-maker.db.test.ts`).
+- **A Lab that keeps an `environment` on its keys** takes it from
+  `labEnvironment()`, the question the doors ask, so that no key can be made
+  that every door then refuses (contract 24z.19 b).
 - **Keys from before scopes** carry `*` (full access, also to scopes added
   later), set by migration `0002_api_key_scopes`; the list marks them. An
   admin narrows an older worker key by creating a new worker key and revoking
@@ -1231,8 +1273,8 @@ that can hold a Suite user with `delete_rows`, `reassign`, `anonymise` or
 is deleted when nobody else ever saw it (`firstSharedAt` empty, old column
 `PRIVATE`) and handed to the successor otherwise; the person leaves every
 access list and circle through the shared `personDeletion`; a
-`USER` API key they created is deleted, a `WORKER` key keeps working and loses
-its creator. `tests/unit/platform-delete-member-coverage.test.ts` parses the
+`USER` API key they created is deleted, a `WORKER` key they made is revoked
+and then loses its maker (section 5.4). `tests/unit/platform-delete-member-coverage.test.ts` parses the
 schema and fails when a user-looking column (`userId`, `ownerId`, `email`,
 `...ByUserId`, `...ById`) has no entry. Every statement carries the
 organisation AND the user. Files that belong only to the person are erased
@@ -1341,6 +1383,11 @@ handled per Lab, and is not part of the profile deletion.
   `ops/` or the Dockerfile; never `docker restart` (it does not reload the
   environment; recreate the container); never `git clean` (it deletes the
   untracked `.env`).
+- **Migrations of the template.** A Lab gives a migration of the template its
+  own next number or date and keeps the words after it, for example
+  `0018_brain_mark_reason`. A migration that has run anywhere is never renamed
+  and never changed. `brain_mark_reason` always comes after the migration that
+  makes `brain_marks`.
 - **Migrations** (block 24): one folder per migration under
   `prisma/migrations/`, named `<number>_<lower_case_name>`, and the leading
   number is unique. Two folders with the same number apply in an order
@@ -1397,6 +1444,11 @@ handled per Lab, and is not part of the profile deletion.
   `tests/support/tsx-entry-load.ts` starts it with the image's command and
   `TSX_ENTRY_LOAD_CHECK=1`; the entry checks that variable after its imports,
   prints `tsx-entry-loaded <file>` and exits 0 (docs/BUILDING.md, 2a).
+- **A worker outside Next** starts with
+  `tsx --tsconfig scripts/tsconfig.json <entry>` and runs every job through
+  `runJob`; a job called past it writes no heartbeat and reports to nobody.
+  `tests/fixtures/tsx-entry/worker-entry.ts` is the pattern for the access
+  jobs (`tests/unit/worker-entry.test.ts`).
 
 ## 7a. Lab learnings built in (since September 2026)
 
@@ -1409,6 +1461,10 @@ it true by construction; `npm run check:frame` and the unit tests keep it so.
   1 when incomplete. Run one with `npm run job -- <name>`; on the server from
   the host's cron:
   `docker compose ... run --rm --no-deps toolchain npm run job -- retention`.
+  A job that did only part of its work returns `complete: false` with a short
+  `reason` instead of throwing. One that had something due and did none of it
+  says so: `{ counts: { due, done }, complete: false, reason:
+  "due_but_silent" }`.
   check-frame (block 9) fails on an empty `catch {}` (also spread over
   several lines or holding only a comment), `.catch(() => {})` and `|| true`
   in `src/`, `scripts/`, `ops/`, `mcp/`, `docker/` (generated shared copies
@@ -1826,6 +1882,10 @@ each alias the same way ("(old name)", German "(alter Name)") with the
 availability of its tool, area included; the manifest's `mcp` door names only
 the tool (the shared type refuses `aliases` there). `tests/unit/mcp-server.test.ts`,
 `tests/unit/lab-extensions.test.ts`, `tests/unit/describe-aliases.test.ts`.
+
+A Lab with an OAuth door of its own takes `oauth-door` as one more module:
+a line in `.beyondles-shared.json` with `dest` `src/lib/oauth-door`, then a
+sync. The template does not carry it.
 
 **Registered bearer verifiers (check 35h).** A Lab whose customers' programs
 already sent a token that is not a Lab key (an MCP client signed in through
@@ -2332,12 +2392,21 @@ an empty value:
   `src/lib/access/lab-principals.ts`. Without groups of its own a Lab leaves them
   as in the template. No frame file imports the last six by name.
 - `GROUPS_WITHOUT_PERSON` in `src/lib/access/machine-groups.ts`.
+- `neverWrote` in `src/lib/access/hooks.ts`, on every follower without
+  `entriesOf` whose type never wrote into The Brain (section 4a).
 - `brainToday` per type, and `MADE_TODAY`, in
   `tests/access-migration/migration-map.ts`: where the old code wrote a thing in
   The Brain.
 - The calls of `brainMapProblem` and `markAfterMove` in
-  `tests/access-migration/open-writes.ts`. A Lab with a delivery of its own hands
-  the same ids to that instead.
+  `tests/access-migration/open-writes.ts`, and `startFollower` handed to
+  `runWithOpening` in `tests/access-migration/run.ts` (both held by
+  `tests/unit/parity.test.ts`). A Lab with a delivery of its own hands the same
+  ids to that instead.
+
+**What a Lab misses in the shared package or the template** is reported with the
+exact signature and built once (contract 24z.20 i). Until then the Lab keeps a
+small function of its own in ONE file whose first line says which shared
+function replaces it; it only reads, or it writes through the shared functions.
 
 ## 8. What the frame does NOT do
 
@@ -2751,8 +2820,11 @@ test; only the rest is review.
   `migrations`; it calls the
   shared quality gates; `pull_request` has no branch filter; no workflow has
   `continue-on-error: true` or `if: false`. Core products name
-  `beyondles-shared/check@v<declared version>`. Why: a soft or filtered gate
-  lets failing code merge. Enforced by: check block 3.
+  `beyondles-shared/check@v<declared version>`. The step of the shared check
+  names the Node of production, `with: { node: "22" }`, the major of
+  `engines.node`, so it finds calls that this Node does not have. Why: a soft or
+  filtered gate lets failing code merge. Enforced by: check block 3
+  (`tests/unit/ci-node.test.ts`).
 - **4 No provider.** No AI or mail SDK and no Google or Microsoft account SDK
   in any `package.json`; no provider key or mail setting, also commented out
   as an assignment; no retired variable; no provider host in code, scripts,
@@ -2907,7 +2979,8 @@ test; only the rest is review.
   manifest entry declares `memory`, and once a function writes, every delete
   path forgets, the hooks of the access registry included (section 4a). In a Lab
   with `brainHooks(` a direct `remember(` or `enqueueRemember(` needs
-  `WRITES_TO_THE_BRAIN_ITSELF` with its reason. Why: a deleted record must not
+  `WRITES_TO_THE_BRAIN_ITSELF` with its reason. Every forget names its reason,
+  and a declared write of `question` is refused. Why: a deleted record must not
   live on as knowledge, and nothing is written past the list. Enforced by: check block 14.
 - **15 Customer surfaces.** No token count and no cost, euro or cents name
   tied to usage, AI, model, credit, door or platform on the three doors and
@@ -2932,8 +3005,11 @@ test; only the rest is review.
   alert and erasure frame files, the frame routes and pages, the three
   workflows, the two door-contract probes `src/server/jobs/contract-edges.ts`
   and `scripts/simulate.ts`, the test `tests/unit/access-wiring.test.ts` (what a Lab wires itself and can
-  forget), the test helpers `brain-after-move.ts`, `brain-wiring-check.ts`,
-  `hidden-check.ts`, `lab-groups-check.ts`, `made-from-check.ts`, `outside.ts`,
+  forget), `tests/unit/brain-address.test.ts`, the connections client
+  `src/lib/platform/connections.ts`, the company keys
+  `src/server/access/keys-without-maker.ts`, the test helpers
+  `brain-after-move.ts`, `brain-contract.ts`, `brain-wiring-check.ts`,
+  `fake-brain.ts`, `hidden-check.ts`, `lab-groups-check.ts`, `made-from-check.ts`, `outside.ts`,
   `pause-check.ts`, `people-check.ts`,
   `pointing-probe.ts` and `registry-imports.ts` in `tests/support/`, `scripts/rename-lab.mjs`, the frame check
   itself with every `scripts/support/*.mjs` and `doors-pins.json`, and
@@ -2971,6 +3047,8 @@ test; only the rest is review.
   These are still frame files: never change them except where the Lab fills
   its own list, and other blocks check their rules. Why: a frame file edited
   in one Lab needs one fix per Lab forever. Enforced by: check block 18.
+  For a Lab whose release 1 of the move to the access lists goes to `main`
+  alone there is a frame list of its own: `release-1/README.md`.
 - **19 Runtime pins.** Section 7. Why: a build on another Node or npm major
   produces another lockfile and another image. Enforced by: check block 19.
 - **20 No build-time downloads.** Section 3a. Why: a build that downloads
