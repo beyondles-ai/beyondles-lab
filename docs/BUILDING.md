@@ -259,6 +259,9 @@ jobs runner).
   access lists (`tests/db/access-*.db.test.ts`, `agents`, `export-access`,
   `export-visible`, `hand-over` and `null-owner` beside them, and
   `tests/leak`): they use a note as their thing, point them at your own types.
+  `tests/leak/register-door.test.ts` belongs to every Lab with the route
+  `consents/register`: point its `type` and `world.create` at a type with its
+  own list.
 - The tenant export holds the organisation's things only: what the whole
   organisation sees and what belongs to no person. Never add a table so that
   a colleague's private things travel along. `X-Exported-By` names the admin who

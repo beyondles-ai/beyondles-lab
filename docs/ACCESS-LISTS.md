@@ -1,6 +1,6 @@
 # How a Lab moves to the access lists
 
-Checked on: 2026-12-26
+Checked on: 2026-12-28
 
 For a Lab that still decides with `visibility`, `ownerUserId` and
 `collectionId`. A Lab built from this template today starts with the lists and
@@ -53,15 +53,16 @@ because somebody can make a row in between. One row, and it is two releases.
    functions. A writing function without a list counts as well: the template
    refuses to make or revoke a worker key in the pause.
    _feat: add the maintenance guard for the move to the access lists_
-3. **The tables and fields.** Copy migration `0004_access_lists` with the names
-   of your own tables. It only adds. The owner column becomes nullable, because
-   a thing of a place has no person as its owner. Old columns stay.
-   Take `0005_consents_nobody_asked` with it: the row that says nobody had to
+3. **The tables and fields.** Copy the migration `access_lists` of the template
+   with the names of your own tables. It only adds. The owner column becomes
+   nullable, because a thing of a place has no person as its owner. Old columns
+   stay. Take `consents_nobody_asked` with it: the row that says nobody had to
    be asked. A Lab that has the tables already adds it alone, and it runs before
    the shared code that writes such rows; it may be applied again.
-   `0006_stamp_sections_that_left` is for a Lab whose contained things ran on the
+   `stamp_sections_that_left` is for a Lab whose contained things ran on the
    lists before the shared package stamped a thing that leaves its container. On
-   every other Lab it finds nothing.
+   every other Lab it finds nothing. Each gets the Lab's own next number and
+   keeps its words (docs/FRAME.md, section 7, "Migrations of the template").
    _feat: add the tables and fields of the access lists_
 4. **Export, deletion, retention, hand-over** know the new tables, and the old
    code reads, lists, exports and deletes a row whose owner is `NULL`. Access
@@ -69,6 +70,9 @@ because somebody can make a row in between. One row, and it is two releases.
    the derived keys.
    _feat: carry the access lists through export, deletion and retention_ and
    _feat: delete a person from the lists through the shared package_
+
+If release 1 goes to `main` alone, `release-1/README.md` has the frame list for
+that cut.
 
 Release 1 ends here. Block 31 is red in the new frame check: it lists every
 file that still imports the old rule. That list is the plan for release 2.
@@ -105,9 +109,17 @@ file that still imports the old rule. That list is the plan for release 2.
     `access: { kind: "list", type, level, inside }`. A job of the worker key is
     asked as well, so `params` in `tests/leak/world.ts` asks for its dry run.
     **Every scope the key form offers is on a key of the suite**, also one that no
-    function names: a door of your own may open for it. The shared kit reads the
-    manifest only, so `withKeyForm` in `tests/leak/world.ts` adds `ALL_SCOPES`, and
-    a test in `tests/leak/leak.test.ts` is red without it.
+    function names: a door of your own may open for it. `tests/leak/key-form.ts`
+    lists them (`KEY_SCOPES`), and every call of the suite hands the list over as
+    `keyScopes` (`tests/unit/key-scopes.test.ts` is red without it). The kit
+    widens keys only and reads the scopes of a token from the manifest, so
+    `withKeyForm` in `tests/leak/world.ts` does the same for the tokens.
+    **A Lab with the route `consents/register`** also copies
+    `tests/leak/register-door.test.ts`, which runs `defineRegisterDoorCheck` of
+    the kit: point `type` and `world.create` at a type with its own list and
+    build `personToken` of the service with `getTokenAccess(claims)`
+    (`src/server/access/service.ts`), so a classic token of another product is
+    reduced like at every other door.
 
 ## The mapping
 
@@ -214,6 +226,15 @@ swallowed. `due` is the job's own count, taken before the run.
    follower with `entriesOf` and is no type of the registry (a report over things)
    needs its line in `MADE_TODAY` of `migration-map.ts`. Start no dry
    run and no rehearsal after a held final run: it overwrites that file.
+   After it opened, the command starts one run of the follower for this
+   organisation (`startFollower`, about a minute at most), because until then the
+   old text can still be read in the wider brain. It prints how many marks still
+   wait and how many are refused, and ends with 0 also when that run fails. To go
+   on at once: `npm run job -- brain-follow`, which works for all organisations.
+   The command needs `BRAIN_API_URL`, `PLATFORM_API_URL` and `PLATFORM_API_KEY`
+   in its environment, else every mark waits. A Lab with a writing type hands
+   `startFollower` to `runWithOpening` in `run.ts`, or `tests/unit/parity.test.ts`
+   is red. `tests/db/brain-first.db.test.ts` holds the run.
 
 The code switches for all organisations at once. **With more than one** every
 one of them needs a final run that passed before any may be complete: run
@@ -314,9 +335,24 @@ kept by law, is used by something others can use, or has a history nobody knows.
 - **Every type needs `retention` and `offboardingFacts`**, contained types too.
   Without them the deletion of a person answers "not done".
   `tests/unit/parity.test.ts` checks it.
-- **A Lab whose things are used by other products** sets `products` in
-  `pendingSources` (`src/server/access/sources.ts`). Without it everything used
-  stays and goes to the successor.
+- **A private thing that a Capability works with.** The template asks
+  Beyondles HorAIzon (`src/server/access/products.ts`, `USING_PRODUCTS`, set as
+  `products` in `pendingSources`) with `things/summary` and `soleUserId`, before
+  the deletion's transaction. Only a plain `othersCanUse: false` for every
+  Capability lets the thing go with the person. No answer, or no platform door,
+  and it is handed over: nothing is erased on a guess. There is no setting of its
+  own, the address comes from the platform's registry and the token from the
+  platform door (`tests/unit/access-products.test.ts`,
+  `tests/db/person-erased-products.db.test.ts`). A departure does not ask yet. A
+  Lab whose things no Capability can use leaves `products` out and does not copy
+  `products.ts`; everything used then stays and goes to the successor.
+- **Company keys the person made** are revoked before his id is cleared from
+  them, also those of an administrator, which a departure leaves running
+  (`tests/db/company-key-maker.db.test.ts`). A scheduled job that used one needs
+  a new key.
+- **What The Brain holds** of what nobody else ever saw is forgotten before the
+  rows go, by address and by the starts of `prefixesOf`
+  (`tests/db/person-erased-night.db.test.ts`).
 - **What stays, stays whole:** the sections that follow a note go with it to the
   successor. A lock that an offboarding set before is opened, or he would never
   see it and the night would erase it.
@@ -383,7 +419,11 @@ erased:** that thing stays locked and is erased, and all others open. Only the c
 **The Brain: forget first, then write.** What stands there for another circle
 than the list names now is forgotten before anything new is written. The runner
 does it in this order. A Lab only sets the mark (`markForBrain`) and never calls
-`remember` itself.
+`remember` itself. What was just changed goes before older marks
+(`tests/db/brain-first.db.test.ts`). A forget or a write nobody answered may
+still arrive, so the mark waits out its lease and the next run forgets first;
+it never counts as done (`tests/db/brain-marks.db.test.ts`). The reasons and the
+answers stand in docs/FRAME.md, section 4a.
 
 ## Deletable, expires, keep
 
@@ -479,6 +519,12 @@ a successor takes nothing back. No network call. If somebody can have open work
 and own nothing, also write `personHadAccess`. The mocked `leaving` in
 `tests/db/lab-groups.db.test.ts` is the pattern to copy, with a test for each of
 these.
+
+The template wraps `leaving` in `src/server/access/service.ts` with
+`countingKeysWithoutMaker`: the inventory then also says how many company keys
+name no maker (`company_keys_without_maker`), because nobody can tell whether the
+person who leaves holds one. It blocks nothing, and your three functions stay as
+they are (`tests/unit/company-key-maker.test.ts`).
 
 ## People who are not here
 
@@ -659,6 +705,60 @@ stays red. That block reads one form only: `export const accessRegistry =
 defineAccessRegistry({ ..., types: {}, ... });`, the one call in the file, with
 plain names and nothing spread in. `tests/leak/no-types.test.ts` shows the nightly jobs and
 the leak suite over an empty registry.
+
+## A Lab that has the lists already
+
+For a Lab built from an earlier state of the template. It takes
+the synced folders at the commit that `.github/workflows/ci.yml` of the template
+names, and every frame file (`node scripts/support/frame-manifest.mjs --list
+--root <lab>` in a checkout of the template lists them). Then, in its own files:
+
+1. `ci.yml`: the step of the shared check as in the template, with
+   `with: { node: "22" }`.
+2. The migration `brain_mark_reason`, under the Lab's own next number, after the
+   one that makes `brain_marks`.
+3. `src/lib/platform/memory.ts`: the reasons of every forget and
+   `brainAddressProblem`, which compares host and port. Every own call of a
+   forget names its reason.
+4. `src/lib/access/hooks.ts`: every follower without `entriesOf` decides.
+   `neverWrote` only if no version ever wrote; without it its marks and deletions
+   stay open while The Brain is not set up.
+5. `src/server/services/platform-delete.ts`: `customer_leaves` and
+   `prefixesToForget`.
+6. `src/server/services/platform-delete-member.ts`: compare with the template's.
+   It revokes the company keys of the person (`revokeCompanyKeysMadeBy`, before
+   the maker is cleared), asks `askWhoUsesThem` before the transaction and hands
+   `soleUses` to `eraseNeverShared` and `handOver`, gives a private account that
+   stays its night, and forgets the starts of addresses.
+7. Keys: the action and the service of the key screen pass and store the maker
+   (`madeBy`, `createdByUserId`, lower case, from the session). Own code that
+   reads `kind === "worker"` also asks `beyondlesKeyId === null`. A Lab that
+   stores the maker already needs the two revoking steps (6 and the service in
+   8).
+8. `src/server/access/service.ts`: `leaving: countingKeysWithoutMaker(leaving)`,
+   and in `personToken` `getTokenAccess(claims)` in place of `callerOfPerson`
+   (its caller and `claims.cp`; `KEY_CHECK_UNAVAILABLE` throws
+   `AccessUnavailableError`, every other refusal is `null`).
+9. Products: copy `src/server/access/products.ts` and
+   `tests/unit/access-products.test.ts`; in `sources.ts` import
+   `accessProducts` and make `get products() { return accessProducts(); },` the
+   first member of `pendingSources`. A test that assigns or deletes
+   `pendingSources.products` uses `Object.defineProperty`
+   (`tests/db/person-erased.db.test.ts`). Take
+   `tests/db/person-erased-products.db.test.ts` and point it at a type of the
+   Lab. A test of the Lab that holds the old answer (a used thing always stays)
+   is replaced by these. Skip this step where no Capability can use a thing.
+10. `tests/access-migration/`: from `open-writes.ts` of the template the fifth
+    parameter `start`, `startFollower`, `firstRun` and the two imports; in
+    `run.ts` the arguments `undefined, undefined, startFollower`.
+11. Tests to take along: `tests/leak/key-form.ts` with `keyScopes`,
+    `tests/leak/register-door.test.ts`, `tests/unit/thing-links.test.ts`,
+    `tests/unit/key-refusals.test.ts` and
+    `tests/db/beyondles-key-no-worker.db.test.ts` pointed at the Lab's own doors,
+    and, for a Lab that writes into The Brain, its own contract test
+    (docs/FRAME.md, section 4a).
+12. `CONNECTIONS_URL` in `.env.example` and in both services of
+    `docker/docker-compose.yml`.
 
 ## Mistakes the template already made for you
 
