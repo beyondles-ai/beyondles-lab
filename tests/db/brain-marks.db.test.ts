@@ -936,7 +936,7 @@ describe.skipIf(!url)("marks for The Brain", () => {
       expect((await run({ now: inHours(2) })).done).toBe(3);
     });
 
-    it("the setting is lost: a Lab that writes keeps the mark, one that only forgets has nothing there", async () => {
+    it("the setting is lost: the mark stays, also for a type that only forgets", async () => {
       vi.stubEnv("BRAIN_API_URL", "");
       const id = await shared();
       await mark(id);
