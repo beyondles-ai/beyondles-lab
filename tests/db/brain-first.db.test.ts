@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
-import { Client } from "pg";
+import { Client, Pool } from "pg";
 import {
   afterAll,
   afterEach,
@@ -14,6 +17,8 @@ import {
 
 import type { BrainFollower } from "@/lib/access/brain-marks";
 
+import type { StartFollower } from "../access-migration/open-writes";
+import type { MoveConfig } from "../support/brain-after-move";
 import { actorOf, seedThing } from "./actors";
 import { testDatabaseUrl } from "./database-url";
 import { dropOrg, seedOrg, type SeededOrg } from "./seed";
@@ -43,12 +48,16 @@ if (url) process.env.DATABASE_URL = url;
 const { db } = await import("@/lib/db");
 const { withAccessTx } = await import("@/lib/access/executor");
 const { writeThing } = await import("@/lib/access/write");
-const { closeWrites, forgetMaintenance } =
+const { closeWrites, forgetMaintenance, writesClosed } =
   await import("@/lib/access/maintenance");
 const { markForBrain, markThing } = await import("@/lib/access/brain-marks");
 const { followMarks, forgetErased } = await import("@/lib/access/brain-follow");
 const { resetBrainClientForTests } = await import("@/lib/platform/memory");
 const { fromPg } = await import("@/lib/platform-client/core/access-list");
+const { accessKitConfig } = await import("../access-migration/config");
+const { MIGRATION_MAP } = await import("../access-migration/migration-map");
+const { runWithOpening, startFollower } =
+  await import("../access-migration/open-writes");
 
 const followers = lab.followers as Record<string, BrainFollower>;
 
@@ -340,5 +349,143 @@ describe.skipIf(!url)("what a person changes goes first", () => {
     );
     expect(await forgetErased(org.id, [ref(named)])).toBe(0);
     expect(order()).toEqual(["note:gone", `note:${named}`, `note:${old}`]);
+  });
+
+  describe("the opening after a move", () => {
+    const pool = new Pool({ connectionString: url, max: 2 });
+    let config: MoveConfig;
+    let said: string[];
+    const open = (start?: StartFollower) =>
+      runWithOpening(
+        ["open-writes", "--org", org.id],
+        config,
+        (line) => said.push(line),
+        undefined,
+        start,
+      );
+    /** The final run of this organisation passed, and its writes are still closed. */
+    const moved = () =>
+      client.query(
+        `INSERT INTO access_migration (organisation_id, export_checksum, completed_at, report)
+         VALUES ($1, 'x', now(), '{"finalRun": {"startedAt": "2026-12-28T00:00:00Z"}}'::jsonb)`,
+        [org.id],
+      );
+
+    beforeEach(async () => {
+      said = [];
+      // The marks are put there by the tests: setting them is tests/db/brain-after-move.db.test.ts.
+      delete followers.note.entriesOf;
+      config = {
+        ...accessKitConfig(
+          { ACCESS_KIT_FOLDER: path.join(tmpdir(), "never-written-to") },
+          pool,
+        ),
+        map: Object.fromEntries(
+          Object.entries(MIGRATION_MAP).map(([type, declared]) => [
+            type,
+            { ...declared, brainToday: undefined },
+          ]),
+        ),
+      };
+      await moved();
+      await older(3);
+    });
+    afterAll(() => pool.end());
+
+    it("starts exactly one run, for this organisation, once the writes are open", async () => {
+      const closed: boolean[] = [];
+      const start = vi.fn(async (id: string) => {
+        closed.push(await writesClosed(id));
+      });
+      expect(await writesClosed(org.id)).toBe(true);
+      expect(await open(start), said.join("\n")).toBe(0);
+      expect(start.mock.calls).toEqual([[org.id]]);
+      expect(closed).toEqual([false]);
+    });
+
+    it("the real run forgets what waits here, and nothing of another organisation", async () => {
+      const other = randomUUID();
+      await older(1, other);
+      expect(await open(startFollower), said.join("\n")).toBe(0);
+      expect(order().sort()).toEqual([
+        "note:old-1",
+        "note:old-2",
+        "note:old-3",
+      ]);
+      expect(new Set(sent.map((one) => one.organisationId))).toEqual(
+        new Set([org.id]),
+      );
+      expect(await waiting()).toEqual([]);
+      expect(await waiting(other)).toEqual(["old-1"]);
+      expect(said.at(-1)).toBe("The Brain: no mark is waiting.");
+    });
+
+    it("a slow Brain: it ends with the mark in its hand and says what still waits", async () => {
+      const time = new AbortController();
+      const brain = slow();
+      const opening = open((id) => startFollower(id, time.signal));
+      await brain.reached;
+      time.abort();
+      brain.release();
+      expect(await opening, said.join("\n")).toBe(0);
+      expect(sent).toHaveLength(1);
+      expect(said.at(-1)).toContain("still waiting: 2, refused: 0");
+      expect(said.at(-1)).toContain("npm run job -- brain-follow");
+      expect(await writesClosed(org.id)).toBe(false);
+    });
+
+    it("a run that fails closes nothing, ends with 0 and names no id", async () => {
+      await client.query(
+        `UPDATE brain_marks SET parked_reason = 'KEPT' WHERE object_id = 'old-1'`,
+      );
+      const code = await open(async () => {
+        throw new TypeError(`secret ${org.id}`);
+      });
+      expect(code).toBe(0);
+      expect(await writesClosed(org.id)).toBe(false);
+      expect(said.join("\n")).toContain("the first run failed (TypeError)");
+      expect(said.join("\n")).not.toContain("secret");
+      expect(said.at(-1)).toContain("still waiting: 2, refused: 1");
+      expect(said.at(-1)).toContain("npm run job -- brain-follow");
+    });
+
+    it("The Brain is not set up: the writes are open and every mark stands", async () => {
+      vi.stubEnv("BRAIN_API_URL", "");
+      expect(await open(startFollower), said.join("\n")).toBe(0);
+      expect(sent).toEqual([]);
+      expect(await writesClosed(org.id)).toBe(false);
+      expect(said.at(-1)).toContain("still waiting: 3");
+    });
+
+    it("an opening that is refused starts nothing", async () => {
+      const start = vi.fn(async () => undefined);
+      // This type writes, and the map does not say where the old code wrote.
+      followers.note.entriesOf = async () => [];
+      expect(await open(start)).toBe(1);
+      expect(await writesClosed(org.id)).toBe(true);
+      delete followers.note.entriesOf;
+      await client.query(
+        `UPDATE access_migration SET completed_at = NULL WHERE organisation_id = $1`,
+        [org.id],
+      );
+      expect(await open(start)).toBe(1);
+      expect(start).not.toHaveBeenCalled();
+      expect(await waiting()).toHaveLength(3);
+    });
+
+    it("without a function the opening does what it did", async () => {
+      expect(await open(), said.join("\n")).toBe(0);
+      expect(said.at(-1)).toContain("Writes are open.");
+      expect(sent).toEqual([]);
+      expect(await waiting()).toHaveLength(3);
+    });
+
+    it("the command of the operator hands the real one in", () => {
+      const source = readFileSync(
+        path.join(__dirname, "../access-migration/run.ts"),
+        "utf8",
+      );
+      expect(source).toMatch(/runWithOpening\([^;]*\bstartFollower,?\s*\);/);
+    });
   });
 });

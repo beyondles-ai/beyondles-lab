@@ -10,7 +10,7 @@ import { Pool } from "pg";
 import { db } from "@/lib/db";
 
 import { accessKitConfig } from "./config";
-import { runWithOpening } from "./open-writes";
+import { runWithOpening, startFollower } from "./open-writes";
 
 async function main(): Promise<number> {
   const connectionString = process.env.DATABASE_URL;
@@ -20,6 +20,9 @@ async function main(): Promise<number> {
     return await runWithOpening(
       process.argv.slice(2),
       accessKitConfig(process.env, pool),
+      undefined,
+      undefined,
+      startFollower,
     );
   } finally {
     await pool.end();
