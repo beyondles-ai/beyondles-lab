@@ -1,3 +1,4 @@
+import { endedByPause } from "@/lib/access/jobs-wait";
 import {
   apiJson,
   readJson,
@@ -44,9 +45,18 @@ export async function POST(request: Request): Promise<Response> {
           output = await expireNotes(actor, parsed.data);
         } catch (error) {
           failure = error;
+          // Closed writes are a wait and no failure: nobody is alerted, and the next run finds every note.
+          if (endedByPause(error)) return { counts: { waiting: 1 } };
           throw error;
         }
-        return { counts: { expired: output.expired, deleted: output.deleted, dry_run: output.dryRun ? 1 : 0 } };
+        return {
+          counts: {
+            expired: output.expired,
+            deleted: output.deleted,
+            dry_run: output.dryRun ? 1 : 0,
+            ...(output.waiting === undefined ? {} : { waiting: output.waiting }),
+          },
+        };
       },
       realJobDeps(),
     );

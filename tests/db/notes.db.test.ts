@@ -28,6 +28,7 @@ if (url) process.env.DATABASE_URL = url;
 
 const { db } = await import("@/lib/db");
 const { __setAuditWriterForTests } = await import("@/lib/audit");
+const { accessRegistry } = await import("@/lib/access/registry");
 const { forgetMaintenance, closeWrites, openWrites } =
   await import("@/lib/access/maintenance");
 const notes = await import("@/server/services/notes");
@@ -494,6 +495,32 @@ describe.skipIf(!url)("the notes functions on the access lists", () => {
       expect(audit).toEqual([
         'examplelab.notes_expired  {"deleted":2,"olderThanDays":365}',
       ]);
+    });
+
+    it("the writes close during the first batch: the rest waits, it is said, and the next run erases it", async () => {
+      for (let i = 0; i < 51; i += 1)
+        await note({
+          ownerUserId: null,
+          managedBy: org.place,
+          createdAt: old,
+        });
+      const hooks = accessRegistry.types.note.hooks!;
+      const real = hooks.onPurge!;
+      vi.spyOn(hooks, "onPurge").mockImplementationOnce(async (...input) => {
+        await closeWrites(org.id, { wait: async () => undefined });
+        return real(...input);
+      });
+      expect(await run()).toEqual({
+        deleted: 50,
+        expired: 51,
+        dryRun: false,
+        waiting: 1,
+      });
+      const left = () => db.note.count({ where: { organisationId: org.id } });
+      expect(await left()).toBe(1);
+      await openWrites(org.id);
+      expect(await run()).toEqual({ deleted: 1, expired: 1, dryRun: false });
+      expect(await left()).toBe(0);
     });
 
     it("leaves a note that holds somebody's own section, and says so in the numbers", async () => {

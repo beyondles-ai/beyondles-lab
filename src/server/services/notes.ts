@@ -4,6 +4,7 @@ import type { Prisma } from "@prisma/client";
 
 import { assertSameContainer, containerOf, containerOfThing } from "@/lib/access/container";
 import { withAccessTx } from "@/lib/access/executor";
+import { jobMayRun } from "@/lib/access/jobs-wait";
 import { accessChanged } from "@/lib/access/loop";
 import { assertWritesOpen } from "@/lib/access/maintenance";
 import { ownershipOfNew } from "@/lib/access/ownership";
@@ -215,11 +216,15 @@ const EXPIRE_BATCH = 50;
  * and the type says that its notes expire (`retention` in the registry). Only
  * notes no person owns; a note with a part of somebody else's stays and counts
  * as not deleted.
+ *
+ * Every batch asks again whether the writes are open: The Brain is told after
+ * each, so many notes take minutes. Closed meanwhile, the run ends well and
+ * names the notes it did not come to (`waiting`); the next run finds them.
  */
 export async function expireNotes(
   actor: Actor,
   input: ExpireNotesInput,
-): Promise<{ deleted: number; expired: number; dryRun: boolean }> {
+): Promise<{ deleted: number; expired: number; dryRun: boolean; waiting?: number }> {
   if (actor.door !== "worker") throw new ServiceError("forbidden", "Only a worker key runs this job.");
   await assertWritesOpen(actor.organisationId);
   const { organisationId } = actor;
@@ -245,7 +250,12 @@ export async function expireNotes(
   const product: SystemCaller = { system: true, organisationId, service: "product-sync" };
   const doomed = await db.note.findMany({ where: tooOld, select: { id: true }, orderBy: { id: "asc" } });
   let deleted = 0;
+  let waiting = 0;
   for (let from = 0; from < doomed.length; from += EXPIRE_BATCH) {
+    if (!(await jobMayRun(organisationId))) {
+      waiting = doomed.length - from;
+      break;
+    }
     const ids = doomed.slice(from, from + EXPIRE_BATCH).map((note) => note.id);
     deleted += await withAccessTx(async (sql) => {
       let gone = 0;
@@ -272,5 +282,5 @@ export async function expireNotes(
       details: { deleted, olderThanDays: input.olderThanDays },
     });
   }
-  return { deleted, expired, dryRun: false };
+  return { deleted, expired, dryRun: false, ...(waiting > 0 ? { waiting } : {}) };
 }

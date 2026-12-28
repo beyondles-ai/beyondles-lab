@@ -80,5 +80,14 @@ export const summaryEnvelope = z.object({
   data: z.object({ id: z.string(), summary: z.string().describe("Plain text. Stored nowhere.") }),
 });
 export const expiredEnvelope = z.object({
-  data: z.object({ deleted: z.number().int(), expired: z.number().int(), dryRun: z.boolean() }),
+  data: z.object({
+    deleted: z.number().int(),
+    expired: z.number().int(),
+    dryRun: z.boolean(),
+    waiting: z
+      .number()
+      .int()
+      .optional()
+      .describe("Only when changes were paused during the run: so many notes were left for the next one."),
+  }),
 });

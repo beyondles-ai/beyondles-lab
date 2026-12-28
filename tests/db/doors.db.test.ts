@@ -49,7 +49,8 @@ const { __setAuditWriterForTests } = await import("@/lib/audit");
 const { hashApiKey } = await import("@/lib/api-keys");
 const { API_KEY_PREFIX } = await import("@/lib/lab");
 const { __resetRateLimitForTests } = await import("@/lib/rate-limit");
-const { forgetMaintenance } = await import("@/lib/access/maintenance");
+const { closeWrites, forgetMaintenance, openWrites } =
+  await import("@/lib/access/maintenance");
 const { POST: mcpRoute } = await import("@/app/api/mcp/route");
 const notesRoute = await import("@/app/api/v1/notes/route");
 const noteRoute = await import("@/app/api/v1/notes/[noteId]/route");
@@ -680,6 +681,29 @@ describe.skipIf(!url)("one function, three doors", () => {
       await oldNote();
       expect((await run("worker_job", { olderThanDays: 30 })).body).toEqual({
         data: { deleted: 0, expired: 1, dryRun: true },
+      });
+    });
+
+    it("while the writes are closed it answers 503 and erases nothing, and the job waits instead of failing", async () => {
+      await oldNote();
+      await closeWrites(org.id, { wait: async () => undefined });
+      try {
+        expect((await run("worker_job")).status).toBe(503);
+        expect(
+          vi.mocked(console.log).mock.calls.map((line) => String(line[0])),
+        ).toContainEqual(
+          expect.stringContaining(
+            "job=expire-notes status=complete counts=waiting=1",
+          ),
+        );
+        expect(await db.note.count({ where: { organisationId: org.id } })).toBe(
+          1,
+        );
+      } finally {
+        await openWrites(org.id);
+      }
+      expect((await run("worker_job")).body).toMatchObject({
+        data: { deleted: 1 },
       });
     });
 
