@@ -71,7 +71,7 @@ export async function runWithOpening(
           : null;
     if (code === 0 && whose !== null)
       say(
-        `Every write is refused until you open them, after compare has passed with the new code: npm run access:kit -- open-writes --org ${whose}`,
+        `Every write is refused until you open them. First compare has to pass with the new code, then the platform's row of this Lab has to say access_model = 'lists' and every neighbour has to have read it (docs/ACCESS-LISTS.md, "Moving the data"). Then: npm run access:kit -- open-writes --org ${whose}`,
       );
     return code;
   }

@@ -155,7 +155,7 @@ Lab's own: `tests/access-migration/migration-map.ts` and `config.ts` beside it.
   key per role (`tests/access-migration/record-world.ts` shows its form).
   Revoke these keys afterwards.
 
-The writes stay closed from step 3 to step 7, and every write of the
+The writes stay closed from step 3 to step 8, and every write of the
 organisation answers `503 maintenance` meanwhile. Announce the pause with all of
 these steps in it.
 
@@ -209,7 +209,16 @@ swallowed. `due` is the job's own count, taken before the run.
    the accepted differences.
 6. When `compare` stops, find out why before anybody writes. Until here the
    backup can be restored without losing anything a customer did.
-7. **`open-writes`** (`tests/access-migration/open-writes.ts`), and with that the one message each owner gets about the
+7. **Tell the platform, and wait until the neighbours know** (contract
+   24z.38 b). Set `products.access_model = 'lists'` for this Lab, when its
+   routes are live and its entry in `EXPORT_SOURCES` has a reassign key of its
+   own. Then restart every product that keeps the registry answer, or wait out
+   its copy (Beyondles HorAIzon: 5 minutes). Only then open. Opened earlier, a
+   share in a neighbour product asks no owner of this Lab. A departure asked in
+   the meantime gets the pause answer, is asked again and is never counted as
+   done. From this row on a departure is a case with `/api/platform/offboarding`
+   and never the old hand-over call.
+8. **`open-writes`** (`tests/access-migration/open-writes.ts`), and with that the one message each owner gets about the
    move, if there is one: the platform knows its kind only when the new release
    runs. The command refuses while no final run has completed.
    Before it opens, it marks everything the old code wrote into The Brain for
@@ -241,16 +250,15 @@ one of them needs a final run that passed before any may be complete: run
 `migrate --final --hold` for each, then `complete` once, without `--org`. It
 completes all or none and names the ones that are missing; `config.ts` tells it
 every organisation of the database. Until `complete` each one can still go back
-with `restore-owners`, and when one stops, all of them do. Then steps 4 to 7,
-5 and 7 for each.
+with `restore-owners`, and when one stops, all of them do. Then steps 4 to 8:
+5 for each organisation, 7 once, and 8 for each.
 
 After a completed final run the script refuses to run again for that
 organisation. The way back is then the backup.
 
-The platform learns of the switch last: `products.access_model = 'lists'` for
-this Lab, when its routes are live and its entry in `EXPORT_SOURCES` has a
-reassign key of its own. From then on a departure is a case with
-`/api/platform/offboarding` and never the old hand-over call.
+A product that closes no writes (it moves no data and pauses nothing) sets its
+row after its release; its neighbours are restarted or wait out their copy
+there too.
 
 ## Work without a person
 

@@ -243,6 +243,8 @@ describe.skipIf(!url)("moving an organisation to the access lists", () => {
 
     expect(await kit("migrate", "--final"), said.join("\n")).toBe(0);
     expect(said.at(-1)).toContain(`open-writes --org ${org.id}`);
+    // The neighbours have to know before anybody writes (contract 24z.38 b).
+    expect(said.at(-1)).toContain("access_model = 'lists'");
     expect(await writesClosed(org.id)).toBe(true);
     await expect(
       createNote(await actorOf(org.id, { userId: anna }), {
