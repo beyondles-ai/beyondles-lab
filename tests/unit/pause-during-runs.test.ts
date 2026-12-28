@@ -1,0 +1,112 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { SqlExecutor } from "@/lib/platform-client/core/access-list";
+
+vi.mock("server-only", () => ({}));
+
+/**
+ * The writes close while a job is at work (Dev #453, contract 24x.4): it asks
+ * again before every unit, writes nothing more, says "waiting", and the next run
+ * finishes. The database is a function here; the same on real rows:
+ * tests/db/brain-marks.db.test.ts, jobs-wait.db.test.ts and notes.db.test.ts.
+ */
+const h = vi.hoisted(() => ({
+  closed: new Set<string>(),
+  /** The statements that reached the database. */
+  statements: [] as string[],
+  onStatement: (_text: string): unknown[] => [],
+  drift: [] as number[],
+}));
+const ORG = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+
+vi.mock("@/lib/db", () => ({
+  db: {
+    accessMigration: {
+      findMany: async () => [],
+      findUnique: async () => null,
+    },
+  },
+}));
+vi.mock("@/lib/access/maintenance", async () => {
+  const { ServiceError } = await import("@/lib/service-errors");
+  const writesClosed = async (id: string) => h.closed.has(id.toLowerCase());
+  return {
+    writesClosed,
+    assertWritesOpen: async (id: string) => {
+      if (await writesClosed(id)) throw new ServiceError("maintenance", "x");
+    },
+  };
+});
+vi.mock("@/lib/access/jobs-wait", async (original) => ({
+  ...(await original<typeof import("@/lib/access/jobs-wait")>()),
+  closedOrganisationIds: async () => [...h.closed],
+}));
+vi.mock("@/lib/access/executor", () => ({
+  withAccessTx: async (work: (sql: SqlExecutor) => Promise<unknown>) =>
+    work({
+      query: async <R>(text: string) => {
+        h.statements.push(text);
+        return h.onStatement(text) as R[];
+      },
+    }),
+}));
+vi.mock("@/server/access/health", () => ({
+  recordKeysDrift: async (count: number) => void h.drift.push(count),
+}));
+
+import { accessRegistry } from "@/lib/access/registry";
+import { accessReconcileJob } from "@/server/jobs/access-reconcile";
+
+beforeEach(() => {
+  h.closed.clear();
+  h.statements = [];
+  h.onStatement = () => [];
+  h.drift = [];
+});
+
+describe("access-reconcile", () => {
+  const now = new Date("2026-12-28T01:41:00Z");
+  const tablesRead = () =>
+    h.statements
+      .map((text) => /FROM "(\w+)"\s+ORDER BY/.exec(text)?.[1])
+      .filter((table) => table !== undefined);
+
+  it("open: looks at every type and is complete", async () => {
+    expect(await accessReconcileJob(now)).toEqual({
+      counts: { checked: 0, repaired: 0, orphans_deleted: 0, owner_problems: 0 },
+    });
+    expect(tablesRead()).toEqual(
+      Object.values(accessRegistry.types).map(({ table }) => table),
+    );
+    expect(h.drift).toEqual([0]);
+  });
+
+  it("the writes close after the first batch: no other statement, it waits, and the next run does it all", async () => {
+    h.onStatement = () => {
+      h.closed.add(ORG);
+      return [];
+    };
+    expect(await accessReconcileJob(now)).toEqual({
+      counts: {
+        checked: 0,
+        repaired: 0,
+        orphans_deleted: 0,
+        owner_problems: 0,
+        moving: 1,
+      },
+      complete: false,
+      reason: "migration_open",
+    });
+    expect(h.statements).toHaveLength(1);
+    // Half a night says nothing about the whole: the health answer keeps what it knew.
+    expect(h.drift).toEqual([]);
+
+    h.closed.clear();
+    h.onStatement = () => [];
+    h.statements = [];
+    expect((await accessReconcileJob(now)).complete).not.toBe(false);
+    expect(tablesRead()).toHaveLength(
+      Object.keys(accessRegistry.types).length,
+    );
+  });
+});
