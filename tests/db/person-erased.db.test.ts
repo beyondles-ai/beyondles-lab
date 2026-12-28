@@ -1108,9 +1108,60 @@ describe.skipIf(!url)("a person is erased", () => {
     // The package refuses to erase these. Until it does not, "not done" is the only right answer.
     const REFUSED = [
       ["shared once", "PRIVATE_ACCOUNT_WAS_SHARED"],
-      ["in a note that was shared once", "PRIVATE_ACCOUNT_WAS_SHARED"],
       ["with a part that holds data of outsiders", "PRIVATE_ACCOUNT_MUST_KEEP"],
     ] as const;
+    /** No hand-over takes these, whatever the deletion does with them. */
+    const NEVER_HANDED_OVER = [
+      ...REFUSED,
+      ["in a note that was shared once"],
+    ] as const;
+
+    // Locked, only his own history counts: the note around it says nothing (contract 24z.18 c).
+    it.each([false, true])(
+      "in a note that was shared once, locked (with a step outside: %s): it is erased at once, and the note is the successor's",
+      async (withOutside) => {
+        const { account, note } = await setUp("in a note that was shared once");
+        const ran = withOutside
+          ? outside(types.note_section, () => "done")
+          : [];
+        await lock(account);
+        const answer = await erase();
+        expect(answer.failures).toEqual([]);
+        expect(answer.ok).toBe(true);
+        expect(ran).toEqual(withOutside ? [account] : []);
+        expect(await ownerOf(account)).toBeUndefined();
+        expect(await ownerOf(note)).toBe(successor);
+      },
+    );
+
+    it("in a note that was shared once, and more than 200 things: the account goes with the others, what was shared is handed over", async () => {
+      const { account, note } = await setUp("in a note that was shared once");
+      await lock(account);
+      const plain = await filler(201);
+      const shared = await mine({ entries: [[`user:${colleague}`, "see"]] });
+      expect((await erase()).failures).toEqual([]);
+      for (const id of [account, ...plain])
+        expect(await ownerOf(id)).toBeUndefined();
+      for (const id of [note, shared])
+        expect(await ownerOf(id)).toBe(successor);
+    }, 60_000);
+
+    // The fence: an account at work is judged with the note it follows, as before.
+    it.each([false, true])(
+      "in a note that was shared once, neither locked nor in the trash (with a step outside: %s): not done, still his",
+      async (withOutside) => {
+        const { account, note } = await setUp("in a note that was shared once");
+        const ran = withOutside
+          ? outside(types.note_section, () => "done")
+          : [];
+        const answer = await erase();
+        expect(answer.ok).toBe(false);
+        expect(answer.failures.join()).toContain("PRIVATE_ACCOUNT_WAS_SHARED");
+        expect(ran).toEqual([]);
+        for (const id of [account, note])
+          expect(await ownerOf(id)).toBe(leaver);
+      },
+    );
 
     it.each(
       REFUSED.flatMap(([shape, code]) =>
@@ -1166,7 +1217,7 @@ describe.skipIf(!url)("a person is erased", () => {
       60_000,
     );
 
-    it.each(REFUSED)(
+    it.each(NEVER_HANDED_OVER)(
       "%s: a Lab that only hands over is stopped too",
       async (shape) => {
         const { account, note } = await setUp(shape);
@@ -1239,7 +1290,7 @@ describe.skipIf(!url)("a person is erased", () => {
         ),
       ),
     )(
-      "he left before, and the note around it, which %s, is the successor's (with a step outside: %s, beside %i others): not done, still his and still locked, and the night erases it",
+      "he left before, and the note around it, which %s, is the successor's (with a step outside: %s, beside %i others): the locked account is erased with him at once",
       async (shape, withOutside, others) => {
         const { note, account } = await accountInside(shape);
         const ran = withOutside
@@ -1249,30 +1300,30 @@ describe.skipIf(!url)("a person is erased", () => {
         await leaves();
         expect(await ownerOf(note)).toBe(successor);
         expect(await lockOf(account)).toBeInstanceOf(Date);
-        for (let run = 0; run < 2; run += 1) {
-          const answer = await erase();
-          expect(answer.ok).toBe(false);
-          expect(answer.failures.join()).toContain(
-            "PRIVATE_ACCOUNT_WAS_SHARED",
-          );
-          expect(await ownerOf(account)).toBe(leaver);
-          expect(await lockOf(account)).toBeInstanceOf(Date);
-        }
-        expect(ran).toEqual([]);
-        // What lies outside goes first: while that is not done, the rest waits, and is handed to nobody.
-        if (others > 0)
-          for (const id of plain)
-            expect(await ownerOf(id)).toBe(withOutside ? leaver : undefined);
-        await accessPurgeJob(new Date(Date.now() + 31 * DAY));
-        expect(await ownerOf(account)).toBeUndefined();
-        expect((await erase()).failures).toEqual([]);
+        const answer = await erase();
+        expect(answer.failures).toEqual([]);
+        expect(answer.ok).toBe(true);
+        expect(ran).toEqual(withOutside ? [account] : []);
+        for (const id of [account, ...plain])
+          expect(await ownerOf(id)).toBeUndefined();
         expect(await ownerOf(note)).toBe(successor);
       },
       60_000,
     );
 
+    it.each(HANDED_ON)(
+      "he left before, and nobody deletes him: the night erases the locked account in a note that %s",
+      async (shape) => {
+        const { note, account } = await accountInside(shape);
+        await leaves();
+        await accessPurgeJob(new Date(Date.now() + 31 * DAY));
+        expect(await ownerOf(account)).toBeUndefined();
+        expect(await ownerOf(note)).toBe(successor);
+      },
+    );
+
     it.each(["locked", "in his own trash"])(
-      "he left before, and the successor shares the note since, the account is %s: that opens nothing",
+      "he left before, and the successor shares the note since, the account is %s: it is erased, never opened or handed over",
       async (state) => {
         const { note, account } = await accountInside("was shared once");
         if (state === "in his own trash")
@@ -1283,12 +1334,10 @@ describe.skipIf(!url)("a person is erased", () => {
         await leaves();
         expect(await ownerOf(note)).toBe(successor);
         expect(await ownerOf(account)).toBe(leaver);
-        expect((await erase()).ok).toBe(false);
         await seedEntry(client, org, "note", note, `user:${colleague}`, "see");
-        expect((await erase()).ok).toBe(false);
-        expect(await ownerOf(account)).toBe(leaver);
-        await accessPurgeJob(new Date(Date.now() + 31 * DAY));
+        expect((await erase()).failures).toEqual([]);
         expect(await ownerOf(account)).toBeUndefined();
+        expect(await ownerOf(note)).toBe(successor);
       },
     );
 
