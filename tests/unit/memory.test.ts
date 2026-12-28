@@ -135,7 +135,7 @@ describe("the address of The Brain", () => {
 describe("forgetMemory", () => {
   it("asks the platform for a token with audience brain, then forgets the Lab's own source in The Brain", async () => {
     const { calls } = fakeNetwork();
-    const outcome = await forgetMemory(ORG, { sourceRef: noteSourceRef("n1") }, ENV);
+    const outcome = await forgetMemory(ORG, { sourceRef: noteSourceRef("n1") }, { reason: "source_forbids" }, ENV);
     expect(outcome).toEqual({ status: "forgotten", deleted: 2 });
 
     const [token, forget] = calls;
@@ -148,22 +148,24 @@ describe("forgetMemory", () => {
     expect(forget.method).toBe("POST");
     expect(forget.headers.Authorization).toBe("Bearer obo-token");
     expect(forget.headers["X-API-Key"]).toBeUndefined();
-    expect(forget.body).toEqual({ source: MEMORY_SOURCE, sourceRef: "note:n1" });
+    expect(forget.body).toEqual({ source: MEMORY_SOURCE, sourceRef: "note:n1", reason: "source_forbids" });
     expect(calls).toHaveLength(2);
   });
 
   it("forgets by prefix for a whole object type", async () => {
     const { calls } = fakeNetwork();
     expect(MEMORY_REF_PREFIXES).toContain("note:");
-    await forgetMemory(ORG, { sourceRefPrefix: "note:" }, ENV);
-    expect(calls[1].body).toEqual({ source: MEMORY_SOURCE, sourceRefPrefix: "note:" });
+    await forgetMemory(ORG, { sourceRefPrefix: "note:" }, { reason: "customer_leaves" }, ENV);
+    expect(calls[1].body).toEqual({ source: MEMORY_SOURCE, sourceRefPrefix: "note:", reason: "customer_leaves" });
   });
 
   it("sends nothing when The Brain is not configured or the address is wrong", async () => {
     const { fetchImpl } = fakeNetwork();
-    expect(await forgetMemory(ORG, { sourceRef: "note:n1" }, { ...ENV, BRAIN_API_URL: "" })).toMatchObject({ status: "not_configured" });
     expect(
-      await forgetMemory(ORG, { sourceRef: "note:n1" }, { ...ENV, BRAIN_API_URL: "https://api.beyondles.ai" }),
+      await forgetMemory(ORG, { sourceRef: "note:n1" }, { reason: "source_forbids" }, { ...ENV, BRAIN_API_URL: "" }),
+    ).toMatchObject({ status: "not_configured" });
+    expect(
+      await forgetMemory(ORG, { sourceRef: "note:n1" }, { reason: "source_forbids" }, { ...ENV, BRAIN_API_URL: "https://api.beyondles.ai" }),
     ).toMatchObject({ status: "not_configured", detail: expect.stringMatching(/production Brain/) });
     expect(fetchImpl).not.toHaveBeenCalled();
   });
@@ -172,19 +174,19 @@ describe("forgetMemory", () => {
     fakeNetwork({
       token: () => ({ status: 403, body: { success: false, error: { code: "ORGANISATION_INACTIVE", message: "inactive" } } }),
     });
-    expect(await forgetMemory(ORG, { sourceRef: "note:n1" }, ENV)).toMatchObject({ status: "refused", code: "FORBIDDEN" });
+    expect(await forgetMemory(ORG, { sourceRef: "note:n1" }, { reason: "source_forbids" }, ENV)).toMatchObject({ status: "refused", code: "FORBIDDEN" });
   });
 
   it("calls an unreachable Brain 'failed', so a deletion run can say so and try again", async () => {
     fakeNetwork({ forget: () => ({ status: 503, body: { success: false, error: { code: "DOWN", message: "down" } } }) });
-    expect(await forgetMemory(ORG, { sourceRef: "note:n1" }, ENV)).toMatchObject({ status: "failed", code: "UNREACHABLE" });
+    expect(await forgetMemory(ORG, { sourceRef: "note:n1" }, { reason: "source_forbids" }, ENV)).toMatchObject({ status: "failed", code: "UNREACHABLE" });
   });
 
   it("calls a broken edge 'failed' (the platform does not know The Brain)", async () => {
     fakeNetwork({
       token: () => ({ status: 404, body: { success: false, error: { code: "AUDIENCE_UNKNOWN", message: "no brain" } } }),
     });
-    expect(await forgetMemory(ORG, { sourceRef: "note:n1" }, ENV)).toMatchObject({ status: "failed", code: "UNAUTHORIZED" });
+    expect(await forgetMemory(ORG, { sourceRef: "note:n1" }, { reason: "source_forbids" }, ENV)).toMatchObject({ status: "failed", code: "UNAUTHORIZED" });
   });
 });
 
@@ -199,7 +201,7 @@ describe("forgetMemoryMany and forgetDeletedObjects", () => {
             : { status: 200, body: { success: true, data: { deleted: 1 } } },
     });
     const refs = ["note:a", "note:b", "note:bad", "note:gone", "note:c"];
-    const outcome = await forgetMemoryMany(ORG, refs, ENV);
+    const outcome = await forgetMemoryMany(ORG, refs, { reason: "source_forbids" }, ENV);
     expect(outcome.deleted).toBe(3);
     expect(outcome.failed).toEqual([{ sourceRef: "note:bad", code: "UNREACHABLE" }]);
     expect(outcome.refused).toEqual([{ sourceRef: "note:gone", code: "FORBIDDEN" }]);
@@ -209,7 +211,7 @@ describe("forgetMemoryMany and forgetDeletedObjects", () => {
   it("stops sending after The Brain proved down, and reports the rest failed for the retry", async () => {
     const { calls } = fakeNetwork({ forget: () => ({ status: 503, body: { success: false, error: { code: "DOWN", message: "down" } } }) });
     const refs = Array.from({ length: 40 }, (_, i) => `note:n${i}`);
-    const outcome = await forgetMemoryMany(ORG, refs, ENV);
+    const outcome = await forgetMemoryMany(ORG, refs, { reason: "source_forbids" }, ENV);
     const sent = calls.filter((c) => c.url === "https://brain-api.test/api/memory/forget");
     // One wave of parallel calls (the concurrency limit), not one call per object.
     expect(sent.length).toBeGreaterThan(0);
@@ -228,7 +230,7 @@ describe("forgetMemoryMany and forgetDeletedObjects", () => {
           : { status: 200, body: { success: true, data: { deleted: 1 } } },
     });
     const refs = Array.from({ length: 20 }, (_, i) => `note:n${i}`);
-    const outcome = await forgetMemoryMany(ORG, refs, ENV);
+    const outcome = await forgetMemoryMany(ORG, refs, { reason: "source_forbids" }, ENV);
     expect(calls.filter((c) => c.url === "https://brain-api.test/api/memory/forget")).toHaveLength(20);
     expect(outcome.deleted).toBe(19);
     expect(outcome.refused).toEqual([{ sourceRef: "note:n0", code: "FORBIDDEN" }]);
@@ -236,14 +238,14 @@ describe("forgetMemoryMany and forgetDeletedObjects", () => {
 
   it("stops at once when The Brain is not configured", async () => {
     const { fetchImpl } = fakeNetwork();
-    const outcome = await forgetMemoryMany(ORG, ["note:a", "note:b"], { ...ENV, BRAIN_API_URL: "" });
+    const outcome = await forgetMemoryMany(ORG, ["note:a", "note:b"], { reason: "source_forbids" }, { ...ENV, BRAIN_API_URL: "" });
     expect(outcome.notConfigured).toMatch(/BRAIN_API_URL/);
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it("does nothing for an empty list", async () => {
     const { fetchImpl } = fakeNetwork();
-    expect(await forgetMemoryMany(ORG, [], ENV)).toEqual({ deleted: 0, failed: [], refused: [], notConfigured: null });
+    expect(await forgetMemoryMany(ORG, [], { reason: "source_forbids" }, ENV)).toEqual({ deleted: 0, failed: [], refused: [], notConfigured: null });
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
@@ -251,7 +253,7 @@ describe("forgetMemoryMany and forgetDeletedObjects", () => {
     for (const [name, value] of Object.entries(ENV)) vi.stubEnv(name, value);
     fakeNetwork({ forget: () => ({ status: 503, body: { success: false, error: { code: "DOWN", message: "secret text" } } }) });
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const outcome = await forgetDeletedObjects(ORG, ["note:n1"]);
+    const outcome = await forgetDeletedObjects(ORG, ["note:n1"], { reason: "source_forbids" });
     expect(outcome.failed).toHaveLength(1);
     const lines = errors.mock.calls.map((c) => String(c[0]));
     expect(lines).toContain(
@@ -265,7 +267,7 @@ describe("forgetMemoryMany and forgetDeletedObjects", () => {
     for (const [name, value] of Object.entries(ENV)) vi.stubEnv(name, value);
     fakeNetwork({ forget: () => ({ status: 503, body: { success: false, error: { code: "DOWN", message: "down" } } }) });
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const outcome = await forgetDeletedObjects(ORG, Array.from({ length: 50 }, (_, i) => `note:n${i}`));
+    const outcome = await forgetDeletedObjects(ORG, Array.from({ length: 50 }, (_, i) => `note:n${i}`), { reason: "source_forbids" });
     expect(outcome.failed).toHaveLength(50);
     const lines = errors.mock.calls.map((c) => String(c[0]));
     expect(lines).toHaveLength(21);

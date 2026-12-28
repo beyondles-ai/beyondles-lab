@@ -235,7 +235,7 @@ async function release(input: RecheckPendingInput, entry: Waiting, asker: Caller
       const live = (await loadConsents(tx, ref, key)).find((consent) => consent.givenAt !== null) ?? null;
       const need = consentNeeded({ used: thing, usedParent: parent, usedBy: principal, actor: asker, circle, live, min: "see" });
       if (need.needed) {
-        const asked = await askConsent(tx, key, { circle, requestedLevel: level, requestedBy: entry.askedBy, now });
+        const asked = await askConsent(tx, key, { circle, requestedLevel: level, requestedBy: entry.askedBy, now, registry });
         await recordConsentChanges(consentSave(tx, registry, asker, now), asked.changes);
         await forget(tx, entry);
         return false;

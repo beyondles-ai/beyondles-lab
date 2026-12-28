@@ -458,6 +458,9 @@ type MachineGroups = Pick<RunPrincipalsOptions, "productKey" | "groupsWithoutPer
 /**
  * The own groups a machine without a person carries (24x, N26). Names come in and principals go out,
  * so nobody can point at a group of another product or organisation.
+ *
+ * Through such a group a machine owns nothing (`levelThroughOwn`), which it tells from the reach of the
+ * run. So a run with the reach of a person must never get one from here.
  */
 function machineGroups({ productKey, groupsWithoutPerson: names }: MachineGroups, orgId: string): string[] {
   if (names === undefined) return [];

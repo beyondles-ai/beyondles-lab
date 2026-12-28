@@ -330,12 +330,16 @@ async function write(
     },
   });
   // Whatever a Lab puts there against the types: the place, the writer and the readers before are not its choice.
-  const { source, target, readersMode, ...said } = entry as BrainEntry & {
-    target?: unknown;
-    readersMode?: unknown;
-  };
+  const { source, target, readers, readersMode, ...said } =
+    entry as BrainEntry & {
+      target?: unknown;
+      readers?: unknown;
+      readersMode?: unknown;
+    };
   void source;
   void target;
+  // Who reads is said by the list alone (24z.21 e): an entry never names a reader.
+  void readers;
   void readersMode;
   try {
     await inTime(
@@ -435,7 +439,7 @@ async function workOn(marks: Marks, mark: Mark): Promise<void> {
       await inTime(
         client.forget(
           { organisationId: mark.ref.organisationId },
-          { sourceRef },
+          { sourceRef, reason: "source_forbids" },
         ),
       );
     } catch (error) {

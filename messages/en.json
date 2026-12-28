@@ -368,7 +368,14 @@
         "allowed": "Allowed.",
         "denied": "Not allowed.",
         "ended": "Ended. It no longer works with this.",
-        "ask": "{name} wants {team} to use {what, select, mailbox {your mailbox} other {\"{thing}\"}} in {hidden, select, yes {something that belongs to {owner}} other {\"{title}\"}}. {count, plural, one {They can} other {They can}} {what, select, connection {work through this account, including reading and sending} other {get answers from it}}.{joining, select, no {} other { This includes people who join {teams} later.}}",
+        "ask": "{name} wants {team} {level, select, see {to view} change {to change} other {to use}} {what, select, mailbox {your mailbox} other {\"{thing}\"}} in {hidden, select, yes {something that belongs to {owner}} other {\"{title}\"}}. {count, plural, one {They can} other {They can}} {level, select, change {change it, share it with others and } other {}}{what, select, connection {work through this account{limited, select, yes {} other {, including reading and sending}}} other {get answers from it}}.{joining, select, no {} other { This includes people who join {teams} later.}}",
+        "askLimits": "{name} wants other limits for \"{thing}\" in {hidden, select, yes {something that belongs to {owner}} other {\"{title}\"}}. This is for everyone who already works with it: {team}.{joining, select, no {} other { This includes people who join {teams} later.}}",
+        "aboutLimits": "Asks for other limits for everyone who already works with it",
+        "level": "Access: {level}",
+        "limits": "Limited to: {names}",
+        "limitsNone": "Without limits",
+        "limitsNothing": "Limited to: nothing",
+        "changed": "The question has changed. Please look again.",
         "waiting": "Not ready for you yet. {owner} still has to agree."
       },
       "more": "More",
@@ -492,7 +499,8 @@
         "target": "Only someone who already uses this product can own this.",
         "consentRequired": "Something in here belongs to someone who has not agreed yet. Nothing was changed. Share it directly with these people first, then we ask the owner.",
         "unavailable": "We cannot check this right now. Nothing was changed.",
-        "failed": "This did not work. Nothing was changed."
+        "failed": "This did not work. Nothing was changed.",
+        "partRefuses": "Something in it cannot be moved to the trash."
       }
     }
   },

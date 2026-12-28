@@ -17,6 +17,7 @@ export * from "./scopes";
 export * from "./rate-limit";
 export * from "./on-behalf-run";
 export * from "./on-behalf";
+export * from "./connections-client";
 export * from "./door-host";
 export * from "./readers/source-files";
 export * from "./readers/node-fs";

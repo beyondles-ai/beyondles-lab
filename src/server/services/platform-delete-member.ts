@@ -670,7 +670,10 @@ async function erasePersonalFiles(scope: PersonScope): Promise<DeletionItem[]> {
         for (const address of one.addresses) addresses.add(address);
         writes ||= brainFollowers[one.ref.type]?.entriesOf !== undefined;
       }
-    const outcome = await forgetMemoryMany(scope.organisationId, [...addresses]);
+    // Not `leaver_private`: that word is for references of what goes for certain, and this list also
+    // holds what has to stay and goes to the successor (contract 24z.3), which is not known here yet.
+    // For a Lab job both words erase the same, and the mark writes a kept thing again.
+    const outcome = await forgetMemoryMany(scope.organisationId, [...addresses], { reason: "source_forbids" });
     const target = `memory ${type}:* (private ${accessRegistry.types[type].table})`;
     if (outcome.failed.length > 0)
       items.push(brainDeletionItem(target, { status: "failed", code: outcome.failed[0].code, detail: "" }));

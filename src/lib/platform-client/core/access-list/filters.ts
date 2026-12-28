@@ -9,7 +9,7 @@
  * They judge the list of the thing and of its parent, never what the thing is made from (5.4). A
  * list of a type that declares `sources` therefore needs the ids of `ids.ts` beside them.
  */
-import { OWNING_KINDS, levelOfOwn } from "./levels";
+import { levelThroughOwn } from "./levels";
 import { countingPrincipals } from "./principals";
 import {
   AccessUsageError,
@@ -39,24 +39,24 @@ const LEVELS_FROM: Readonly<Record<MinLevel, readonly StoredLevel[]>> = {
  * where a careless query turns "nothing" into "no filter", so "nothing" is `["none"]`.
  *
  * With `organisationId`, principals of another organisation are left out; the filters below
- * always pass the whole caller.
+ * always pass the whole caller. For a run pass `reach` and `personUserId` as well: without them it
+ * gets nothing through what a group of the product owns.
  */
 export function matchKeys(
   caller: Pick<Caller, "principals" | "callerKind"> &
-    Partial<Pick<Caller, "organisationId" | "emergency">>,
+    Partial<Pick<Caller, "organisationId" | "emergency" | "reach" | "personUserId">>,
   min: MinLevel,
 ): string[] {
   if (!Object.prototype.hasOwnProperty.call(LEVELS_FROM, min)) {
     throw new AccessUsageError("LEVEL_INVALID", `"${String(min)}" is no minimum level.`);
   }
-  const ownLevel = levelOfOwn(caller.callerKind);
-  // An own thing is `owner` for a human and `change` for an agent, so it fits every minimum but
-  // `own` for the second.
-  const withOwn = ownLevel === "owner" || (ownLevel === "change" && min !== "own");
   const keys: string[] = [];
   for (const { principal, kind } of countingPrincipals(caller)) {
     for (const level of LEVELS_FROM[min]) keys.push(`${principal}=${level}`);
-    if (withOwn && OWNING_KINDS.includes(kind)) keys.push(`${principal}=own`);
+    // An own thing is `owner` for a human and `change` for an agent, so it fits every minimum but
+    // `own` for the second.
+    const own = levelThroughOwn(caller, kind);
+    if (own === "owner" || (own === "change" && min !== "own")) keys.push(`${principal}=own`);
   }
   return keys.length === 0 ? [...NOTHING] : keys.sort();
 }

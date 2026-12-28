@@ -44,7 +44,7 @@ import {
   type WriteAccessResult,
 } from "./types";
 import { Users, meansOthers, namesOf, type OthersCanUse } from "./using";
-import { consentSave, recordConsentChanges, writeAccess } from "./write";
+import { consentSave, eraseByNight, lockLonger, recordConsentChanges, writeAccess } from "./write";
 
 /** 18.1: things per transaction. */
 const PAGE = 200;
@@ -68,6 +68,8 @@ const MARK = {
   removed: "entries-removed",
 } as const;
 const THINGS_ONLY = "position('-' in object_type) = 0";
+/** In `stops`: private accounts that are locked without a date, because something in them stays (24z.17 a). */
+const HOLDS_KEPT = "personal_holds_kept";
 
 export interface OffboardingRefusal {
   ok: false;
@@ -136,7 +138,7 @@ export interface Leaver {
 export interface LeavingStep {
   /**
    * Numbers only, one for each kind of work, for `stops` of the inventory. The word is
-   * `[a-z][a-z_]{1,39}` and never the name of a type. A zero is left out. No successor is asked for
+   * `[a-z][a-z_]{1,39}`, never the name of a type and never `personal_holds_kept`. A zero is left out. No successor is asked for
    * because of such work (24y.9): the product gives it to its place.
    */
   inventory?(tx: SqlExecutor, who: Leaver & { adminUserId: string }): Promise<Readonly<Record<string, number>>>;
@@ -178,6 +180,7 @@ function workOf(registry: AccessRegistry, answer: unknown): Array<{ kind: string
   const fits = work.every(
     ({ kind, count }) =>
       WORK_WORD.test(kind) &&
+      kind !== HOLDS_KEPT &&
       !Object.prototype.hasOwnProperty.call(registry.types, kind) &&
       Number.isSafeInteger(count) &&
       count >= 0,
@@ -209,6 +212,8 @@ interface Looked {
   using: Set<string>;
   /** `false` = no date of erasure, because nobody said that it may go. */
   erasable: boolean;
+  /** Something in it stays when it goes: kept, of somebody else, for the successor, or of a type nobody decided about. */
+  holds: boolean;
   facts: OffboardingFacts | null;
 }
 
@@ -270,6 +275,7 @@ async function look(
         ...(inherited === null ? [] : (above?.using.get(inherited.id) ?? [])),
       ]),
       erasable: its !== null && type.retention !== undefined,
+      holds: false,
       facts: its,
     });
   }
@@ -293,11 +299,19 @@ async function look(
       const parent = found.get(row.parent);
       if (parent === undefined) continue;
       const own = row.owner === userId;
-      if ((row.owner && !own) || row.managed) parent.shared = true;
-      if (own && sharedInside.has(`${child.name}/${row.id}`)) parent.shared = true;
+      if ((row.owner && !own) || row.managed || (own && sharedInside.has(`${child.name}/${row.id}`))) {
+        parent.shared = true;
+        parent.holds = true;
+      }
       const its = partFacts?.get(row.id) ?? null;
       // His own outside account is not kept by its type, so it holds nothing back either (24z.16).
-      if (child.retention === "keep" && its?.personal !== true) parent.shared = true;
+      if (child.retention === "keep" && its?.personal !== true) {
+        parent.shared = true;
+        parent.holds = true;
+      }
+      if (child.retention === undefined) parent.holds = true;
+      // His own part goes with the parent, and nobody told what is in it.
+      if (own && child.offboardingFacts === undefined) parent.erasable = false;
       if (row.owner || row.managed) continue;
       if (its === null || child.retention === undefined) parent.erasable = false;
       if (row.first !== null || its?.holdsOutsiderData === true || its?.hasScheduled === true) parent.shared = true;
@@ -397,6 +411,7 @@ export async function offboardingInventory(
   const notDeclared = new Set<string>();
   const people = new Map<string, string[]>();
   let ownsAnything = false;
+  let withoutDate = 0;
 
   // The keys first: they are the only thing that still works for the person.
   const frozen = await transaction(async (tx) => {
@@ -450,7 +465,14 @@ export async function offboardingInventory(
       const erasable = one.erasable;
       if (!erasable && type.retention !== "keep") notDeclared.add(type.name);
       if (one.facts?.hasScheduled === true) stops.set(type.name, (stops.get(type.name) ?? 0) + 1);
-      // Locked already, by this case or one before: decided, and nobody can have shared it since.
+      const account = one.facts?.personal === true && erasable;
+      // A second look: what stood against the date may have moved away since.
+      if (account && thing.lockedAt !== null && thing.purgeAfter === null) {
+        const ref = { type: type.name, id, organisationId };
+        if (one.holds || (await eraseByNight(tx, registry, { ref, userId, now: now() })) === null) withoutDate += 1;
+      }
+      // Locked already, by this case or one before: decided, and nobody can have shared it since. A second
+      // look of this case moves no date.
       if (thing.lockedAt !== null && before.has(id)) continue;
       const group =
         thing.lockedAt !== null
@@ -470,8 +492,18 @@ export async function offboardingInventory(
          RETURNING 1`,
         [caseId, organisationId, userId, type.name, id, group, thing.accessVersion, locks ? "locked" : "listed"],
       );
-      if (!locks || thing.lockedAt !== null) continue;
-      const written = await writeAccess(tx, erasable ? registry : undated, {
+      if (!locks) continue;
+      if (thing.lockedAt !== null) {
+        // By a case before: the return in between never came here, so this departure gets its full 30 days (24z.22 d).
+        if (thing.purgeAfter !== null) {
+          await lockLonger(tx, registry, { ref: { type: type.name, id, organisationId }, userId, now: now() });
+        }
+        continue;
+      }
+      // A part for the successor is still his today, so the lock does not see it. The night would take it along.
+      const stays = account && one.holds;
+      if (stays) withoutDate += 1;
+      const written = await writeAccess(tx, erasable && !stays ? registry : undated, {
         ref: { type: type.name, id, organisationId }, caller, now: now(), op: "offboard", caseId, action: "lock",
       });
       if (!written.ok) throw new Error(`Offboarding could not lock a thing (${written.code}).`);
@@ -534,12 +566,24 @@ export async function offboardingInventory(
         personHadAccess: input.personHadAccess ?? (ownsAnything || named.length > 0 || counts.companyKeysFrozen > 0),
         counts,
         shared,
-        stops: [...[...stops].map(([kind, count]) => ({ kind, count })), ...work],
+        stops: [
+          ...[...stops].map(([kind, count]) => ({ kind, count })),
+          ...(withoutDate === 0 ? [] : [{ kind: HOLDS_KEPT, count: withoutDate }]),
+          ...work,
+        ],
         ...(notDeclared.size === 0 ? {} : { notDeclared: [...notDeclared].sort() }),
       },
     };
   }).then(async (result) => {
     if (!result.ok) return result;
+    if (withoutDate > 0) {
+      log({
+        level: "warn",
+        code: "ACCESS_PERSONAL_HOLDS_KEPT",
+        message: "Private accounts of a person who leaves are locked without a date: something in them stays. Move it away and run the inventory again.",
+        detail: { count: withoutDate },
+      });
+    }
     const members = membersReader(input, organisationId);
     for (const row of result.answer.shared) {
       Object.assign(row, await countPeople(members, people.get(`${row.ref.type}/${row.ref.id}`) ?? [], userId));
@@ -591,15 +635,26 @@ function keysWhere(registry: AccessRegistry, body: CaseBody): { table: string; f
   return { table: quoteIdentifier(keys.table), frozenAt: quoteIdentifier(keys.frozenAtColumn), where, params };
 }
 
-/** Freezes the keys the person made. The time of the freeze says later which ones these were. */
+/**
+ * Freezes the keys the person made. The time of the freeze says later which ones these were. What an earlier
+ * case froze and never gave back belongs to this one now, like the things it locked (24z.22 d): otherwise the
+ * return would leave it frozen for ever. A key somebody froze by hand is not touched.
+ */
 async function freezeKeys(tx: SqlExecutor, registry: AccessRegistry, body: CaseBody, now: Date): Promise<void> {
   const keys = keysWhere(registry, body);
   if (keys === null) return;
   const at = now.toISOString();
+  const earlier = await tx.query<{ at: string }>(
+    `SELECT object_id AS at FROM access_offboarding_items
+      WHERE case_id <> $1::text::uuid AND organisation_id = $2 AND user_id = $3 AND object_type = '${MARK.keys}' AND state = 'locked'`,
+    [body.caseId, body.organisationId, body.userId],
+  );
+  const times = earlier.map((one) => one.at).filter((one) => one !== at);
+  const next = keys.params.length + 1;
   const rows = await tx.query(
-    `UPDATE ${keys.table} SET ${keys.frozenAt} = $${keys.params.length + 1}::text::timestamptz
-      WHERE ${keys.where} AND ${keys.frozenAt} IS NULL RETURNING 1`,
-    [...keys.params, at],
+    `UPDATE ${keys.table} SET ${keys.frozenAt} = $${next}::text::timestamptz
+      WHERE ${keys.where} AND (${keys.frozenAt} IS NULL OR ${keys.frozenAt} = ANY($${next + 1}::text[]::timestamptz[])) RETURNING 1`,
+    [...keys.params, at, times],
   );
   if (rows.length > 0) await mark(tx, body, MARK.keys, at, rows.length);
 }

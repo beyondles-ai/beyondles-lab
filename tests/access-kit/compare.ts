@@ -63,15 +63,24 @@ export type DifferenceMatch =
   | {
       layer: "route";
       fn: string[];
+      /** The callers of the record. `["all"]` means every caller, but only with `count-smaller`. */
       who: string[];
+      /** Exact words. Both empty with `count-smaller`, which compares the numbers instead. */
       before: string[];
       after: string[];
+      /**
+       * How before and after are compared. `exact` (also without this member): the words of the two
+       * lists. `count-smaller`: the count of the answer fell, whatever the numbers are (24z.25 b).
+       */
+      match?: RouteComparison;
       /** The key of the one product whose functions `fn` means, in an entry for several products. */
       product?: string;
     };
+export type RouteComparison = "exact" | "count-smaller";
+const COMPARISONS: readonly unknown[] = ["exact", "count-smaller"];
 const MATCH_FIELDS: Readonly<Record<string, readonly string[]>> = {
   rule: ["layer", "who", "before", "after", "frozen", "cause"],
-  route: ["layer", "who", "before", "after", "fn", "product"],
+  route: ["layer", "who", "before", "after", "fn", "product", "match"],
 };
 
 export interface AcceptedDifference {
@@ -134,6 +143,14 @@ function checkMatch(name: string, value: unknown): void {
     if (match.layer === "route" && (!Array.isArray(match.fn) || match.fn.length === 0)) throw refuse("names no function");
     if (match.product !== undefined && !(typeof match.product === "string" && /^[a-z][a-z0-9_]*$/.test(match.product))) {
       throw refuse("has a product that is no product key");
+    }
+    if ("match" in match && !COMPARISONS.includes(match.match)) throw refuse(`has the unknown comparison "${String(match.match)}"`);
+    if (match.match === "count-smaller") {
+      const { who } = match;
+      if (!Array.isArray(who) || who.length === 0 || who.some((one) => typeof one !== "string" || one === "")) throw refuse("names no caller");
+      const empty = (words: unknown) => Array.isArray(words) && words.length === 0;
+      // Words nobody compares would read like a limit that is not there.
+      if (!empty(match.before) || !empty(match.after)) throw refuse("needs an empty before and after, because count-smaller compares no words");
     }
   }
 }
@@ -464,5 +481,23 @@ function covers(match: DifferenceMatch, found: Omit<Difference, "accepted">): bo
   if (match.layer === "rule" && match.frozen === true && found.frozen !== true) return false;
   if (match.layer === "rule" && match.cause !== undefined && match.cause !== found.cause) return false;
   if (match.layer === "route" && !match.fn.includes(found.fn ?? "")) return false;
+  if (match.layer === "route" && match.match === "count-smaller") {
+    return (match.who.includes("all") || match.who.includes(found.who)) && countsFell(found.before, found.after);
+  }
   return match.who.includes(found.who) && match.before.includes(found.before) && match.after.includes(found.after);
+}
+
+/** A whole number, never a piece of one: with a sign or a fraction a single run of digits says nothing. */
+const NUMBER = /(?<![\w.])-?\d+(?:\.\d+)?(?:e[+-]?\d+)?(?![\w.])/g;
+
+/**
+ * Do two answers differ only in numbers, none larger than before and at least one smaller
+ * (24z.25 b)? Only for a count: a status is a number as well, and 404 to 200 lets somebody in.
+ */
+export function countsFell(before: string, after: string): boolean {
+  if (!before.startsWith("count ") || before.replace(NUMBER, "#") !== after.replace(NUMBER, "#")) return false;
+  const numbers = (text: string) => (text.match(NUMBER) ?? []).map(Number);
+  const is = numbers(after);
+  const steps = numbers(before).map((was, index) => is[index]! - was);
+  return steps.every((step) => step <= 0) && steps.some((step) => step < 0);
 }

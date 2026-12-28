@@ -32,6 +32,7 @@ import {
   allAnswered,
   answersPatch,
   codeOf,
+  consentAnswer,
   containerLevels,
   errorKey,
   inversePatch,
@@ -48,6 +49,7 @@ import {
 } from './model';
 import type {
   AccessConsentView,
+  AccessPart,
   AccessPatch,
   AccessPendingView,
   AccessRequestView,
@@ -80,6 +82,8 @@ export interface AccessDialogProps {
    * `{ UNDER_REVIEW: 'Ask the review team first.' }`. A code without one gets the general sentence.
    */
   refusals?: Readonly<Record<string, string>>;
+  /** the part to start at, from `useAccessLink`; without it the dialog starts at the top */
+  part?: AccessPart | null;
 }
 
 /** The dialog keeps nothing between two openings: closed means not mounted. */
@@ -127,6 +131,7 @@ function OpenDialog({
   productName,
   supportHref = 'mailto:support@beyondles.ai',
   refusals,
+  part = null,
 }: Omit<AccessDialogProps, 'open'>): JSX.Element {
   const t = useTranslations('share');
   const format = useFormatter();
@@ -378,6 +383,14 @@ function OpenDialog({
           });
           return;
         }
+        if (alive.current && codeOf(error) === 'QUESTION_CHANGED') {
+          // The person has to read the new question first: no "Try again" that would answer it unread.
+          const read = await refresh();
+          if (!alive.current || !stateRef.current) return;
+          if (read) setNotice({ tone: 'status', text: t(errorKey(error)) });
+          else setPhase('error');
+          return;
+        }
         await failed(error, () => decide(key, work, text, onRefused));
       }
     });
@@ -486,6 +499,20 @@ function OpenDialog({
   useEffect(() => {
     if (question) questionRef.current?.scrollIntoView?.({ block: 'nearest' });
   }, [question]);
+
+  // Once, when the list is there: later lists must not pull the person back to where he started.
+  const partRef = useRef<HTMLDivElement>(null);
+  const started = useRef(false);
+  useEffect(() => {
+    if (phase !== 'ready' || started.current) return;
+    started.current = true;
+    const place = partRef.current;
+    if (!place) return;
+    place.focus({ preventScroll: true });
+    (place.querySelector('[data-open]') ?? place).scrollIntoView?.({ block: 'nearest' });
+  }, [phase]);
+  const placeOf = (one: AccessPart) =>
+    part === one ? { ref: partRef, tabIndex: -1, className: 'outline-none' } : {};
 
   function onlyOwnerText(current: FullAccessState): string {
     if (current.owner && current.myLevelVia?.kind === 'owner') return t('access.onlyYou');
@@ -634,12 +661,14 @@ function OpenDialog({
           )}
 
           {full.requests.length > 0 && mayShare && (
-            <AccessRequests
-              requests={full.requests}
-              levelsOffered={full.levelsOffered}
-              isBusy={isBusy}
-              onAnswer={(request, answer) => answerRequest(request, answer)}
-            />
+            <div {...placeOf('requests')}>
+              <AccessRequests
+                requests={full.requests}
+                levelsOffered={full.levelsOffered}
+                isBusy={isBusy}
+                onAnswer={(request, answer) => answerRequest(request, answer)}
+              />
+            </div>
           )}
 
           {mayShare && (
@@ -808,25 +837,27 @@ function OpenDialog({
           </section>
 
           {full.consents.length > 0 && full.myLevel === 'owner' && (
-            <AccessConsents
-              consents={full.consents}
-              mayDecide={full.humanPresent}
-              isBusy={isBusy}
-              onDecide={(consent: AccessConsentView, approve) =>
-                decide(
-                  consent.id,
-                  () => props.current.endpoint.decideConsent(consent.id, approve),
-                  () => (approve ? t('access.consent.allowed') : t('access.consent.denied'))
-                )
-              }
-              onEnd={(consent) =>
-                decide(
-                  consent.id,
-                  () => props.current.endpoint.endConsent(consent.id),
-                  () => t('access.consent.ended')
-                )
-              }
-            />
+            <div {...placeOf('consent')}>
+              <AccessConsents
+                consents={full.consents}
+                mayDecide={full.humanPresent}
+                isBusy={isBusy}
+                onDecide={(consent: AccessConsentView, approve) =>
+                  decide(
+                    consent.id,
+                    () => props.current.endpoint.decideConsent(...consentAnswer(consent, approve)),
+                    () => (approve ? t('access.consent.allowed') : t('access.consent.denied'))
+                  )
+                }
+                onEnd={(consent) =>
+                  decide(
+                    consent.id,
+                    () => props.current.endpoint.endConsent(consent.id),
+                    () => t('access.consent.ended')
+                  )
+                }
+              />
+            </div>
           )}
 
           {slots?.beforeMore}

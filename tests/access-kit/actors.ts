@@ -140,6 +140,21 @@ export interface ActorOptions {
   workerScopes?: readonly string[];
   /** What the product lets a classic token do, which carries no scopes. Without it nothing limits one. */
   fallback?: ScopeFallback;
+  /**
+   * Every word the key form of the product offers, the old `*` included. The personal and the company key
+   * that may do everything carry them beside `allScopes`; reading keys, worker keys and tokens do not.
+   * Give `leakCast` and `leakActors` the same list.
+   */
+  keyScopes?: readonly string[];
+}
+
+/** What a key that may do everything carries. Without `keyScopes` the list of the product as it is. */
+function fullKeyScopes({ allScopes, keyScopes }: Pick<ActorOptions, "allScopes" | "keyScopes">): readonly string[] {
+  if (keyScopes === undefined) return allScopes;
+  if (keyScopes.some((word) => word.trim() === "")) throw new Error("access-kit: keyScopes holds an empty word.");
+  const twice = keyScopes.find((word, index) => keyScopes.indexOf(word) !== index);
+  if (twice !== undefined) throw new Error(`access-kit: keyScopes holds "${twice}" twice.`);
+  return [...new Set([...allScopes, ...keyScopes])];
 }
 
 const MANAGER = "manager" as const;
@@ -183,7 +198,8 @@ function contextOf(name: PersonName, organisationId: string): AccessContext {
   } as AccessContext;
 }
 
-export function leakCast(options: Pick<ActorOptions, "allScopes" | "readScopes" | "workerScopes">): Cast {
+export function leakCast(options: Pick<ActorOptions, "allScopes" | "readScopes" | "workerScopes" | "keyScopes">): Cast {
+  const keyScopes = fullKeyScopes(options);
   const organisationsOf = (name: PersonName) =>
     name === "cem" ? [ORG1, ORG2] : name === "dora" ? [ORG2] : [ORG1];
   return {
@@ -203,11 +219,11 @@ export function leakCast(options: Pick<ActorOptions, "allScopes" | "readScopes" 
       circle: one.circle,
     })),
     personalKeys: [
-      { id: PERSONAL_KEY_ID, userId: PEOPLE.anna, organisationId: ORG1, scopes: options.allScopes },
+      { id: PERSONAL_KEY_ID, userId: PEOPLE.anna, organisationId: ORG1, scopes: keyScopes },
       { id: PERSONAL_READ_KEY_ID, userId: PEOPLE.anna, organisationId: ORG1, scopes: options.readScopes },
     ],
     companyKeys: [
-      { id: COMPANY_KEY_ID, organisationId: ORG1, scopes: options.allScopes },
+      { id: COMPANY_KEY_ID, organisationId: ORG1, scopes: keyScopes },
       { id: COMPANY_READ_KEY_ID, organisationId: ORG1, scopes: options.readScopes },
       ...(options.workerScopes === undefined ? [] : [{ id: WORKER_KEY_ID, organisationId: ORG1, scopes: options.workerScopes }]),
     ],
@@ -217,6 +233,7 @@ export function leakCast(options: Pick<ActorOptions, "allScopes" | "readScopes" 
 /** Everybody who asks. The order is the order of the calls. */
 export function leakActors(options: ActorOptions): Actor[] {
   const { allScopes, readScopes, productKey } = options;
+  const keyScopes = fullKeyScopes(options);
   const iat = Math.floor(Date.now() / 1000);
   const session = (name: PersonName, organisationId = ORG1, label = ""): Actor => ({
     name: `${name}${label}`,
@@ -292,9 +309,9 @@ export function leakActors(options: ActorOptions): Actor[] {
     session("nils", ORG1, ", without the product"),
     session("hanna", ORG1, ", product admin"),
     via("hanna, product admin, in a chat", "hanna", agent),
-    personalKey("personal key of anna", PERSONAL_KEY_ID, allScopes),
+    personalKey("personal key of anna", PERSONAL_KEY_ID, keyScopes),
     personalKey("read-only personal key of anna", PERSONAL_READ_KEY_ID, readScopes),
-    companyKey("company key", COMPANY_KEY_ID, allScopes),
+    companyKey("company key", COMPANY_KEY_ID, keyScopes),
     companyKey("read-only company key", COMPANY_READ_KEY_ID, readScopes),
     ...(options.workerScopes === undefined ? [] : [companyKey("worker key", WORKER_KEY_ID, options.workerScopes, "worker-key")]),
     via("ben through an agent", "ben", agent),
@@ -366,6 +383,19 @@ export interface CallerOptions {
 }
 
 /**
+ * The product stores the scopes of the cast, the expectation goes by those of the actor. If they differ,
+ * a key holds a word nobody judges. A key the cast does not hold is one the product made itself.
+ */
+function assertSameScopes(cast: Cast, { name, signIn }: Actor): void {
+  if (signIn.kind !== "personal-key" && signIn.kind !== "company-key") return;
+  const keys = signIn.kind === "personal-key" ? cast.personalKeys : cast.companyKeys;
+  const stored = keys.find((key) => key.id === signIn.keyId)?.scopes;
+  if (stored === undefined) return;
+  if (stored.every((word) => signIn.scopes.includes(word)) && signIn.scopes.every((word) => stored.includes(word))) return;
+  throw new Error(`access-kit: the ${name} has other scopes in the cast than as an actor. Give leakCast and leakActors the same lists.`);
+}
+
+/**
  * Who this actor is for the rule, now. `null` = nobody the product lets in. Built the way a
  * product has to build it, by the functions of the injected rule.
  */
@@ -384,6 +414,7 @@ export async function callerOf(
     return found;
   };
   const { signIn } = actor;
+  assertSameScopes(cast, actor);
   switch (signIn.kind) {
     case "none":
       return null;

@@ -6,6 +6,7 @@
 import { AccessError } from './endpoint';
 import type {
   AccessConsentView,
+  AccessPart,
   AccessPatch,
   AccessState,
   AccessWarning,
@@ -242,6 +243,35 @@ export function circleNames(
   return { named, all: guests ? [...named, words.guests] : named };
 }
 
+/**
+ * What is sent with the answer to a question. A yes belongs to the question that was on the screen and
+ * names it by its mark. A no only closes, whatever is asked by now, and needs none.
+ */
+export function consentAnswer(
+  { id, fingerprint }: Pick<AccessConsentView, 'id' | 'fingerprint'>,
+  approve: boolean
+): [consentId: string, approve: boolean, fingerprint?: string] {
+  return approve && fingerprint !== undefined ? [id, true, fingerprint] : [id, approve];
+}
+
+/** Is there a question in this part of the dialog that this person can answer now? */
+export function asksIn(state: AccessState, part: AccessPart): boolean {
+  if (!isFull(state) || !state.humanPresent) return false;
+  return part === 'requests'
+    ? state.actions.share && state.requests.length > 0
+    : state.myLevel === 'owner' && state.consents.some((consent) => consent.open);
+}
+
+/**
+ * The limits a question names: a list of names, or `null` for none at all. `undefined`: they are not
+ * named, or in a form nobody can read. Then nothing may be claimed, least of all "without limits".
+ */
+export function limitNames({ limits }: Pick<AccessConsentView, 'limits'>): string[] | null | undefined {
+  const names: unknown = limits?.names;
+  if (names === null) return null;
+  return Array.isArray(names) ? names.map(String) : undefined;
+}
+
 /** The sentence for a change that did not go through. */
 export function errorKey(error: unknown): string {
   switch (codeOf(error)) {
@@ -264,6 +294,10 @@ export function errorKey(error: unknown): string {
       return 'access.error.principal';
     case 'TARGET_NOT_ELIGIBLE':
       return 'access.error.target';
+    case 'PART_REFUSES':
+      return 'access.error.partRefuses';
+    case 'QUESTION_CHANGED':
+      return 'access.consent.changed';
     case 'CONSENT_REQUIRED':
       return 'access.error.consentRequired';
     case 'ACCESS_UNAVAILABLE':

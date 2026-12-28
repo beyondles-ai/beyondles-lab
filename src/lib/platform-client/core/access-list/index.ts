@@ -63,6 +63,7 @@ export {
 export {
   consentSave,
   endConsentsOn,
+  eraseByNight,
   hold,
   reconcileAccess,
   recordConsentChanges,

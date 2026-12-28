@@ -59,6 +59,8 @@ function notSent(log: Log, ref: ThingRef, error: string, product?: string): void
 export async function sendCircle(
   question: CircleQuestion,
   wanted: (item: UsedThing, by: UsingThing["by"]) => boolean = () => true,
+  /** `false` = only who is in it now. The limits of the slots stay what the other product stored. */
+  limits = true,
 ): Promise<boolean> {
   let sent = false;
   for (const { by, type, usedBy, product, whole, items } of elsewhere(question)) {
@@ -69,7 +71,7 @@ export async function sendCircle(
       usedBy,
       usedByLabel: (by === undefined ? question.title : null) ?? typeOf(question.registry, type).labels.en,
       circle: whole,
-      items: its.map(({ type: usedType, id, slot, scope }) => ({ type: usedType, id, slot, ...(scope === undefined ? {} : { scope }) })),
+      items: its.map(({ type: usedType, id, slot, scope }) => ({ type: usedType, id, slot, ...(scope === undefined || !limits ? {} : { scope }) })),
     });
     if (!answer.ok) notSent(question.log, question.ref, answer.code, product);
   }
@@ -99,7 +101,8 @@ export async function loadCircle(
 /**
  * After a change that let nobody in: the circle as it is now, when somebody of `before` is not in
  * it any more. Taking away never asks anybody (12.2), so a slot where that would happen is left
- * out; its question comes with the next share. It never throws: the change is saved already.
+ * out; its question comes with the next share. For the same reason no limits are sent: wider ones would
+ * be a question to the owner (24z.22 q). It never throws: the change is saved already.
  */
 export async function resendCircle(
   sources: { transaction: RunInTransaction; registry: AccessRegistry; products?: AccessProductClient | null; log: Log },
@@ -132,7 +135,7 @@ export async function resendCircle(
         if (free && its.every((one) => one.status === "covered" || itself.includes(one))) quiet.add(placeOf(by, item));
       }
     }
-    await sendCircle(question, (item, by) => quiet.has(placeOf(by, item)));
+    await sendCircle(question, (item, by) => quiet.has(placeOf(by, item)), false);
   } catch (error) {
     notSent(sources.log, ref, error instanceof Error ? error.name : "unknown");
   }

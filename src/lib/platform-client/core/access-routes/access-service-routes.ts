@@ -300,7 +300,11 @@ export interface AccessServiceConfig {
    * token, above all for one with a `sub`. `callingProduct` is its `cp`.
    */
   serviceToken(token: string): Promise<{ organisationId: string; callingProduct: string } | null>;
-  /** An on-behalf token that NAMES a person: his caller (`principalsOf`, mode `token`) and the `cp`. */
+  /**
+   * An on-behalf token that NAMES a person: his caller and the `cp`. The caller is built from the
+   * verified claims with `callerFromClaims`, as at every other door. A classic token of
+   * Beyondles HorAIzon then carries no admin role of its person (8.2, 24z.22 m).
+   */
   personToken(token: string): Promise<{ caller: Caller; callingProduct: string } | null>;
   /** The person's own Suite token from `X-User-Token` (`principalsOf`, mode `token`). */
   userToken(token: string): Promise<Caller | null>;
@@ -375,10 +379,14 @@ export function serviceRoutes(input: ServiceRoutesInput): { service: Route[]; of
   const forProduct = (work: Parameters<typeof forService>[0]): Route["run"] =>
     forService(async (from, body) => (from.callingProduct === "platform" ? problem(403, "CALLER_NOT_ALLOWED") : work(from, body)));
 
-  /** Owners' names for the items of an answer. The ids behind them never leave the product. */
+  /**
+   * Owners' names for the items of an answer. The ids behind them never leave the product. `actorUserId`
+   * asks the platform, `reader` is whom the answer is for: `null` when no person reads it.
+   */
   const named = async <T extends { ownerName: string | null }>(
     organisationId: string,
     actorUserId: string,
+    reader: Caller | null,
     items: readonly T[],
     owners: readonly ItemOwner[],
   ): Promise<T[]> => {
@@ -387,6 +395,7 @@ export function serviceRoutes(input: ServiceRoutesInput): { service: Route[]; of
       organisationId,
       actorUserId,
       language: "en",
+      reader,
       principals: owners.map(({ ownerUserId, managedBy }) => (ownerUserId === null ? managedBy : P.user(ownerUserId))),
     });
     return items.map((item, at) => ({ ...item, ownerName: names.ownerOf(owners[at] as ItemOwner) }));
@@ -399,7 +408,7 @@ export function serviceRoutes(input: ServiceRoutesInput): { service: Route[]; of
     if (actor === null) return notFound();
     const answer = await transaction((tx) => checkConsents(tx, registry, { organisationId, callingProduct, actor, body }));
     if (!answer.ok) return problem(answer.status, answer.code);
-    return good({ items: await named(organisationId, actorUserId, answer.answer.items, answer.owners) });
+    return good({ items: await named(organisationId, actorUserId, actor, answer.answer.items, answer.owners) });
   });
 
   const register: Route["run"] = async ({ request }) => {
@@ -412,7 +421,7 @@ export function serviceRoutes(input: ServiceRoutesInput): { service: Route[]; of
     const sent = await read(request);
     if (!sent.ok) return sent.response;
     const answer = await transaction((tx) => registerConsents(tx, registry, { caller, callingProduct, body: sent.body, now: now() }));
-    if (!answer.ok) return problem(answer.status, answer.code);
+    if (!answer.ok) return problem(answer.status, answer.code, answer.details);
     onChanged();
     return good(answer.answer);
   };
@@ -430,7 +439,7 @@ export function serviceRoutes(input: ServiceRoutesInput): { service: Route[]; of
     // No person asks here, and the platform wants one: the owner of the first thing speaks for himself.
     const asker = answer.owners.find((owner) => owner.ownerUserId !== null)?.ownerUserId;
     if (asker == null) return good(answer.answer);
-    return good({ items: await named(organisationId, asker, answer.answer.items, answer.owners) });
+    return good({ items: await named(organisationId, asker, null, answer.answer.items, answer.owners) });
   });
 
   const summary = forProduct(async ({ organisationId }, body) => {

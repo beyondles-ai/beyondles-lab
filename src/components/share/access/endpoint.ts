@@ -69,7 +69,8 @@ export interface AccessEndpoint {
     /** `confirm` and `slotChoices` answer the warnings of an earlier `409 CONFIRM_REQUIRED` */
     decision: { approve: boolean; level?: StoredLevel } & Pick<AccessPatch, 'confirm' | 'slotChoices'>
   ): Promise<void>;
-  decideConsent(consentId: string, approve: boolean): Promise<void>;
+  /** `fingerprint` is the one of the question on the screen. The route takes no yes without it. */
+  decideConsent(consentId: string, approve: boolean, fingerprint?: string): Promise<void>;
   endConsent(consentId: string): Promise<void>;
   /** Whose things these are, at most 100 in one call. Things the caller may not see are missing. */
   labels(things: readonly AccessThingRef[]): Promise<OwnerLabels>;
@@ -311,8 +312,11 @@ export function createAccessEndpoint(
     async decideRequest(thing, requestId, decision) {
       await call('POST', path(thing.type, thing.id, 'requests', requestId, 'decision'), decision);
     },
-    async decideConsent(consentId, approve) {
-      await call('POST', path('consents', consentId, 'decision'), { approve });
+    async decideConsent(consentId, approve, fingerprint) {
+      await call('POST', path('consents', consentId, 'decision'), {
+        approve,
+        ...(fingerprint === undefined ? {} : { fingerprint }),
+      });
     },
     async endConsent(consentId) {
       await call('DELETE', path('consents', consentId));

@@ -472,7 +472,12 @@ export function createAccessPlatformClient(options: AccessPlatformClientOptions)
       personal(
         userToken,
         requestPath(input.organisationId, input.requestId, "claim"),
-        { approve: input.approve, ...(input.level === undefined ? {} : { level: input.level }) },
+        {
+          ...(input.type === undefined ? {} : { type: input.type }),
+          ...(input.id === undefined ? {} : { id: input.id }),
+          approve: input.approve,
+          ...(input.level === undefined ? {} : { level: input.level }),
+        },
         ({ claimId, request }) => {
           if (!isText(claimId) || !isRecord(request)) return null;
           const { type, objectId, userId, level } = request;

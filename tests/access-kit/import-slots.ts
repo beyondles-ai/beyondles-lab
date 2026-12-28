@@ -11,6 +11,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { isTakenId } from "./map";
 import { MigrationError, type MigrationConfig } from "./migrate";
 import { columnsOf, quoted, typeOf, type AccessRule, type AccessThing, type SlotConsent, type SqlExecutor } from "./rule";
 
@@ -182,12 +183,14 @@ export async function importSlots(
     const filled = await filledPlaces(tx, organisationId, file.items);
     const result: ImportSlotsResult = { product: file.product, slots: [], present: [], taken: [], clearing: [] };
     const batchId = randomUUID();
-    for (const item of file.items) {
+    for (const [at, item] of file.items.entries()) {
       const place = { usedBy: item.usedBy, type: item.type, id: item.id, slot: item.slot };
       const listed = things.get(JSON.stringify([item.type, item.id])) === true;
       if (filled.places.has(placeKey(item))) result.present.push(place);
       else if (filled.slots.has(slotKey(item))) result.taken.push(place);
       else if (!listed) result.clearing.push(place);
+      // Its event would be refused by the platform and sent again for ever (24z.17 d). Said without --apply too.
+      else if (!isTakenId(item.id)) throw wrong(`Wrong in item ${at + 1}: the platform takes no such id of a thing. Give the thing a new id first.`);
       else if (!apply || (await writeSlot(config, tx, organisationId, item, batchId, now))) result.slots.push(place);
       else result.present.push(place);
     }

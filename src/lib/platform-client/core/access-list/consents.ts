@@ -510,13 +510,14 @@ interface ConsentRow {
   requested_by: string | null;
   given_by: string | null;
   given_at: Date | string | null;
+  requested_at: Date | string;
   origin: AccessConsent["origin"];
   ended_at: Date | string | null;
 }
 
 const COLUMNS =
   "id::text AS id, organisation_id, object_type, object_id, used_by, slot_or_kind, scope, circle," +
-  " requested_level, requested_by, given_by, given_at, origin, ended_at";
+  " requested_level, requested_by, given_by, given_at, requested_at, origin, ended_at";
 
 function consentFromRow(row: ConsentRow): AccessConsent {
   const { [AS_SOURCE]: asSource, [LEFT_SLOT]: _left, ...scope } = row.scope;
@@ -531,6 +532,7 @@ function consentFromRow(row: ConsentRow): AccessConsent {
     requestedBy: row.requested_by,
     givenBy: row.given_by,
     givenAt: row.given_at === null ? null : new Date(row.given_at),
+    requestedAt: new Date(row.requested_at),
     origin: row.origin,
     endedAt: row.ended_at === null ? null : new Date(row.ended_at),
     ...(asSource === true && row.given_at === null ? { asSource } : {}),
@@ -615,19 +617,81 @@ function within(circle: readonly string[], larger: readonly string[]): boolean {
   return circle.every((principal) => names.has(principal));
 }
 
+/** One text for one scope, whatever the order of its members. */
+function flatScope(scope: Record<string, unknown>): string {
+  return JSON.stringify(scope, (_key, part: unknown) =>
+    typeof part === "object" && part !== null && !Array.isArray(part)
+      ? Object.fromEntries(Object.entries(part).sort(([x], [y]) => (x < y ? -1 : 1)))
+      : part,
+  );
+}
+
 function sameScope(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
-  const flat = (value: unknown): string =>
-    JSON.stringify(value, (_key, part: unknown) =>
-      typeof part === "object" && part !== null && !Array.isArray(part)
-        ? Object.fromEntries(Object.entries(part).sort(([x], [y]) => (x < y ? -1 : 1)))
-        : part,
-    );
-  return flat(a) === flat(b);
+  return flatScope(a) === flatScope(b);
+}
+
+/** Does `after` allow nothing that `before` does not (24z.22 q)? Only the product knows its words; without it only the same is within. */
+function scopeWithin(
+  registry: AccessRegistry | undefined,
+  type: string,
+  after: Record<string, unknown>,
+  before: Record<string, unknown>,
+): boolean {
+  if (sameScope(after, before)) return true;
+  if (registry === undefined || !Object.prototype.hasOwnProperty.call(registry.types, type)) return false;
+  try {
+    return registry.types[type]?.consentScope?.within(after, before) === true;
+  } catch {
+    // Nobody knows, so the owner is asked. His dialog has to open for that.
+    return false;
+  }
+}
+
+/** Would these limits widen a consent that lives? Then its owner is asked, also for the people who are in it. */
+export function widensScope(registry: AccessRegistry, live: AccessConsent | null, scope: Record<string, unknown> | undefined): boolean {
+  return live !== null && scope !== undefined && !scopeWithin(registry, live.ref.type, scope, live.scope);
+}
+
+/** What the owner is really asked: exactly what his yes gives. */
+export interface ConsentQuestion {
+  /** `people`: for more people, or a higher level. `limits`: other limits for everybody who is in the consent already. */
+  about: "people" | "limits";
+  circle: readonly string[];
+  level: StoredLevel;
+  scope: Record<string, unknown>;
+}
+
+/**
+ * Reads an open question beside the consent that lives at the same place (24z.22 q). There is one open row
+ * for each place, so when more people and wider limits are both wanted, the people come first and get the
+ * limits that live. The wider ones wait in the row, and the yes makes a question of its own out of them.
+ */
+export function questionOf(registry: AccessRegistry | undefined, open: AccessConsent, live: AccessConsent | null): ConsentQuestion {
+  const level = open.slotOrKind === ENTRY_CONSENT ? (open.requestedLevel ?? "see") : "use";
+  if (live === null) return { about: "people", circle: open.circle, level, scope: open.scope };
+  const limits = within(open.circle, live.circle) && !scopeWithin(registry, open.ref.type, open.scope, live.scope);
+  return limits
+    ? { about: "limits", circle: live.circle, level, scope: open.scope }
+    : { about: "people", circle: open.circle, level, scope: live.scope };
+}
+
+/**
+ * The mark of the question somebody read (24z.22 p). A hash and never the plain words: the circle can hold
+ * teams the reader does not see.
+ */
+export async function questionFingerprint(open: AccessConsent, question: ConsentQuestion): Promise<string> {
+  const { about, circle, level, scope } = question;
+  const text = JSON.stringify([open.id, about, sortedCircle(circle), level, flatScope(scope), open.requestedAt?.toISOString() ?? null]);
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /**
  * Gives a consent, or adds to the circle of the live one. The same call twice changes nothing.
  * An open question that this answers completely is closed (`replaced`, or turned into the live row).
+ *
+ * Without `scope` the limits that live stay. When wider ones waited behind the people, they become an open
+ * question of their own now, for the whole circle (24z.22 q).
  */
 export async function giveConsent(
   tx: SqlExecutor,
@@ -639,6 +703,8 @@ export async function giveConsent(
     requestedBy: string | null;
     origin: EntryOrigin;
     now: Date;
+    /** For the words of the scope. Without it only the same scope is within another. */
+    registry?: AccessRegistry;
   },
 ): Promise<ConsentChange[]> {
   const present = await loadConsents(tx, key.ref, key);
@@ -687,16 +753,75 @@ export async function giveConsent(
     );
     changes.push({ kind: "given", consent: consentFromRow(rows[0] as ConsentRow), before: live?.circle ?? null });
   }
-  const now = changes[0]?.consent.circle ?? live?.circle ?? [];
-  if (open !== null && within(open.circle, now)) {
-    await endRows(tx, [open.id], "replaced", input.givenBy, input.now);
+  const now = changes[0]?.consent ?? live;
+  if (open === null || now === null || !within(open.circle, now.circle)) return changes;
+  const waits = live !== null && input.scope === undefined && !scopeWithin(input.registry, key.ref.type, open.scope, now.scope);
+  // It was about the limits before, and nobody said a word about them now.
+  if (waits && live !== null && within(open.circle, live.circle)) return changes;
+  await endRows(tx, [open.id], "replaced", input.givenBy, input.now);
+  if (waits) {
+    const consent = await writeQuestion(tx, key, {
+      circle: now.circle,
+      scope: open.scope,
+      asSource: open.asSource === true,
+      requestedLevel: open.requestedLevel,
+      requestedBy: open.requestedBy ?? input.requestedBy,
+      now: input.now,
+    });
+    changes.push({ kind: "asked", consent, before: null });
   }
   return changes;
+}
+
+/** The one open row of a place, new or with another content. `replace`: its circle is the new one, else both together. */
+async function writeQuestion(
+  tx: SqlExecutor,
+  key: ConsentKey,
+  question: {
+    circle: readonly string[];
+    scope: Record<string, unknown> | undefined;
+    asSource: boolean;
+    requestedLevel: StoredLevel | null;
+    requestedBy: string | null;
+    now: Date;
+    replace?: boolean;
+  },
+): Promise<AccessConsent> {
+  const rows = await tx.query<ConsentRow>(
+    `INSERT INTO access_consents
+       (id, organisation_id, object_type, object_id, used_by, slot_or_kind, scope, circle,
+        requested_level, requested_by, requested_at, origin)
+     VALUES ($1::uuid, $2, $3, $4, $5, $6, $7::text::jsonb, $8::text[], $9, $10, $11, 'person')
+     ON CONFLICT (organisation_id, object_type, object_id, used_by, slot_or_kind)
+       WHERE given_at IS NULL AND ended_at IS NULL AND origin <> '${NOBODY_ASKED}'
+     DO UPDATE SET circle = ${question.replace === true ? "EXCLUDED.circle" : UNION}, scope = EXCLUDED.scope,
+                   requested_level = EXCLUDED.requested_level,
+                   requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at
+     RETURNING ${COLUMNS}`,
+    [
+      crypto.randomUUID(),
+      key.ref.organisationId,
+      key.ref.type,
+      key.ref.id,
+      key.usedBy,
+      key.slotOrKind,
+      JSON.stringify({ ...question.scope, ...(question.asSource ? { [AS_SOURCE]: true } : {}) }),
+      sortedCircle(question.circle),
+      question.requestedLevel,
+      question.requestedBy,
+      question.now,
+    ],
+  );
+  return consentFromRow(rows[0] as ConsentRow);
 }
 
 /**
  * Asks the owner for these principals. Nothing happens when they are covered already, or when
  * the same question is open.
+ *
+ * Limits wider than those that live are a question too, for everybody who is in the consent (24z.22 q).
+ * Until the yes the old ones hold. The limits of the last call are the ones that count: when they lie within
+ * those that live, a question about wider ones is taken back (`ended` among the changes).
  */
 export async function askConsent(
   tx: SqlExecutor,
@@ -709,6 +834,8 @@ export async function askConsent(
     now: Date;
     /** Asked only because something else is made from this thing (24k.7). */
     asSource?: boolean;
+    /** For the words of the scope. Without it every other scope counts as wider. */
+    registry?: AccessRegistry;
   },
 ): Promise<{ state: "covered" | "open"; changes: ConsentChange[] }> {
   const present = await loadConsents(tx, key.ref, key);
@@ -719,39 +846,51 @@ export async function askConsent(
     // Now it is asked for its own sake, and stays when what is made from it goes.
     await tx.query(`UPDATE access_consents SET scope = scope - '${AS_SOURCE}' WHERE id = $1::uuid RETURNING 1`, [open.id]);
   }
-  const mark = input.asSource === true && (open === null || open.asSource === true) ? { [AS_SOURCE]: true } : {};
-  if (live !== null && input.requestedLevel === null && within(circle, live.circle)) {
+  const asSource = input.asSource === true && (open === null || open.asSource === true);
+  const { scope: wanted, requestedLevel, requestedBy, now } = input;
+  const wider = live !== null && wanted !== undefined && !scopeWithin(input.registry, key.ref.type, wanted, live.scope);
+  const covered = live !== null && requestedLevel === null && within(circle, live.circle);
+  /** The open question is about the limits alone: everybody in it is in the consent. */
+  const limitsOpen = live !== null && open !== null && questionOf(input.registry, open, live).about === "limits";
+  /** What waits behind the people changes nothing the owner reads, so nobody is told. */
+  const wait = async (scope: Record<string, unknown>): Promise<void> => {
+    await tx.query(`UPDATE access_consents SET scope = $2::text::jsonb WHERE id = $1::uuid RETURNING 1`, [
+      open?.id,
+      JSON.stringify({ ...scope, ...(open?.asSource === true && asSource ? { [AS_SOURCE]: true } : {}) }),
+    ]);
+  };
+
+  if (covered && !wider) {
+    if (open === null || wanted === undefined) return { state: "covered", changes: [] };
+    if (limitsOpen && open.requestedLevel === null) {
+      return { state: "covered", changes: await endConsents(tx, [open], "unused", requestedBy, now) };
+    }
+    if (!sameScope(open.scope, wanted)) await wait(wanted);
     return { state: "covered", changes: [] };
   }
-  if (open !== null && within(circle, open.circle) && open.requestedLevel === input.requestedLevel) {
+  if (covered && open !== null && !limitsOpen) {
+    // The people come first. The wider limits wait behind them.
+    if (!sameScope(open.scope, wanted ?? open.scope)) await wait(wanted as Record<string, unknown>);
     return { state: "open", changes: [] };
   }
-  const scope = input.scope ?? open?.scope ?? live?.scope ?? (await unaskedScope(tx, key));
-  const rows = await tx.query<ConsentRow>(
-    `INSERT INTO access_consents
-       (id, organisation_id, object_type, object_id, used_by, slot_or_kind, scope, circle,
-        requested_level, requested_by, requested_at, origin)
-     VALUES ($1::uuid, $2, $3, $4, $5, $6, $7::text::jsonb, $8::text[], $9, $10, $11, 'person')
-     ON CONFLICT (organisation_id, object_type, object_id, used_by, slot_or_kind)
-       WHERE given_at IS NULL AND ended_at IS NULL AND origin <> '${NOBODY_ASKED}'
-     DO UPDATE SET circle = ${UNION}, scope = EXCLUDED.scope, requested_level = EXCLUDED.requested_level,
-                   requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at
-     RETURNING ${COLUMNS}`,
-    [
-      crypto.randomUUID(),
-      key.ref.organisationId,
-      key.ref.type,
-      key.ref.id,
-      key.usedBy,
-      key.slotOrKind,
-      JSON.stringify({ ...scope, ...mark }),
-      circle,
-      input.requestedLevel,
-      input.requestedBy,
-      input.now,
-    ],
-  );
-  const consent = consentFromRow(rows[0] as ConsentRow);
+  if (open !== null && open.requestedLevel === requestedLevel && (covered || within(circle, open.circle))) {
+    const same = wanted === undefined || sameScope(open.scope, wanted);
+    if (same && (covered || !limitsOpen || requestedLevel !== null)) return { state: "open", changes: [] };
+    if (live !== null && !limitsOpen) {
+      await wait(wanted as Record<string, unknown>);
+      return { state: "open", changes: [] };
+    }
+  }
+  const consent = await writeQuestion(tx, key, {
+    circle: covered ? (live as AccessConsent).circle : circle,
+    scope: wanted ?? open?.scope ?? live?.scope ?? (await unaskedScope(tx, key)),
+    asSource,
+    requestedLevel,
+    requestedBy,
+    now,
+    // Who is in the consent already is not asked for again beside the new people.
+    replace: covered || (limitsOpen && requestedLevel === null),
+  });
   return { state: "open", changes: [{ kind: "asked", consent, before: open?.circle ?? null }] };
 }
 
@@ -792,8 +931,9 @@ export async function noteNobodyAsked(
     );
     return;
   }
-  // The owner may have been asked about this slot before: then the question knows its scope.
-  const first = scope ?? (await loadConsents(tx, key.ref, key))[0]?.scope ?? {};
+  // The owner may have been asked about this slot before: then the consent knows its scope, or the question.
+  const before = scope === undefined ? await loadConsents(tx, key.ref, key) : [];
+  const first = scope ?? (before.find((one) => one.givenAt !== null) ?? before[0])?.scope ?? {};
   await tx.query(
     `INSERT INTO access_consents
        (id, organisation_id, object_type, object_id, used_by, slot_or_kind, circle, requested_at, scope, origin)

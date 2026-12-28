@@ -97,6 +97,8 @@ export interface AccessBeyondParent {
   level: StoredLevel;
 }
 
+/** The two places of the dialog where a person answers a question, as the link of a notice names them. */
+export type AccessPart = 'requests' | 'consent';
 export interface AccessConsentView {
   id: string;
   usedBy: { label: string | null; ownerName: string | null };
@@ -111,6 +113,17 @@ export interface AccessConsentView {
   teams?: string[];
   /** guests of a public page are meant, too; the `null` that stands for them in `circle` is not "someone else" then */
   guests?: true;
+  /**
+   * Like the next three only on an open question. `people`: a yes lets `circle` in. `limits`: `circle`
+   * works with the thing already, and a yes gives all of them these other limits.
+   */
+  about?: 'people' | 'limits';
+  /** what a yes gives */
+  requestedLevel?: StoredLevel;
+  /** what a yes allows, by name; `names: null`: everything. Left out: the product does not name limits. */
+  limits?: { names: string[] | null };
+  /** goes back with a yes; when the question has moved on since, the answer is `409 QUESTION_CHANGED` */
+  fingerprint?: string;
 }
 
 /** `morePeople`: `people` is a floor, there may be more. The text says "at least". */

@@ -15,12 +15,14 @@ import {
   listedPrincipals,
   loadConsent,
   loadConsents,
+  questionFingerprint,
+  questionOf,
   usingPrincipal,
 } from "./consents";
 import { checkConsents, consentPlace, type ItemOwner } from "./consent-service";
 import { isUuid, keptAmong, loadEntries, loadThing, loadThings, loadWaiting, titlesFrom, type LoadedThing } from "./executor";
 import { quoteIdentifier, sqlAccess } from "./filters";
-import { asReleased, atRest, canPurge, canRestore, decodeEntry, inTrashView, levelOf, levelOfOwn } from "./levels";
+import { asReleased, atRest, canPurge, canRestore, decodeEntry, inTrashView, levelOf, levelThroughOwn } from "./levels";
 import { countPeople, each, logCutList, membersReader, type PeopleCount } from "./members";
 import { checkRefusal, containerOf, gainedThroughParent, holdsBack, mayChangeList, planAccessChange, releasedPair, unconfirmed, warningName } from "./patch";
 import { recheckPendingEntries } from "./pending";
@@ -200,13 +202,24 @@ export class AccessNames {
 
 /**
  * Every principal whose name is needed, asked in one go. Throws when the platform does not answer.
+ * A team, and the place of its managers, is named only for a `reader` who may see that team (24z.22 l).
+ * For everybody else, and without a reader, the platform is not even asked: `place` then has the
+ * neutral words, and the team itself no name.
  * A capability is not among them: whether the reader may know its name is said by its own product.
  */
 export async function loadNames(
   sources: AccessViewSources,
-  input: { organisationId: string; actorUserId: string; language: AccessLanguage; principals: Iterable<string | null> },
+  input: {
+    organisationId: string;
+    actorUserId: string;
+    language: AccessLanguage;
+    principals: Iterable<string | null>;
+    /** Who reads the names. The actor only asks the platform: he may be somebody else. */
+    reader?: Caller | null;
+  },
 ): Promise<AccessNames> {
   const { organisationId, actorUserId } = input;
+  const reader = input.reader?.organisationId === organisationId ? input.reader : null;
   const people: string[] = [];
   const others: string[] = [];
   const groups: string[] = [];
@@ -214,9 +227,9 @@ export async function loadNames(
     const parsed = principal === null ? null : parsePrincipal(principal);
     if (parsed === null) continue;
     if (parsed.kind === "user") people.push(parsed.principal);
-    else if (parsed.kind === "team") others.push(parsed.principal);
-    else if (parsed.group === "team-managers") others.push(`team:${parsed.id}`);
-    else if (parsed.kind === "lab_group" && parsed.productKey === sources.registry.productKey) groups.push(parsed.principal);
+    else if (parsed.kind === "team" || parsed.group === "team-managers") {
+      if (reader !== null && seesTeam(reader, parsed.id ?? "")) others.push(`team:${parsed.id}`);
+    } else if (parsed.kind === "lab_group" && parsed.productKey === sources.registry.productKey) groups.push(parsed.principal);
   }
   const named = new Map<string, Named>();
   const parts: Array<{ principals: string[]; labelsOnly: boolean }> = [];
@@ -370,6 +383,7 @@ export async function summarizeThings(
     organisationId,
     actorUserId: body.userId,
     language: input.language,
+    reader: input.reader,
     principals: [...using.values()].map(({ owner }) => principalOf(owner)),
   });
   const members = membersReader(sources, organisationId);
@@ -589,7 +603,7 @@ async function bodyOf(
   const nobody = new AccessNames(language, new Map(), false);
   const name = (principals: Iterable<string | null>): Promise<AccessNames> | AccessNames =>
     ask
-      ? loadNames(sources, { organisationId: ref.organisationId, actorUserId: personOf(caller), language, principals })
+      ? loadNames(sources, { organisationId: ref.organisationId, actorUserId: personOf(caller), language, reader: caller, principals })
       : nobody;
   const base = (names: AccessNames) => ({
     version: thing.accessVersion,
@@ -632,7 +646,7 @@ async function bodyOf(
     ...requests.map((request) => `user:${request.userId}`),
     ...waits.owners.map(principalOf),
     ...(usedThings.owners ?? []).map(principalOf),
-  ].filter((principal) => principal === null || !isHidden(caller, principal) || principal === principalOf(behind)));
+  ]);
 
   // The name of a using thing is what its own product tells THIS reader. No answer = no name.
   const labelOf = (principal: string): string | null =>
@@ -670,7 +684,7 @@ async function bodyOf(
     orgSharingAllowed: mayShareWithCompany(caller),
     usedIn: users === null ? { unavailable: true } : users.usedIn,
     usedThings: usedThings.view(names),
-    consents: consents.map((consent) => consentView(consent, caller, names, users?.items ?? new Map())),
+    consents: await Promise.all(consents.map((consent) => consentView(sources, consent, consents, caller, names, users?.items ?? new Map()))),
     pending: [
       ...full.waiting.map((entry) => ({
         ...entry,
@@ -735,7 +749,8 @@ function levelVia({ loaded: { thing, parent }, level }: DialogFacts, caller: Cal
     const entry = decodeEntry(key);
     if (entry === null || !carried.has(entry.principal)) return [];
     const kind = parsePrincipal(entry.principal)?.kind;
-    const own = entry.level === "own" ? levelOfOwn(caller.callerKind) : entry.level;
+    if (kind === undefined) return [];
+    const own = entry.level === "own" ? levelThroughOwn(caller, kind) : entry.level;
     // Capped by a source, every way gives the same, and the owner is still the owner (24h.3).
     const gives = own !== null && thing.sources !== undefined && level === "see" ? "see" : own;
     if (gives !== level) return [];
@@ -876,6 +891,7 @@ async function usersOf(
     organisationId: org,
     actorUserId: personOf(caller),
     language,
+    reader: caller,
     principals: own.map(([, one]) => principalOf(one.owner)),
   });
   let count = 0;
@@ -992,28 +1008,60 @@ async function waitingFor(
   return { items, owners };
 }
 
-function consentView(
+/** What these limits allow, by name (24z.22 q). `undefined` = the product does not say, or not in a form anybody can read. */
+function limitsOf(sources: Pick<AccessViewSources, "registry" | "log">, type: string, scope: Record<string, unknown>): { names: string[] | null } | undefined {
+  const { consentScope } = typeOf(sources.registry, type);
+  if (consentScope === undefined) return undefined;
+  let error = "TypeError";
+  try {
+    const names: unknown = consentScope.names(scope);
+    if (names === null || (Array.isArray(names) && names.every((name) => typeof name === "string"))) return { names };
+  } catch (thrown) {
+    error = thrown instanceof Error ? thrown.name : "unknown";
+  }
+  // The dialog still opens: the owner has to be able to say no.
+  sources.log({ level: "error", code: "CONSENT_LIMITS_NOT_NAMED", message: "The product did not name the limits of a consent.", detail: { type, error } });
+  return undefined;
+}
+
+/** `beside`: the consents of the same thing, for the one that lives in the same place. */
+async function consentView(
+  sources: Pick<AccessViewSources, "registry" | "log">,
   consent: AccessConsent,
+  beside: readonly AccessConsent[],
   caller: Caller,
   names: AccessNames,
   using: ReadonlyMap<string, { label: string | null; ownerName: string | null }>,
-): ConsentView {
+): Promise<ConsentView> {
   const label = (principal: string): string | null => (isHidden(caller, principal) ? null : names.of(principal));
   const known = using.get(consent.usedBy);
+  const { usedBy, slotOrKind } = consent;
+  const live = beside.find((one) => one.givenAt !== null && one.usedBy === usedBy && one.slotOrKind === slotOrKind) ?? null;
+  const question = consent.givenAt === null ? questionOf(sources.registry, consent, live) : null;
+  const limits = question === null ? undefined : limitsOf(sources, consent.ref.type, question.scope);
+  const circle = question?.circle ?? consent.circle;
   return {
     id: consent.id,
     usedBy: { label: known?.label ?? null, ownerName: known?.ownerName ?? null },
-    circle: consent.circle.map(label),
+    circle: circle.map(label),
     givenAt: consent.givenAt?.toISOString() ?? null,
     // `loadConsents` never hands out the row that says nobody had to be asked.
     origin: consent.origin as ConsentView["origin"],
     open: consent.givenAt === null,
     askedBy: names.person(consent.requestedBy),
-    teams: consent.circle
+    teams: circle
       .filter((principal) => principal.startsWith("team:"))
       .map(label)
       .filter((name): name is string => name !== null),
-    ...(consent.circle.includes(P.public) ? { guests: true as const } : {}),
+    ...(circle.includes(P.public) ? { guests: true as const } : {}),
+    ...(question === null
+      ? {}
+      : {
+          about: question.about,
+          requestedLevel: question.level,
+          ...(limits === undefined ? {} : { limits }),
+          fingerprint: await questionFingerprint(consent, question),
+        }),
   };
 }
 
@@ -1101,6 +1149,7 @@ export async function lockedDetails(
     organisationId: facts.ref.organisationId,
     actorUserId: person,
     language: reader.language,
+    reader: reader.caller,
     // A few more than are shown: somebody who left has no name.
     principals: [principalOf(facts.owner), ...deciders.slice(0, 10).map((userId) => `user:${userId}`)],
   });
@@ -1595,6 +1644,7 @@ export async function previewBody(
     organisationId: ref.organisationId,
     actorUserId: personOf(reader.caller),
     language: reader.language,
+    reader: reader.caller,
     principals: [...[...own.values()].map((one) => principalOf(one.owner)), ...parts.pending.map((one) => one.principal)],
   });
   const about = (one: Ref | undefined) => (one?.product === registry.productKey ? own.get(refKey(one)) : undefined);
@@ -1644,6 +1694,7 @@ export async function ownerLabels(
     organisationId: org,
     actorUserId: personOf(caller),
     language: reader.language,
+    reader: caller,
     principals: seen.map(({ owner }) => principalOf(owner)),
   });
   const owners: OwnerLabelsAnswer["owners"] = {};
@@ -1709,6 +1760,7 @@ export async function trashPage(
     organisationId: org,
     actorUserId: personOf(caller),
     language: reader.language,
+    reader: caller,
     principals: shown.flatMap(({ loaded }) => [
       principalOf(ownerBehind(loaded)),
       loaded.thing.deletedBy === null ? null : `user:${loaded.thing.deletedBy}`,

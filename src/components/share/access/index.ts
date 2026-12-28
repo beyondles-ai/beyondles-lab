@@ -32,6 +32,7 @@ export { useOwnerLabels } from './owner-labels';
 export { RequestAccess, type RequestAccessProps } from './RequestAccess';
 export { StopSharingWithEveryone, type StopSharingWithEveryoneProps } from './StopSharingWithEveryone';
 export { TrashView, type TrashViewProps } from './TrashView';
+export { useAccessLink, type AccessLink, type AccessLinkInput } from './use-access-link';
 export { UsePicker, type UsePickerProps } from './UsePicker';
 export type {
   AccessActions,
@@ -40,6 +41,7 @@ export type {
   AccessEntryView,
   AccessKind,
   AccessOwner,
+  AccessPart,
   AccessPatch,
   AccessPendingView,
   AccessPreview,

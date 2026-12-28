@@ -368,7 +368,14 @@
         "allowed": "Erlaubt.",
         "denied": "Nicht erlaubt.",
         "ended": "Beendet. Es arbeitet nicht mehr damit.",
-        "ask": "{name} möchte, dass {team} {what, select, mailbox {Ihr Postfach} other {„{thing}“}} {hidden, select, yes {in etwas, das {owner} gehört,} other {in „{title}“}} {count, plural, one {nutzt. {team} kann} other {nutzen. {team} können}} {what, select, connection {über dieses Konto arbeiten, also auch lesen und senden} other {daraus Antworten bekommen}}.{joining, select, no {} other { Das gilt auch für alle, die später zu {teams} kommen.}}",
+        "ask": "{name} möchte, dass {team} {what, select, mailbox {Ihr Postfach} other {„{thing}“}} {hidden, select, yes {in etwas, das {owner} gehört,} other {in „{title}“}} {count, plural, one {{level, select, see {sieht.} change {ändert.} other {nutzt.}} {team} kann} other {{level, select, see {sehen.} change {ändern.} other {nutzen.}} {team} können}} {level, select, change {es ändern, mit anderen teilen und } other {}}{what, select, connection {über dieses Konto arbeiten{limited, select, yes {} other {, also auch lesen und senden}}} other {daraus Antworten bekommen}}.{joining, select, no {} other { Das gilt auch für alle, die später zu {teams} kommen.}}",
+        "askLimits": "{name} möchte andere Grenzen für „{thing}“ {hidden, select, yes {in etwas, das {owner} gehört} other {in „{title}“}}. Das gilt für alle, die schon damit arbeiten: {team}.{joining, select, no {} other { Das gilt auch für alle, die später zu {teams} kommen.}}",
+        "aboutLimits": "Fragt nach anderen Grenzen für alle, die schon damit arbeiten",
+        "level": "Zugriff: {level}",
+        "limits": "Begrenzt auf: {names}",
+        "limitsNone": "Ohne Grenzen",
+        "limitsNothing": "Begrenzt auf: nichts",
+        "changed": "Die Frage hat sich geändert. Bitte noch einmal ansehen.",
         "waiting": "Für Sie noch nicht bereit. {owner} muss noch zustimmen."
       },
       "more": "Mehr",
@@ -492,7 +499,8 @@
         "target": "Besitzer kann nur sein, wer dieses Produkt schon nutzt.",
         "consentRequired": "Hier drin steckt etwas von jemandem, der noch nicht zugestimmt hat. Es wurde nichts geändert. Bitte teilen Sie es zuerst direkt mit diesen Personen, dann fragen wir den Besitzer.",
         "unavailable": "Wir können das gerade nicht prüfen. Es wurde nichts geändert.",
-        "failed": "Das hat nicht geklappt. Es wurde nichts geändert."
+        "failed": "Das hat nicht geklappt. Es wurde nichts geändert.",
+        "partRefuses": "Etwas darin kann nicht in den Papierkorb."
       }
     }
   },

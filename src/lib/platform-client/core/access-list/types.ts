@@ -234,7 +234,8 @@ export interface RunPrincipalsOptions {
   adminLikeGroups?: readonly string[];
   /**
    * Addition: the same names as in `AccessRegistryInput.groupsWithoutPerson`. A company key and a run
-   * of a team or of the company carry these groups. Default: none.
+   * of a team or of the company carry these groups. Entries of the group count for them; what the group
+   * manages gives them nothing. Default: none.
    */
   groupsWithoutPerson?: readonly string[];
   /** Addition: see {@link PrincipalsOptions.log}. */
@@ -408,8 +409,16 @@ export interface ColumnMap {
 }
 
 export interface ThingHooks {
-  /** Trash or lock: stop schedules, close the public door. */
-  onHidden?(tx: SqlExecutor, ref: ThingRef): Promise<void>;
+  /**
+   * Trash or lock: stop schedules, close the public door. Called for the thing itself, not for what
+   * it contains.
+   *
+   * `by` (24z.23 d): who put it there, the same as `by` of `beforeChange`. `null` = no person: an
+   * offboarding or the deletion of a person. A run or a company key is a caller, and nobody clicked:
+   * only `human` and `via` are a person who decided. The package always says it. A product that calls
+   * a hook by itself may leave it out, and that counts as `null`.
+   */
+  onHidden?(tx: SqlExecutor, ref: ThingRef, by?: ChangeContext["by"]): Promise<void>;
   /**
    * Restore or unlock: nothing is restarted silently. A list it returns names what stays stopped
    * and becomes `stopped` of the answer (14).
@@ -417,8 +426,12 @@ export interface ThingHooks {
   onShown?(tx: SqlExecutor, ref: ThingRef): Promise<readonly string[] | void>;
   /** The list got narrower: queue the rewrite in The Brain. */
   onNarrowed?(tx: SqlExecutor, ref: ThingRef): Promise<void>;
-  /** Delete the row and its parts. Without it the package deletes the row alone. */
-  onPurge?(tx: SqlExecutor, ref: ThingRef): Promise<void>;
+  /**
+   * Delete the row and its parts. Without it the package deletes the row alone. `by` as in `onHidden`;
+   * what goes with its container gets the person who purged the container. `null` = the nightly purge,
+   * also of what a person put into the trash, the reason `expired`, or the deletion of a person.
+   */
+  onPurge?(tx: SqlExecutor, ref: ThingRef, by?: ChangeContext["by"]): Promise<void>;
   /** 24b.3: wider or narrower list, new owner, public set or removed. Same transaction. */
   onAccessChanged?(tx: SqlExecutor, ref: ThingRef, change: AccessChange): Promise<void>;
   /** 24b.3: a consent on THIS thing was asked for, given, widened or ended. */
@@ -486,6 +499,17 @@ export interface ChangeContext {
   narrower: boolean;
   /** The verified caller. `null` = a job, or a waiting entry that comes in. */
   by: Pick<Caller, "callerKind" | "personUserId" | "humanPresent" | "principals"> | null;
+}
+
+/**
+ * A no of `beforeChange`. `details` is data of the product for the person who tried the change, for
+ * example until when a thing has to be kept, so never anything that person may not know. At most 8
+ * keys (`/^[a-z][a-zA-Z0-9]{0,39}$/`), each a text of at most 200 characters, a finite number, a
+ * boolean or `null`. Anything else is no answer: `503`.
+ */
+export interface ProductRefusal {
+  code: string;
+  details?: Record<string, string | number | boolean | null>;
 }
 
 /** Who holds a thing of the place from its creation on, and who else is on its list (24y.4). */
@@ -584,8 +608,9 @@ export interface ThingType {
   /**
    * 24m.7: the product may refuse a change the rule allows. Asked once per change, inside its
    * transaction, after every check of the rule and before anything is written. `null` lets it
-   * through. A code (`A-Z`, `0-9`, `_`) refuses the whole change with `409` and that code. A hook
-   * that throws, or answers anything else, is a `503`, and nothing is written either.
+   * through. A code (`A-Z`, `0-9`, `_`) refuses the whole change with `409` and that code, and with
+   * the `details` of `ProductRefusal` when there are some. A hook that throws, or answers anything
+   * else, is a `503`, and nothing is written either.
    *
    * It only reads. It is not asked for `hold` and `release`, for what `op: "system"` or offboarding
    * writes, for a creation, for a change that changes nothing, and for the emergency unshare, which
@@ -600,7 +625,7 @@ export interface ThingType {
     ref: ThingRef,
     change: ProposedChange,
     context: ChangeContext,
-  ): Promise<null | { code: string }>;
+  ): Promise<null | ProductRefusal>;
   /**
    * `true`: `beforeChange` is asked before the trash too. Default: it is not. Of a contained type it is
    * also asked, once for each such part, when what it lies in goes into the trash.
@@ -658,6 +683,19 @@ export interface ThingType {
    * Not for a contained type: a part rests together with what contains it.
    */
   heldColumn?: string;
+  /**
+   * Addition (24z.22 q): what the `scope` of a consent for such a thing means. Without it every scope that
+   * is not the same counts as wider, and the owner reads only that the limits are other ones.
+   */
+  consentScope?: ConsentScope;
+}
+
+/** Both functions are pure: they get the stored words and nothing else. */
+export interface ConsentScope {
+  /** Does `after` allow nothing that `before` does not? Everything but `true`, also a failure, counts as wider: the owner is asked. */
+  within(after: Record<string, unknown>, before: Record<string, unknown>): boolean;
+  /** What the scope allows, by name, for the owner who is asked. `null` = everything. */
+  names(scope: Record<string, unknown>): string[] | null;
 }
 
 export interface OffboardingFacts {
@@ -690,8 +728,8 @@ export interface AccessRegistryInput {
   adminLikeGroups?: readonly string[];
   /**
    * Addition: names of own groups that a company key and a run of a team or of the company carry, for
-   * example `["reader"]`. Default: none. Such a group can never manage a thing: every key and every run
-   * would hold it like an owner.
+   * example `["reader"]`. Default: none. Such a group can never manage a thing: nobody in particular
+   * would hold it. Keys and runs get nothing out of a thing it manages from before, only out of entries.
    */
   groupsWithoutPerson?: readonly string[];
   types: Record<string, ThingType>;
@@ -1237,9 +1275,10 @@ export interface ReconcileAccessResult {
   /** Things that somebody can see and that break the one-owner rule. */
   ownerProblems: Array<{ type: string; id: string }>;
   /**
-   * Things managed by a group that keys and runs carry (`groupsWithoutPerson`): every run of the company
-   * may change them. No write makes one, so they stood there before the group was declared. Missing when
-   * there is none. Nothing is changed: a person has to say who holds them.
+   * Things managed by a group that keys and runs carry (`groupsWithoutPerson`). No write makes one, so
+   * they stood there before the group was declared. Keys and runs get nothing out of that, people in the
+   * group still hold them. Missing when there is none. Nothing is changed: a person has to say who holds
+   * them.
    */
   machineManaged?: Array<{ type: string; id: string }>;
 }
@@ -1263,7 +1302,11 @@ export interface AccessConsent {
   usedBy: string;
   /** Slot id, or `entry` for a cap or thing entry. */
   slotOrKind: string;
-  /** The limits of the slot, in the words of the product. Also on a row of `nobody_asked`: a run stays within them. */
+  /**
+   * The limits of the slot, in the words of the product. Also on a row of `nobody_asked`: a run stays within them.
+   * On an open question: the limits that are wanted. Beside a consent that lives a yes for more people does not
+   * give them (24z.22 q).
+   */
   scope: Record<string, unknown>;
   circle: readonly string[];
   requestedLevel: StoredLevel | null;
@@ -1271,6 +1314,8 @@ export interface AccessConsent {
   givenBy: string | null;
   /** `null` = still open, or nobody had to be asked (`origin`). */
   givenAt: Date | null;
+  /** Addition: when it was asked for, or asked for again with another content. Every loaded row has it. */
+  requestedAt?: Date;
   /**
    * `nobody_asked` (24k.5) is neither a consent nor a question: the slot was filled, and everybody
    * in `circle` may use the thing anyway. Only `loadConsentsOf` hands out such a row, for
@@ -1512,6 +1557,17 @@ export interface ConsentView {
   teams?: string[];
   /** Addition: one `null` in `circle` is everybody who opens the using thing without signing in. */
   guests?: true;
+  /**
+   * Addition (24z.22 p, q), like the next three only on an open question. `people`: a yes lets `circle` in.
+   * `limits`: `circle` works with the thing already, and a yes gives all of them these other limits.
+   */
+  about?: "people" | "limits";
+  /** Addition: what a yes gives. For a slot always `use`. */
+  requestedLevel?: StoredLevel;
+  /** Addition: what a yes allows, by name; `names: null` = everything. Missing = the product does not name limits. */
+  limits?: { names: string[] | null };
+  /** Addition: goes back with a yes. When the question has moved on since, the yes is `409 QUESTION_CHANGED`. */
+  fingerprint?: string;
 }
 export interface RequestView {
   id: string;
@@ -1818,8 +1874,13 @@ export interface AccessPlatformClient {
     organisationId: string,
     userToken: string,
   ): Promise<Array<MyRequest & { type: string; objectId: string }>>;
+  /**
+   * `type` and `id` name the thing the answer is given for: the one of the own path, whose list the caller may
+   * change, never one a request or a body named. The platform then finds no request of another thing (404). Send both or
+   * none. A platform older than 24z.22 (i) answers 400 to a claim that names a thing; later on one without is refused.
+   */
   claimRequest(
-    input: { organisationId: string; requestId: string; approve: boolean; level?: StoredLevel },
+    input: { organisationId: string; requestId: string; type?: string; id?: string; approve: boolean; level?: StoredLevel },
     userToken: string,
   ): Promise<
     | {

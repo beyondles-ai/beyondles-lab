@@ -26,12 +26,14 @@ export interface OpenedForBrain {
 }
 
 /**
- * What a Lab may say. It cannot name a brain, the runner sets `object` from the
- * list, nor say what happens to the readers before (`addsReadersBecause`).
+ * What a Lab may say. It cannot name a brain or a reader, the runner sets
+ * `object` from the list, nor say what happens to the readers before
+ * (`addsReadersBecause`). `decidedByUserId` stays: it makes nobody a reader. It
+ * comes from the Lab's row, never from a request.
  */
 export type BrainEntry = Omit<
   RememberInput,
-  "object" | "target" | "readersMode"
+  "object" | "target" | "readers" | "readersMode"
 >;
 
 /** What a Lab knows about one kind of thing. It reads only, inside the transaction it is handed. */

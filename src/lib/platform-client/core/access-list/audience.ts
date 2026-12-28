@@ -12,6 +12,7 @@
  * All of this asks the network. The rows are read in a short transaction that is closed before; never
  * call it inside one of your own, or a lock is held for as long as somebody else takes to answer.
  */
+import { grantThroughSlot, loadConsentsOf, usingPrincipal } from "./consents";
 import { isPersonId, loadThing, loadThings, type LoadedThing } from "./executor";
 import { atRest, countingKeys, decodeParsed, levelJudge, reaches } from "./levels";
 import { each, logCutList, membersReader } from "./members";
@@ -112,19 +113,27 @@ async function callersOf(
   return callers;
 }
 
+interface PersonsQuestion {
+  organisationId: string;
+  userIds: readonly string[];
+  things: ReadonlyArray<{ type: string; id: string }>;
+  min: MinLevel;
+}
+
 /**
  * May these persons still do `min` with these things? For a mail to many, or a table of who can open
  * a course. At most 500 persons and 100 things in one call.
  */
-export async function personsMay(
+export async function personsMay(sources: AudienceSources, question: PersonsQuestion): Promise<PersonsMay> {
+  const { get } = await askPersons(sources, question);
+  return { get };
+}
+
+/** The answers, and beside them the persons as the platform just named them. */
+async function askPersons(
   sources: AudienceSources,
-  question: {
-    organisationId: string;
-    userIds: readonly string[];
-    things: ReadonlyArray<{ type: string; id: string }>;
-    min: MinLevel;
-  },
-): Promise<PersonsMay> {
+  question: PersonsQuestion,
+): Promise<PersonsMay & { callers: ReadonlyMap<string, Caller | null> }> {
   const { registry, transaction } = sources;
   const { organisationId, things, min } = question;
   if (question.userIds.length > PERSONS_MAX || things.length > THINGS_MAX) {
@@ -161,6 +170,7 @@ export async function personsMay(
     }
   }
   return {
+    callers,
     get: (userId, { type, id }) => {
       const answer = answers.get(`${userId.toLowerCase()} ${type}/${id}`);
       if (answer === undefined) throw wrongQuestion("Nobody asked about this person and this thing.");
@@ -195,23 +205,97 @@ async function bothSay(
   return "unknown";
 }
 
+/** The slot of another thing a stored job works through. */
+interface ThroughSlot {
+  /** The thing the job belongs to, of THIS product and the same organisation. Take the id from your own rows. */
+  usedBy: ThingRef;
+  slot: string;
+  /**
+   * Does this work stay inside the limits of the consent? Only `true` is a yes. Without it only a
+   * consent without limits counts.
+   */
+  within?: (scope: Readonly<Record<string, unknown>>) => boolean;
+}
+
+/** Who speaks for the using thing. Both kinds need a starter: a `run` has none and would skip the circle. */
+function usingCaller(registry: AccessRegistry, organisationId: string, usedBy: string): Caller {
+  const capability = parsePrincipal(usedBy);
+  const base = { ...servicePrincipals(registry.productKey, organisationId), principals: [usedBy] };
+  return capability?.kind === "cap" && capability.id !== null
+    ? { ...base, callerKind: "via", viaRef: { kind: "capability", id: capability.id } }
+    : { ...base, callerKind: "thing" };
+}
+
+/**
+ * Does a live consent of this slot cover the starter, within its limits? Circle, trash, lock, rest
+ * and sources of the used thing are judged by `grantThroughSlot` alone. `starter` holds every
+ * principal of the person, because a circle may name a team and not him.
+ */
+async function slotGives(
+  sources: AudienceSources,
+  ref: ThingRef,
+  starter: readonly string[],
+  { usedBy, slot, within }: ThroughSlot,
+): Promise<boolean> {
+  // Without a starter `grantThroughSlot` asks for no circle at all, and anybody would get in.
+  if (starter.length === 0) return false;
+  const { registry, transaction } = sources;
+  const { organisationId } = ref;
+  const found = await transaction(async (tx) => {
+    const using = await loadThing(tx, registry, usedBy);
+    if (using === null || !isLive(using)) return null;
+    const used = await loadThing(tx, registry, ref);
+    if (used === null) return null;
+    const name = usingPrincipal(registry, using.thing.type, using.thing.id);
+    return { using, used, name, consents: await loadConsentsOf(tx, organisationId, name) };
+  });
+  if (found === null) return false;
+  const { using, used, name, consents } = found;
+  const caller = usingCaller(registry, organisationId, name);
+  const grant = grantThroughSlot({ used: used.thing, usedParent: used.parent, caller, starter, consents, using, slot });
+  if (grant === null) return false;
+  return within === undefined ? Object.keys(grant.scope).length === 0 : within(grant.scope) === true;
+}
+
 /**
  * Does somebody a job was stored for still have `min`: a person, the company, or a company key?
  * The company is judged by its own entry alone, a key by what its door gives it. Any other principal
  * is a mistake and throws, because "no" for a team would read like an answer.
+ *
+ * With `throughSlot` a "no" of the list is asked once more: may the job use the thing through this
+ * slot of its own thing (12.4)? For a person or the company, and never for `change`. Who has left, or
+ * lost the product, gets "no" whatever consent still lives. The answer never says which consent it was.
  */
 export async function principalMay(
   sources: AudienceSources,
-  question: { ref: ThingRef; principal: string; min: StoredLevel },
+  question: { ref: ThingRef; principal: string; min: StoredLevel; throughSlot?: ThroughSlot },
 ): Promise<MayAnswer> {
   const { registry, log, keyIsLive, organisationHasProduct } = sources;
-  const { ref, principal, min } = question;
+  const { ref, principal, min, throughSlot } = question;
   const { organisationId } = ref;
-  checkWords(registry, [ref.type], min);
+  checkWords(registry, throughSlot === undefined ? [ref.type] : [ref.type, throughSlot.usedBy.type], min);
   const parsed = parsePrincipal(principal);
+  if (throughSlot !== undefined) {
+    if (parsed?.kind === "key") {
+      throw wrongQuestion("A key works through no slot. Ask about a person or the organisation.");
+    }
+    if (throughSlot.usedBy.organisationId !== organisationId) {
+      throw wrongQuestion("The using thing belongs to another organisation than the used one.");
+    }
+    if (typeof throughSlot.slot !== "string" || throughSlot.slot === "") {
+      throw wrongQuestion("Say which slot is meant.");
+    }
+  }
+  // A slot gives `use` and never more.
+  const throughIt = async (starter: readonly string[]): Promise<boolean> =>
+    throughSlot !== undefined && reaches("use", min) && slotGives(sources, ref, starter, throughSlot);
+
   if (parsed?.kind === "user" && parsed.id !== null) {
-    const answers = await personsMay(sources, { organisationId, userIds: [parsed.id], things: [ref], min });
-    return answers.get(parsed.id, ref);
+    const { get, callers } = await askPersons(sources, { organisationId, userIds: [parsed.id], things: [ref], min });
+    const answer = get(parsed.id, ref);
+    const person = callers.get(parsed.id);
+    if (answer !== "no" || !person || person.organisationId !== organisationId) return answer;
+    return (await throughIt(person.principals)) ? "yes" : "no";
   }
   const keyId = parsed?.kind === "key" ? parsed.id : null;
   if (parsed === null || (parsed.kind !== "org" && keyId === null)) {
@@ -226,7 +310,8 @@ export async function principalMay(
       ? // The company and nothing else: the job's own principal must not open anything here.
         { ...servicePrincipals(registry.productKey, organisationId), principals: [P.org(organisationId)] }
       : withLabGroups(keyPrincipals({ id: keyId, organisationId, scopes: [] }), registry);
-  if (!reaches(levelJudge(organisationId, caller)(loaded.thing, loaded.parent), min)) return "no";
+  const listed = reaches(levelJudge(organisationId, caller)(loaded.thing, loaded.parent), min);
+  if (!listed && !(await throughIt(caller.principals))) return "no";
   return bothSay(log, parsed.kind, [
     ...(keyId === null ? [] : [keyIsLive ? () => keyIsLive(organisationId, keyId) : null]),
     organisationHasProduct ? () => organisationHasProduct(organisationId) : null,

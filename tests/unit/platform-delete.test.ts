@@ -219,7 +219,7 @@ describe("deleteOrganisation and the memory door", () => {
     expect(out.ok).toBe(true);
     expect(forgets).toEqual(
       ["note:", "note_section:"].map((sourceRefPrefix) => ({
-        body: { source: "examplelab", sourceRefPrefix },
+        body: { source: "examplelab", sourceRefPrefix, reason: "customer_leaves" },
         order: [...MODELS],
       })),
     );

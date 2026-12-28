@@ -36,6 +36,7 @@ import {
   sortedCircle,
   sourcePlaces,
   usingPrincipal,
+  widensScope,
   wholeCircleMayUse,
   worksAlone,
   type ConsentChange,
@@ -55,7 +56,8 @@ import {
   type LoadedThing,
 } from "./executor";
 import { quoteIdentifier } from "./filters";
-import { accessKeysOf, asReleased, atRest, canPurge, canRestore, levelOf, reaches } from "./levels";
+import { accessKeysOf, asReleased, atRest, canPurge, canRestore, decodeEntry, levelOf, reaches } from "./levels";
+import { requireEventThing } from "./notices";
 import {
   checkRefusal,
   circleForCreate,
@@ -79,7 +81,7 @@ import {
 } from "./patch";
 import { P, countingPrincipals, parsePrincipal } from "./principals";
 import { hasOutsideErase, isGroupWithoutPerson, placeOf, typeOf } from "./registry";
-import { aroundThing, othersCanUseHere, ownUser, usersOf } from "./using";
+import { aroundThing, meansOthers, namesOf, othersCanUseHere, ownUser, usersOf } from "./using";
 import {
   AccessUnavailableError,
   AccessUsageError,
@@ -188,6 +190,7 @@ export function actorOf(registry: AccessRegistry, caller: Caller | SystemCaller)
 
 async function insertEvents(save: Save, ref: ThingRef, events: readonly PlannedEvent[]): Promise<void> {
   if (events.length === 0) return;
+  requireEventThing(ref);
   const ids = events.map(() => crypto.randomUUID() as string);
   await save.tx.query(
     `INSERT INTO access_events
@@ -513,7 +516,7 @@ async function insideOf(tx: SqlExecutor, registry: AccessRegistry, ref: ThingRef
   return found;
 }
 
-async function tellHooks(at: Locked, change: AccessChange): Promise<void> {
+async function tellHooks(at: Pick<Save, "tx" | "declared" | "ref">, change: AccessChange): Promise<void> {
   const { hooks } = at.declared;
   if (change.narrower) await hooks?.onNarrowed?.(at.tx, at.ref);
   if (change.wider || change.narrower || change.ownerChanged || change.publicChanged) {
@@ -618,6 +621,46 @@ function askedBy(caller: Caller | SystemCaller | null): ChangeContext["by"] {
   return { callerKind, personUserId, humanPresent, principals: [...principals] };
 }
 
+const DETAIL_KEY = /^[a-z][a-zA-Z0-9]{0,39}$/;
+const DETAIL_KEYS = 8;
+const DETAIL_TEXT = 200;
+
+/**
+ * The details of a refusal reach the person who tried the change, so they are only a few plain
+ * values. A copy of them, or `null` for anything else: nothing of it is dropped or cut.
+ */
+function refusalDetails(sent: unknown): Record<string, unknown> | null {
+  if (typeof sent !== "object" || sent === null) return null;
+  // A plain object only. What another prototype holds would vanish without a word.
+  const proto = Object.getPrototypeOf(sent) as object | null;
+  if (proto !== null && proto !== Object.prototype) return null;
+  const keys = Reflect.ownKeys(sent);
+  if (keys.length > DETAIL_KEYS) return null;
+  const copy: Record<string, unknown> = {};
+  for (const key of keys) {
+    if (typeof key !== "string" || !DETAIL_KEY.test(key)) return null;
+    if (!Object.prototype.propertyIsEnumerable.call(sent, key)) return null;
+    const value = (sent as Record<string, unknown>)[key];
+    const plain =
+      value === null ||
+      typeof value === "boolean" ||
+      (typeof value === "number" && Number.isFinite(value)) ||
+      (typeof value === "string" && value.length <= DETAIL_TEXT);
+    if (!plain) return null;
+    copy[key] = value;
+  }
+  return copy;
+}
+
+/** The refusal an answer of `beforeChange` says, or `null` when it is no answer. */
+function readRefusal(answer: unknown): Refusal | null {
+  const { code, details: sent } = (answer ?? {}) as { code?: unknown; details?: unknown };
+  if (typeof code !== "string" || !REFUSAL_CODE.test(code)) return null;
+  if (sent === undefined) return refuse(409, code);
+  const details = refusalDetails(sent);
+  return details === null ? null : refuse(409, code, details);
+}
+
 /**
  * `beforeChange` (24m.7): the last question before the first write, when the rule has said yes.
  * `null` = go on. A hook that throws, or answers something that is no answer, is never read as a
@@ -627,10 +670,10 @@ export async function refusedByProduct(
   { registry, tx, ref }: Pick<Save, "registry" | "tx" | "ref">,
   change: ProposedChange,
   context: { narrower: boolean; caller: Caller | SystemCaller | null },
-): Promise<{ ok: false; status: number; code: string } | null> {
+): Promise<Refusal | null> {
   const declared = typeOf(registry, ref.type);
   if (declared.beforeChange === undefined) return null;
-  let answer: { code?: unknown } | null;
+  let answer: unknown;
   try {
     const { narrower, caller } = context;
     answer = await declared.beforeChange(tx, { ...ref }, change, { narrower, by: askedBy(caller) });
@@ -640,9 +683,16 @@ export async function refusedByProduct(
     throw Object.assign(failed, { cause: error });
   }
   if (answer === null) return null;
-  const code = (answer as { code?: unknown } | undefined)?.code;
-  if (typeof code === "string" && REFUSAL_CODE.test(code)) return refuse(409, code);
-  throw new AccessUnavailableError("The product gave no answer about this change: null, or a code in capital letters.");
+  const none = "The product gave no answer about this change: null, or a code in capital letters, with details that are a few plain values.";
+  let refused: Refusal | null;
+  try {
+    refused = readRefusal(answer);
+  } catch (error) {
+    // Reading it can run code of the product.
+    throw new AccessUnavailableError(none, error);
+  }
+  if (refused === null) throw new AccessUnavailableError(none);
+  return refused;
 }
 
 /* ---------------------------------------------------------------------------- the function */
@@ -686,7 +736,11 @@ function checkCaller(input: WriteAccessInput): Refusal | null {
   return null;
 }
 
-function saveOf(tx: SqlExecutor, registry: AccessRegistry, { caller, ref, now }: WriteAccessInput): Save {
+function saveOf(
+  tx: SqlExecutor,
+  registry: AccessRegistry,
+  { caller, ref, now }: Pick<WriteAccessInput, "caller" | "ref" | "now">,
+): Save {
   return {
     tx,
     registry,
@@ -810,6 +864,9 @@ async function create(locked: Locked, input: Op<"create">, caller: Caller): Prom
     return refuse(409, "ALREADY_CREATED");
   }
 
+  // A private thing leaves no event, and would be refused only when somebody shares it for the first time.
+  requireEventThing(at.ref);
+
   // Checked by `ownershipForCreate`: only the product's own service gets this far with a name (24y.4).
   const askedBy = expected.basis?.askedBy?.toLowerCase();
   if (askedBy !== undefined) at = { ...at, actor: { ...at.actor, personUserId: askedBy } };
@@ -898,6 +955,8 @@ async function usedHere(
   principals: readonly string[],
   given: readonly UsedByAnswer[],
   slotChoices: Readonly<Record<string, string>> = {},
+  /** Nobody new comes in: only the limits of this product's own things are looked at, and no neighbour is needed. */
+  limitsOnly = false,
 ): Promise<{ answers: UsedByAnswer[]; local: LocalUse[] } | null> {
   const answers = [...given];
   const local: LocalUse[] = [];
@@ -908,6 +967,7 @@ async function usedHere(
     // The person who starts brings his own: nobody has to agree.
     if (by === undefined && slotChoices[item.slot] === "starter") continue;
     if (item.product !== at.registry.productKey) {
+      if (limitsOnly) continue;
       if (!answers.some((answer) => isAnswerFor(answer, item, by))) return null;
       continue;
     }
@@ -920,6 +980,14 @@ async function usedHere(
     const levelOn = (one: JudgedThing) => levelOf(asLive(one.thing), ref.organisationId, caller, asLive(one.parent ?? null));
     const owns = (one: JudgedThing): boolean => levelOn(one) === "owner";
     const mayUse = reaches(levelOn(used), "use");
+    const live = present.find((consent) => consent.givenAt !== null) ?? null;
+    // Wider than its owner agreed to is a question to him (24z.22 q). For new people `askConsent` puts it behind them.
+    const wider = !owns(used) && at.actor.personUserId !== null && widensScope(at.registry, live, item.scope);
+    const limits: LocalUse = { ref, usedBy, slot: item.slot, scope: item.scope, mine: false, mayUse, missing: [], own };
+    if (limitsOnly) {
+      if (wider) local.push(limits);
+      continue;
+    }
     // What it is made from has consents of its own (24j.4).
     const consents = found.thing.sources === undefined ? present : await loadConsentsOf(at.tx, ref.organisationId, usedBy);
     const gaps = consentGaps({
@@ -927,7 +995,7 @@ async function usedHere(
       usedParent: used.parent,
       usedBy,
       circle: principals,
-      live: present.find((consent) => consent.givenAt !== null) ?? null,
+      live,
       consents,
       given: owns(used),
     });
@@ -935,10 +1003,11 @@ async function usedHere(
     const all = { ...used, source: false, ask: [...principals], kept: [...principals], run: false };
     const asked = owns(used) ? [all, ...gaps.filter((gap) => gap.source)] : gaps;
     // Nobody has to be asked for it, and nobody agreed either: a run lives on that (24k.5).
-    const nobody = !owns(used) && worksAlone(usedBy) && !present.some((consent) => consent.givenAt !== null);
+    const nobody = !owns(used) && worksAlone(usedBy) && live === null;
     if (nobody && !gaps.some((gap) => !gap.source && gap.kept.length > 0)) {
       local.push({ ref, usedBy, slot: item.slot, scope: item.scope, mine: false, mayUse, missing: [], own, free: used });
     }
+    if (wider && !gaps.some((gap) => !gap.source && gap.ask.length > 0)) local.push(limits);
     for (const gap of asked) {
       // The thing itself without anybody to ask: what a run needs is the line above.
       if (!gap.source && gap.run && gap.kept.length === 0) continue;
@@ -1026,7 +1095,7 @@ async function settleLocal(at: Locked, local: readonly LocalUse[], circle: reado
     if (use.asSource !== true) await noteNobodyAsked(at.tx, key, null, use.mayUse ? use.scope : undefined, at.now);
     if (use.mine) {
       const given = { circle: whole, scope: use.scope, givenBy: person, requestedBy: person, origin: "person" as const };
-      await recordConsentChanges(at, await giveConsent(at.tx, key, { ...given, now: at.now }));
+      await recordConsentChanges(at, await giveConsent(at.tx, key, { ...given, now: at.now, registry: at.registry }));
     } else {
       const asked = await askConsent(at.tx, key, {
         circle: use.missing,
@@ -1034,6 +1103,7 @@ async function settleLocal(at: Locked, local: readonly LocalUse[], circle: reado
         requestedLevel: null,
         requestedBy: person as string,
         now: at.now,
+        registry: at.registry,
         asSource: use.asSource === true,
       });
       await recordConsentChanges(at, asked.changes);
@@ -1081,6 +1151,8 @@ async function applyPatch(at: Locked, input: Op<"patch">, caller: Caller): Promi
     local = used.local;
     // Without a used thing in either the answer would be the same.
     if (used.answers.length > 0 || (input.used ?? []).length > 0) planned = planAccessChange({ ...facts, used: used.answers });
+  } else if (planned.ok && (planned.plan.widened || Object.keys(input.patch.slotChoices ?? {}).length > 0)) {
+    local = (await usedHere(at, caller, [], [], input.patch.slotChoices, true))?.local ?? [];
   }
   if (!planned.ok) {
     return refuse(planned.status, planned.code, planned.details as Record<string, unknown> | undefined);
@@ -1176,13 +1248,14 @@ async function applyPatch(at: Locked, input: Op<"patch">, caller: Caller): Promi
       await endEntryConsents(at, [consent.usedBy], reason, consent.openOnly === true);
     } else if (consent.kind === "give") {
       const given = { circle: consent.circle, givenBy: person, requestedBy: person, origin: "person" as const };
-      await recordConsentChanges(at, await giveConsent(tx, key, { ...given, now: at.now }));
+      await recordConsentChanges(at, await giveConsent(tx, key, { ...given, now: at.now, registry: at.registry }));
     } else {
       const asked = await askConsent(tx, key, {
         circle: consent.circle,
         requestedLevel: consent.requestedLevel ?? null,
         requestedBy: person as string,
         now: at.now,
+        registry: at.registry,
       });
       await recordConsentChanges(at, asked.changes);
     }
@@ -1338,15 +1411,24 @@ async function trash(at: Locked, input: Op<"trash">, caller: Caller): Promise<Wr
     },
   });
   await insertEvents(at, ref, [{ action: "access.trashed", before: null, after: { byOwner } }]);
-  if (!again) await declared.hooks?.onHidden?.(at.tx, ref);
+  if (!again) await declared.hooks?.onHidden?.(at.tx, ref, askedBy(caller));
   return { ...done(at, version, true), purgeAfter };
 }
 
-/** What lies in it goes out of sight with it, so a part whose type asks before the trash is asked here too. */
+/**
+ * What lies in it goes out of sight with it, so a part whose type asks before the trash is asked here
+ * too. The first no of a part the caller may see is the answer, by type and id, with the code and the
+ * details of the product, whatever hidden parts say: an answer that changed with a hidden part would
+ * tell him about it. Only when no part he sees says no and a hidden one does, he hears `PART_REFUSES`,
+ * with nothing of the product in it. Every part is asked, so that an answer of any part that is none
+ * still throws.
+ */
 async function partRefusesTrash(at: Locked, caller: Caller): Promise<Refusal | null> {
-  const types = Object.values(at.registry.types).filter(
-    (type) => type.parent?.type === at.ref.type && type.askBeforeTrash === true,
-  );
+  const types = Object.values(at.registry.types)
+    .filter((type) => type.parent?.type === at.ref.type && type.askBeforeTrash === true)
+    .sort((a, b) => (a.name < b.name ? -1 : 1));
+  let first: Refusal | null = null;
+  let hidden = false;
   for (const type of types) {
     const rows = await at.tx.query<{ id: string }>(
       `SELECT ${quoteIdentifier(type.columns.id)}::text AS id FROM ${quoteIdentifier(type.table)}
@@ -1358,10 +1440,13 @@ async function partRefusesTrash(at: Locked, caller: Caller): Promise<Refusal | n
     for (const { id } of rows) {
       const part = { ...at, ref: { ...at.ref, type: type.name, id } };
       const no = await refusedByProduct(part, { operation: "trash", wider: false }, { narrower: true, caller });
-      if (no !== null) return no;
+      if (no === null) continue;
+      const found = await loadThing(at.tx, at.registry, part.ref);
+      if (found === null || levelOf(found.thing, part.ref.organisationId, caller, found.parent) === null) hidden = true;
+      else first ??= no;
     }
   }
-  return null;
+  return first ?? (hidden ? refuse(409, "PART_REFUSES") : null);
 }
 
 async function restore(at: Locked, caller: Caller): Promise<WriteAccessResult> {
@@ -1443,14 +1528,15 @@ interface Erasable {
 
 async function purge(at: Locked, input: Op<"purge">, caller: Caller | SystemCaller): Promise<WriteAccessResult> {
   const may = await mayPurge(at, input, caller, false);
-  return "ok" in may ? may : eraseAll(at, may);
+  return "ok" in may ? may : eraseAll(at, may, caller);
 }
 
-async function eraseAll(at: Locked, { children, after }: Erasable): Promise<WriteAccessResult> {
+/** Whoever purges a container purges what lies in it: the hook of every part hears the same caller (24z.23 d). */
+async function eraseAll(at: Locked, { children, after }: Erasable, caller: Caller | SystemCaller): Promise<WriteAccessResult> {
   for (const child of children) {
-    await erase(at, child.declared, { ...at.ref, type: child.declared.name, id: child.id }, after);
+    await erase(at, child.declared, { ...at.ref, type: child.declared.name, id: child.id }, after, caller);
   }
-  await erase(at, at.declared, at.ref, after);
+  await erase(at, at.declared, at.ref, after, caller);
   return done(at, at.thing.accessVersion, true);
 }
 
@@ -1499,14 +1585,7 @@ async function mayPurge(
     }
   }
   if ((await keptAmong(at.tx, at.registry, ref.type, [ref.id])).has(ref.id)) return refuse(409, "MUST_KEEP");
-  // Whose a contained thing is does not depend on whose list it takes over (10.3: the owner stays).
-  // Only one that names nobody belongs to the container's owner.
-  const others = children.filter(
-    (child) =>
-      (!child.inherits || child.ownerUserId !== null || child.managedBy !== null) &&
-      ((erased === null ? child.ownerUserId !== thing.ownerUserId : !isTheirs(child.ownerUserId, erased)) ||
-        child.managedBy !== thing.managedBy),
-  );
+  const others = ofOthers(thing, children, erased);
   if (others.length > 0) return refuse(409, "CONTAINS_OTHER_OWNERS", { count: others.length });
   if (erased !== null) {
     const stays = await neededByOthers(at, children, erased, input.soleUses ?? []);
@@ -1525,6 +1604,35 @@ async function mayPurge(
 }
 
 /**
+ * The parts that belong to somebody else. `userId`: the person who is erased, in any spelling; without
+ * him the owner column is compared as it stands.
+ *
+ * Whose a contained thing is does not depend on whose list it takes over (10.3: the owner stays).
+ * Only one that names nobody belongs to the container's owner.
+ */
+function ofOthers(thing: AccessThing, children: readonly Child[], userId: string | null): Child[] {
+  return children.filter(
+    (child) =>
+      (!child.inherits || child.ownerUserId !== null || child.managedBy !== null) &&
+      ((userId === null ? child.ownerUserId !== thing.ownerUserId : !isTheirs(child.ownerUserId, userId)) ||
+        child.managedBy !== thing.managedBy),
+  );
+}
+
+/**
+ * Would the nightly purge refuse this thing every night (24z.17 a)? Then it gets no date: something in it
+ * is kept or belongs to somebody else, or nobody ever said that its type, or that of a part, may go.
+ */
+async function nightRefuses(at: Locked, children: readonly Child[], userId: string | null): Promise<boolean> {
+  if ([at.declared, ...children.map((child) => child.declared)].some((type) => type.retention === undefined)) return true;
+  if (ofOthers(at.thing, children, userId).length > 0) return true;
+  return (await keptAmong(at.tx, at.registry, at.ref.type, [at.ref.id])).has(at.ref.id);
+}
+
+/** Locked or in the trash, the thing itself: nobody works with it, and nobody can have shared it since. */
+const putAway = ({ deletedAt, lockedAt }: AccessThing): boolean => deletedAt !== null || lockedAt !== null;
+
+/**
  * Did anybody but this person ever see the thing, a part of it, or what it takes its list from (24y.5)?
  * Asked here too, although the product asked: erasing must not depend on that.
  */
@@ -1534,6 +1642,8 @@ async function seenByOthers(at: Locked, children: readonly Child[], userId: stri
   // At rest nobody was let in yet (24m.6).
   if (!atRest(thing, parent) && hasPeople(at.entries)) return true;
   if (!thing.inherits || parent === null) return false;
+  // His own outside account, put away: whose the container is by now, and who reads it, says nothing (24z.18 c).
+  if (putAway(thing) && (await personalAmong(at.tx, at.declared, [at.ref.id])).has(at.ref.id)) return false;
   if (parent.managedBy !== null || !isTheirs(parent.ownerUserId, userId)) return true;
   const above = await loadThing(at.tx, at.registry, parent);
   return above === null || above.firstSharedAt !== null;
@@ -1650,11 +1760,19 @@ export async function purgeStep(
   if (step.step === "final") {
     // Something was added since: its outside is still there.
     if (outside.some((one) => !step.done.has(outsideKey(one.ref.type, one.ref.id)))) return refuse(409, "ERASE_LATER");
-    return eraseAll(at, may);
+    return eraseAll(at, may, caller);
   }
+  // Before anything goes outside: the last step could not write its lines, and the row would stay without it.
+  requireEventIds(at, may.children);
   const dueSince = await markDue(at, input, caller, may.children);
   for (const one of outside) await one.declared.outsideErase?.begin(tx, { ...one.ref });
   return { outside: outside.map((one) => one.ref), dueSince };
+}
+
+/** The thing and everything in it can have a line in the protocol, which every erasing writes (24z.17 d). */
+function requireEventIds(at: Locked, children: readonly Child[]): void {
+  for (const { declared, id } of children) requireEventThing({ type: declared.name, id });
+  requireEventThing(at.ref);
 }
 
 /**
@@ -1676,7 +1794,7 @@ async function markDue(at: Locked, input: Op<"purge">, caller: Caller | SystemCa
   });
   if (thing.deletedAt === null) {
     await insertEvents(at, ref, [{ action: "access.trashed", before: null, after: { byOwner: false, reason: "person-erased" } }]);
-    if (thing.lockedAt === null) await declared.hooks?.onHidden?.(tx, ref);
+    if (thing.lockedAt === null) await declared.hooks?.onHidden?.(tx, ref, null);
   } else if (erased === null && thing.purgeAfter === null) {
     // It waited for its owner. His click is what lets the job erase it, so it is said as with `trash`.
     await insertEvents(at, ref, [{ action: "access.trashed", before: null, after: { byOwner: true } }]);
@@ -1696,8 +1814,110 @@ async function spellOwner(at: Locked, children: readonly Child[], userId: string
   }
 }
 
+/* ------------------------------------------- a private account the erasing of its person left behind */
+
+/**
+ * After a refused `person-erased` of a private account: gives it the date from which the nightly purge
+ * erases it, 30 days from now, and answers that date. In the caller's transaction. One that has a date
+ * keeps it. One that is still at work goes into the trash.
+ *
+ * `null`, and nothing written, when it is not to be erased, or not yet: it is not there, not this
+ * person's, or not his own outside account (`offboardingFacts`, `personal`); somebody else stands on its
+ * list, or at work reads it through its container, so it goes to the successor (18.1); or the nightly
+ * purge would refuse it, or take a part along that others work with.
+ *
+ * It asks for no caller and no level. Only for the server's own deletion of a person, never for a route.
+ */
+export async function eraseByNight(
+  tx: SqlExecutor,
+  registry: AccessRegistry,
+  input: { ref: ThingRef; userId: string; now?: Date },
+): Promise<{ purgeAfter: Date } | null> {
+  const { ref, now } = input;
+  if (typeof input.userId !== "string" || !isUuid(input.userId.toLowerCase())) {
+    throw notAllowed("Erasing by night needs the person.");
+  }
+  const userId = input.userId.toLowerCase();
+  const caller: SystemCaller = { system: true, service: "person-deletion", organisationId: ref.organisationId };
+  const save = saveOf(tx, registry, { caller, ref, ...(now === undefined ? {} : { now }) });
+  const { declared } = save;
+  const locked = await lockThing(tx, registry, save.ref);
+  if (!locked.found) return null;
+  const { thing, parent } = locked.loaded;
+  if (thing.managedBy !== null || !isTheirs(thing.ownerUserId, userId)) return null;
+  if (!(await personalAmong(tx, declared, [ref.id])).has(ref.id)) return null;
+  const named = async (one: AccessThing): Promise<boolean> =>
+    (await loadEntries(tx, one)).some((entry) => meansOthers(entry.principal, userId));
+  if (await named(thing)) return null;
+  if (!putAway(thing) && thing.inherits && parent !== null) {
+    if (parent.managedBy !== null || !isTheirs(parent.ownerUserId, userId) || (await named(parent))) return null;
+  }
+  const at: Locked = { ...save, loaded: locked.loaded, thing, parent, entries: await loadEntries(tx, save.ref) };
+  const children = await childrenOf(at);
+  if ((await nightRefuses(at, children, userId)) || (await partsStay(at, children, userId))) return null;
+  // A date the night could never keep: said now, not every night.
+  requireEventIds(at, children);
+
+  // The night compares the owners as they are spelled.
+  await spellOwner(at, children, userId);
+  const respelled = thing.ownerUserId !== userId;
+  const present = putAway(thing) ? thing.purgeAfter : null;
+  if (present !== null && !respelled) return { purgeAfter: present };
+  const purgeAfter = present ?? lockEnd(at.now);
+  await store(at, {
+    marks: {
+      deletedAt: putAway(thing) ? thing.deletedAt : at.now,
+      deletedBy: thing.deletedBy,
+      // Together with the date: `marksBeforeLock` knows the date of a lock by its distance.
+      lockedAt: thing.lockedAt !== null && present === null ? at.now : thing.lockedAt,
+      purgeAfter,
+    },
+    ...(respelled ? { owner: { ownerUserId: userId, managedBy: null } } : {}),
+  });
+  if (!putAway(thing)) {
+    await insertEvents(at, at.ref, [{ action: "access.trashed", before: null, after: { byOwner: false, reason: "person-erased" } }]);
+    await declared.hooks?.onHidden?.(tx, at.ref, null);
+  }
+  return { purgeAfter };
+}
+
+/**
+ * Does a part stay when the account goes, although it is his? What others work with goes to the successor
+ * (18.1), and the nightly purge does not ask for that: it takes along what lies in the thing. A part
+ * without an owner is the account itself, so there only somebody on its list counts. What the product
+ * says nothing about stays.
+ */
+async function partsStay(at: Locked, children: readonly Child[], userId: string): Promise<boolean> {
+  const { tx, ref, loaded } = at;
+  const noQuestion = new Set([`${ref.type}/${ref.id}`]);
+  for (const type of new Set(children.map((child) => child.declared))) {
+    const its = children.filter((child) => child.declared === type);
+    const ids = its.map(({ id }) => id);
+    const facts = await type.offboardingFacts?.(tx, ids);
+    const { entries } = await namesOf(tx, ref.organisationId, type.name, ids);
+    for (const { id, ownerUserId, inherits, everShared } of its) {
+      const said = facts?.get(id);
+      if (said === undefined) return true;
+      if ((entries.get(id) ?? []).some((principal) => meansOthers(principal, userId))) return true;
+      if (said.personal === true || ownerUserId === null) {
+        noQuestion.add(`${type.name}/${id}`);
+        continue;
+      }
+      if (everShared || (inherits && loaded.firstSharedAt !== null)) return true;
+      if (said.holdsOutsiderData !== false || said.hasScheduled !== false) return true;
+    }
+  }
+  return usedByOthers(at, noQuestion, userId, []);
+}
+
 /** Row, parts, entries, waiting entries, blocked marks and consents of one thing (14). */
-async function erase(at: Save, declared: RegisteredType, ref: ThingRef, after: object): Promise<void> {
+async function erase(
+  at: Save,
+  declared: RegisteredType,
+  ref: ThingRef,
+  after: object,
+  caller: Caller | SystemCaller,
+): Promise<void> {
   await insertEvents(at, ref, [{ action: "access.purged", before: null, after }]);
   // What it used in this product: the slots are gone with it. Other products are told by the outbox.
   const self = `thing:${at.registry.productKey}/${ref.type}/${ref.id}`;
@@ -1708,7 +1928,7 @@ async function erase(at: Save, declared: RegisteredType, ref: ThingRef, after: o
     );
     await recordConsentChanges(at, await endConsents(at.tx, slots, "unused", null, at.now));
   }
-  await declared.hooks?.onPurge?.(at.tx, ref);
+  await declared.hooks?.onPurge?.(at.tx, ref, askedBy(caller));
   for (const table of ["access_entries", "access_pending_entries", "access_blocked", "access_consents"]) {
     await at.tx.query(
       `DELETE FROM ${table} WHERE organisation_id = $1 AND object_type = $2 AND object_id = $3 RETURNING 1`,
@@ -1828,7 +2048,7 @@ async function systemWrite(at: Locked, input: Op<"system">, caller: SystemCaller
     const changes = await giveConsent(
       tx,
       { ref, usedBy: principal, slotOrKind: ENTRY_CONSENT },
-      { circle, givenBy: thing.ownerUserId, requestedBy: null, origin: "system", now: at.now },
+      { circle, givenBy: thing.ownerUserId, requestedBy: null, origin: "system", now: at.now, registry: at.registry },
     );
     await recordConsentChanges(at, changes);
   }
@@ -1896,32 +2116,29 @@ async function offboard(at: Locked, input: Op<"offboard">): Promise<WriteAccessR
     case "lock": {
       if (thing.ownerUserId !== leaver) return CONFLICT();
       if (thing.lockedAt !== null) return done(at, thing.accessVersion, false);
-      // Of a kept type only the person's own outside account is ever locked. Without a date it would stay (24z.16).
-      const erasable =
-        declared.retention !== undefined &&
-        (declared.retention !== "keep" || (await personalAmong(tx, declared, [ref.id])).has(ref.id));
+      // Of a kept type only the person's own outside account is ever locked, and it gets its date (24z.16).
+      // No date that is refused every night: `eraseByNight` gives one when nothing stands against it (24z.17 a).
+      const dated = thing.purgeAfter === null && !(await nightRefuses(at, await childrenOf(at), null));
       const version = await store(at, {
         marks: {
           deletedAt: thing.deletedAt,
           deletedBy: thing.deletedBy,
           lockedAt: at.now,
           // A date its owner started himself stays: `unlock` has to find it again.
-          purgeAfter: thing.purgeAfter ?? (erasable ? lockEnd(at.now) : null),
+          purgeAfter: thing.purgeAfter ?? (dated ? lockEnd(at.now) : null),
         },
       });
       await insertEvents(at, ref, [
         { action: "access.trashed", before: null, after: { byOwner: false, ...why } },
       ]);
-      await declared.hooks?.onHidden?.(tx, ref);
+      await declared.hooks?.onHidden?.(tx, ref, null);
       return done(at, version, true);
     }
     case "unlock": {
       if (thing.lockedAt === null) return done(at, thing.accessVersion, false);
       // Its outside may be gone already, so it does not come back (24y.5). Any other code is a word about
       // a restore, and the lock was none.
-      if (hasOutsideErase(at.registry, ref.type) && (await declared.beforeRestore?.(tx, ref))?.code === "ERASING") {
-        return refuse(409, "ERASING");
-      }
+      if (await erasingOutside(at)) return refuse(409, "ERASING");
       const marks = marksBeforeLock(thing);
       const inTrash = marks.deletedAt !== null;
       const version = await store(at, { marks });
@@ -1934,7 +2151,47 @@ async function offboard(at: Locked, input: Op<"offboard">): Promise<WriteAccessR
   }
 }
 
+/** Has the step outside of an erasing begun (24y.5)? Any other code of `beforeRestore` is a word about a restore. */
+async function erasingOutside({ tx, registry, ref, declared }: Save): Promise<boolean> {
+  return hasOutsideErase(registry, ref.type) && (await declared.beforeRestore?.(tx, ref))?.code === "ERASING";
+}
+
+/**
+ * The person of an earlier case leaves again, and the return in between never reached this product
+ * (24z.22 d): what that case locked gets the 30 days of this departure. For the inventory alone, which
+ * knows that another case locked the thing: a second look of the same case must not move the date. Not
+ * in the barrel.
+ *
+ * `false`, and nothing written: the thing is not there, not this person's or not locked; it has no date,
+ * or one its owner started in the trash; its date is the later one; or its erasing outside has begun, and
+ * the night goes on with that. No line in the protocol and no hook: nobody sees more or less than before.
+ */
+export async function lockLonger(
+  tx: SqlExecutor,
+  registry: AccessRegistry,
+  input: { ref: ThingRef; userId: string; now: Date },
+): Promise<boolean> {
+  const { ref, userId, now } = input;
+  const caller: SystemCaller = { system: true, service: "offboarding", organisationId: ref.organisationId };
+  const save = saveOf(tx, registry, { caller, ref, now });
+  const locked = await lockThing(tx, registry, save.ref);
+  if (!locked.found) return false;
+  const { thing, parent } = locked.loaded;
+  if (thing.managedBy !== null || thing.ownerUserId !== userId || !datedByLock(thing)) return false;
+  const purgeAfter = lockEnd(save.now);
+  if (thing.purgeAfter !== null && thing.purgeAfter.getTime() >= purgeAfter.getTime()) return false;
+  if (await erasingOutside(save)) return false;
+  const at: Locked = { ...save, loaded: locked.loaded, thing, parent, entries: await loadEntries(tx, save.ref) };
+  // Both together: the distance of the two is what tells the date of a lock from the owner's.
+  await store(at, { marks: { deletedAt: thing.deletedAt, deletedBy: thing.deletedBy, lockedAt: save.now, purgeAfter } });
+  return true;
+}
+
 const lockEnd = (lockedAt: Date): Date => new Date(lockedAt.getTime() + PURGE_AFTER_MS);
+
+/** Did a lock set the date of this thing? Only then it stands exactly 30 days after `lockedAt`. */
+const datedByLock = ({ lockedAt, purgeAfter }: AccessThing): boolean =>
+  lockedAt !== null && purgeAfter !== null && purgeAfter.getTime() === lockEnd(lockedAt).getTime();
 
 /**
  * The marks without what the lock set. The four columns are enough to tell: the lock leaves
@@ -1943,13 +2200,11 @@ const lockEnd = (lockedAt: Date): Date => new Date(lockedAt.getTime() + PURGE_AF
  */
 function marksBeforeLock(thing: AccessThing): Marks {
   if (thing.deletedAt === null) return NO_MARKS;
-  const setByLock =
-    thing.lockedAt !== null && thing.purgeAfter?.getTime() === lockEnd(thing.lockedAt).getTime();
   return {
     deletedAt: thing.deletedAt,
     deletedBy: thing.deletedBy,
     lockedAt: null,
-    purgeAfter: setByLock ? null : thing.purgeAfter,
+    purgeAfter: datedByLock(thing) ? null : thing.purgeAfter,
   };
 }
 
@@ -2452,30 +2707,50 @@ async function migrate(at: Locked, input: Op<"migrate">): Promise<WriteAccessRes
 
 /* ----------------------------------------------------------------------------- reconcile */
 
+/** What one night found, with what it could not finish. */
+export interface ReconcileAccessOutcome extends ReconcileAccessResult {
+  /**
+   * Things whose keys are still wrong, because a hook of their type failed: the correction was taken
+   * back with everything the hooks had written. The next night tries again. Missing when there is none.
+   */
+  notRepaired?: Array<{ type: string; id: string }>;
+}
+
+/** The same with what only the log says. */
+interface Night extends ReconcileAccessOutcome {
+  /** Repaired, but nobody could say for which organisation, so no hook heard of it. */
+  untold: Array<{ type: string; id: string }>;
+}
+
 /**
  * The nightly check (11.2): `accessKeys` of every thing computed again from its owner and its
  * entries. A difference is always a bug somewhere, so it is repaired AND reported. It must not
  * run before the migration of an organisation is complete.
+ *
+ * Whoever went by the wrong keys has to hear of it, so a correction tells the hooks of the type like
+ * any other change of a list, in its transaction (24z.22 s).
  */
-export async function reconcileAccess(input: ReconcileAccessInput): Promise<ReconcileAccessResult> {
+export async function reconcileAccess(input: ReconcileAccessInput): Promise<ReconcileAccessOutcome> {
   const size = input.batch ?? 500;
   if (!Number.isInteger(size) || size < 1) {
     throw new AccessUsageError("FILTER_INVALID", "batch is a whole number from 1 on.");
   }
-  const result: ReconcileAccessResult = { checked: 0, repaired: [], orphansDeleted: 0, ownerProblems: [] };
+  const night: Night = { checked: 0, repaired: [], orphansDeleted: 0, ownerProblems: [], untold: [] };
   for (const declared of Object.values(input.registry.types)) {
     let after: string | null = null;
     for (;;) {
       const batch: { last: string | null; rows: number } = await input.transaction((tx) =>
-        reconcileBatch(tx, input.registry, declared, after, size, result),
+        reconcileBatch(tx, input.registry, declared, after, size, night),
       );
       if (batch.last === null || batch.rows < size) break;
       after = batch.last;
     }
-    result.orphansDeleted += await input.transaction((tx) => deleteOrphans(tx, declared));
+    night.orphansDeleted += await input.transaction((tx) => deleteOrphans(tx, declared));
   }
+  const { untold, ...result } = night;
   const machineManaged = result.machineManaged ?? [];
-  if (result.repaired.length > 0 || result.ownerProblems.length > 0 || machineManaged.length > 0) {
+  const notRepaired = result.notRepaired ?? [];
+  if ([result.repaired, notRepaired, result.ownerProblems, machineManaged].some((things) => things.length > 0)) {
     const log = input.log ?? ((entry) => console.error(`[access] ${entry.code} ${entry.message}`, entry.detail ?? {}));
     if (result.repaired.length > 0) {
       log({
@@ -2483,6 +2758,23 @@ export async function reconcileAccess(input: ReconcileAccessInput): Promise<Reco
         code: "ACCESS_KEYS_DRIFT",
         message: `${result.repaired.length} things had wrong access keys. They were repaired.`,
         detail: { count: result.repaired.length, things: result.repaired },
+      });
+    }
+    if (notRepaired.length > 0) {
+      // Not the error of the hook: it may quote a title.
+      log({
+        level: "error",
+        code: "ACCESS_KEYS_NOT_REPAIRED",
+        message: `${notRepaired.length} things keep wrong access keys, because a hook of their type failed. They are tried again the next night.`,
+        detail: { count: notRepaired.length, things: notRepaired },
+      });
+    }
+    if (untold.length > 0) {
+      log({
+        level: "error",
+        code: "ACCESS_REPAIR_UNTOLD",
+        message: `${untold.length} things were repaired and no hook was told, because their organisation is not known.`,
+        detail: { count: untold.length, things: untold },
       });
     }
     if (result.ownerProblems.length > 0) {
@@ -2529,13 +2821,84 @@ async function heldAmong(tx: SqlExecutor, above: RegisteredType, ids: readonly s
   return new Set(rows.map((row) => row.id));
 }
 
+/** What a correction of the keys did for the people behind them. A key nobody can read stands for itself. */
+function changeOfKeys(before: readonly string[], after: readonly string[]): AccessChange {
+  const ranks = (keys: readonly string[]): Map<string, number> => {
+    const found = new Map<string, number>();
+    for (const key of keys) {
+      const entry = decodeEntry(key);
+      const name = entry?.principal ?? key;
+      const rank = entry === null ? 1 : entry.level === "own" ? RANK.change + 1 : RANK[entry.level];
+      found.set(name, Math.max(rank, found.get(name) ?? 0));
+    }
+    return found;
+  };
+  const only = (keys: readonly string[], part: (key: string) => boolean): string => [...new Set(keys.filter(part))].sort().join();
+  const differs = (part: (key: string) => boolean): boolean => only(before, part) !== only(after, part);
+  const old = ranks(before);
+  const now = ranks(after);
+  return {
+    wider: [...now].some(([name, rank]) => rank > (old.get(name) ?? 0)),
+    narrower: [...old].some(([name, rank]) => rank > (now.get(name) ?? 0)),
+    ownerChanged: differs((key) => key.endsWith("=own")),
+    publicChanged: differs((key) => key.startsWith(`${P.public}=`)),
+  };
+}
+
+/**
+ * The organisation of a row whose type has no column for it: that of its container, else the one its own
+ * list names, else the only one in these tables, because such a type lies in a schema of one organisation
+ * (6.7). `null` when that names none or several: a hook with the wrong one would do harm somewhere else.
+ */
+async function organisationOfRow(
+  tx: SqlExecutor,
+  registry: AccessRegistry,
+  declared: RegisteredType,
+  parentId: string | null,
+  listed: ReadonlySet<string>,
+): Promise<string | null> {
+  if (declared.parent !== undefined && parentId !== null) {
+    const above = typeOf(registry, declared.parent.type);
+    if (above.columns.organisationId !== null) {
+      const rows = await tx.query<{ org: string | null }>(
+        `SELECT ${quoteIdentifier(above.columns.organisationId)}::text AS org FROM ${quoteIdentifier(above.table)}
+          WHERE ${quoteIdentifier(above.columns.id)} = ${idParam(above, "$1")}`,
+        [parentId],
+      );
+      return rows[0]?.org ?? null;
+    }
+  }
+  const [one, another] = listed;
+  if (one !== undefined) return another === undefined ? one : null;
+  const known = await tx.query<{ org: string }>(
+    `SELECT organisation_id::text AS org FROM access_entries UNION SELECT organisation_id::text FROM access_consents
+      UNION SELECT organisation_id::text FROM access_events LIMIT 2`,
+    [],
+  );
+  return known.length === 1 ? (known[0] as { org: string }).org : null;
+}
+
+/** Runs `work` so that its failure takes back what it wrote and nothing else. Did it work? */
+async function onItsOwn(tx: SqlExecutor, work: () => Promise<void>): Promise<boolean> {
+  await tx.query("SAVEPOINT access_repair", []);
+  let worked = true;
+  try {
+    await work();
+  } catch {
+    worked = false;
+    await tx.query("ROLLBACK TO SAVEPOINT access_repair", []);
+  }
+  await tx.query("RELEASE SAVEPOINT access_repair", []);
+  return worked;
+}
+
 async function reconcileBatch(
   tx: SqlExecutor,
   registry: AccessRegistry,
   declared: RegisteredType,
   after: string | null,
   size: number,
-  result: ReconcileAccessResult,
+  result: Night,
 ): Promise<{ last: string | null; rows: number }> {
   const { columns } = declared;
   const id = quoteIdentifier(columns.id);
@@ -2564,13 +2927,16 @@ async function reconcileBatch(
   );
   const byThing = new Map<string, AccessEntry[]>();
   const orgOf = new Map(rows.map((row) => [row.id, row.org]));
+  const listedOrgs = new Map<string, Set<string>>();
   for (const entry of entries) {
     const its = orgOf.get(entry.id) ?? null;
     if (its !== null && its !== entry.org) continue;
     const list = byThing.get(entry.id) ?? [];
     list.push({ principal: entry.principal, level: entry.level, grantedBy: null, grantedAt: new Date(0), origin: "person" });
     byThing.set(entry.id, list);
+    listedOrgs.set(entry.id, (listedOrgs.get(entry.id) ?? new Set()).add(entry.org));
   }
+  const tells = declared.hooks?.onNarrowed !== undefined || declared.hooks?.onAccessChanged !== undefined;
   for (const row of rows) {
     result.checked += 1;
     const its = byThing.get(row.id) ?? [];
@@ -2589,12 +2955,34 @@ async function reconcileBatch(
     const held = row.held === true || (row.parent !== null && resting.has(row.parent));
     const keys = accessKeysOf({ ownerUserId: owner, managedBy, entries: its, held });
     if (keys.length === row.keys.length && keys.every((key, index) => key === row.keys[index])) continue;
-    await tx.query(
-      `UPDATE ${quoteIdentifier(declared.table)} SET ${quoteIdentifier(columns.accessKeys)} = $2::text[]
-        WHERE ${id} = ${idParam(declared, "$1")} RETURNING 1`,
-      [row.id, keys],
-    );
-    result.repaired.push({ type: declared.name, id: row.id });
+    const thing = { type: declared.name, id: row.id };
+    const write = async (): Promise<void> => {
+      await tx.query(
+        `UPDATE ${quoteIdentifier(declared.table)} SET ${quoteIdentifier(columns.accessKeys)} = $2::text[]
+          WHERE ${id} = ${idParam(declared, "$1")} RETURNING 1`,
+        [row.id, keys],
+      );
+    };
+    if (!tells) {
+      await write();
+      result.repaired.push(thing);
+      continue;
+    }
+    // With the column, a row that names no organisation belongs to a catalogue: no list knows it.
+    const organisationId =
+      columns.organisationId === null
+        ? await organisationOfRow(tx, registry, declared, row.parent, listedOrgs.get(row.id) ?? new Set())
+        : row.org;
+    const repaired = await onItsOwn(tx, async () => {
+      await write();
+      if (organisationId !== null) await tellHooks({ tx, declared, ref: { ...thing, organisationId } }, changeOfKeys(row.keys, keys));
+    });
+    if (!repaired) {
+      (result.notRepaired ??= []).push(thing);
+      continue;
+    }
+    if (organisationId === null && columns.organisationId === null) result.untold.push(thing);
+    result.repaired.push(thing);
   }
   return { last: (rows[rows.length - 1] as ReconcileRow).id, rows: rows.length };
 }

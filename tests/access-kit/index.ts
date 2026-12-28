@@ -4,6 +4,7 @@
  */
 export { LEAK_CHECKS, defineLeakSuite, runLeakSuite, type Leak, type LeakCheck, type LeakSuiteOptions, type TestRunner } from "./leak-suite";
 export { storeState, type DerivedRule, type LeakDerived, type LeakWorld, type StateConsent, type ThingState } from "./world";
+export { defineRegisterDoorCheck, runRegisterDoorCheck, type RegisterDoorFault, type RegisterDoorOptions } from "./register-door";
 export { ORG1, ORG2 } from "./actors";
 export type { Actor, Cast, CastPerson, CastTeam, MachineKind, SignIn } from "./actors";
 export type { AccessRaise, AccessRequirement, AccessRule, AccessStep, BrainOfList, LeakFunction, Manifest, SqlExecutor, ThingRef } from "./rule";

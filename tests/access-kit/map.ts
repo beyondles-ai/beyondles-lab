@@ -113,6 +113,7 @@ export type MapReport =
   | "owner_no_active_member"
   | "owner_no_person"
   | "owner_upper_case"
+  | "id_not_taken"
   | "parent_missing";
 
 export interface Mapped {
@@ -130,6 +131,32 @@ export function personOf(value: string | null | undefined): string | null {
   const lower = typeof value === "string" ? value.toLowerCase() : "";
   return UUID.test(lower) ? lower : null;
 }
+
+/**
+ * Does the platform take this id of a thing? The form of `isEventThing` of the shared package, which refuses
+ * every change and the erasure of a thing with another id (24z.17 d). So an organisation with one in its
+ * report (`id_not_taken`) does not move before the product has given it a new id.
+ */
+export const isTakenId = (id: unknown): boolean => typeof id === "string" && /^[a-z0-9_-]{1,128}$/.test(id);
+
+type MigratedEntry = MigratedState["entries"][number];
+const RANK: Readonly<Record<string, number>> = { see: 1, use: 2, change: 3 };
+
+/**
+ * Everybody stands on a list once, with the higher of the levels he had. A level nobody knows stays, so that
+ * the write refuses it. Unless every entry came from the product, a person can take the one that is left off.
+ */
+function addOnce(entries: Map<string, MigratedEntry>, entry: MigratedEntry): void {
+  const has = entries.get(entry.principal);
+  if (has === undefined) return void entries.set(entry.principal, entry);
+  const [old, more] = [RANK[has.level], RANK[entry.level]];
+  const level = old === undefined || (more !== undefined && more <= old) ? has.level : entry.level;
+  const origin = has.origin === "system" && entry.origin === "system" ? { origin: has.origin } : {};
+  entries.set(entry.principal, { principal: entry.principal, level, ...origin });
+}
+
+const isOwner = (principal: string, owner: string | null): boolean =>
+  owner !== null && principal.toLowerCase() === `user:${owner.toLowerCase()}`;
 
 interface Container {
   owner: string | null;
@@ -181,13 +208,17 @@ export function mapThing(
   const { organisationId: org, registry, rule } = facts;
   const cases: string[] = [];
   const reports: string[] = [...(thing.reports ?? [])];
-  const entries: MigratedState["entries"] = [];
+  const entries = new Map<string, MigratedEntry>();
   const consents: MigratedState["consents"] = [];
-  const add = (principal: string, level: StoredLevel, origin?: "system") =>
-    entries.push(origin === undefined ? { principal, level } : { principal, level, origin });
-
-  if (thing.authorUnknown === true) reports.push("author_unknown");
   const own = containerOf(thing);
+  const add = (principal: string, level: StoredLevel, origin?: "system"): void => {
+    // The owner has everything without a line. As one he would read as somebody it is shared with.
+    if (isOwner(principal, own.owner)) return;
+    addOnce(entries, origin === undefined ? { principal, level } : { principal, level, origin });
+  };
+
+  if (!isTakenId(thing.id)) reports.push("id_not_taken");
+  if (thing.authorUnknown === true) reports.push("author_unknown");
   if (own.owner === null && thing.ownerUserId !== null) reports.push("owner_no_person");
   if (own.owner !== null && own.owner !== thing.ownerUserId) reports.push("owner_upper_case");
   if (own.owner !== null && !index.active.has(own.owner)) reports.push("owner_no_active_member");
@@ -232,12 +263,12 @@ export function mapThing(
   }
 
   const finish = (owner: { ownerUserId: string | null; managedBy: string | null }, inherits: boolean): Mapped => {
-    const people = entries.some(({ principal }) => !/^(cap|svc|key|runs|thing):/.test(principal));
+    const people = [...entries.keys()].some((principal) => !/^(cap|svc|key|runs|thing):/.test(principal));
     const known = people || index.shared.has(`${type}/${thing.id}`);
     const state: MigratedState = {
       ...owner,
       inherits,
-      entries,
+      entries: [...entries.values()],
       blocked: [],
       consents,
       firstSharedAt: known ? facts.now : null,
@@ -248,7 +279,13 @@ export function mapThing(
   };
   const except = (general: Mapped): Mapped => {
     const other = declared.exception?.(thing, general, facts);
-    return other === undefined ? general : { ...general, state: other, cases: [...general.cases, "exception of the product"] };
+    if (other === undefined) return general;
+    const once = new Map<string, MigratedEntry>();
+    for (const entry of other?.entries ?? []) {
+      if (!isOwner(entry.principal, other?.ownerUserId ?? null)) addOnce(once, entry);
+    }
+    const state = other === null ? null : { ...other, entries: [...once.values()] };
+    return { ...general, state, cases: [...general.cases, "exception of the product"] };
   };
 
   /* ---- a contained thing with the container of its parent has no list of its own */
@@ -270,10 +307,8 @@ export function mapThing(
       if (!without) {
         // Named on both: the parent gives it already.
         for (const grant of others) {
-          const at = entries.findIndex(
-            (entry) => entry.principal === `user:${grant.userId}` && entry.level === levelOfGrant(grant.level),
-          );
-          if (at >= 0) entries.splice(at, 1);
+          const principal = `user:${grant.userId}`;
+          if (entries.get(principal)?.level === levelOfGrant(grant.level)) entries.delete(principal);
         }
       }
       return finish({ ownerUserId: own.owner, managedBy: null }, true);

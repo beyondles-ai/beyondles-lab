@@ -19,8 +19,8 @@
  * Imports `./types` and `./validate` only.
  */
 
-import { checkContext, checkRemember } from "./validate";
-import type { BrainCallContext, RememberInput } from "./types";
+import { checkContext, checkRemember, checkRememberCaller } from "./validate";
+import type { BrainCallContext, BrainCredentials, BrainSource, RememberInput } from "./types";
 
 /** Bumped when the payload shape changes, so a worker can refuse jobs it cannot read. */
 export const REMEMBER_JOB_VERSION = 1;
@@ -29,7 +29,8 @@ export interface RememberJob {
   type: "brain.remember";
   version: typeof REMEMBER_JOB_VERSION;
   /**
-   * `<organisationId>:<source>:<sourceRef>`: one entry. The organisation is part of it because
+   * `<organisationId>:<source>:<sourceRef>`: one entry. `source` is the product key when the place a
+   * fact comes from is given as an object. The organisation is part of it because
    * a source ref is only the writer's own id (a Lab may number its records per organisation).
    * A queue's singleton key keeps the FIRST pending job and refuses later ones: see the README,
    * "From a queue", before using it as one.
@@ -38,24 +39,31 @@ export interface RememberJob {
   /** ISO 8601. */
   createdAt: string;
   ctx: BrainCallContext;
-  input: RememberInput & { source: string };
+  input: RememberInput & { source: string | BrainSource };
 }
 
-/** Builds the payload of one queued write. Throws `BrainClientError` (`VALIDATION`). */
+/**
+ * Builds the payload of one queued write. Throws `BrainClientError` (`VALIDATION`). `mode` is the one
+ * of the credentials the worker sends with. Without it only what no client sends is refused here, and
+ * the worker's client may still refuse the rest.
+ */
 export function enqueueRemember(
   ctx: BrainCallContext,
   input: RememberInput,
-  options: { productKey: string; now?: () => number },
+  options: { productKey: string; now?: () => number; mode?: BrainCredentials["mode"] },
 ): RememberJob {
   const checkedCtx = checkContext(ctx);
   const checkedInput = checkRemember(input, options?.productKey);
-  const now = options?.now ?? Date.now;
+  // "service-key" allows the most: what it refuses, every mode refuses.
+  checkRememberCaller(checkedCtx, checkedInput, options.mode ?? "service-key");
+  const source = typeof checkedInput.source === "string" ? checkedInput.source : options.productKey;
+  const now = options.now ?? Date.now;
   // JSON round trip: what is queued is exactly what a worker will read back.
   return JSON.parse(
     JSON.stringify({
       type: "brain.remember",
       version: REMEMBER_JOB_VERSION,
-      dedupeKey: `${checkedCtx.organisationId}:${checkedInput.source}:${checkedInput.sourceRef}`,
+      dedupeKey: `${checkedCtx.organisationId}:${source}:${checkedInput.sourceRef}`,
       createdAt: new Date(now()).toISOString(),
       ctx: checkedCtx,
       input: checkedInput,

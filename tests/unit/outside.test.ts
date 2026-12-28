@@ -143,7 +143,7 @@ describe("the AI door and The Brain", () => {
 
   it("lets The Brain forget, with the token the platform gives for it", async () => {
     const outside = play();
-    const forget = () => forgetMemory(ORG, { sourceRef: "note:1" });
+    const forget = () => forgetMemory(ORG, { sourceRef: "note:1" }, { reason: "source_forbids" });
     expect(await forget()).toEqual({ status: "forgotten", deleted: 0 });
     expect(outside.calls).toEqual([
       { host: "platform.test", path: "/api/on-behalf/token", method: "POST" },
@@ -242,7 +242,7 @@ describe("due, but silent", () => {
     const acts: [RegExp, () => Promise<unknown>][] = [
       [/mail to anna@example\.com/, () => sendMail(mail())],
       [/api\/llm\/complete/, () => complete(question)],
-      [/api\/memory\/forget/, () => forgetMemory(ORG, { sourceRef: "note:1" })],
+      [/api\/memory\/forget/, () => forgetMemory(ORG, { sourceRef: "note:1" }, { reason: "source_forbids" })],
     ];
     for (const [what, act] of acts) {
       resetBrainClientForTests();

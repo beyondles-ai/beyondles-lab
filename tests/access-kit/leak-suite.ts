@@ -126,6 +126,12 @@ export interface LeakSuiteOptions {
    * gives `scopesFromClaims` of `doors`. Without it such a token is expected to be limited by none.
    */
   fallback?: ScopeFallback;
+  /**
+   * Every word the key form of the product offers, the old `*` included. A door can open for a word that
+   * no function names. The personal and the company key that may do everything then carry it, so what it
+   * opens is found. The kit cannot know the form: compare the two in a test of the product.
+   */
+  keyScopes?: readonly string[];
   /** Functions that work on the trash: listing it, restoring, purging. */
   trash?: readonly string[];
   /** For a list whose answer the suite cannot read by itself: a count under another name, a CSV file. */
@@ -266,6 +272,7 @@ class Suite {
       allScopes: words,
       readScopes: words.filter(isReading),
       ...(jobs.length === 0 ? {} : { workerScopes: [...new Set(jobs.flatMap((entry) => entry.scopes))].sort() }),
+      ...(options.keyScopes === undefined ? {} : { keyScopes: options.keyScopes }),
     };
     this.cast = leakCast(scopes);
     this.actors = leakActors({

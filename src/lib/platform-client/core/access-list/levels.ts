@@ -136,6 +136,26 @@ export function levelOfOwn(callerKind: CallerKind): Level | null {
   return callerKind === "via" || callerKind === "run" ? "change" : null;
 }
 
+/** What of a caller says how he holds an own thing. */
+type Holder = Pick<Caller, "callerKind"> & Partial<Pick<Caller, "reach" | "personUserId">>;
+
+/**
+ * What `=own` of one principal he carries gives this caller; `null` = nothing. The one place that
+ * decides it, for the rule, the filters, the dialog and the search store.
+ *
+ * A run holds a group of the product in one of two ways. With the reach of a person (or as an old
+ * private agent) the product put that person into it, and the run has it from him. Every other run
+ * has it only because the registry names it in `groupsWithoutPerson`: nobody stands behind it, so it
+ * owns nothing (24z.22 r). Entries of the group count for both. A run that does not say whom it acts
+ * for is of the second kind.
+ */
+export function levelThroughOwn(caller: Holder, kind: PrincipalKind): Level | null {
+  if (!OWNING_KINDS.includes(kind)) return null;
+  const forPerson = typeof caller.personUserId === "string" || caller.reach === "agt:private";
+  if (caller.callerKind === "run" && kind === "lab_group" && !forPerson) return null;
+  return levelOfOwn(caller.callerKind);
+}
+
 type Carried = ReadonlyMap<string, PrincipalKind>;
 
 /** Principal to kind, remembered per caller list by `countingPrincipals`' own array. */
@@ -151,7 +171,7 @@ function carriedBy(caller: Caller): Carried {
   return carried;
 }
 
-function rawLevel(keys: readonly string[], callerKind: CallerKind, carried: Carried): Level | null {
+function rawLevel(keys: readonly string[], caller: Caller, carried: Carried): Level | null {
   let best: Level | null = null;
   for (const key of keys) {
     const at = key.lastIndexOf("=");
@@ -160,7 +180,7 @@ function rawLevel(keys: readonly string[], callerKind: CallerKind, carried: Carr
     if (kind === undefined) continue;
     const level = key.slice(at + 1);
     if (level === "own") {
-      if (OWNING_KINDS.includes(kind)) best = higher(best, levelOfOwn(callerKind));
+      best = higher(best, levelThroughOwn(caller, kind));
     } else if (STORED.includes(level)) {
       best = higher(best, level as StoredLevel);
     }
@@ -252,8 +272,8 @@ function evaluateOwn(
     if (thing.inherits) above = parent;
   }
   const resting = atRest(thing, parent);
-  const own = rawLevel(countingKeys(thing.accessKeys, resting), caller.callerKind, carried);
-  return above === null ? own : higher(own, rawLevel(countingKeys(above.accessKeys, resting), caller.callerKind, carried));
+  const own = rawLevel(countingKeys(thing.accessKeys, resting), caller, carried);
+  return above === null ? own : higher(own, rawLevel(countingKeys(above.accessKeys, resting), caller, carried));
 }
 
 /**

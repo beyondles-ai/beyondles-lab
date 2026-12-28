@@ -193,7 +193,7 @@ async function eraseExternalStores(
   });
   const items: DeletionItem[] = [];
   for (const prefix of MEMORY_REF_PREFIXES) {
-    const outcome = await forgetMemory(storedOrganisationId, { sourceRefPrefix: prefix });
+    const outcome = await forgetMemory(storedOrganisationId, { sourceRefPrefix: prefix }, { reason: "customer_leaves" });
     const item = brainDeletionItem(`memory ${prefix}*`, outcome);
     items.push(mayArrive ? { ...item, itemCount: null, outcome: "failed", detail: MAY_ARRIVE } : item);
   }

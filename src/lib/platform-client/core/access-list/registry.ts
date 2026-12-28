@@ -181,6 +181,12 @@ function checkOptions(name: string, type: ThingType): void {
     if (typeof type.placeAtCreate !== "function") throw wrong(`Type ${name}: placeAtCreate is a function.`);
     if (type.parent !== undefined) throw wrong(`Type ${name}: a contained thing has the place of its ${type.parent.type}.`);
   }
+  if (type.consentScope !== undefined) {
+    const { within, names } = (type.consentScope ?? {}) as { within?: unknown; names?: unknown };
+    if (typeof within !== "function" || typeof names !== "function") {
+      throw wrong(`Type ${name}: consentScope needs the functions within and names.`);
+    }
+  }
 }
 
 /**
@@ -259,11 +265,17 @@ function parsed(address: string, base?: string): URL | null {
   }
 }
 
+/**
+ * A name under `.localhost`, which never leaves this computer (RFC 6761). The same form as in
+ * `notifications` and `app-shell`: no label is empty, and a dot at the end is another name.
+ */
+const UNDER_LOCALHOST = /^(?:[^.]+\.)+localhost$/;
+
 /** `undefined` stays `undefined`; everything else is an origin or an error. */
 function suiteOriginOf(value: unknown): string | undefined {
   if (value === undefined) return undefined;
   const url = typeof value === "string" ? parsed(value) : null;
-  const local = url !== null && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  const local = url !== null && (["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) || UNDER_LOCALHOST.test(url.hostname));
   const safe = url?.protocol === "https:" || (url?.protocol === "http:" && local);
   // Nothing beside the origin: a path or a login in it would be dropped without a word.
   if (url === null || !safe || (value !== url.origin && value !== `${url.origin}/`)) {

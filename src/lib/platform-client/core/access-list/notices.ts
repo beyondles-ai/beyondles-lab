@@ -569,6 +569,21 @@ function oneLine(text: string): string {
   return `${short}…`;
 }
 
+/** The two messages that ask for a decision, and the part of the dialog it is made in. */
+const ASKS_IN: Partial<Record<KindName, "requests" | "consent">> = { requested: "requests", consent_asked: "consent" };
+
+/**
+ * The address of the page, with the word that makes the dialog open at the question. `useAccessLink` of
+ * share-ui reads it. It gives nothing: whoever may not decide sees the page as always.
+ */
+function linkOf(link: string | null, kind: KindName): string | null {
+  const part = ASKS_IN[kind];
+  if (link === null || part === undefined) return link;
+  const [front = "", ...rest] = link.split("#");
+  const between = !front.includes("?") ? "?" : /[?&]$/.test(front) ? "" : "&";
+  return [`${front}${between}access=${part}`, ...rest].join("#");
+}
+
 /** Persons whose access is looked up side by side. */
 const ASKED_AT_ONCE = 10;
 
@@ -726,7 +741,7 @@ export async function noticesFor(
     group.userIds.push(person.userId);
     groups.set(key, group);
   }
-  const link = kind === "trashed" ? null : sources.link(ref);
+  const link = kind === "trashed" ? null : linkOf(sources.link(ref), kind);
   // At rest a thing exists for its owner and the managers of its place alone (24m.6): not even the
   // sentence that names nothing goes to anybody else. The same for whom a first release did not let in.
   const known = atRest(thing, parent) || after.first === true;
@@ -751,6 +766,23 @@ export async function noticesFor(
 
 /* --------------------------------------------------------------------------------- recording */
 
+/** A thing as the platform takes it. An id in any other form it would refuse, and the outbox would send it for ever (24z.16). */
+const TYPE_AND_ID = /^[a-z_]{2,40}\/[a-z0-9_-]{1,128}$/;
+export const isEventThing = (ref: Pick<ThingRef, "type" | "id">): boolean =>
+  typeof ref.id === "string" && TYPE_AND_ID.test(`${ref.type}/${ref.id}`);
+
+/**
+ * Asked wherever a row of `access_events` is written (24z.17 d), and before anything is erased outside.
+ * It throws, so the change rolls back. The id is not repeated: it may be a name.
+ */
+export function requireEventThing(ref: Pick<ThingRef, "type" | "id">): void {
+  if (isEventThing(ref)) return;
+  throw new AccessUsageError(
+    "OPERATION_NOT_ALLOWED",
+    "The platform takes no such id of a thing (^[a-z0-9_-]{1,128}$), so nothing about it can be changed. Give the thing a new id first.",
+  );
+}
+
 interface EventToRecord {
   actorUserId: string | null;
   via?: EventVia;
@@ -768,6 +800,7 @@ export async function insertAccessEvent(
   ref: ThingRef,
   event: Omit<EventToRecord, "via"> & { action: AccessEventAction; via?: EventVia | null; keyId?: string | null },
 ): Promise<string> {
+  requireEventThing(ref);
   const id = crypto.randomUUID() as string;
   await tx.query(
     `INSERT INTO access_events
@@ -813,10 +846,6 @@ export async function recordAccessEvent(
 }
 
 const WORD = /^[a-z_]{2,40}$/;
-/** A thing as the platform takes it. An id in any other form it would refuse, and the outbox would send it for ever (24z.16). */
-const TYPE_AND_ID = /^[a-z_]{2,40}\/[a-z0-9_-]{1,128}$/;
-export const isEventThing = (ref: Pick<ThingRef, "type" | "id">): boolean =>
-  typeof ref.id === "string" && TYPE_AND_ID.test(`${ref.type}/${ref.id}`);
 /** An agent of its own naming: visible characters without `@`, so no address and no name with a blank. */
 const AGENT_ID = /^[!-?A-~]{1,128}$/;
 

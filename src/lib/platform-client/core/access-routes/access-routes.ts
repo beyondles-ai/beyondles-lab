@@ -666,9 +666,10 @@ export function createAccessRoutes(config: AccessRoutesConfig): AccessRoutes {
     }
     // A yes always needs a level (16.6). Without a chosen one, a request that is not among the open
     // ones is asked with the lowest: the platform then says who was faster or how it ended. What is
-    // written comes from the request in the answer.
+    // written comes from the request in the answer. The claim names the thing of this path, so the platform does
+    // not find a request of another thing: nobody holds it, or learns how it ended, from here (24z.22 i).
     const claim = await platform.claimRequest(
-      { organisationId, requestId, approve, ...(approve ? { level: wish ?? "see" } : {}) },
+      { organisationId, requestId, type: ref.type, id: ref.id, approve, ...(approve ? { level: wish ?? "see" } : {}) },
       token,
     );
     if (!claim.ok) {
@@ -676,7 +677,7 @@ export function createAccessRoutes(config: AccessRoutesConfig): AccessRoutes {
       return claim.code === "ALREADY_DECIDED" ? decidedBefore(caller, claim.details) : asPlatform(claim);
     }
     const about = claim.request;
-    // The request names the thing and the person, never this address.
+    // The second lock, for a platform that does not compare. The request names the thing and the person, never this address.
     if (about.type !== ref.type || about.objectId !== ref.id) return notFound();
     if (tooHigh(about.level)) return problem(400, "LEVEL_NOT_OFFERED");
     const level = chosen ?? about.level;
@@ -726,6 +727,7 @@ export function createAccessRoutes(config: AccessRoutesConfig): AccessRoutes {
 
   /* -------------------------------------------------------------------------- consents */
 
+  const isFingerprint = (value: unknown): boolean => value === undefined || (typeof value === "string" && value.length <= 200);
   const consent =
     (does: "decide" | "end") =>
     async ({ request, at }: RouteCall): Promise<Response> => {
@@ -733,19 +735,26 @@ export function createAccessRoutes(config: AccessRoutesConfig): AccessRoutes {
       if (sent instanceof Response) return sent;
       const { caller, body } = sent;
       const consentId = at.consentId ?? "";
-      const fits = does === "end" ? hasOnly(body, []) : hasOnly(body, ["approve"]) && typeof body.approve === "boolean";
+      const fits = does === "end" ? hasOnly(body, []) : hasOnly(body, ["approve", "fingerprint"]) && typeof body.approve === "boolean" && isFingerprint(body.fingerprint);
       if (!fits) return problem(400, "VALIDATION");
       const answer = await transaction((tx) =>
         does === "end"
           ? endConsent(tx, registry, { caller, consentId, now: now() })
-          : decideConsent(tx, registry, { caller, consentId, approve: (body as { approve: boolean }).approve, now: now() }),
+          : decideConsent(tx, registry, {
+              caller,
+              consentId,
+              approve: (body as { approve: boolean }).approve,
+              // `null` and not left out: a yes that does not say which question was read counts for none (24z.22 p).
+              fingerprint: (body as { fingerprint?: string }).fingerprint ?? null,
+              now: now(),
+            }),
       );
       if (answer.ok) {
         if (answer.changed) onChanged();
         return good({ done: true });
       }
       if (answer.status === 404) return notFound();
-      if (answer.code !== "ALREADY_DECIDED") return problem(answer.status, answer.code);
+      if (answer.code !== "ALREADY_DECIDED") return problem(answer.status, answer.code, "details" in answer ? answer.details : undefined);
       const reader = { caller, language: await languageOf(request) };
       try {
         return problem(409, "ALREADY_DECIDED", { decidedBy: await consentDecidedBy(sources, consentId, reader) });

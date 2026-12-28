@@ -6,7 +6,7 @@
  * `levelOf`. "No key" never means "no filter": every list these functions return has at least
  * one entry, and a store query without a key list must throw.
  */
-import { atRest, countingKeys, decodeEntry } from "./levels";
+import { OWNING_KINDS, atRest, countingKeys, decodeEntry, levelThroughOwn } from "./levels";
 import { countingPrincipals, parsePrincipal } from "./principals";
 import { AccessUsageError, type AccessThing, type Caller } from "./types";
 
@@ -68,8 +68,16 @@ export function seeKeyGroups(sources: ReadonlyArray<string[]>, groups: number): 
   return Array.from({ length: groups }, (_, index) => lists[index] ?? [ACCESS_ANY]);
 }
 
-/** What an asker brings. Without principals it is a word that matches nothing, not even `any`. */
+/**
+ * What an asker brings. Without principals it is a word that matches nothing, not even `any`.
+ *
+ * A stored piece does not say whether a group owns it or has an entry. So a machine leaves out a group
+ * through which it owns nothing (24z.22 r). The price: it does not find here what an entry of that
+ * group lets it see. That is closed and never open, and a list from the database has it.
+ */
 export function askerKeys(caller: Caller): string[] {
-  const principals = countingPrincipals(caller).map((principal) => principal.principal);
+  const principals = countingPrincipals(caller)
+    .filter(({ kind }) => !OWNING_KINDS.includes(kind) || levelThroughOwn(caller, kind) !== null)
+    .map((principal) => principal.principal);
   return principals.length === 0 ? [NO_ASKER] : [...principals, ACCESS_ANY];
 }

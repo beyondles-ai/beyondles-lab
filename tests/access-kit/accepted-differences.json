@@ -1237,5 +1237,188 @@
         ]
       }
     ]
+  },
+  {
+    "id": "24z.25b",
+    "product": "horaizon",
+    "type": "agent",
+    "who": "everybody who asks what an agent works for",
+    "before": "the count held the capabilities the caller may not see",
+    "after": "only the capabilities the caller may see are counted",
+    "reason": "A count never tells that hidden things exist.",
+    "status": "decided",
+    "source": "contract 24z.25 b; nobody learns that a thing exists that he may not see",
+    "match": [
+      {
+        "layer": "route",
+        "fn": [
+          "getWorkerTechnical",
+          "getWorkerUsage"
+        ],
+        "who": [
+          "all"
+        ],
+        "match": "count-smaller",
+        "before": [],
+        "after": []
+      }
+    ]
+  },
+  {
+    "id": "suite-1",
+    "product": "suite",
+    "type": "skill",
+    "who": "organisation admins",
+    "before": "open, find and change drafts, waiting, rejected and locked skills of others",
+    "after": "at the screen they read what waits for a decision or is locked, and decide; drafts of others are closed to them",
+    "reason": "A draft is its owner's. Nobody sees by his role alone.",
+    "status": "follows",
+    "source": "SPEC-access-core.md 24m.19; BAUPLAN-rechte.md E4",
+    "match": [
+      { "layer": "route", "product": "suite", "fn": ["getSkill", "getSkillByKey", "saveSkill"], "who": ["organisation admin"], "before": ["200"], "after": ["404"] },
+      { "layer": "route", "product": "suite", "fn": ["saveSkill"], "who": ["organisation admin"], "before": ["200"], "after": ["403"] },
+      { "layer": "route", "product": "suite", "fn": ["listSkills", "listSkillsByKey"], "who": ["organisation admin"], "before": ["listed"], "after": ["not listed"] }
+    ]
+  },
+  {
+    "id": "suite-2",
+    "product": "suite",
+    "type": "skill",
+    "who": "agents that work for an organisation admin with a token of the old form",
+    "before": "had the sight of the admin, reviews included",
+    "after": "have the sight of the agent: what the whole company or its team has",
+    "reason": "A text somebody planted must not use the power of an admin. A token of the old form never carries the person.",
+    "status": "own_choice",
+    "source": "ANHANG21-einordnung.md Nr. 6; SPEC-access-core.md 8.2 (old agt tokens)",
+    "match": [
+      { "layer": "route", "product": "suite", "fn": ["getSkill", "getSkillByKey", "saveSkill"], "who": ["agent for the organisation admin"], "before": ["200"], "after": ["404"] },
+      { "layer": "route", "product": "suite", "fn": ["listSkills", "listSkillsByKey", "listSkillReviews"], "who": ["agent for the organisation admin"], "before": ["listed"], "after": ["not listed"] }
+    ]
+  },
+  {
+    "id": "suite-3",
+    "product": "suite",
+    "type": "skill",
+    "who": "agents of a team",
+    "before": "saw only what the whole company has",
+    "after": "read what their team has as well; they still change nothing without a person",
+    "reason": "An agent of a team reaches the things of that team in every product. The Suite never asked for its team.",
+    "status": "own_choice",
+    "source": "SPEC-access-core.md 8.2 (old agt tokens) and 19.1",
+    "match": [
+      { "layer": "rule", "who": ["agent:team"], "before": ["nothing"], "after": ["edit"] },
+      { "layer": "route", "product": "suite", "fn": ["getSkill", "getSkillByKey"], "who": ["agent:team"], "before": ["404"], "after": ["200"] },
+      { "layer": "route", "product": "suite", "fn": ["listSkills", "listSkillsByKey"], "who": ["agent:team"], "before": ["not listed"], "after": ["listed"] },
+      { "layer": "route", "product": "suite", "fn": ["saveSkill"], "who": ["agent:team"], "before": ["404"], "after": ["403"] }
+    ]
+  },
+  {
+    "id": "suite-4",
+    "product": "suite",
+    "type": "skill",
+    "who": "agents without a person, on what the company or their team has",
+    "before": "read it",
+    "after": "the list says change; the doors of the Suite still refuse a change without a person",
+    "reason": "The list has one level for the whole company. That nobody stands behind a call is asked beside it.",
+    "status": "follows",
+    "source": "SPEC-access-core.md 19.1; lib/skills-access.ts canChange",
+    "match": [{ "layer": "rule", "who": ["agent:organisation", "agent:team"], "before": ["see"], "after": ["edit"] }]
+  },
+  {
+    "id": "suite-5",
+    "product": "suite",
+    "type": "skill without an owner",
+    "who": "organisation admins",
+    "before": "could change it",
+    "after": "have owner rights on it",
+    "reason": "What nobody owns is managed by a role. The database allows a place only where no person is the owner (skills_one_owner), so this never touches the skill of a person.",
+    "status": "own_choice",
+    "source": "SPEC-access-core.md 19.1 (Suite, skills); the same as Nr. 109, whose cause the kit does not name for the Suite",
+    "match": [{ "layer": "rule", "who": ["outsider"], "before": ["edit"], "after": ["own"] }]
+  },
+  {
+    "id": "suite-6",
+    "product": "suite",
+    "type": "skill",
+    "who": "owners, through another product that proves the person",
+    "before": "did not get their own skill when it was shared with a team they are not in",
+    "after": "get every skill of their own that is in use",
+    "reason": "An owner reaches what is his.",
+    "status": "follows",
+    "source": "SPEC-access-core.md 5.2",
+    "match": [
+      { "layer": "route", "product": "suite", "fn": ["getProductSkill"], "who": ["owner", "organisation admin", "agent for the organisation admin"], "before": ["404"], "after": ["200"] },
+      { "layer": "route", "product": "suite", "fn": ["listProductSkills"], "who": ["owner", "organisation admin", "agent for the organisation admin"], "before": ["not listed"], "after": ["listed"] }
+    ]
+  },
+  {
+    "id": "suite-7",
+    "product": "suite",
+    "type": "skill",
+    "who": "people another product only names, without proving them",
+    "before": "it got their private skills and those of their teams",
+    "after": "it gets what the whole company has",
+    "reason": "A name beside a shared key proves nobody.",
+    "status": "own_choice",
+    "source": "SPEC-access-core.md 17 and 24m.18 (S-G11)",
+    "match": [
+      { "layer": "route", "product": "suite", "fn": ["listProductSkillsByName"], "who": ["owner", "team member", "team manager", "organisation admin", "agent for the organisation admin"], "before": ["listed"], "after": ["not listed"] }
+    ]
+  },
+  {
+    "id": "suite-8",
+    "product": "suite",
+    "type": "export of the organisation",
+    "who": "the organisation admin who makes it",
+    "before": "everything that is not private, drafts of others included",
+    "after": "what he may see himself, his own private skills included; no drafts of others",
+    "reason": "An export shows nobody more than the page does.",
+    "status": "follows",
+    "source": "SPEC-access-core.md 24i.4 and 24k.9",
+    "match": [
+      { "layer": "route", "product": "suite", "fn": ["exportOrganisation"], "who": ["organisation admin"], "before": ["listed"], "after": ["not listed"] },
+      { "layer": "route", "product": "suite", "fn": ["exportOrganisation"], "who": ["organisation admin"], "before": ["not listed"], "after": ["listed"] }
+    ]
+  },
+  {
+    "id": "24z.27k",
+    "product": "horaizon",
+    "type": "record of usage that could not be booked",
+    "who": "organisation admins",
+    "before": "the list of unbooked usage named the agent and the person of a row",
+    "after": "names neither",
+    "reason": "What is shown about unbooked usage is how many and how old, never whose.",
+    "status": "decided",
+    "source": "SPEC-access-core.md 24z.27 (k)",
+    "match": [
+      {
+        "layer": "route",
+        "fn": ["getCostFailures"],
+        "who": ["owner", "team member", "team manager", "outsider", "organisation admin", "named person"],
+        "before": ["listed"],
+        "after": ["not listed"]
+      }
+    ]
+  },
+  {
+    "id": "24z.27j",
+    "product": "horaizon",
+    "type": "agent",
+    "who": "somebody who has an agent with see or use, not change",
+    "before": "saw the trust, the tool statistics and the evaluation of the agent",
+    "after": "these numbers answer only to who may change the agent",
+    "reason": "Numbers follow sight: one rule with the metrics.",
+    "status": "decided",
+    "source": "SPEC-access-core.md 24z.27 (j)",
+    "match": [
+      {
+        "layer": "route",
+        "product": "horaizon",
+        "fn": ["getAgentTrust", "getAgentToolStats", "getAgentEvaluation", "getAgentEvaluationTrend", "getAgentEvaluationFailures"],
+        "who": ["team member", "team manager", "outsider", "organisation admin", "named person"],
+        "before": ["200", "404"],
+        "after": ["403"]
+      }
+    ]
   }
 ]

@@ -46,11 +46,12 @@ async function readFrom(
   types: readonly string[],
   start: Position
 ): Promise<{ items: TrashItem[]; next: Position | null }> {
-  const items: TrashItem[] = [];
+  // Something can come twice when the list moves between two pages. It is one row.
+  const items = new Map<string, TrashItem>();
   let at: Position | null = start.type < types.length ? start : null;
-  while (at && items.length < ENOUGH) {
+  while (at && items.size < ENOUGH) {
     const page = await endpoint.trash({ type: types[at.type], cursor: at.cursor });
-    items.push(...page.items);
+    for (const item of page.items) if (!items.has(keyOf(item))) items.set(keyOf(item), item);
     // The same cursor again would never end.
     if (page.nextCursor !== null && page.nextCursor === at.cursor) {
       throw new AccessError(200, 'BAD_ANSWER');
@@ -58,7 +59,7 @@ async function readFrom(
     if (page.nextCursor !== null) at = { type: at.type, cursor: page.nextCursor };
     else at = at.type + 1 < types.length ? { type: at.type + 1, cursor: null } : null;
   }
-  return { items, next: at };
+  return { items: Array.from(items.values()), next: at };
 }
 
 /** The open question of one row. `company`: the second one, for things of the whole company. */

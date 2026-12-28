@@ -4,7 +4,7 @@
 import type { JSX } from 'react';
 import { useFormatter, useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/share-primitives/Button';
-import { circleNames } from './model';
+import { circleNames, levelKey, limitNames } from './model';
 import type { AccessConsentView } from './types';
 
 export interface AccessConsentsProps {
@@ -14,6 +14,31 @@ export interface AccessConsentsProps {
   isBusy(consentId: string): boolean;
   onDecide(consent: AccessConsentView, approve: boolean): void;
   onEnd(consent: AccessConsentView): void;
+}
+
+/** What a yes to this question gives: the level, and the limits as far as the product names them. */
+export function ConsentTerms({ consent }: { consent: AccessConsentView }): JSX.Element | null {
+  const t = useTranslations('share');
+  const format = useFormatter();
+  const { requestedLevel } = consent;
+  const names = limitNames(consent);
+  if (requestedLevel === undefined && names === undefined) return null;
+  return (
+    <div className="space-y-1 text-xs text-content-secondary">
+      {requestedLevel !== undefined && (
+        <p>{t('access.consent.level', { level: t(levelKey(requestedLevel)) })}</p>
+      )}
+      {names !== undefined && (
+        <p className="break-words">
+          {names === null
+            ? t('access.consent.limitsNone')
+            : names.length === 0
+              ? t('access.consent.limitsNothing')
+              : t('access.consent.limits', { names: format.list(names, { type: 'conjunction' }) })}
+        </p>
+      )}
+    </div>
+  );
 }
 
 export function AccessConsents({
@@ -43,6 +68,7 @@ export function AccessConsents({
           return (
             <li
               key={consent.id}
+              data-open={consent.open || undefined}
               className="flex flex-col gap-2 rounded-lg border border-black/5 bg-surface-secondary px-3 py-2 min-[760px]:flex-row min-[760px]:items-center"
             >
               <div className="min-w-0 flex-1">
@@ -55,7 +81,15 @@ export function AccessConsents({
                   </p>
                 )}
                 {consent.open && (
-                  <p className="text-xs text-content-secondary">{t('access.consent.open')}</p>
+                  <>
+                    {consent.about === 'limits' && (
+                      <p className="text-xs text-content-secondary">
+                        {t('access.consent.aboutLimits')}
+                      </p>
+                    )}
+                    <ConsentTerms consent={consent} />
+                    <p className="text-xs text-content-secondary">{t('access.consent.open')}</p>
+                  </>
                 )}
               </div>
               {mayDecide && consent.open && (

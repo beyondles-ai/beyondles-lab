@@ -16,10 +16,14 @@ import {
   isAsked,
   isNobodyAsked,
   loadConsent,
+  loadConsents,
   loadConsentsOf,
   noteNobodyAsked,
   placeOfRow,
+  questionFingerprint,
+  questionOf,
   wholeCircleMayUse,
+  widensScope,
   worksAlone,
   type ConsentGap,
   type Place,
@@ -54,7 +58,8 @@ const CIRCLE_MAX = 5_001;
 const LEVELS: readonly string[] = ["see", "use", "change"];
 const RANK: Readonly<Record<StoredLevel, number>> = { see: 1, use: 2, change: 3 };
 
-export type ServiceRefusal = { ok: false; status: number; code: string };
+/** `details`: only of a refusal of the product (`beforeChange`). */
+export type ServiceRefusal = { ok: false; status: number; code: string; details?: Record<string, unknown> };
 export type ServiceAnswer<T> = ({ ok: true } & T) | ServiceRefusal;
 
 /** Whose name belongs to an item. A place has no person. */
@@ -191,8 +196,15 @@ export async function checkConsents(
   }
   const known = new Set([...places.values()].map(({ type, id }) => `${type}\n${id}`));
   const declined = await tx.query<{ type: string; id: string; slot: string; circle: string[]; at: Date | string }>(
-    `SELECT object_type AS type, object_id AS id, slot_or_kind AS slot, circle, ended_at AS at FROM access_consents
-      WHERE organisation_id = $1 AND used_by = $2 AND end_reason = 'declined' ORDER BY ended_at DESC, id`,
+    // A no to other limits, beside a consent these people were in, refuses none of them (24z.22 q).
+    `SELECT object_type AS type, object_id AS id, slot_or_kind AS slot, circle, ended_at AS at FROM access_consents AS gone
+      WHERE organisation_id = $1 AND used_by = $2 AND end_reason = 'declined'
+        AND (slot_or_kind = '${ENTRY_CONSENT}' OR NOT EXISTS (
+          SELECT 1 FROM access_consents AS lived
+           WHERE lived.organisation_id = gone.organisation_id AND lived.used_by = gone.used_by AND lived.object_type = gone.object_type
+             AND lived.object_id = gone.object_id AND lived.slot_or_kind = gone.slot_or_kind AND lived.given_at <= gone.ended_at
+             AND (lived.ended_at IS NULL OR lived.ended_at > gone.ended_at) AND lived.circle @> gone.circle))
+      ORDER BY ended_at DESC, id`,
     [organisationId, body.usedBy],
   );
   // Asked for, agreed to or refused before: this place belongs to the using thing, whoever looks (24k.6).
@@ -315,6 +327,10 @@ function live<T extends JudgedThing>(loaded: T): T {
  * Where nobody has to be asked, because the whole circle may use the thing already, that is what is
  * stored, together with the circle (24k.5) and the scope of the slot (24l.2): a run without a starter
  * lives on it. `covered` stays the answer.
+ *
+ * Limits wider than those of the consent that lives are asked for, also when nobody is new in the circle
+ * (24z.22 q): the answer is `asked`, and until the owner agrees the slot works within the old ones. Only who may
+ * use the thing himself can ask for that.
  */
 export async function registerConsents(
   tx: SqlExecutor,
@@ -355,21 +371,30 @@ export async function registerConsents(
   const kind = parsePrincipal(body.usedBy)?.kind === "cap" ? "cap" : "thing";
   const org = caller.organisationId;
   const now = input.now ?? new Date();
-  const present = await loadConsentsOf(tx, org, body.usedBy);
 
-  // First every check, so that a refusal leaves nothing behind. Locked in one order.
+  // Locked in one order. The first that is not there ends it: its refusal comes when it is its turn below.
   const locked = new Map<string, LoadedThing>();
   const askOnly = new Set<string>();
   const order = [...items].sort((a, b) => (consentPlace(a) < consentPlace(b) ? -1 : 1));
+  let missing: ServiceRefusal = NOT_FOUND();
   for (const item of order) {
     const key = `${item.type}\n${item.id}`;
-    let loaded = locked.get(key);
-    if (loaded === undefined) {
-      const answer = await lockThing(tx, registry, { type: item.type, id: item.id, organisationId: org });
-      if (!answer.found) return answer.reason === "moved" ? refuse(409, "VERSION_CONFLICT") : NOT_FOUND();
-      loaded = answer.loaded;
-      locked.set(key, loaded);
+    if (locked.has(key)) continue;
+    const answer = await lockThing(tx, registry, { type: item.type, id: item.id, organisationId: org });
+    if (!answer.found) {
+      if (answer.reason === "moved") missing = refuse(409, "VERSION_CONFLICT");
+      break;
     }
+    locked.set(key, answer.loaded);
+  }
+  // Read under the locks and not before: the owner may have ended or narrowed a consent while this call waited,
+  // and what he took back is given by nobody else.
+  const present = await loadConsentsOf(tx, org, body.usedBy);
+
+  // Every check, so that a refusal leaves nothing behind.
+  for (const item of order) {
+    const loaded = locked.get(`${item.type}\n${item.id}`);
+    if (loaded === undefined) return missing;
     const builtIn = present.some(({ ref }) => ref.type === item.type && ref.id === item.id);
     const { thing, parent } = builtIn ? live(loaded) : loaded;
     const level = levelOf(thing, org, caller, parent);
@@ -416,12 +441,23 @@ export async function registerConsents(
   /** For whom the owner of the thing has to be asked. Nobody, when he is the one who calls. */
   const toAsk = (item: Item): readonly string[] =>
     owned(item) ? [] : (gapsOf(item, present).find((gap) => !gap.source)?.ask ?? []);
+  /** The consent that lives in the place of an item of somebody else. Only its owner gives other limits (24z.22 q). */
+  const agreedOf = (item: Item): AccessConsent | null =>
+    owned(item) ? null : (present.find((row) => row.givenAt !== null && consentPlace(placeOfRow(row)) === consentPlace(item)) ?? null);
+  /**
+   * The limits an item names. Who may not use the thing himself says nothing about them where somebody agreed or
+   * is asked already: he would learn how his compare, and could change or take back the question of a colleague.
+   */
+  const scopeOf = (item: Item): Record<string, unknown> | undefined =>
+    askOnly.has(consentPlace(item)) && present.some((row) => !isNobodyAsked(row) && consentPlace(placeOfRow(row)) === consentPlace(item))
+      ? undefined
+      : item.scope;
 
   // The last checks, still before the first write: an entry that is about to be given changes a list,
   // so the product may refuse it like a share in the dialog (24m.7).
   for (const item of order) {
     if (item.slot !== ENTRY_CONSENT || askOnly.has(consentPlace(item))) continue;
-    if (toAsk(item).length > 0) continue;
+    if (toAsk(item).length > 0 || widensScope(registry, agreedOf(item), scopeOf(item))) continue;
     const ref: ThingRef = { type: item.type, id: item.id, organisationId: org };
     if (await stands(tx, present, ref, body.usedBy, body.circle, item.requestedLevel as StoredLevel)) continue;
     const no = await refusedByProduct({ tx, ref, registry }, { operation: "patch", wider: true }, { narrower: false, caller });
@@ -447,17 +483,22 @@ export async function registerConsents(
       const scope = askOnly.has(consentPlace(item)) ? undefined : item.scope;
       await noteNobodyAsked(tx, key, wholeCircleMayUse({ thing, parent }, body.circle) ? body.circle : null, scope, now);
     }
-    if (ask.length > 0) {
+    const agreed = agreedOf(item);
+    const wanted = scopeOf(item);
+    // Limits within the ones that live ask for nothing, but they take back a question about wider ones.
+    const limits = isEntry ? widensScope(registry, agreed, wanted) : agreed !== null && wanted !== undefined;
+    if (ask.length > 0 || limits) {
       const question = await askConsent(tx, key, {
         circle: isEntry ? body.circle : ask,
-        scope: item.scope,
+        scope: wanted,
         requestedLevel: isEntry ? (item.requestedLevel as StoredLevel) : null,
         requestedBy: person,
         now,
+        registry,
       });
       await recordConsentChanges(save, question.changes);
-      for (const { consent } of question.changes) asked.push({ consent, owner: askedOwner(loaded) });
-      results.set(consentPlace(item), "asked");
+      for (const { kind: what, consent } of question.changes) if (what === "asked") asked.push({ consent, owner: askedOwner(loaded) });
+      results.set(consentPlace(item), question.state === "open" ? "asked" : "covered");
       continue;
     }
     if (askOnly.has(consentPlace(item)) || (!isEntry && !byOwner)) {
@@ -471,6 +512,7 @@ export async function registerConsents(
       requestedBy: person,
       origin: "person",
       now,
+      registry,
     });
     await recordConsentChanges(save, changes);
     let changed = changes.length > 0;
@@ -501,7 +543,7 @@ export async function registerConsents(
     const key = { ref: { type: place.type, id: place.id, organisationId: org }, usedBy: body.usedBy, slotOrKind: place.slot };
     // The scope of an item is in the words of that thing, so it says nothing about a source.
     if (levelOf(one.thing, org, caller, one.parent) === "owner") {
-      const given = { circle: body.circle, givenBy: person, requestedBy: person, origin: "person" as const, now };
+      const given = { circle: body.circle, givenBy: person, requestedBy: person, origin: "person" as const, now, registry };
       await recordConsentChanges(save, await giveConsent(tx, key, given));
       results.set(name, "given");
       continue;
@@ -510,7 +552,7 @@ export async function registerConsents(
     // Only a run waits: one open question is enough, for whomever it was asked.
     if (ask.size === 0 && isAsked(after, key)) continue;
     const circle = ask.size === 0 ? body.circle : [...ask];
-    const question = await askConsent(tx, key, { circle, requestedLevel: null, requestedBy: person, now, asSource: !sent.has(name) });
+    const question = await askConsent(tx, key, { circle, requestedLevel: null, requestedBy: person, now, asSource: !sent.has(name), registry });
     await recordConsentChanges(save, question.changes);
     for (const { consent } of question.changes) asked.push({ consent, owner: askedOwner(one) });
   }
@@ -703,11 +745,25 @@ const refusedHuman = (caller: Caller): ServiceRefusal | null => {
   }
 };
 
-/** `POST …/consents/<id>/decision`. A yes adds to the circle and, for an entry, writes it. */
+/** The consent that lives at the place of this one. The used thing has to be locked. */
+async function livingBeside(tx: SqlExecutor, consent: AccessConsent): Promise<AccessConsent | null> {
+  const { usedBy, slotOrKind } = consent;
+  return (await loadConsents(tx, consent.ref, { usedBy, slotOrKind })).find((one) => one.givenAt !== null) ?? null;
+}
+
+/**
+ * `POST …/consents/<id>/decision`. A yes adds to the circle and, for an entry, writes it. It gives what
+ * `questionOf` says and no more: more people come in within the limits that live, and wider limits that
+ * waited behind them are an open question afterwards (24z.22 q).
+ *
+ * `fingerprint` is the one of the question the person saw (24z.22 p). Another one than that of the locked
+ * row, or `null`, refuses the yes with 409 `QUESTION_CHANGED`. Every route has to hand it in. Left out, the
+ * yes goes to whatever is asked now: only for a caller that read the question in this transaction.
+ */
 export async function decideConsent(
   tx: SqlExecutor,
   registry: AccessRegistry,
-  input: { caller: Caller; consentId: string; approve: boolean; now?: Date },
+  input: { caller: Caller; consentId: string; approve: boolean; fingerprint?: string | null; now?: Date },
 ): Promise<Decided> {
   const { caller } = input;
   const machine = refusedHuman(caller);
@@ -721,6 +777,11 @@ export async function decideConsent(
     await finishConsents(tx, registry, caller, [consent], "declined", now);
     return { ok: true, consent: { ...consent, endedAt: now }, changed: true };
   }
+  const beside = await livingBeside(tx, consent);
+  const question = questionOf(registry, consent, beside);
+  if (input.fingerprint !== undefined && input.fingerprint !== (await questionFingerprint(consent, question))) {
+    return refuse(409, "QUESTION_CHANGED");
+  }
   if (consent.slotOrKind === ENTRY_CONSENT) {
     const no = await refusedByProduct(
       { tx, ref: consent.ref, registry },
@@ -730,17 +791,18 @@ export async function decideConsent(
     if (no !== null) return no;
   }
   const changes = await giveConsent(tx, consent, {
-    circle: consent.circle,
-    scope: consent.scope,
+    circle: question.circle,
+    // More people come into a consent as it is.
+    scope: beside !== null && question.about === "people" ? undefined : question.scope,
     givenBy: caller.personUserId,
     requestedBy: consent.requestedBy,
     origin: "person",
     now,
+    registry,
   });
   await recordConsentChanges(consentSave(tx, registry, caller, now), changes);
   if (consent.slotOrKind === ENTRY_CONSENT) {
-    const level = consent.requestedLevel ?? "see";
-    await writeEntry(tx, registry, consent.ref, consent.usedBy, level, consent.requestedBy, now);
+    await writeEntry(tx, registry, consent.ref, consent.usedBy, question.level, consent.requestedBy, now);
   }
   return { ok: true, consent: changes[0]?.consent ?? consent, changed: true };
 }
@@ -758,6 +820,9 @@ export async function endConsent(
   if ("ok" in consent) return consent;
   if (consent.endedAt !== null) return { ok: true, consent, changed: false };
   const now = input.now ?? new Date();
-  await finishConsents(tx, registry, caller, [consent], "owner", now);
+  // A question about its limits is about nothing any more. One for more people is still a question.
+  const beside = consent.givenAt === null ? [] : await loadConsents(tx, consent.ref, { usedBy: consent.usedBy, slotOrKind: consent.slotOrKind });
+  const limits = beside.filter((one) => one.givenAt === null && questionOf(registry, one, consent).about === "limits");
+  await finishConsents(tx, registry, caller, [consent, ...limits], "owner", now);
   return { ok: true, consent: { ...consent, endedAt: now }, changed: true };
 }
