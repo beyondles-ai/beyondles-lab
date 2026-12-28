@@ -1,7 +1,11 @@
 import { readFile } from "node:fs/promises";
 
 import type { MemoryObject } from "@/lib/brain-client";
-import { markForBrain, withAddresses } from "@/lib/access/brain-marks";
+import {
+  markForBrain,
+  mayHaveWritten,
+  withAddresses,
+} from "@/lib/access/brain-marks";
 import { brainTargetOf, brainTargetOfAll } from "@/lib/access/brain-target";
 import { brainFollowers } from "@/lib/access/hooks";
 import {
@@ -57,10 +61,51 @@ export interface MoveConfig extends AccessKitConfig {
 
 class Refused extends Error {}
 
+/** Does the map say, without a look at any row, that the old code wrote none of this type? */
+function saysNone(
+  config: Pick<MoveConfig, "map" | "registry" | "madeToday">,
+  name: string,
+): boolean {
+  if (!Object.hasOwn(config.registry.types, name))
+    return config.madeToday?.[name] === undefined;
+  const declared = config.map[name];
+  const brainToday = declared?.brainToday;
+  // One that asks for the thing says by that alone: it depends.
+  if (brainToday === undefined || brainToday.length > 0) return false;
+  try {
+    const place = Reflect.apply(brainToday, declared, []) as
+      | BrainOfList
+      | undefined;
+    return nameOf(place) === "none";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * `neverWrote` lets a missing setting count as "nothing there", so it must not
+ * stand where the map of the move says anything else (contract 24z.24 c). Read
+ * from the map alone, so it is refused before the first run touches a row, and
+ * for every organisation the same.
+ */
+function neverWroteProblem(
+  config: Pick<MoveConfig, "map" | "registry" | "madeToday">,
+): string | null {
+  const wrong = Object.keys(brainFollowers).filter(
+    (name) =>
+      brainFollowers[name].neverWrote !== undefined &&
+      (mayHaveWritten(brainFollowers[name]) || !saysNone(config, name)),
+  );
+  return wrong.length === 0
+    ? null
+    : `These say in src/lib/access/hooks.ts that they never wrote into The Brain (neverWrote): ${wrong.join(", ")}. That needs a reason in words, no entriesOf, and a migration map that agrees for every thing of the type: brainToday: () => ({ kind: "none" }), and no madeToday. Where the old code wrote only one, take neverWrote away. Nothing was changed.`;
+}
+
 /**
  * A type that writes into The Brain has to say in the migration map where the
  * old code wrote. Without it the old, wide entries would stay for ever and
- * nobody would hear of it. Asked before every run of the migration as well.
+ * nobody would hear of it. One that says it never wrote is held to its word.
+ * Asked before every run of the migration as well.
  */
 export function brainMapProblem(
   config: Pick<MoveConfig, "map" | "registry" | "madeToday">,
@@ -79,7 +124,7 @@ export function brainMapProblem(
       config.map[type]?.brainToday === undefined,
   );
   return silent.length === 0
-    ? null
+    ? neverWroteProblem(config)
     : `These types write into The Brain, and tests/access-migration/migration-map.ts does not say where the old code wrote them (brainToday): ${silent.join(", ")}. Nothing was changed.`;
 }
 
