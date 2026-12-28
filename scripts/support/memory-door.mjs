@@ -28,6 +28,11 @@
  *     taken off the client first): it looks at the list first. A file
  *     with a delivery of its own exports `WRITES_TO_THE_BRAIN_ITSELF` with a
  *     written reason (at least 60 characters).
+ *  6. Every forget names its reason (contract 1.5): `forgetMemory`,
+ *     `forgetMemoryMany`, `forgetDeletedObjects` and the client's `forget`. The
+ *     words are those of the copy of the Brain client, read from it. This is the
+ *     early sign only: a reason held in a variable is not visible here, the
+ *     type check sees it and the client refuses a missing one at run time.
  *
  * `FUNCTIONS` may be built from spreads (`...CORE_FUNCTIONS`) of constant
  * objects in other files; each is read, and one that cannot be read fails.
@@ -39,7 +44,12 @@
 
 import { resolveImport } from "./design-rules.mjs";
 
-export const MEMORY_KINDS = ["fact", "decision", "event", "task", "text"];
+export const MEMORY_KINDS = ["fact", "decision", "event", "task", "text", "question"];
+/** Kinds the client knows but no company takes yet: the old store of The Brain answers them with a 400. */
+const NOT_TAKEN_YET = {
+  question:
+    "a company on the old store refuses it, and no Lab sends it until The Brain names the commit that takes it (write an open question as a fact)",
+};
 
 const MANIFEST = "src/server/functions.manifest.ts";
 const WRAPPER = "src/lib/platform/memory.ts";
@@ -469,6 +479,8 @@ export function readMemoryDoor(value, manifest, resolve = (name) => constantObje
   const kinds = stringList(writes[1]);
   const unknown = kinds.filter((k) => !MEMORY_KINDS.includes(k));
   if (unknown.length > 0) return { kind: "invalid", writes: kinds, problem: `writes unknown kinds ${unknown.join(", ")} (allowed: ${MEMORY_KINDS.join(", ")})` };
+  const refused = kinds.find((k) => Object.hasOwn(NOT_TAKEN_YET, k));
+  if (refused) return { kind: "invalid", writes: kinds, problem: `writes ${refused}: ${NOT_TAKEN_YET[refused]}` };
   return { kind: "door", writes: kinds };
 }
 
@@ -478,9 +490,95 @@ function code(text) {
 }
 
 /**
+ * The top-level items of the bracket that opens at `open`. `words` is the code
+ * with comments and the inside of strings blank (it gives the structure),
+ * `text` the same code with its strings (it gives the content); both have the
+ * same length. Null when the bracket never closes.
+ */
+function itemsAt(words, text, open) {
+  const items = [];
+  let depth = 0;
+  let from = open + 1;
+  for (let i = open; i < words.length; i += 1) {
+    const c = words[i];
+    if (c === "(" || c === "[" || c === "{") depth += 1;
+    else if (c === ")" || c === "]" || c === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        items.push(text.slice(from, i).trim());
+        return { items: items.filter(Boolean), end: i + 1 };
+      }
+    } else if (c === "," && depth === 1) {
+      items.push(text.slice(from, i).trim());
+      from = i + 1;
+    }
+  }
+  return null;
+}
+
+/** Where the words of the reasons stand, in the copy of the Brain client. */
+const REASONS_FILE = `${CLIENT_DEST}/forget-reasons.ts`;
+
+/** The words of the copy, or null when they cannot be read (rule 1 and the type check speak then). */
+function forgetReasons(io) {
+  if (!io.exists(REASONS_FILE)) return null;
+  const list = /export\s+const\s+FORGET_REASONS\b[^=]*=\s*\[([^\]]*)\]/.exec(blankComments(io.read(REASONS_FILE)));
+  return list ? stringList(list[1]) : null;
+}
+
+/**
+ * What is wrong with the object literal that should name the reason, or null.
+ * A value that is no literal is not judged: only the type check can read it.
+ */
+function reasonProblem(literal, words) {
+  if (!literal.startsWith("{") || !literal.endsWith("}")) return /^(?:undefined|null)$/.test(literal) ? "" : null;
+  const members = itemsAt(blankStrings(literal), literal, 0)?.items ?? [];
+  const named = members.find((member) => /^(?:reason\b|["']reason["'])/.test(member));
+  if (!named) return members.some((member) => member.startsWith("...")) ? null : "";
+  const word = /^[^:]*:\s*(["'`])([^"'`$]*)\1$/.exec(named)?.[2];
+  return word !== undefined && words && !words.includes(word) ? word : null;
+}
+
+/** `forgetMemory(…)` and its two neighbours take the reason as their third argument. */
+const WRAPPER_FORGET = /(?<![\w$])(forgetMemory|forgetMemoryMany|forgetDeletedObjects)\s*(?:\?\.\s*)?\(/g;
+/** `client.forget(who, what)`: the reason stands in the second argument. */
+const CLIENT_FORGET = /\.\s*(forget)\s*(?:\?\.\s*)?\(/g;
+
+/** Rule 6 for one file: one message per forget that names no reason, or a word the copy does not know. */
+function reasonlessForgets(rel, source, words) {
+  if (!source.includes("forget")) return [];
+  const text = blankComments(source);
+  const structure = blankStrings(text);
+  const found = [];
+  const look = (pattern, needed, at) => {
+    for (const call of structure.matchAll(pattern)) {
+      if (/\bfunction\s*\*?\s*$/.test(structure.slice(0, call.index))) continue;
+      const list = itemsAt(structure, text, call.index + call[0].length - 1);
+      // Followed by a block: a definition, not a call.
+      if (!list || /^\s*\{/.test(structure.slice(list.end))) continue;
+      if (list.items.some((item) => item.startsWith("..."))) continue;
+      // Fewer than two arguments is another `forget`, not the client's.
+      if (needed === 2 && list.items.length < 2) continue;
+      const problem = list.items.length < needed ? "" : reasonProblem(list.items[at], words);
+      if (problem === null) continue;
+      const line = text.slice(0, call.index).split("\n").length;
+      const known = words ? ` (one of ${words.join(", ")})` : "";
+      found.push(
+        problem === ""
+          ? `${rel}:${line} calls ${call[1]} without a reason: every deletion in The Brain names why${known}`
+          : `${rel}:${line} calls ${call[1]} with the reason "${problem}", which the Brain client does not know${known}`,
+      );
+    }
+  };
+  look(WRAPPER_FORGET, 3, 2);
+  if (HAS_THE_BRAIN.test(text)) look(CLIENT_FORGET, 2, 1);
+  return found;
+}
+
+/**
  * The findings of the memory door rule. `io` = `{ read(rel), exists(rel) }`
  * with paths relative to the repo root, and `files()`, the code files of the
- * Lab's `src` for rule 5.
+ * Lab's `src` for rules 5 and 6.
  */
 export function memoryDoorFindings(io) {
   const findings = [];
@@ -563,6 +661,13 @@ export function memoryDoorFindings(io) {
           `${rel} writes to The Brain past the list (call markForBrain in the transaction of the change and say what is worth knowing in entriesOf, ${HOOKS}; a file with a delivery of its own exports WRITES_TO_THE_BRAIN_ITSELF with the reason)`,
         );
     }
+  }
+
+  // 6. Every forget names its reason.
+  const words = forgetReasons(io);
+  for (const rel of io.files?.() ?? []) {
+    if (rel.startsWith(`${CLIENT_DEST}/`)) continue;
+    reasonlessForgets(rel, io.read(rel), words).forEach(fail);
   }
   return findings;
 }

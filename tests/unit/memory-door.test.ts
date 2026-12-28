@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
@@ -325,6 +325,93 @@ ${after}`;
       ["a", '{ excluded: "a reason long enough" }'],
       ["c", "X"],
     ]);
+  });
+});
+
+describe("a forget names its reason (contract 1.5, block 14)", () => {
+  const SERVICE = "src/server/services/digest.ts";
+  const IMPORT =
+    'import { brain, forgetDeletedObjects, forgetMemory, forgetMemoryMany } from "@/lib/platform/memory";\n';
+  const found = (body: string, more: Record<string, string> = {}, head = IMPORT) =>
+    memoryDoorFindings({ ...repoWith({ [SERVICE]: `${head}${body}\n`, ...more }), files: () => [SERVICE] });
+  const red = [expect.stringContaining(`${SERVICE}:2 `)];
+
+  it("a forget without a reason is a finding, at every way to forget", () => {
+    for (const line of [
+      "await forgetMemory(org, { sourceRef });",
+      "await forgetMemoryMany(org, refs);",
+      "await forgetDeletedObjects(org, refs);",
+      "await forgetMemory(org, { sourceRef }, undefined);",
+      "await forgetMemory(org, { sourceRef }, {});",
+      'await forgetMemory(org, { sourceRef }, { decidedByUserId: "u" });',
+      "await client.forget(who, { sourceRef });",
+      'await brain()?.forget(who, { sourceRefPrefix: "note:" });',
+    ])
+      expect(found(line), line).toEqual(red);
+    expect(found("await forgetMemory(org, { sourceRef });")[0]).toContain("without a reason");
+  });
+
+  it("a comment or a text with the word reason does not count", () => {
+    for (const line of [
+      'await forgetMemory(org, { sourceRef }, { /* reason: "source_forbids" */ });',
+      'await client.forget(who, { sourceRef } /* reason: "source_forbids" */);',
+      'await client.forget(who, { sourceRef: "reason: source_forbids" });',
+    ])
+      expect(found(line), line).toEqual(red);
+  });
+
+  it("is quiet for a reason that is named, or that only the type check can see", () => {
+    for (const line of [
+      'await forgetMemory(org, { sourceRef }, { reason: "source_forbids" });',
+      'await forgetMemory(org, { sourceRef }, { reason: "owner_deleted", decidedByUserId: me });',
+      "await forgetMemory(org, { sourceRef }, { reason });",
+      "await forgetMemoryMany(org, refs, why);",
+      "await forgetDeletedObjects(org, refs, { ...why });",
+      'await client.forget(who, { sourceRef, reason: "customer_leaves" });',
+      "await client.forget(who, { ...what, ...why });",
+      "await client.forget(who, request);",
+    ])
+      expect(found(line), line).toEqual([]);
+  });
+
+  it("reads the words from the copy of the client and repeats none", () => {
+    const line = 'await forgetMemory(org, { sourceRef }, { reason: "because" });';
+    expect(found(line)).toEqual([expect.stringContaining('"because"')]);
+    const narrowed = { "src/lib/brain-client/forget-reasons.ts": 'export const FORGET_REASONS = ["because"] as const;\n' };
+    expect(found(line, narrowed)).toEqual([]);
+    expect(found('await forgetMemory(org, { sourceRef }, { reason: "source_forbids" });', narrowed)).toEqual(red);
+  });
+
+  it("takes a definition, a text and another forget for what they are", () => {
+    for (const body of [
+      "export async function forgetMemory(org: string) {}",
+      'const hint = "call forgetMemory(org) later";',
+      "// forgetDeletedObjects(org, refs);",
+      "tokens.forget(request);",
+    ])
+      expect(found(body), body).toEqual([]);
+    // Without The Brain in the file a `forget` of two arguments is somebody else's.
+    expect(found("cache.forget(key, value);", {}, "const cache = makeCache();\n")).toEqual([]);
+  });
+
+  it("the frame's own code names a reason at every forget", () => {
+    const files = (readdirSync(path.join(root, "src"), { recursive: true }) as string[])
+      .map((rel) => `src/${rel.replace(/\\/g, "/")}`)
+      .filter((rel) => /\.(ts|tsx|mjs|js)$/.test(rel));
+    expect(files).toContain("src/server/services/platform-delete-member.ts");
+    const findings = memoryDoorFindings({ ...real, files: () => files });
+    expect(findings.filter((f) => /without a reason|does not know/.test(f))).toEqual([]);
+  });
+
+  it("knows the kind question, and says that a company on the old store refuses it", () => {
+    expect(MEMORY_KINDS).toContain("question");
+    const asked = manifest.replace(
+      /(getNote: \{[\s\S]*?)memory: NOTES_ARE_RAW_MATERIAL,/,
+      '$1memory: { writes: ["question"], reads: false },',
+    );
+    const findings = memoryDoorFindings(repoWith({ [MANIFEST]: asked })).join("\n");
+    expect(findings).toMatch(/getNote\.memory writes question.*old store refuses/);
+    expect(findings).not.toMatch(/unknown kinds/);
   });
 });
 
