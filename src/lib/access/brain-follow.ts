@@ -152,10 +152,15 @@ class Marks {
     return [ref.organisationId, ref.type, ref.id, this.token];
   }
 
-  /** ONE mark: the lease of a whole batch could end before its last one is reached. */
+  /**
+   * ONE mark: the lease of a whole batch could end before its last one is
+   * reached. `only` = the mark of this thing or none: what holds a mark back (a
+   * lease, its next try, closed writes) holds this one too.
+   */
   async take(
     organisationId: string | null,
     without: readonly string[],
+    only: ThingRef | null = null,
   ): Promise<Mark | null> {
     const [row] = await this.sql.query<Row>(
       `WITH picked AS MATERIALIZED (
@@ -164,6 +169,7 @@ class Marks {
             AND (leased_until IS NULL OR leased_until < ${this.clock})
             AND ($1::text IS NULL OR organisation_id = $1)
             AND organisation_id <> ALL($2::text[])
+            AND ($4::text IS NULL OR (object_type = $4 AND object_id = $5::text))
             AND ${MARKS_OF_THINGS}
           ORDER BY attempts, next_try_at
           LIMIT 1
@@ -174,7 +180,13 @@ class Marks {
          FROM picked AS p
         WHERE m.organisation_id = p.organisation_id AND m.object_type = p.object_type AND m.object_id = p.object_id
        RETURNING ${COLUMNS}`,
-      [organisationId, [...without], this.token],
+      [
+        organisationId,
+        [...without],
+        this.token,
+        only?.type ?? null,
+        only?.id ?? null,
+      ],
     );
     return row === undefined ? null : markOf(row);
   }
@@ -853,6 +865,8 @@ export async function followMarks(
     signal?: AbortSignal;
     /** Who deleted, known right after the write (brain-marks.ts). */
     deciders?: Deciders;
+    /** What somebody changed just now, in this order; then the rest by tries and time (24z.22 s). */
+    first?: readonly ThingRef[];
   } = {},
 ): Promise<FollowOutcome> {
   const organisationId = options.organisationId?.toLowerCase() ?? null;
@@ -861,17 +875,29 @@ export async function followMarks(
   const failures = new Map<string, number>();
   let inARow = 0;
   const count = { done: 0, failed: 0 };
+  // Each goes ahead once. One that somebody changes all the time then waits like every other.
+  const ahead = (options.first ?? [])
+    .map((ref) => ({ ...ref, organisationId: ref.organisationId.toLowerCase() }))
+    .filter(
+      (ref) => organisationId === null || ref.organisationId === organisationId,
+    );
 
-  for (let taken = 0; taken < limit; taken += 1) {
+  for (let taken = 0; taken < limit; ) {
     if (options.signal?.aborted === true || inARow >= FAILURES_IN_A_ROW) break;
     const tired = [...failures]
       .filter(([, many]) => many >= FAILURES_PER_ORGANISATION)
       .map(([id]) => id);
-    const mark = await marks.take(organisationId, [
-      ...(await closedOrganisationIds()),
-      ...tired,
-    ]);
-    if (mark === null) break;
+    const next = ahead.shift() ?? null;
+    const mark = await marks.take(
+      next?.organisationId ?? organisationId,
+      [...(await closedOrganisationIds()), ...tired],
+      next,
+    );
+    if (mark === null) {
+      if (next === null) break;
+      continue;
+    }
+    taken += 1;
     const end = await handle(marks, mark, options.deciders);
     if (end === "done") {
       count.done += 1;
@@ -943,7 +969,8 @@ async function madeFromErased(
  * what is gone, and `also`, right now, and answers how many are still there. More
  * than 0 = the text may still lie in The Brain, or a write of a run that holds a
  * mark may still arrive. Asked again later it finds them by the marks alone,
- * because the rows are gone.
+ * because the rows are gone. They go before everything else that waits, so an
+ * erasure right after a move is not "not finished" because of the move.
  */
 export async function forgetErased(
   organisationId: string,
@@ -952,9 +979,9 @@ export async function forgetErased(
   const org = organisationId.toLowerCase();
   const sql = fromPrisma(db);
   // Due now, also one that failed a moment ago and would wait for its next try.
-  for (const ref of await marksOfErased(sql, org))
-    await markForBrain(sql, ref, []);
-  await followSoon(org);
+  const erased = await marksOfErased(sql, org);
+  for (const ref of erased) await markForBrain(sql, ref, []);
+  await followSoon(org, { first: [...erased, ...also] });
   const open = new Set(
     (await marksOfErased(sql, org)).map(({ type, id }) => `${type}\n${id}`),
   );

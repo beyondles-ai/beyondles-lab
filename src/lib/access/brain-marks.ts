@@ -357,10 +357,17 @@ const waitOf = (waitMs: number | undefined): number =>
     ? CLICK_WAITS_MS
     : Math.min(Math.max(waitMs, 0), CLICK_WAITS_MS);
 
-/** One run for the organisation, for `afterCommit`. It answers in time, however slow The Brain is. */
+/**
+ * One run for the organisation, for `afterCommit`. It answers in time, however
+ * slow The Brain is. `first` = what somebody changed just now: it goes before
+ * everything that waits already, for example the marks of a move.
+ */
 export async function followSoon(
   organisationId: string,
-  options: WaitOptions & { deciders?: Deciders } = {},
+  options: WaitOptions & {
+    deciders?: Deciders;
+    first?: readonly ThingRef[];
+  } = {},
 ): Promise<void> {
   const wait = waitOf(options.waitMs);
   if (wait === 0) return;
@@ -372,6 +379,7 @@ export async function followSoon(
     organisationId,
     signal: time.signal,
     deciders: options.deciders,
+    first: options.first,
   }).catch((error: unknown) => {
     console.error(
       `[memory] follow=failed organisation=${organisationId} reason=${error instanceof Error ? error.name : "unknown"}`,
@@ -402,8 +410,11 @@ export function brainHooks(
   followers: Followers,
   options: WaitOptions = {},
 ): ThingHooks {
-  // One map for each transaction: the step after the commit is one for all its changes.
-  const decided = new WeakMap<SqlExecutor, Map<string, string>>();
+  // One of each for a transaction: the step after the commit is one for all its changes.
+  const collected = new WeakMap<
+    SqlExecutor,
+    { deciders: Map<string, string>; first: Map<string, ThingRef> }
+  >();
   const follow = async (
     sql: SqlExecutor,
     ref: ThingRef,
@@ -415,12 +426,21 @@ export function brainHooks(
       ref,
       userId === null ? {} : { reason: "owner_deleted" },
     );
-    const deciders = decided.get(sql) ?? new Map<string, string>();
-    decided.set(sql, deciders);
+    const { deciders, first } = collected.get(sql) ?? {
+      deciders: new Map<string, string>(),
+      first: new Map<string, ThingRef>(),
+    };
+    collected.set(sql, { deciders, first });
     if (userId !== null)
       for (const one of marked) deciders.set(keyOf(one), userId);
+    // The thing itself, then what is marked with it.
+    for (const one of [ref, ...marked]) first.set(keyOf(one), one);
     afterCommit(sql, `brain:${ref.organisationId}`, () =>
-      followSoon(ref.organisationId, { deciders, waitMs: options.waitMs }),
+      followSoon(ref.organisationId, {
+        deciders,
+        first: [...first.values()],
+        waitMs: options.waitMs,
+      }),
     );
   };
   const changed = (sql: SqlExecutor, ref: ThingRef) => follow(sql, ref);
