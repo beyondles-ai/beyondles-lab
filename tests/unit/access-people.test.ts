@@ -86,6 +86,51 @@ describe("who may ask about people who are not here", () => {
     expect(peopleImportProblems({ [file]: text })).toHaveLength(1);
   });
 
+  it.each([
+    [
+      "src/app/api/v1/x/route.ts",
+      `import { privateAccountsOf } from "@/lib/access/hand-over";`,
+    ],
+    [
+      "src/app/(app)/x/page.tsx",
+      `const { neverShared } = await import("@/lib/access/hand-over");`,
+    ],
+    [
+      "src/server/actions/x.ts",
+      `import * as h from "../../lib/access/hand-over";`,
+    ],
+    [
+      "src/lib/x.ts",
+      `"use server";\nimport { handOver } from "@/lib/access/hand-over";`,
+    ],
+    [
+      "src/lib/x.ts",
+      `export { privateAccountsOf } from "@/lib/access/hand-over";`,
+    ],
+    ["src/lib/access/x.ts", `export * from "./hand-over";`],
+  ])(
+    "%s with %j is red: it names what a person has and asks nobody",
+    (file, text) => {
+      expect(peopleImportProblems({ [file]: text })).toHaveLength(1);
+    },
+  );
+
+  it("the services of a hand-over and of a deletion may, and a route that only says the word", () => {
+    const sources = real();
+    for (const file of [
+      "src/server/services/platform-reassign.ts",
+      "src/server/services/platform-delete-member.ts",
+    ]) {
+      expect(sources[file]).toContain("@/lib/access/hand-over");
+      expect(peopleImportProblems({ [file]: sources[file]! })).toEqual([]);
+    }
+    expect(
+      peopleImportProblems({
+        "src/app/x/route.ts": `// see "@/lib/access/hand-over"\nconst text = "The hand-over failed.";`,
+      }),
+    ).toEqual([]);
+  });
+
   it("a service and a job may, and a comment is no import", () => {
     expect(
       peopleImportProblems({
