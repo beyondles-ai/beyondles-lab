@@ -1,6 +1,6 @@
 # Open items
 
-Checked on: 2026-12-26
+Checked on: 2026-12-28
 
 What is deliberately not finished. Every entry says WHY, so the next person
 can decide instead of guessing. Remove entries when done.
@@ -19,11 +19,15 @@ can decide instead of guessing. Remove entries when done.
   it is, a configured `BRAIN_API_URL` makes every forget a `failed` item
   (404, `BRAIN_NOT_FOUND`) and the `brain-memory-recall` edge red. Leave
   `BRAIN_API_URL` empty on a Lab's servers until The Brain ships the routes.
-- **The knowledge-flow switch is not read yet.** platform-api reports
-  `product.knowledgeFlow.write` (Organisation settings > Knowledge flow,
-  platform-api migration 027); the shared platform client does not carry
-  the field yet. A Lab that writes must check it before `remember` once the
-  client has it.
+  That is for a Lab that has never written. A type that never wrote says so
+  with `neverWrote` (docs/FRAME.md 4a). A Lab that has written once must not
+  empty the address: its marks and deletions then stay open.
+- **The knowledge-flow switch is The Brain's job (contract 24z.22 t).** The
+  Brain enforces the switch of Organisation settings > Knowledge flow itself,
+  for every product: it asks the platform
+  (`GET /api/access/orgs/:orgId/knowledge-flow/:productKey`, caller `brain`
+  only). No Lab asks before `remember` and no Lab builds a check of its own.
+  Nothing in this repository shows that The Brain does it already.
 - **The Brain must know the Lab's key as a source.** The source of every
   entry is `LAB_KEY`; The Brain accepts registry keys only. A new Lab is
   registered in the platform registry before its first write.
@@ -36,11 +40,13 @@ can decide instead of guessing. Remove entries when done.
   then its daily run is red on purpose. The `door-media-route` edge asks the
   door for its image routing (free); a real generation would cost money daily.
 
-- **Worker keys are never re-checked.** They skip the platform on purpose
-  (no person behind them). A product admin who is later demoted keeps the
-  worker key they minted until someone revokes it in the Lab's settings.
-  Smallest fix: a periodic organisation-level check, or revoke all worker
-  keys when the platform reports the organisation lost the product.
+- **A worker key is not re-checked when its maker only loses a role.** It
+  asks the platform nothing per request, on purpose. It stops when its maker
+  leaves (unless he is an admin of the organisation) and is revoked when he is
+  deleted (docs/FRAME.md 5.4). A product admin who only loses that role keeps
+  the key running until somebody revokes it in the Lab's settings. Keys from
+  before the maker was stored stop for nobody. Smallest fix: a periodic check
+  of each maker's role.
 - **The shared check runs at a commit, not at a tag (#453).**
   The shared code comes from the frozen copy of `beyondles-shared` 1.19.0, a
   reviewed commit without a release tag. `.github/workflows/ci.yml` names it in

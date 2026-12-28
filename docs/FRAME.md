@@ -573,8 +573,8 @@ contact lists, drafts or e-mail addresses.
   `unconfigured`; the Lab then sends nothing and everything else works.
 - **What a function does with The Brain** is declared in the functions
   manifest, field `memory` of every entry: `{ writes: [kinds], reads: bool }`
-  (kinds `fact`, `decision`, `event`, `task`, `text`) or
-  `{ excluded: "<reason>" }`. The template's notes are raw material and say
+  (kinds `fact`, `decision`, `event`, `task`, `text`; `question` is refused
+  today, block 14) or `{ excluded: "<reason>" }`. The template's notes are raw material and say
   so. Write with `brain()?.remember(ctx, { sourceRef, kind, title, content,
   object })`: `sourceRef` is stable (`note:<id>`, `noteSourceRef`), `object`
   carries `visibility`, owner and collection as `containerOfThing`
@@ -600,7 +600,10 @@ contact lists, drafts or e-mail addresses.
   Lab writes `brainFollowers`). The runner (`src/lib/access/brain-follow.ts`)
   forgets all addresses of the thing and then writes what `entriesOf` says, into
   the brain the list names (`src/lib/access/brain-target.ts`). It runs once after
-  the commit, for at most 10 seconds, and every night (section 7a). A Lab never
+  the commit, for at most 10 seconds, and every night (section 7a). The run after
+  a click takes the things of that change first (all of one transaction), then
+  older marks by number of tries and time; the night keeps that second order
+  (`tests/db/brain-first.db.test.ts`). A Lab never
   names a brain and, with followers, never calls `remember` itself: when content
   changes, it calls `markForBrain` (`src/lib/access/brain-marks.ts`) in the
   transaction that saves it. A file with a delivery of its own exports
@@ -616,11 +619,66 @@ contact lists, drafts or e-mail addresses.
   `tests/db` (`docs/ACCESS-LISTS.md`, "Things made from other things"). The same
   file asks every type on its own: one with a follower and without all five hooks
   is red, and so is one that a writing function names and nobody follows.
+- **What a follower may say.** `entriesOf` answers entries without `object`,
+  `target`, `readers` and `readersMode`: who reads comes from the access list
+  alone, and the runner takes these words out of an entry built with a cast as
+  well (`tests/db/forget-reason.db.test.ts`). `prefixesOf` names starts of
+  addresses nobody can list any more, asked for the place of now (`null` =
+  nowhere). A start has at least 3 characters, ends with `#`, `:` or `/` and
+  holds the id of the thing as a whole part; anything else parks the mark with
+  `BAD_PREFIX` before the first request (`tests/db/brain-prefix.db.test.ts`).
+- **A circle that gets smaller** is no deletion: one forget without a reason,
+  then the whole new circle. An address that is written no more is deleted and
+  names its reason (`tests/db/brain-mark-reason.db.test.ts`).
+- **Every deletion names why** (contract 1.5; block 14 rule 6; the words stand
+  in `src/lib/brain-client/forget-reasons.ts` and nowhere else):
+
+  | Word | When |
+  | --- | --- |
+  | `source_forbids` | the default: an objection, the lock or trash of a job, everything no person decided, a word the runner does not know |
+  | `owner_deleted` | a person put the thing into the trash or erased it; names him, who is never kept in a mark; the follower cannot choose it |
+  | `customer_leaves` | the whole organisation is erased |
+  | `leaver_private` | a person is erased, only for what is gone for certain, never for what stays |
+  | `person_request` | a person asked for the deletion of his data; a Lab sets it with `markForBrain` |
+  | `retention` | a deadline of the product ran out; never on a mark, and the new store erases nothing for it |
+
+  (`tests/db/brain-mark-reason.db.test.ts`, `tests/unit/forget-reason.test.ts`).
+  **`deleted` alone never means all gone:** ask `isForgotten`. `kept` is a
+  normal answer of `owner_deleted`, and it never counts as forgotten.
+- **What an answer ends.** A reader who is not active (`READER_NOT_ACTIVE`) is
+  done without him. A reader who is not confirmed (`READER_NOT_CONFIRMED`) leaves
+  the mark "narrowed, readers pending": the same call goes out again, and after
+  seven days the mark is parked and the night is red. A narrowing that was taken
+  away and could not be written stays open as "taken away". A code the runner
+  does not know is not done (`tests/db/brain-mark-reason.db.test.ts`).
+- **No answer, no setting.** A forget or a write nobody answered may still
+  arrive: the mark keeps its lease, up to 5 minutes, and the next run forgets
+  first. While The Brain is not set up, nothing counts as forgotten for a type
+  that writes or once wrote: its marks stay and a deletion answers "failed, ask
+  again". Only a type that never wrote says so, with `neverWrote: "<reason>"`
+  (never beside `entriesOf`, never for a type that wrote once). A move refuses it
+  unless the migration map answers `brainToday: () => ({ kind: "none" })` for
+  the type and has no `madeToday` for it
+  (`tests/db/brain-not-forgotten.db.test.ts`, `tests/db/brain-marks.db.test.ts`).
+- **What a page may show.** `brainMarkStates(sql, organisationId, type, ids)`
+  says `waiting` or `parked` for ids the caller has already loaded for this
+  person, and no other: it asks no right. A thing that is not in the answer has
+  nothing waiting. That never means "it is stored"
+  (`tests/db/brain-prefix.db.test.ts`).
+- **The contract test of a Lab with The Brain.** Copy
+  `tests/contract/brain-contract.test.ts`, name the Lab's own cases with
+  `defineBrainContract` (frame files `tests/support/brain-contract.ts` and
+  `fake-brain.ts`) and import it in a file under `tests/db`. Each case runs over
+  the old and the new store. The two request files say what the Lab sends; they
+  are written with `BRAIN_CONTRACT_WRITE=1`, never by hand, and the switch is
+  refused in CI and on a tree that is not clean.
 - **Deleting an object forgets it.** The trash, a lock and the final delete set
   the same mark through the hooks of the registry. The tenant deletion erases the
-  marks and forgets one prefix after the other (`MEMORY_REF_PREFIXES`, after the
-  commit and again on a repeated run, reported as a `brain` item); while a write
-  from before it may still arrive, it answers "failed, ask again". The person
+  marks and forgets one prefix after the other (`MEMORY_REF_PREFIXES` and
+  `<type>:` of every follower that may have written, after the commit and again
+  on a repeated run, reported as a `brain` item); while a write from before it
+  may still arrive, or The Brain is not set up for a type that may have written,
+  it answers "failed, ask again" (`tests/db/brain-not-forgotten.db.test.ts`). The person
   deletion forgets the addresses of everything nobody else ever saw, of every
   type with a follower, BEFORE its transaction, so a failure leaves the database
   untouched and the next run still finds every id. In a Lab that writes, it also
@@ -647,7 +705,10 @@ contact lists, drafts or e-mail addresses.
   `POST /api/memory/recall` with a real on-behalf token, and answers `200`
   with a state only: `ok`, `unconfigured`, `wrong-host` (no call) or `failed`
   (client code and HTTP status). Never a setting's value, never the items. A
-  Lab that is not explicitly production never calls the production Brain.
+  Lab that is not explicitly production never calls the production Brain. For a
+  company on the new store The Brain answers `503` here until it has its W3
+  step (contract 1.10): that reads as `failed` and is no wrong setting of the
+  Lab. A page that shows how The Brain is doing shows the same.
 - **Block 14 of `npm run check:frame`** (rule in
   `scripts/support/memory-door.mjs`, tested in
   `tests/unit/memory-door.test.ts`) fails a Lab without the module or the
