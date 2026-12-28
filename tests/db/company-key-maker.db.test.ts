@@ -318,10 +318,27 @@ describe.skipIf(!url)("a company key and the person who made it", () => {
 
     await works(ofAdmin.plaintext);
     expect(await dayOf(elsewhere.id)).toBeNull();
-    // A second run finds nothing to do.
-    expect(await erase(member)).toMatchObject([
-      { itemCount: 0, detail: expect.stringContaining("revoked now: 0") },
-    ]);
+
+    // A second run finds nothing to do. Then the door answers as for a person it never
+    // saw (docs/FRAME.md 6b): every line is there, skipped, with 0, both lines of the keys too.
+    const again = await deletePerson(org.id, member, colleague, randomUUID());
+    expect(again).toMatchObject({ ok: true, failures: [] });
+    expect(
+      again.items.filter(
+        ({ outcome, itemCount }) => outcome !== "skipped" || itemCount !== 0,
+      ),
+    ).toEqual([]);
+    expect(
+      again.items
+        .filter(({ target }) => target === "api_keys.createdByUserId")
+        .map(({ action }) => action)
+        .sort(),
+    ).toEqual(["anonymise_rows", "delete_rows"]);
+    // And it touched no key: the days stand, the others go on.
+    expect(await dayOf(before.id)).toEqual(past);
+    expect((await dayOf(loud.id))!.getTime()).toBe(revoked);
+    expect(await dayOf(elsewhere.id)).toBeNull();
+    await works(ofAdmin.plaintext);
   });
 
   it("frozen by the departure and then deleted: revoked too, so nothing can open it again", async () => {
