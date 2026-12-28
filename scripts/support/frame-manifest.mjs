@@ -119,6 +119,7 @@ export const FRAME_FILES = [
   "src/lib/access/load.ts",
   "src/lib/access/loop.ts",
   "src/lib/access/maintenance.ts",
+  "src/lib/access/owned-by.ts",
   "src/lib/access/ownership.ts",
   "src/lib/access/paused-response.ts",
   "src/lib/access/people.ts",
