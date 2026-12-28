@@ -4,7 +4,8 @@ import type { Prisma } from "@prisma/client";
 
 import { eraseBrainMarks, forgetErasure, mayHaveWritten, requestMayArrive } from "@/lib/access/brain-marks";
 import { brainFollowers } from "@/lib/access/hooks";
-import { writesClosed } from "@/lib/access/maintenance";
+import { endedByPause } from "@/lib/access/jobs-wait";
+import { assertWritesOpen, writesClosed } from "@/lib/access/maintenance";
 import { db } from "@/lib/db";
 import { LAB_KEY } from "@/lib/lab";
 import { fromPrisma } from "@/lib/platform-client/core/access-list";
@@ -278,8 +279,8 @@ export async function deleteOrganisation(
 
   // Only a refusal of outsiders and what nobody can send again comes in during the pause
   // (contract 24x.4). The platform can ask again, and the failed item makes it do so.
-  if (await writesClosed(storedId))
-    return result([
+  const paused = () =>
+    result([
       {
         store: "postgres",
         target: "all tenant tables",
@@ -289,6 +290,7 @@ export async function deleteOrganisation(
         detail: "changes are paused while the organisation moves to the access lists, nothing was erased",
       },
     ]);
+  if (await writesClosed(storedId)) return paused();
 
   let items: DeletionItem[];
   try {
@@ -306,12 +308,15 @@ export async function deleteOrganisation(
             detail: (entry as PlanEntry).reason ?? null,
           });
         }
+        // This can take more than a minute. Closed meanwhile, all of it rolls back.
+        await assertWritesOpen(storedId);
         return lines;
       },
       // Prisma's default is 5 s; a large organisation needs longer (the platform allows 120 s).
       { maxWait: 10_000, timeout: 100_000 },
     );
   } catch (error) {
+    if (endedByPause(error)) return paused();
     // The transaction rolled back: nothing was erased. Say so in one line
     // instead of pretending per table.
     console.error("[platform/delete] transaction failed:", error);

@@ -75,6 +75,8 @@ export async function reassignOwner(
       where: { organisationId: ci(organisationId), createdByUserId: ci(fromUserId), revokedAt: null },
       data: { revokedAt: now },
     });
+    // Many things take their time. Closed meanwhile: nothing of it stays, and the platform asks again.
+    await assertWritesOpen(organisationId);
     return { reassigned: { note, note_section }, revokedApiKeys: keys.count };
   });
 }

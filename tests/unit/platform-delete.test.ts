@@ -50,6 +50,7 @@ const { calls, MODELS, deleteManyMocks, organisationFindFirst, transaction } =
 vi.mock("@/lib/db", () => ({ db: h.dbMock }));
 
 import { DELETE } from "@/app/api/platform/organisation/route";
+import { forgetMaintenance } from "@/lib/access/maintenance";
 import { MEMORY_REF_PREFIXES, resetBrainClientForTests } from "@/lib/platform/memory";
 import {
   DELETION_PLAN,
@@ -149,6 +150,35 @@ describe("deleteOrganisation", () => {
     });
     expect(out.failures).toHaveLength(1);
     expect(JSON.stringify(out)).not.toContain("customer@example.com");
+  });
+
+  it("the writes close while it erases: it rolls back, says that it waits, touches nothing outside, and the next run finishes", async () => {
+    const migration = h.dbMock.accessMigration as { findUnique: ReturnType<typeof vi.fn> };
+    let commits = 0;
+    transaction.mockImplementation(async (fn) => {
+      const done = await fn(h.dbMock);
+      commits += 1;
+      return done;
+    });
+    forgetMaintenance();
+    deleteManyMocks.note.mockImplementationOnce(async () => {
+      migration.findUnique.mockResolvedValueOnce({ report: { finalRun: {} } });
+      forgetMaintenance();
+      return { count: 4 };
+    });
+    const out = await deleteOrganisation(ORG, RUN);
+    expect(commits).toBe(0);
+    expect(out.ok).toBe(false);
+    expect(out.items).toEqual([
+      expect.objectContaining({
+        store: "postgres",
+        outcome: "failed",
+        detail: "changes are paused while the organisation moves to the access lists, nothing was erased",
+      }),
+    ]);
+    forgetMaintenance();
+    expect((await deleteOrganisation(ORG, RUN)).ok).toBe(true);
+    expect(commits).toBe(1);
   });
 
   it("a second run after a full run answers ok with zero counts and touches nothing", async () => {

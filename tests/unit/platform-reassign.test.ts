@@ -117,6 +117,26 @@ describe("reassignOwner", () => {
     expect(h.transaction).not.toHaveBeenCalled();
   });
 
+  it("the writes close while it hands over: it ends inside the transaction, which rolls back, and the next run does it", async () => {
+    let commits = 0;
+    h.transaction.mockImplementation(async (work) => {
+      const done = await work(h.dbMock);
+      commits += 1;
+      return done;
+    });
+    h.apiKey.updateMany.mockImplementationOnce(async () => {
+      h.migrationRow.mockResolvedValueOnce({ report: { finalRun: {} } });
+      forgetMaintenance();
+      return { count: 1 };
+    });
+    await expect(reassignOwner(ORG, FROM, TO)).rejects.toMatchObject({ code: "maintenance" });
+    expect(h.transaction).toHaveBeenCalledTimes(1);
+    expect(commits).toBe(0);
+    forgetMaintenance();
+    await reassignOwner(ORG, FROM, TO);
+    expect(commits).toBe(1);
+  });
+
   it("matches organisation and person without regard to case, like the platform", async () => {
     const out = await reassignOwner(ORG.toUpperCase(), "CcCcCcCc-cccc-4CCC-8ccc-CCCCCCCCCCCC", TO);
     expect(out).toEqual({ reassigned: { note: 2, note_section: 0 }, revokedApiKeys: 1 });
