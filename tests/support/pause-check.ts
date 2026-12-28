@@ -59,6 +59,19 @@ const GUARD = {
   ],
 };
 
+/**
+ * Not followed on the way to the guard. The registry holds the hooks of every
+ * type, and after the commit they start the runner for The Brain, which asks for
+ * its own requests. By then the row is saved, so that question guards no write.
+ * Followed, it would make every function that names the registry look guarded.
+ * The runner itself (`brain-follow.ts`) is followed: a door that only starts it
+ * needs no other guard.
+ */
+const ASKS_TOO_LATE: readonly string[] = [
+  "src/lib/access/registry.ts",
+  "src/lib/access/brain-marks.ts",
+];
+
 const has = (record: object | undefined, key: string): boolean =>
   record !== undefined && Object.hasOwn(record, key);
 const isReason = (text: unknown): boolean =>
@@ -195,10 +208,12 @@ function guardedAmong(
     {
       files: {
         list: (dir) => (dir === DOORS ? ["doors.ts"] : files.list(dir)),
-        read: (file) =>
-          file === `${DOORS}/doors.ts`
-            ? text
-            : unpacked(file, files.read(file)),
+        read: (file) => {
+          if (file === `${DOORS}/doors.ts`) return text;
+          return ASKS_TOO_LATE.includes(file)
+            ? ""
+            : unpacked(file, files.read(file));
+        },
       },
       dirs: ["src", DOORS],
       servicesDir: DOORS,
