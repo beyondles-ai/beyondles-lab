@@ -488,11 +488,18 @@ async function whyForget(mark: Mark, deciders?: Deciders): Promise<ForgetWhy> {
       ? { reason: word as MarkReason }
       : PLAIN;
   // `undefined` = nobody can tell whether the thing is still there.
-  const loaded = Object.hasOwn(accessRegistry.types, mark.ref.type)
-    ? await withAccessTx((sql) =>
+  let loaded;
+  if (Object.hasOwn(accessRegistry.types, mark.ref.type))
+    try {
+      loaded = await withAccessTx((sql) =>
         loadThing(sql, accessRegistry, mark.ref),
-      ).catch(() => undefined)
-    : undefined;
+      );
+    } catch (error) {
+      // The deletion goes out all the same, with the word that fits every case.
+      console.error(
+        `[memory] reason=unread source=${LAB_KEY} organisation=${mark.ref.organisationId} ref=${mark.ref.type}:${mark.ref.id} code=${error instanceof Error ? error.name : "unknown"}`,
+      );
+    }
   if (word === "leaver_private")
     return loaded === null ? { reason: word } : PLAIN;
   if (loaded && !loaded.thing.deletedAt && !loaded.parent?.deletedAt)
