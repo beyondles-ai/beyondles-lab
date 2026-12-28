@@ -576,6 +576,29 @@ function reasonlessForgets(rel, source, words) {
 }
 
 /**
+ * One line for every follower that says `neverWrote` (contract 24z.24 c). It is
+ * no finding: the word is allowed, and this is how a review sees who claims it.
+ */
+export function neverWroteNotes(io) {
+  if (!io.exists(HOOKS)) return [];
+  const source = io.read(HOOKS);
+  const followers = constObject(source, "brainFollowers");
+  const named = (followers ? objectEntries(followers) : [])
+    .filter((entry) => entry.props.has("neverWrote"))
+    .map(({ name, props }) => {
+      const reason = props.get("neverWrote").replace(/\s+/g, " ").replace(/^["'`]|["'`],?$/g, "");
+      return `note: ${HOOKS}: the type "${name}" says it never wrote into The Brain (neverWrote: ${reason}). A deletion without The Brain counts it as forgotten: check it in the review.`;
+    });
+  // A claim that stands elsewhere (a follower in a constant) is still said, without its type.
+  const said = (blankStrings(blankComments(source)).match(/\bneverWrote\s*:/g) ?? []).length;
+  if (said > named.length)
+    named.push(
+      `note: ${HOOKS}: ${said - named.length} more use(s) of neverWrote, for a type this check cannot name. Check them in the review.`,
+    );
+  return named;
+}
+
+/**
  * The findings of the memory door rule. `io` = `{ read(rel), exists(rel) }`
  * with paths relative to the repo root, and `files()`, the code files of the
  * Lab's `src` for rules 5 and 6.

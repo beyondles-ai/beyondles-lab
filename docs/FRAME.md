@@ -676,6 +676,8 @@ contact lists, drafts or e-mail addresses.
   unless the migration map answers `brainToday: () => ({ kind: "none" })` for
   the type and has no `madeToday` for it
   (`tests/db/brain-not-forgotten.db.test.ts`, `tests/db/brain-marks.db.test.ts`).
+  `npm run check:frame` names every type that uses the word in a note line, so a
+  review sees who claims it (`neverWroteNotes`, `tests/unit/memory-door.test.ts`).
 - **What a page may show.** `brainMarkStates(sql, organisationId, type, ids)`
   says `waiting` or `parked` for ids the caller has already loaded for this
   person, and no other: it asks no right. A thing that is not in the answer has

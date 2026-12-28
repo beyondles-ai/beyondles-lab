@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { deletesRows, MEMORY_KINDS, memoryDoorFindings, objectEntries } from "../../scripts/support/memory-door.mjs";
+import { deletesRows, MEMORY_KINDS, memoryDoorFindings, neverWroteNotes, objectEntries } from "../../scripts/support/memory-door.mjs";
 import { FUNCTIONS, type MemoryDoor } from "@/server/functions.manifest";
 
 /**
@@ -412,6 +412,50 @@ describe("a forget names its reason (contract 1.5, block 14)", () => {
     const findings = memoryDoorFindings(repoWith({ [MANIFEST]: asked })).join("\n");
     expect(findings).toMatch(/getNote\.memory writes question.*old store refuses/);
     expect(findings).not.toMatch(/unknown kinds/);
+  });
+});
+
+describe("the types that say they never wrote into The Brain", () => {
+  /** A hooks file with one follower of each kind, the second one kept in a constant. */
+  const hooks = `import { brainHooks, type BrainFollower } from "@/lib/access/brain-marks";
+const DRAFTS = { neverWrote: "Drafts never left this Lab.", addressesOf: async () => [] };
+export const brainFollowers: Readonly<Record<string, BrainFollower>> = {
+  report: {
+    // neverWrote in a comment is no claim.
+    entriesOf: async () => [],
+    addressesOf: async (_sql, { id }) => [\`report:\${id}\`],
+  },
+  folder: {
+    neverWrote: "Folders hold no text of their own.",
+    addressesOf: async (_sql, { id }) => [\`folder:\${id}\`],
+  },
+  draft: DRAFTS,
+};
+export const memoryHooks = brainHooks(brainFollowers);
+`;
+
+  it("names each with its reason, and no other", () => {
+    const notes = neverWroteNotes(repoWith({ [HOOKS]: hooks }));
+    expect(notes).toEqual([
+      expect.stringMatching(/"folder".*Folders hold no text of their own\./),
+      expect.stringMatching(/neverWrote.*cannot name/),
+    ]);
+    expect(notes.join()).not.toContain('"report"');
+  });
+
+  it("says nothing where no follower uses the word", () => {
+    const without = hooks
+      .replace('neverWrote: "Folders hold no text of their own.",', "")
+      .replace('neverWrote: "Drafts never left this Lab.", ', "");
+    expect(neverWroteNotes(repoWith({ [HOOKS]: without }))).toEqual([]);
+    expect(neverWroteNotes(repoWith({ [HOOKS]: null }))).toEqual([]);
+  });
+
+  it("names the two example types of the template", () => {
+    expect(neverWroteNotes(real)).toEqual([
+      expect.stringContaining('"note"'),
+      expect.stringContaining('"note_section"'),
+    ]);
   });
 });
 
