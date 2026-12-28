@@ -14,6 +14,7 @@ import {
   type Settled,
 } from "@/lib/access/hand-over";
 import { writesClosed } from "@/lib/access/maintenance";
+import { ownedBy } from "@/lib/access/owned-by";
 import { accessRegistry, type AccessType } from "@/lib/access/registry";
 import { db } from "@/lib/db";
 import { LAB_KEY } from "@/lib/lab";
@@ -559,9 +560,9 @@ const AT_ONCE = 200;
 async function hasVeryMany({ organisationId, userId }: PersonScope): Promise<boolean> {
   const sql = fromPrisma(db);
   let count = 0;
-  for (const { table } of Object.values(accessRegistry.types)) {
+  for (const type of Object.keys(accessRegistry.types) as AccessType[]) {
     const rows = await sql.query<{ n: number }>(
-      `SELECT count(*)::int AS n FROM "${table}" WHERE lower("organisationId") = $1 AND lower("ownerUserId") = $2`,
+      `SELECT count(*)::int AS n FROM "${accessRegistry.types[type].table}" t WHERE ${ownedBy(type, "t")}`,
       [organisationId.toLowerCase(), userId.toLowerCase()],
     );
     count += rows[0]?.n ?? 0;
@@ -572,10 +573,16 @@ async function hasVeryMany({ organisationId, userId }: PersonScope): Promise<boo
 /** As long as this everything that goes before the transaction, all types together. The platform waits two minutes. */
 const BEFORE_THE_DELETION_MS = 60_000;
 
+/** The owner column of a type as the plan names it: table and column in the database. */
+const ownerColumn = (type: AccessType): string => {
+  const { table, columns } = accessRegistry.types[type];
+  return `${table}.${columns.ownerUserId}`;
+};
+
 /** Rows of one type that went, or did not go, before the transaction. */
 const goneBefore = (type: AccessType, itemCount: number, open: string | null): DeletionItem => ({
   store: "postgres",
-  target: `${accessRegistry.types[type].table}.ownerUserId`,
+  target: ownerColumn(type),
   action: "delete_rows",
   itemCount,
   outcome: open === null ? "success" : "failed",
@@ -589,7 +596,7 @@ const goneBefore = (type: AccessType, itemCount: number, open: string | null): D
 const inSteps = (settled: readonly Settled[]): DeletionItem[] => {
   const line = (type: AccessType, action: "delete_rows" | "reassign_rows", itemCount: number, detail: string): DeletionItem => ({
     store: "postgres",
-    target: `${accessRegistry.types[type].table}.ownerUserId`,
+    target: ownerColumn(type),
     action,
     itemCount,
     outcome: "success",

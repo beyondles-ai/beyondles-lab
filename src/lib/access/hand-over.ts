@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { withAccessTx } from "@/lib/access/executor";
 import { endedByPause } from "@/lib/access/jobs-wait";
 import { assertWritesOpen } from "@/lib/access/maintenance";
+import { ofOrganisation, ownedBy } from "@/lib/access/owned-by";
 import {
   accessRegistry,
   SHARED_BEFORE_THE_LISTS,
@@ -20,6 +21,7 @@ import {
   type Log,
   type SqlExecutor,
   type SystemCaller,
+  type ThingRef,
 } from "@/lib/platform-client/core/access-list";
 // Not in the barrel. What counts as "somebody else" on a list is said there, once.
 import {
@@ -51,6 +53,10 @@ const typesInside = (type: AccessType): AccessType[] =>
     (name) => accessRegistry.types[name].parent?.type === type,
   );
 
+/** SQL: the id of the row `at`, under the name its type gives it. */
+const idAt = (type: AccessType, at: string): string =>
+  `${at}."${accessRegistry.types[type].columns.id}"`;
+
 /**
  * SQL: did anybody but the person `$2` ever see the row `at` of this type?
  * What lies inside counts: a section that was shared, or that somebody else
@@ -62,7 +68,7 @@ function everShared(type: AccessType, at = "t"): string {
   const inside = typesInside(type).map((name) => {
     const { table, columns, parent } = accessRegistry.types[name];
     const part = `${at}p`;
-    return `EXISTS (SELECT 1 FROM "${table}" ${part} WHERE ${part}."${parent?.column}" = ${at}.id
+    return `EXISTS (SELECT 1 FROM "${table}" ${part} WHERE ${part}."${parent?.column}" = ${idAt(type, at)}
       AND (${part}."${columns.managedBy}" IS NOT NULL OR lower(${part}."${columns.ownerUserId}") <> $2 OR ${everShared(name, part)}))`;
   });
   return `(${[
@@ -99,11 +105,12 @@ function seenThroughParent(type: AccessType, at: string): string {
     seenThroughParent(name, above),
   ].join(" OR ");
   return `(${at}."${columns.inherits}" AND EXISTS (SELECT 1 FROM "${around.table}" ${above}
-      WHERE ${above}.id = ${at}."${parent.column}" AND (${seen})))`;
+      WHERE ${idAt(name, above)} = ${at}."${parent.column}" AND (${seen})))`;
 }
 
-/** SQL: the row is one of `$3`. */
-const AMONG = `AND t.id::text = ANY($3::text[])`;
+/** SQL: the row `t` is one of `$3`. */
+const among = (type: AccessType): string =>
+  `AND ${idAt(type, "t")}::text = ANY($3::text[])`;
 
 /**
  * What goes with the person: his things that nobody else ever saw, with nothing in or around it that
@@ -116,8 +123,8 @@ export async function neverShared(
   only?: readonly string[],
 ): Promise<string[]> {
   const rows = await sql.query<{ id: string; seen: boolean }>(
-    `SELECT t.id, ${seenByOthers(type)} AS seen FROM "${accessRegistry.types[type].table}" t
-      WHERE lower(t."organisationId") = $1 AND lower(t."ownerUserId") = $2 ${only ? AMONG : ""} ORDER BY t.id`,
+    `SELECT ${idAt(type, "t")}::text AS id, ${seenByOthers(type)} AS seen FROM "${accessRegistry.types[type].table}" t
+      WHERE ${ownedBy(type, "t")} ${only ? among(type) : ""} ORDER BY ${idAt(type, "t")}`,
     [
       organisationId.toLowerCase(),
       userId.toLowerCase(),
@@ -159,7 +166,7 @@ async function hisAlone(
   const locked = new Set(
     (
       await sql.query<{ id: string }>(
-        `SELECT id::text AS id FROM "${table}" WHERE id::text = ANY($1::text[]) AND "${columns.lockedAt}" IS NOT NULL`,
+        `SELECT "${columns.id}"::text AS id FROM "${table}" WHERE "${columns.id}"::text = ANY($1::text[]) AND "${columns.lockedAt}" IS NOT NULL`,
         [all],
       )
     ).map(({ id }) => id),
@@ -190,10 +197,10 @@ async function hisAlone(
       owner: string | null;
       trashed: boolean;
     }>(
-      `SELECT t.id::text AS account, a.id::text AS id, lower(a."${above.columns.ownerUserId}") AS owner,
+      `SELECT ${idAt(type, "t")}::text AS account, ${idAt(name, "a")}::text AS id, lower(a."${above.columns.ownerUserId}") AS owner,
               t."${columns.deletedAt}" IS NOT NULL AS trashed
-         FROM "${table}" t JOIN "${above.table}" a ON a.id = t."${parent.column}"
-        WHERE t.id::text = ANY($1::text[]) AND t."${columns.inherits}"`,
+         FROM "${table}" t JOIN "${above.table}" a ON ${idAt(name, "a")} = t."${parent.column}"
+        WHERE ${idAt(type, "t")}::text = ANY($1::text[]) AND t."${columns.inherits}"`,
       [personal],
     );
     const counting = rows.filter(
@@ -208,7 +215,7 @@ async function hisAlone(
     await look(
       name,
       await sql.query<{ account: string; id: string }>(
-        `SELECT "${inside.parent?.column}"::text AS account, id::text AS id FROM "${inside.table}"
+        `SELECT "${inside.parent?.column}"::text AS account, "${inside.columns.id}"::text AS id FROM "${inside.table}"
           WHERE "${inside.parent?.column}"::text = ANY($1::text[])
             AND "${inside.columns.ownerUserId}" IS NULL AND "${inside.columns.managedBy}" IS NULL`,
         [personal],
@@ -379,8 +386,8 @@ async function stayInside(
   const staying = new Set<string>();
   if (parent === undefined || ids.length === 0) return staying;
   const rows = await sql.query<{ id: string; container: string }>(
-    `SELECT id, "${parent.column}" AS container FROM "${table}"
-      WHERE id::text = ANY($1::text[]) AND "${columns.inherits}" AND "${parent.column}" IS NOT NULL`,
+    `SELECT "${columns.id}"::text AS id, "${parent.column}"::text AS container FROM "${table}"
+      WHERE "${columns.id}"::text = ANY($1::text[]) AND "${columns.inherits}" AND "${parent.column}" IS NOT NULL`,
     [ids],
   );
   const around = { ...whose, type: parent.type as AccessType };
@@ -697,9 +704,10 @@ async function passOnKept(
       id: string;
       container: string;
     }>(
-      `SELECT t.id::text AS id, a.id::text AS container
-         FROM "${table}" t JOIN "${accessRegistry.types[around.type].table}" a ON a.id = t."${parent.column}"
-        WHERE t.id::text = ANY($1::text[]) AND lower(a."organisationId") = $2 AND lower(a."ownerUserId") = $3`,
+      `SELECT ${idAt(whose.type, "t")}::text AS id, ${idAt(around.type, "a")}::text AS container
+         FROM "${table}" t JOIN "${accessRegistry.types[around.type].table}" a ON ${idAt(around.type, "a")} = t."${parent.column}"
+        WHERE ${idAt(whose.type, "t")}::text = ANY($1::text[]) AND ${ofOrganisation(around.type, "a", "$2")}
+          AND lower(a."${accessRegistry.types[around.type].columns.ownerUserId}") = $3`,
       [kept, whose.organisationId.toLowerCase(), whose.userId.toLowerCase()],
     ))
       containerOf.set(id, container);
@@ -787,6 +795,11 @@ async function keptAlthoughPrivate(
  * WHAT AN OFFBOARDING LOCKED (contract 18.1): it runs before the deletion of a
  * person and locks what looked private, for 30 days. What has to stay is opened
  * here, or the successor would never see it and the night would erase it.
+ *
+ * WITHOUT `everSharedOnly` it is the older hand-over of everything, which judges nothing. It gives away
+ * no private outside account either (24z.18 f). So it asks for one in every type before the first thing
+ * moves, and throws: left behind alone, the account would lie in a container of the successor, who then
+ * reaches it through the list there.
  */
 export async function handOver(
   sql: SqlExecutor,
@@ -797,10 +810,18 @@ export async function handOver(
   const organisationId = input.organisationId.toLowerCase();
   const from = input.fromUserId.toLowerCase();
 
+  if (!input.everSharedOnly) {
+    const accounts = await privateAccountsOf(sql, {
+      organisationId,
+      userId: from,
+    });
+    if (accounts.length > 0)
+      throw new PrivateAccountError("PRIVATE_ACCOUNT_NOT_ERASED");
+  }
   await inOneSpelling(sql, { organisationId, type, userId: from });
   const things = await sql.query<{ id: string }>(
-    `SELECT t.id FROM "${table}" t
-      WHERE lower(t."organisationId") = $1 AND t."ownerUserId" = $2 ${input.only ? AMONG : ""} ${input.everSharedOnly ? `AND ${seenByOthers(type)}` : ""} ORDER BY t.id`,
+    `SELECT ${idAt(type, "t")}::text AS id FROM "${table}" t
+      WHERE ${ownedBy(type, "t")} ${input.only ? among(type) : ""} ${input.everSharedOnly ? `AND ${seenByOthers(type)}` : ""} ORDER BY ${idAt(type, "t")}`,
     [organisationId, from, ...(input.only ? [input.only] : [])],
   );
   // Asked before the first one moves: a section in the hands of the successor changes the answer for its note.
@@ -828,9 +849,10 @@ async function inOneSpelling(
   sql: SqlExecutor,
   { organisationId, type, userId }: Whose,
 ): Promise<void> {
+  const { table, columns } = accessRegistry.types[type];
   await sql.query(
-    `UPDATE "${accessRegistry.types[type].table}" SET "ownerUserId" = $2
-      WHERE lower("organisationId") = $1 AND lower("ownerUserId") = $2 AND "ownerUserId" <> $2 RETURNING 1`,
+    `UPDATE "${table}" AS t SET "${columns.ownerUserId}" = $2
+      WHERE ${ownedBy(type, "t")} AND t."${columns.ownerUserId}" <> $2 RETURNING 1`,
     [organisationId.toLowerCase(), userId.toLowerCase()],
   );
 }
@@ -843,7 +865,7 @@ async function transfer(
 ): Promise<number> {
   if (ids.length === 0) return 0;
   const { type } = input;
-  const { table } = accessRegistry.types[type];
+  const { table, columns } = accessRegistry.types[type];
   const organisationId = input.organisationId.toLowerCase();
   const from = input.fromUserId.toLowerCase();
   const to = input.toUserId.toLowerCase();
@@ -855,7 +877,7 @@ async function transfer(
     await noAccountAmong(sql, whose, ids);
     await noAccountInside(sql, whose, ids);
     for (const { id } of await sql.query<{ id: string }>(
-      `SELECT id FROM "${table}" WHERE id::text = ANY($1::text[]) AND "${accessRegistry.types[type].columns.lockedAt}" IS NOT NULL`,
+      `SELECT "${columns.id}"::text AS id FROM "${table}" WHERE "${columns.id}"::text = ANY($1::text[]) AND "${columns.lockedAt}" IS NOT NULL`,
       [ids],
     ))
       locked.add(id);
@@ -922,7 +944,7 @@ async function accountsIn(
   for (const type of typesInside(whose.type)) {
     const { table, columns, parent } = accessRegistry.types[type];
     const rows = await sql.query<{ id: string; container: string }>(
-      `SELECT id::text AS id, "${parent?.column}"::text AS container FROM "${table}"
+      `SELECT "${columns.id}"::text AS id, "${parent?.column}"::text AS container FROM "${table}"
         WHERE "${parent?.column}"::text = ANY($1::text[]) AND "${columns.inherits}" AND lower("${columns.ownerUserId}") = $2`,
       [ids, whose.userId.toLowerCase()],
     );
@@ -938,8 +960,36 @@ async function accountsIn(
   return accounts;
 }
 
+/**
+ * All outside accounts of the person that nobody else can use today, of every type, also those that lie
+ * in something. It names things of a person and asks nobody whether he may know them, so it is for the
+ * hand-over and the deletion alone, never for a page or a route (tests/support/people-check.ts).
+ */
+export async function privateAccountsOf(
+  sql: SqlExecutor,
+  { organisationId, userId }: { organisationId: string; userId: string },
+): Promise<ThingRef[]> {
+  const org = organisationId.toLowerCase();
+  const person = userId.toLowerCase();
+  const accounts: ThingRef[] = [];
+  for (const type of Object.keys(accessRegistry.types) as AccessType[]) {
+    const his = await sql.query<{ id: string }>(
+      `SELECT ${idAt(type, "t")}::text AS id FROM "${accessRegistry.types[type].table}" t
+        WHERE ${ownedBy(type, "t")} ORDER BY ${idAt(type, "t")}`,
+      [org, person],
+    );
+    const alone = await hisAlone(
+      sql,
+      { organisationId, type, userId },
+      his.map(({ id }) => id),
+    );
+    for (const id of alone) accounts.push({ type, id, organisationId: org });
+  }
+  return accounts;
+}
+
 /** The last guard: nobody gets a working sign-in of somebody who left, whoever put it on the list. */
-async function noAccountAmong(
+export async function noAccountAmong(
   sql: SqlExecutor,
   whose: Whose,
   ids: readonly string[],
@@ -1025,8 +1075,8 @@ export async function settleInBatches(input: {
     if (stuck.size > 0) return answer([...stuck].join(", "));
     for (const type of [...types].reverse()) {
       const his = await fromPrisma(db).query<{ id: string }>(
-        `SELECT t.id::text AS id FROM "${accessRegistry.types[type].table}" t
-          WHERE lower(t."organisationId") = $1 AND lower(t."ownerUserId") = $2 ORDER BY t.id`,
+        `SELECT ${idAt(type, "t")}::text AS id FROM "${accessRegistry.types[type].table}" t
+          WHERE ${ownedBy(type, "t")} ORDER BY ${idAt(type, "t")}`,
         [organisationId.toLowerCase(), userId.toLowerCase()],
       );
       for (const only of inBatches(his.map(({ id }) => id))) {

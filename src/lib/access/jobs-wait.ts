@@ -101,6 +101,10 @@ export async function runOrPutBack<T>(
  * is hidden with it, so such a query asks for the parent too:
  * `{ AND: [NOT_HIDDEN, { note: NOT_HIDDEN }, … ] }`.
  *
+ * Its limit: these are the field names of the Prisma model, not the columns of
+ * the registry. A model that calls the two fields something else writes both
+ * conditions out under its own names; with these Prisma refuses the query.
+ *
  * `tests/unit/hidden-rows.test.ts` finds a query that says neither this nor why.
  */
 export const NOT_HIDDEN = { deletedAt: null, lockedAt: null } as const;

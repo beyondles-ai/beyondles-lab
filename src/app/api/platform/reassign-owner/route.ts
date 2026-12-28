@@ -37,6 +37,10 @@ import { reassignOwner, UNCHANGED_REASSIGNED } from "@/server/services/platform-
  *    zeros (never `404`: the platform asks every product);
  *  - while the organisation moves to the access lists: `503 MAINTENANCE`, the
  *    platform asks again;
+ *  - while the person still has a private outside account here (a sign-in, a
+ *    mailbox nobody else uses): `409 PRIVATE_ACCOUNT_NOT_ERASED`, and nothing
+ *    moved, also no key was revoked. Asking again helps only once the account is
+ *    erased. The answer says neither which account nor how many;
  *  - `Cache-Control: no-store` on every answer.
  */
 export const runtime = "nodejs";
@@ -116,6 +120,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     );
   } catch (error) {
     if (error instanceof ServiceError && error.code === "maintenance") return fail(503, "MAINTENANCE", error.message);
+    // By its name, as the deletion of a person knows it. What it says in detail stays here.
+    if (error instanceof Error && error.name === "PrivateAccountError")
+      return fail(
+        409,
+        "PRIVATE_ACCOUNT_NOT_ERASED",
+        "The person still has a private outside account in this product. It is never handed over, so nothing was handed over. Erase it first.",
+      );
     console.error("[platform/reassign-owner] failed:", error);
     return fail(500, "INTERNAL", "The hand-over failed.");
   }

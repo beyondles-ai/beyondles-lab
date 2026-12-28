@@ -33,6 +33,11 @@ import { assertWritesOpen } from "@/lib/access/maintenance";
  * While the organisation moves to the access lists it throws `maintenance` and
  * changes nothing (src/lib/access/maintenance.ts); the platform asks again.
  *
+ * A private outside account of the person (a sign-in, a mailbox nobody else can
+ * use) is never handed over (contract 24z.18 f). `handOver` asks for one in every
+ * type before the first thing moves and throws `PrivateAccountError`: nothing
+ * moves and no key is revoked, until the account is erased.
+ *
  * Idempotent: a second run, and an organisation this Lab never saw, count 0.
  * Every type of the access registry belongs in here; the counts are
  * reported per object type.
