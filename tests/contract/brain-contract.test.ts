@@ -114,6 +114,15 @@ describe("the request files", () => {
     },
   );
 
+  it("stays in the writer's form when the rename gives the Lab a longer name", async () => {
+    const path = REQUESTS.today;
+    const renamed = readFileSync(path, "utf8").replaceAll(
+      "examplelab",
+      "averyveryveryveryveryveryverylongnamedlab",
+    );
+    expect(await canonicalText(JSON.parse(renamed), path)).toBe(renamed);
+  });
+
   it("a body with one field more than the file is red", () => {
     const file = fileOf(REQUESTS.target);
     const built = structuredClone(file);

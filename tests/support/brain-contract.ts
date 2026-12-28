@@ -245,12 +245,16 @@ export function madeUpProblems(
   return found;
 }
 
-/** The one form of a request file on disk, so that equal content means equal bytes. */
+/**
+ * The one form of a request file on disk, so that equal content means equal
+ * bytes. Every object stands open, so the longer name of a renamed Lab never
+ * moves a line break.
+ */
 export async function canonicalText(
   file: RequestFile,
   path: string,
 ): Promise<string> {
-  return format(JSON.stringify(file), {
+  return format(JSON.stringify(file, null, 2), {
     ...(await resolveConfig(path)),
     parser: "json",
   });
