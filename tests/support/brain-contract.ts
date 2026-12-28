@@ -354,6 +354,7 @@ export function defineBrainContract(options: BrainContractOptions): void {
           for (const name of Object.keys(made))
             if (name !== "org" && !(name in people)) ids.add(name);
           const short = one.name.replaceAll(/[^a-z0-9]+/gi, "-").toLowerCase();
+          const own: string[] = [];
           const names = (sent: readonly SentToBrain[], step: string) =>
             sent.map((call, index) => {
               const said: Call = {
@@ -363,11 +364,12 @@ export function defineBrainContract(options: BrainContractOptions): void {
                   ? {}
                   : { as: String(named(call.person, made)) }),
               };
-              // The same request has one name, whenever it is sent.
-              const before = Object.keys(calls).find(
+              // The same request has one name within its case, whenever it is sent.
+              const before = own.find(
                 (name) => JSON.stringify(calls[name]) === JSON.stringify(said),
               );
               const name = before ?? `${short}.${step}${index + 1}`;
+              if (before === undefined) own.push(name);
               calls[name] = said;
               return name;
             });
@@ -380,8 +382,9 @@ export function defineBrainContract(options: BrainContractOptions): void {
             finds: [...one.finds],
             hidden: [...one.hidden],
           };
+          let narrowed: TableLine | null = null;
           if (one.narrow !== undefined && one.narrowed !== undefined)
-            table.push({
+            narrowed = {
               name: `${one.name}, narrowed`,
               calls: [
                 ...first,
@@ -389,11 +392,12 @@ export function defineBrainContract(options: BrainContractOptions): void {
               ],
               finds: [...one.narrowed.finds],
               hidden: [...one.narrowed.hidden],
-            });
+            };
           table.push({
             ...line,
             withdraw: names(await sentBy(() => one.takeBack()), "back"),
           });
+          if (narrowed !== null) table.push(narrowed);
         }
         return {
           about: options.about,
