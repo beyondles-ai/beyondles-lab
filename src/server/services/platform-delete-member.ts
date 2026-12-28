@@ -4,22 +4,24 @@ import type { Prisma } from "@prisma/client";
 
 import { brainFollowers } from "@/lib/access/hooks";
 import { forgetErased } from "@/lib/access/brain-follow";
-import { markThing, withAddresses } from "@/lib/access/brain-marks";
+import { keyOf, markForBrain, markThing, withAddresses } from "@/lib/access/brain-marks";
 import {
   eraseNeverShared,
   eraseOutsideFirst,
   handOver,
   neverShared,
+  privateAccountsOf,
   settleInBatches,
   type Settled,
 } from "@/lib/access/hand-over";
-import { writesClosed } from "@/lib/access/maintenance";
+import { assertWritesOpen, writesClosed } from "@/lib/access/maintenance";
 import { ownedBy } from "@/lib/access/owned-by";
 import { accessRegistry, type AccessType } from "@/lib/access/registry";
 import { db } from "@/lib/db";
 import { LAB_KEY } from "@/lib/lab";
 import {
   askSoleUses,
+  eraseByNight,
   fromPrisma,
   hasOutsideErase,
   isUuid,
@@ -27,7 +29,7 @@ import {
   type SqlExecutor,
   type ThingRef,
 } from "@/lib/platform-client/core/access-list";
-import { forgetMemoryMany } from "@/lib/platform/memory";
+import { forgetMemory, forgetMemoryMany, type ForgetManyOutcome, type ForgetWhy } from "@/lib/platform/memory";
 import { accessLog, pendingSources } from "@/server/access/sources";
 import { brainDeletionItem, type DeletionItem } from "@/server/services/platform-delete";
 
@@ -68,7 +70,8 @@ import { brainDeletionItem, type DeletionItem } from "@/server/services/platform
  * used by something others can use, or has a history nobody knows is not erased.
  * It goes to the successor like a shared thing. The person's own outside account
  * that nobody else can use today never does (18.1, 24z.16): when the package does
- * not erase it, the deletion is not done. A type without `retention` or
+ * not erase it, the deletion is not done, and the account gets the date from which
+ * the nightly job erases it (24z.18 e). A type without `retention` or
  * `offboardingFacts` stops the whole deletion, because nobody may guess.
  *
  * ONE transaction, all of it or nothing, with two exceptions that go before it:
@@ -653,6 +656,32 @@ async function settleManyFirst(scope: PersonScope, until: number, veryMany: bool
   ];
 }
 
+/** So many starts of addresses are asked for at the same time. */
+const PREFIXES_AT_ONCE = 8;
+
+/** Single addresses, then everything under the starts of addresses. After the first failure the rest waits for the next run. */
+async function forgetAll(
+  organisationId: string,
+  addresses: readonly string[],
+  prefixes: readonly string[],
+  why: ForgetWhy,
+): Promise<ForgetManyOutcome> {
+  const outcome = await forgetMemoryMany(organisationId, addresses, why);
+  for (let at = 0; at < prefixes.length; at += PREFIXES_AT_ONCE) {
+    if (outcome.failed.length > 0 || outcome.notConfigured !== null) break;
+    await Promise.all(
+      prefixes.slice(at, at + PREFIXES_AT_ONCE).map(async (sourceRefPrefix) => {
+        const one = await forgetMemory(organisationId, { sourceRefPrefix }, why);
+        if (one.status === "forgotten") outcome.deleted += one.deleted;
+        else if (one.status === "not_configured") outcome.notConfigured = one.detail;
+        else if (one.status === "refused") outcome.refused.push({ sourceRef: sourceRefPrefix, code: one.code });
+        else outcome.failed.push({ sourceRef: sourceRefPrefix, code: one.code });
+      }),
+    );
+  }
+  return outcome;
+}
+
 /**
  * Data outside the database that belongs only to this person (avatar,
  * uploads). Runs BEFORE the transaction: a failure here returns one failed
@@ -670,18 +699,30 @@ async function erasePersonalFiles(scope: PersonScope): Promise<DeletionItem[]> {
   const items: DeletionItem[] = [];
   const sql = fromPrisma(db);
   for (const { type, refs } of await goingWithThePerson(sql, scope)) {
+    const target = `memory ${type}:* (private ${accessRegistry.types[type].table})`;
     const addresses = new Set<string>();
+    const prefixes = new Set<string>();
     let writes = false;
+    let refused = false;
     for (const ref of refs)
       for (const one of await withAddresses(sql, brainFollowers, ref)) {
         for (const address of one.addresses) addresses.add(address);
+        for (const prefix of one.prefixes) prefixes.add(prefix);
+        if (one.badPrefix !== null && !refused) {
+          refused = true;
+          console.error(`[platform/delete-member] prefix=refused ref=${one.ref.type}:${one.ref.id} prefix=${one.badPrefix}`);
+        }
         writes ||= brainFollowers[one.ref.type]?.entriesOf !== undefined;
       }
+    // Before the first request: such a start would delete the entries of a neighbour, and without it something stays.
+    if (refused) {
+      items.push(notForgotten(target, "The Lab named a start of addresses that reaches further than the thing (BAD_PREFIX), so nothing was forgotten"));
+      continue;
+    }
     // Not `leaver_private`: that word is for references of what goes for certain, and this list also
     // holds what has to stay and goes to the successor (contract 24z.3), which is not known here yet.
     // For a Lab job both words erase the same, and the mark writes a kept thing again.
-    const outcome = await forgetMemoryMany(scope.organisationId, [...addresses], { reason: "source_forbids" });
-    const target = `memory ${type}:* (private ${accessRegistry.types[type].table})`;
+    const outcome = await forgetAll(scope.organisationId, [...addresses], [...prefixes], { reason: "source_forbids" });
     if (outcome.failed.length > 0)
       items.push(brainDeletionItem(target, { status: "failed", code: outcome.failed[0].code, detail: "" }));
     else if (outcome.notConfigured !== null && writes)
@@ -695,16 +736,103 @@ async function erasePersonalFiles(scope: PersonScope): Promise<DeletionItem[]> {
   return items;
 }
 
+/** Which of these things have a row, by `keyOf`. */
+async function thereAmong(sql: SqlExecutor, refs: readonly ThingRef[]): Promise<ReadonlySet<string>> {
+  const there = new Set<string>();
+  for (const type of new Set(refs.map((ref) => ref.type))) {
+    if (!Object.hasOwn(accessRegistry.types, type)) continue;
+    const { table, columns, idType } = accessRegistry.types[type as AccessType];
+    const rows = await sql.query<{ id: string }>(
+      `SELECT "${columns.id}"::text AS id FROM "${table}" WHERE "${columns.id}" = ANY($1::text[]${idType === "uuid" ? "::uuid[]" : ""})`,
+      [refs.filter((ref) => ref.type === type).map(({ id }) => id)],
+    );
+    for (const { id } of rows) there.add(keyOf({ type, id, organisationId: "" }));
+  }
+  return there;
+}
+
 /**
  * The same things once more, inside the transaction that erases them: something
  * may have been written there since, and what is made from them has to follow.
+ * `before`: which of the marked ones had a row at that moment.
  */
-async function markWhatGoes(tx: Prisma.TransactionClient, scope: PersonScope): Promise<ThingRef[]> {
-  const sql = fromPrisma(tx);
+async function markWhatGoes(
+  sql: SqlExecutor,
+  scope: PersonScope,
+): Promise<{ marked: ThingRef[]; before: ReadonlySet<string> }> {
   const marked: ThingRef[] = [];
   for (const { refs } of await goingWithThePerson(sql, scope))
     for (const ref of refs) marked.push(...(await markThing(sql, brainFollowers, ref)));
-  return marked;
+  return { marked, before: await thereAmong(sql, marked) };
+}
+
+/**
+ * At the end of that transaction: the marks of what it erased say `leaver_private`
+ * (contract 24z.23 e). Only now is it certain. A private thing that has to stay
+ * went to the successor, and what is made from one may be somebody else's: their
+ * marks must not hold this word, or it would be sent when they are deleted later.
+ * Nobody else can have erased one of them since `before`: the mark is locked.
+ */
+async function sayWhatWent(sql: SqlExecutor, marked: readonly ThingRef[], before: ReadonlySet<string>): Promise<void> {
+  const after = await thereAmong(sql, marked);
+  const went = new Map(marked.map((ref) => [keyOf(ref), ref]));
+  for (const [key, ref] of went)
+    if (before.has(key) && !after.has(key)) await markForBrain(sql, ref, [], { reason: "leaver_private" });
+}
+
+/** Refusals of the package that no later run of this door can end by itself. Codes of `hand-over.ts` and the package. */
+const ACCOUNT_STAYS = /\b(PRIVATE_ACCOUNT_\w+|CONTAINS_OTHER_OWNERS|RETENTION_MISSING|FACTS_MISSING)\b/;
+
+/**
+ * After a run that a private outside account of the person stopped: each of his
+ * accounts gets the date from which the nightly job erases it (contract 24z.18 e).
+ * Without one it would stay for ever. It is never handed over, and a date that is
+ * there stays. In transactions of their own, because that of the deletion is
+ * rolled back, and one for each, so that one that fails holds up no other.
+ *
+ * Answers what to say about it, with a day at most: no name, no id, no number.
+ * It never throws: the deletion is "failed, ask again" either way, and the next
+ * run sets the date that is missing.
+ */
+async function leaveToTheNight({ organisationId, userId }: PersonScope): Promise<string> {
+  let last: Date | null = null;
+  let without = false;
+  let failed = false;
+  const notSet = (error: unknown) => {
+    failed = true;
+    console.error(
+      `[platform/delete-member] account-date=failed organisation=${organisationId} reason=${error instanceof Error ? error.name : "unknown"}`,
+    );
+  };
+  try {
+    for (const ref of await privateAccountsOf(fromPrisma(db), { organisationId, userId }))
+      try {
+        await assertWritesOpen(organisationId);
+        const dated = await db.$transaction((tx) => eraseByNight(fromPrisma(tx), accessRegistry, { ref, userId }), {
+          maxWait: 10_000,
+          timeout: 30_000,
+        });
+        if (dated === null) without = true;
+        else if (last === null || dated.purgeAfter > last) last = dated.purgeAfter;
+      } catch (error) {
+        notSet(error);
+      }
+  } catch (error) {
+    notSet(error);
+  }
+  return [
+    ...(last === null ? [] : [`; the nightly job erases it after ${last.toISOString().slice(0, 10)}`]),
+    ...(without ? ["; an account can be given no date while something in it has to stay, somebody has to look"] : []),
+    ...(failed ? ["; an account could not be given a date for the nightly job, ask again"] : []),
+  ].join("");
+}
+
+/** The lines of what went before the transaction. One that a private account stopped also says when that goes. */
+async function withTheNight(items: DeletionItem[], scope: PersonScope): Promise<DeletionItem[]> {
+  const at = items.findIndex(({ outcome, detail }) => outcome === "failed" && ACCOUNT_STAYS.test(detail ?? ""));
+  if (at < 0) return items;
+  const night = await leaveToTheNight(scope);
+  return items.map((item, index) => (index === at ? { ...item, detail: `${item.detail}${night}` } : item));
 }
 
 /**
@@ -790,7 +918,7 @@ export async function deletePerson(
   // What went before the transaction is gone for good, so "nothing was erased" is said only when it is true.
   const before: DeletionItem[] = [];
   let files: DeletionItem[] = [];
-  const stopped = (why: string): PersonDeletion => {
+  const stopped = (why: string, night = ""): PersonDeletion => {
     const wentWell = (items: DeletionItem[]) => items.filter((item) => item.outcome === "success" && item.itemCount !== 0);
     const [forgotten, gone] = [wentWell(files), wentWell(before)];
     const erased = [
@@ -807,7 +935,7 @@ export async function deletePerson(
         action: "delete_rows",
         itemCount: null,
         outcome: "failed",
-        detail: `${why}, ${erased.length === 0 ? "nothing was erased" : erased.join(", ")}`,
+        detail: `${why}, ${erased.length === 0 ? "nothing was erased" : erased.join(", ")}${night}`,
       },
     ]);
   };
@@ -825,7 +953,8 @@ export async function deletePerson(
   const until = Date.now() + BEFORE_THE_DELETION_MS;
   for (const step of [eraseWhatLiesOutside, settleManyFirst]) {
     before.push(...(await step(scope, until, veryMany)));
-    if (before.some((item) => item.outcome === "failed")) return result([...files, ...before]);
+    if (before.some((item) => item.outcome === "failed"))
+      return result([...files, ...(await withTheNight(before, scope))]);
   }
   if (await writesClosed(scope.organisationId)) return stopped(PAUSED);
 
@@ -835,7 +964,9 @@ export async function deletePerson(
     items = await db.$transaction(
       async (tx) => {
         const lines: DeletionItem[] = [];
-        marked = await markWhatGoes(tx, scope);
+        const sql = fromPrisma(tx);
+        const going = await markWhatGoes(sql, scope);
+        marked = going.marked;
         for (const entry of PERSON_PLAN) {
           if (entry.treatment === "not_personal") continue;
           const count = await PERSON_EXECUTORS[entry.id](tx, scope);
@@ -862,6 +993,7 @@ export async function deletePerson(
             });
           }
         }
+        await sayWhatWent(sql, marked, going.before);
         return lines;
       },
       // Prisma's default is 5 s; the platform allows 120 s.
@@ -871,10 +1003,11 @@ export async function deletePerson(
     console.error("[platform/delete-member] transaction failed:", error);
     // By its name: only then the message is made of codes.
     const account = error instanceof Error && error.name === "PrivateAccountError";
+    if (!account) return stopped("transaction rolled back");
+    const night = await leaveToTheNight(scope);
     return stopped(
-      account
-        ? `an outside account of the person can neither be erased nor handed over (${error.message}), transaction rolled back`
-        : "transaction rolled back",
+      `an outside account of the person can neither be erased nor handed over (${error.message}), transaction rolled back`,
+      night,
     );
   }
   items.unshift(...before);
