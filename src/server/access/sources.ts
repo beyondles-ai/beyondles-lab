@@ -13,6 +13,7 @@ import {
   type PendingSources,
 } from "@/lib/platform-client/core/access-list";
 import { callerOfPerson, organisationHasProduct } from "@/lib/platform/access";
+import { accessProducts } from "@/server/access/products";
 
 /** What the access routes and the outbox loop share: the same object in both (HOST-CONTRACT 9.1, 9.6). */
 
@@ -23,10 +24,16 @@ export function accessLog({ level, code, message, detail }: LogEntry): void {
 
 /**
  * Who asked for an entry that waits for a consent. While the writes of his
- * organisation are closed nobody can tell, so the entry keeps waiting. A Lab
- * whose things work with things of other products adds `products` here.
+ * organisation are closed nobody can tell, so the entry keeps waiting.
+ *
+ * `products`: the deletion of a person asks them who else can use what works
+ * with his private things (contract 18.1). Which ones: `products.ts` beside this.
  */
 export const pendingSources: PendingSources = {
+  // Read at every question. `undefined` without the platform door: nobody is asked, and what is used stays.
+  get products() {
+    return accessProducts();
+  },
   async callerOf(organisationId, userId) {
     if (await writesClosed(organisationId))
       throw new AccessUnavailableError("Writes are closed.");

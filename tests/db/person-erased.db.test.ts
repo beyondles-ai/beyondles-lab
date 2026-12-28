@@ -82,6 +82,18 @@ const asDeclared = {
   section: { ...types.note_section },
 };
 
+/** Who this Lab really asks. A test that plays the other products puts its own in that place. */
+const productsAsWired = Object.getOwnPropertyDescriptor(
+  pendingSources,
+  "products",
+) as PropertyDescriptor;
+const askInstead = (products: object) =>
+  Object.defineProperty(pendingSources, "products", {
+    configurable: true,
+    enumerable: true,
+    value: products,
+  });
+
 const DAY = 86_400_000;
 
 describe.skipIf(!url)("a person is erased", () => {
@@ -111,7 +123,7 @@ describe.skipIf(!url)("a person is erased", () => {
       for (const key of Object.keys(type!)) delete (type as never)[key];
       Object.assign(type!, declared);
     }
-    delete (pendingSources as { products?: unknown }).products;
+    Object.defineProperty(pendingSources, "products", productsAsWired);
     await client.query(`DELETE FROM brain_marks WHERE organisation_id = $1`, [
       org.id,
     ]);
@@ -377,21 +389,19 @@ describe.skipIf(!url)("a person is erased", () => {
       };
       const notes = [await used(alone), await used(others), await used(silent)];
       const asked: object[] = [];
-      Object.assign(pendingSources, {
-        products: {
-          thingsSummary: async (
-            product: string,
-            _org: string,
-            body: { usedBy: string[]; soleUserId: string },
-          ) => {
-            asked.push({ product, soleUserId: body.soleUserId });
-            return {
-              items: [
-                { usedBy: cap(alone), othersCanUse: false },
-                { usedBy: cap(others), othersCanUse: true },
-              ],
-            };
-          },
+      askInstead({
+        thingsSummary: async (
+          product: string,
+          _org: string,
+          body: { usedBy: string[]; soleUserId: string },
+        ) => {
+          asked.push({ product, soleUserId: body.soleUserId });
+          return {
+            items: [
+              { usedBy: cap(alone), othersCanUse: false },
+              { usedBy: cap(others), othersCanUse: true },
+            ],
+          };
         },
       });
       expect((await erase()).failures).toEqual([]);
@@ -1414,12 +1424,10 @@ describe.skipIf(!url)("a person is erased", () => {
   it("the writes close while the other product is asked: not done, every thing untouched", async () => {
     const [used, plain] = [await mine(), await mine()];
     await seedEntry(client, org, "note", used, `cap:${randomUUID()}`, "see");
-    Object.assign(pendingSources, {
-      products: {
-        thingsSummary: async () => {
-          await closeWrites(org.id, { wait: async () => undefined });
-          return { items: [] };
-        },
+    askInstead({
+      thingsSummary: async () => {
+        await closeWrites(org.id, { wait: async () => undefined });
+        return { items: [] };
       },
     });
     const answer = await erase();
