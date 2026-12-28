@@ -165,6 +165,14 @@ Routes that only read go on answering during the pause (`readsOnly` in
 source that left, so it waits like every other write. The guard sees that from
 the registry; nothing has to be set.
 
+**Two writes do not ask**, in every Lab the same (`PAUSE_EXCEPTIONS` in
+`src/lib/access/maintenance.ts`): the mirror row of the organisation
+(`ensureOrganisation`, `ensureOrganisationById` in `src/lib/rbac.ts`) and the
+last use of a key (`rememberUse` in `src/lib/api-auth.ts`). Both happen while a
+request is let in, also one that only reads, and the move compares neither.
+`tests/unit/pause-exceptions.test.ts` holds the list to these two. A Lab adds no
+third: whatever else writes, asks.
+
 **Jobs in the pause** (`src/lib/access/jobs-wait.ts`, frame file):
 
 - A sweep over all organisations puts `await openOrganisationsOnly()` into the

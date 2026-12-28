@@ -19,7 +19,40 @@ import { ServiceError } from "@/lib/service-errors";
  *
  * EVERY service function that writes calls `assertWritesOpen` first, before
  * it looks at the thing: the answer then says nothing about the thing.
+ * Two writes on the way in do not, see `PAUSE_EXCEPTIONS`.
  */
+
+/**
+ * What every request may write before anybody knows whether its writes are open,
+ * and why that does no harm. Exactly these two, the same in every Lab:
+ * `tests/unit/pause-exceptions.test.ts` holds the list and the code to it. A
+ * third one is no line here: it asks.
+ */
+export const PAUSE_EXCEPTIONS: readonly {
+  file: string;
+  functions: readonly string[];
+  /** The Prisma model and the only fields that are written. */
+  model: string;
+  fields: readonly string[];
+  reason: string;
+}[] = [
+  {
+    file: "src/lib/rbac.ts",
+    functions: ["ensureOrganisation", "ensureOrganisationById"],
+    model: "organisation",
+    fields: ["id", "slug", "name"],
+    reason:
+      "The mirror row of the organisation. It belongs to the Suite and is written again from there at the next sign-in; the move reads its id alone.",
+  },
+  {
+    file: "src/lib/api-auth.ts",
+    functions: ["rememberUse"],
+    model: "apiKey",
+    fields: ["lastUsedAt"],
+    reason:
+      "When a key was used last. A key that only reads works on in the pause; the move neither compares nor changes the date, and a restore only makes it older.",
+  },
+];
 
 /** How long a process may go on with what it read. */
 const CACHE_MS = 5_000;

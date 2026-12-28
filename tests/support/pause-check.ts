@@ -50,7 +50,13 @@ const GUARD = {
   name: "the guard",
   effect: "outward" as const,
   modules: ["src/lib/access/maintenance"],
-  harmless: ["closeWrites", "openWrites", "forgetMaintenance"],
+  harmless: [
+    "closeWrites",
+    "openWrites",
+    "forgetMaintenance",
+    // The list of the two writes that do not ask: naming it is no question.
+    "PAUSE_EXCEPTIONS",
+  ],
 };
 
 const has = (record: object | undefined, key: string): boolean =>

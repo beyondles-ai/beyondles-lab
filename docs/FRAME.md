@@ -800,7 +800,9 @@ the parity test fails the build when it is not.
   `src/server/pause-open-doors.ts`. The same test holds
   `src/server/access/routes.ts` to its guard: each set of the shared handlers
   passes `guarded`, and each proof, the transactions and the platform client their
-  wrappers from `src/server/access/maintenance.ts`.
+  wrappers from `src/server/access/maintenance.ts`. Only two writes never ask, and
+  no Lab adds a third (`PAUSE_EXCEPTIONS`, `tests/unit/pause-exceptions.test.ts`):
+  the mirror row of the organisation and the last use of a key.
   **Mail links in the pause** (contract 24z.20 d): the door of a stop link and
   of a confirm link stays open as ONE line of `PAUSE_OPEN_DOORS`. Its reason
   says that it writes only rows the move does not compare, and the move document
