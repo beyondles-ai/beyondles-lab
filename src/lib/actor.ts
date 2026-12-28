@@ -8,10 +8,12 @@ import { ALL_SCOPES, type GrantedScopes } from "@/lib/scopes";
  * the doors only build it.
  *
  *   ui         a person in the screen (Suite cookie; server action or page)
- *   api-key    a USER key of this Lab: acts as the person who created it
+ *   api-key    a USER key of this Lab, or a Beyondles key with a person: acts as that person
  *   on-behalf  another Beyondles product with a platform-signed token
- *              (a person, a private agent's owner, or nobody)
- *   worker     a WORKER key of this Lab: nobody behind it, organisation rows only
+ *              (a person, a private agent's owner, or nobody), or a Beyondles
+ *              key without a person, whichever header it came in
+ *   worker     a WORKER key of this Lab: nobody behind it, organisation rows only.
+ *              Never a Beyondles key (Dev #453): scheduled work opens for this word
  *
  * "No person" is decided HERE and nowhere else: `personUserId` is `null` for
  * a worker key and for a token without a person (organisation or collection
@@ -66,13 +68,15 @@ export function uiActor(ctx: {
   };
 }
 
+function machineDoorOf(key: ApiKeyContext): Door {
+  if (key.via === "on-behalf") return "on-behalf";
+  if (key.kind !== "worker") return "api-key";
+  // A Beyondles key outlives its person (contract 18.1): going on is not gaining.
+  return key.beyondlesKeyId === null ? "worker" : "on-behalf";
+}
+
 export function machineActor(key: ApiKeyContext): Actor {
-  const door: Door =
-    key.via === "on-behalf"
-      ? "on-behalf"
-      : key.kind === "worker"
-        ? "worker"
-        : "api-key";
+  const door = machineDoorOf(key);
   return {
     door,
     organisationId: key.organisationId,

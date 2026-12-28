@@ -24,7 +24,12 @@ export async function openMachineDoor(
   if (
     "trigger" in entry &&
     entry.trigger === "worker" &&
-    !(key.via === "api-key" && key.kind === "worker")
+    // A Beyondles key without a person looks like a worker key, but it is no key of this Lab.
+    !(
+      key.via === "api-key" &&
+      key.kind === "worker" &&
+      key.beyondlesKeyId === null
+    )
   ) {
     throw new ApiError(
       403,
