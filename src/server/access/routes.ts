@@ -2,6 +2,7 @@ import "server-only";
 
 import { resolveLocale } from "@/i18n/locale";
 import { withAccessTx } from "@/lib/access/executor";
+import { asksBeforeOutside } from "@/lib/access/jobs-wait";
 import {
   checkLabGroups,
   labGroupLabels,
@@ -18,6 +19,7 @@ import {
 } from "@/lib/platform-client/next/access-routes";
 import { requireEmergencyCaller, requireSessionCaller } from "@/lib/rbac";
 import {
+  assertStillOpen,
   callerMayWrite,
   guarded,
   serviceMayWrite,
@@ -35,11 +37,14 @@ import { accessLog, pendingSources } from "@/server/access/sources";
  * Built once at module scope, because the limits are counted in it.
  */
 const routes = createAccessRoutes({
-  registry: accessRegistry,
+  registry: asksBeforeOutside(accessRegistry),
   caller: callerMayWrite(requireSessionCaller),
   emergency: callerMayWrite(requireEmergencyCaller),
   userToken: async () => (await getAuthToken())?.trim() || null,
-  transaction: (work) => withAccessTx((sql) => work(sql)),
+  transaction: async (work) => {
+    await assertStillOpen();
+    return withAccessTx((sql) => work(sql));
+  },
   platform: accessPlatform(),
   // The neighbours (`products.ts`): a departure asks them who else can use what works with the
   // leaver's private things (contract 18.1), the dialog names them, a link can be proven by them.

@@ -8,6 +8,7 @@ import { accessRegistry } from "@/lib/access/registry";
 import { db } from "@/lib/db";
 import {
   AccessUnavailableError,
+  checkConsentLocally,
   type AudienceSources,
   type LogEntry,
   type PendingSources,
@@ -38,6 +39,16 @@ export const pendingSources: PendingSources = {
     if (await writesClosed(organisationId))
       throw new AccessUnavailableError("Writes are closed.");
     return callerOfPerson(organisationId, userId);
+  },
+  /**
+   * The package asks `callerOf` once per person and run, and one person may have
+   * asked for hundreds of entries. So every entry that works with things of this
+   * Lab asks again.
+   */
+  async checkConsentLocally(tx, question) {
+    if (await writesClosed(question.organisationId))
+      throw new AccessUnavailableError("Writes are closed.");
+    return checkConsentLocally(tx, accessRegistry, question);
   },
 };
 

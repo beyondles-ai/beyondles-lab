@@ -22,6 +22,8 @@ import type {
 interface Note {
   writes: boolean;
   closed: boolean;
+  /** Named by the proof, or by the body behind the platform's key. */
+  organisationId?: string;
 }
 const current = new AsyncLocalStorage<Note>();
 
@@ -61,11 +63,25 @@ export async function assertRouteMayWrite(
   organisationId: string,
 ): Promise<void> {
   const note = current.getStore();
-  if (!note?.writes || !(await writesClosed(organisationId))) return;
+  if (!note?.writes) return;
+  note.organisationId = organisationId;
+  if (!(await writesClosed(organisationId))) return;
   note.closed = true;
   throw new AccessUnavailableError(
     "Writes are closed while the organisation moves to the access lists.",
   );
+}
+
+/**
+ * Before every transaction of a WRITING request. Between the proof and the save
+ * the shared handlers ask the platform and other products, and a departure goes
+ * through many things one by one: that can take longer than the closing waits.
+ * What was committed before stays, and the answer is the same 503: whoever asks
+ * again finds it done. A request that reads is not asked.
+ */
+export async function assertStillOpen(): Promise<void> {
+  const organisationId = current.getStore()?.organisationId;
+  if (organisationId !== undefined) await assertRouteMayWrite(organisationId);
 }
 
 type Asked<A extends unknown[], T> = (...input: A) => Promise<T | null>;
@@ -139,8 +155,10 @@ export function guarded(
           (await bodyNamesOrganisation(request))
         ) {
           const organisationId = await organisationOf(request);
-          if (organisationId !== null && (await writesClosed(organisationId)))
-            return maintenance();
+          if (organisationId !== null) {
+            if (await writesClosed(organisationId)) return maintenance();
+            note.organisationId = organisationId;
+          }
         }
         const response = await handlers[method](request, context);
         return note.closed ? maintenance() : response;
