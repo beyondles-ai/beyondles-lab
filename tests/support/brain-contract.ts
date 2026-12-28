@@ -26,7 +26,8 @@
  * inside a `describe` that needs one.
  */
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 
 import { format, resolveConfig } from "prettier";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -421,6 +422,7 @@ export function defineBrainContract(options: BrainContractOptions): void {
             written: `written by the real builder of ${LAB_KEY} at ${commit}`,
             ...rest,
           };
+          mkdirSync(dirname(path), { recursive: true });
           writeFileSync(path, await canonicalText(file, path));
           return;
         }
