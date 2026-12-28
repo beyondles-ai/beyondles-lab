@@ -55,7 +55,7 @@ function refusedByClient(url: string): boolean {
   try {
     createConnectionsClient({
       baseUrl: url,
-      tokens: { getToken: none, forget: none },
+      tokens: { getToken: none, forget: none, clear: none },
     });
     return false;
   } catch {
@@ -74,10 +74,7 @@ export function connectionsAddressProblem(
   if (refusedByClient(url))
     return "it has to be an https address (plain http only to this computer), without a user, a query or a fragment.";
   const host = new URL(url).hostname.toLowerCase().replace(/\.$/, "");
-  if (
-    environment === "staging" &&
-    PRODUCTION_CONNECTIONS_HOSTS.includes(host)
-  )
+  if (environment === "staging" && PRODUCTION_CONNECTIONS_HOSTS.includes(host))
     return "it is the production Connections; a staging Lab talks to staging only.";
   if (environment === "production" && STAGING_HOST.test(host))
     return "it is a staging address; a production Lab talks to production only.";

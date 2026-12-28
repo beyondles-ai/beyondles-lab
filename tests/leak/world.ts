@@ -444,14 +444,7 @@ export function labWorld(url: string, machines: "rest" | "mcp"): LabWorld {
       for (const { id, organisationId, scopes, kind, by } of keys) {
         await client.query(
           `INSERT INTO api_keys (id, name, "keyHash", "organisationId", "createdByUserId", kind, scopes) VALUES ($1, 'leak', $2, $3, $4, $5::"ApiKeyKind", $6)`,
-          [
-            id,
-            hashApiKey(plainKey(id)),
-            organisationId,
-            by,
-            kind,
-            scopes,
-          ],
+          [id, hashApiKey(plainKey(id)), organisationId, by, kind, scopes],
         );
       }
       played = playPlatform(cast, route);

@@ -105,7 +105,9 @@ describe("the client for Connections", () => {
   });
 
   it("a refused address gives no client, and says so once without repeating it", () => {
-    const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const warned = vi
+      .spyOn(console, "warn")
+      .mockImplementation(() => undefined);
     const env = {
       ...ENV,
       CONNECTIONS_URL: "http://user:secret@connections.test",

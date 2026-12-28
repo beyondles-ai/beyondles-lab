@@ -163,9 +163,9 @@ describe("the leak suite carries every scope of the key form", () => {
       ),
     ).toEqual(["leakActors"]);
     // A list of the same name from anywhere else is no list of the form.
-    expect(
-      without(`defineLeakSuite({ keyScopes: KEY_SCOPES });`, ""),
-    ).toEqual(["defineLeakSuite"]);
+    expect(without(`defineLeakSuite({ keyScopes: KEY_SCOPES });`, "")).toEqual([
+      "defineLeakSuite",
+    ]);
 
     expect(
       without(
