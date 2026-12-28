@@ -549,6 +549,8 @@ describe.skipIf(!url)("a Lab with groups of its own", () => {
           keyHash: hashApiKey(plain),
           kind: "WORKER",
           scopes: ["read", "write"],
+          // A key that names nobody is a stop of its own in every departure below.
+          createdByUserId: admin,
         },
       });
       const call = async (method: "GET" | "PATCH", noteId: string) =>

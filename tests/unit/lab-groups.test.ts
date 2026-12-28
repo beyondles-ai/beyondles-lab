@@ -101,10 +101,11 @@ describe("the template has no groups of its own", () => {
       own.personHadAccess,
       audienceSources.membersOf,
       accessOutboxInput().notices?.membersOf,
-      accessService.leaving,
       accessService.personHadAccess,
     ])
       expect(given).toBeUndefined();
+    // The one step the frame adds itself: it counts keys that name nobody, and does nothing else.
+    expect(Object.keys(accessService.leaving ?? {})).toEqual(["inventory"]);
     const { companyKeyCaller } = await load();
     expect(companyKeyCaller(KEY)).toEqual(keyPrincipals(KEY));
   });
