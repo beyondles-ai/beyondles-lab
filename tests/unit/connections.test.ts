@@ -167,6 +167,22 @@ describe("the address of Connections", () => {
     ).toBeNull();
   });
 
+  it("a staging Lab refuses every address of Beyondles that does not say staging, also one nobody listed", () => {
+    for (const url of [
+      "https://apilab.beyondles.com",
+      "https://connections.beyondles.com",
+      "https://connections-new.beyondles.ai",
+      "https://beyondles.ai",
+    ])
+      expect(connectionsAddressProblem(url, "staging"), url).toMatch(
+        /production/,
+      );
+    // Not an address of Beyondles, only one that looks like it.
+    expect(
+      connectionsAddressProblem("https://notbeyondles.ai", "staging"),
+    ).toBeNull();
+  });
+
   it("a production Lab refuses a staging address", () => {
     for (const url of [
       "https://apilab-staging.beyondles.ai",
