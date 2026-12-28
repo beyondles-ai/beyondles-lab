@@ -50,6 +50,18 @@ export interface BrainFollower {
    * the row is gone already.
    */
   addressesOf(sql: SqlExecutor, ref: ThingRef): Promise<string[]>;
+  /**
+   * Starts of addresses nobody can list any more: everything under them is
+   * deleted. `target` is the place of now, `null` = nowhere, so a Lab whose
+   * texts cannot be written again answers `[]` while the place is still right.
+   * A start has at least 3 characters, ends with `#`, `:` or `/` and holds the
+   * id of THIS thing as a whole part between two of these (or the beginning).
+   * Anything else is refused. Asked at work time and stored nowhere.
+   */
+  prefixesOf?(
+    sql: SqlExecutor,
+    thing: { ref: ThingRef; target: MemoryObject | null },
+  ): Promise<string[]>;
   /** What is worth knowing now. `[]` = only forget. Left out = this Lab writes nothing. */
   entriesOf?(sql: SqlExecutor, thing: OpenedForBrain): Promise<BrainEntry[]>;
   /**
@@ -163,15 +175,53 @@ async function insideOf(sql: SqlExecutor, ref: ThingRef, followers: Followers) {
   return inside;
 }
 
+const SEPARATORS = ":#/";
+const MIN_PREFIX = 3;
+
+/** A start of addresses that cannot reach a neighbour: `note:1:` never `note:10:`, and never `note:`. */
+function isOwnPrefix(prefix: string, id: string): boolean {
+  const separates = (sign: string | undefined) =>
+    sign !== undefined && SEPARATORS.includes(sign);
+  if (id === "" || prefix.length < MIN_PREFIX || !separates(prefix.at(-1)))
+    return false;
+  for (let at = prefix.indexOf(id); at >= 0; at = prefix.indexOf(id, at + 1))
+    if (
+      (at === 0 || separates(prefix[at - 1])) &&
+      separates(prefix[at + id.length])
+    )
+      return true;
+  return false;
+}
+
+export interface ThingPrefixes {
+  /** Only those that may be sent: a caller can never pass on one that reaches further. */
+  prefixes: string[];
+  /** The first one that was refused. Then nothing of this thing may count as forgotten. */
+  badPrefix: string | null;
+}
+
+/** What the follower names for a thing right now, each start checked. */
+export async function prefixesOfThing(
+  sql: SqlExecutor,
+  follower: BrainFollower | undefined,
+  thing: { ref: ThingRef; target: MemoryObject | null },
+): Promise<ThingPrefixes> {
+  const named = [...new Set(await follower?.prefixesOf?.(sql, thing))];
+  return {
+    prefixes: named.filter((one) => isOwnPrefix(one, thing.ref.id)),
+    badPrefix: named.find((one) => !isOwnPrefix(one, thing.ref.id)) ?? null,
+  };
+}
+
 /**
- * A thing, what lies inside it, and everything its followers name with it, each
- * with its addresses, read while the rows still exist.
+ * A thing, what lies inside it, and everything its followers name with it,
+ * always in one order, so two changes at once never wait for each other in a circle.
  */
-export async function withAddresses(
+async function linkedTo(
   sql: SqlExecutor,
   followers: Followers,
   ref: ThingRef,
-): Promise<{ ref: ThingRef; addresses: string[] }[]> {
+): Promise<{ ref: ThingRef; follower: BrainFollower }[]> {
   const { organisationId } = ref;
   const found = new Map<string, ThingRef>([[keyOf(ref), ref]]);
   // A Map hands out what is added while it is walked, so parts of parts come too.
@@ -183,16 +233,34 @@ export async function withAddresses(
       const more = { type, id, organisationId };
       if (!found.has(keyOf(more))) found.set(keyOf(more), more);
     }
-  const all: { ref: ThingRef; addresses: string[] }[] = [];
-  // Always in one order, so two changes at once never wait for each other in a circle.
-  for (const [, one] of [...found].sort(([a], [b]) => (a < b ? -1 : 1))) {
-    const follower = followers[one.type];
-    if (follower === undefined)
-      throw new Error(
-        `The type ${one.type} has no follower in src/lib/access/hooks.ts.`,
-      );
-    all.push({ ref: one, addresses: await follower.addressesOf(sql, one) });
-  }
+  return [...found]
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([, one]) => {
+      const follower = followers[one.type];
+      if (follower === undefined)
+        throw new Error(
+          `The type ${one.type} has no follower in src/lib/access/hooks.ts.`,
+        );
+      return { ref: one, follower };
+    });
+}
+
+/**
+ * The same, each with its addresses and the starts of addresses, read while the
+ * rows still exist. For a deletion: the starts are asked for a place of nowhere.
+ */
+export async function withAddresses(
+  sql: SqlExecutor,
+  followers: Followers,
+  ref: ThingRef,
+): Promise<({ ref: ThingRef; addresses: string[] } & ThingPrefixes)[]> {
+  const all: ({ ref: ThingRef; addresses: string[] } & ThingPrefixes)[] = [];
+  for (const { ref: one, follower } of await linkedTo(sql, followers, ref))
+    all.push({
+      ref: one,
+      addresses: await follower.addressesOf(sql, one),
+      ...(await prefixesOfThing(sql, follower, { ref: one, target: null })),
+    });
   return all;
 }
 
@@ -203,20 +271,75 @@ export async function markThing(
   ref: ThingRef,
   options: MarkOptions = {},
 ): Promise<ThingRef[]> {
-  const all = await withAddresses(sql, followers, ref);
-  for (const { ref: one, addresses } of all)
-    await markForBrain(sql, one, addresses, options);
+  const all = await linkedTo(sql, followers, ref);
+  for (const { ref: one, follower } of all)
+    await markForBrain(sql, one, await follower.addressesOf(sql, one), options);
   return all.map((one) => one.ref);
+}
+
+export interface MarkState {
+  state: "waiting" | "parked";
+  /** Why it is parked. */
+  code: string | null;
+  /**
+   * How far a circle that got smaller is: `taken_away` = show the thing as not
+   * in The Brain, `readers_pending` = narrowed, a new reader is not confirmed yet.
+   */
+  narrow: "taken_away" | "readers_pending" | null;
+}
+
+/**
+ * What is still open for things of one type, by id. ONLY for ids the caller has
+ * loaded for this person already: it asks no right. A thing that is not in the
+ * map has nothing waiting. That never means "it is stored", and an unknown id or
+ * one of another organisation looks the same.
+ */
+export async function brainMarkStates(
+  sql: SqlExecutor,
+  organisationId: string,
+  type: AccessType,
+  ids: readonly string[],
+): Promise<ReadonlyMap<string, MarkState>> {
+  if (ids.length === 0) return new Map();
+  const rows = await sql.query<{
+    id: string;
+    code: string | null;
+    narrow: MarkState["narrow"];
+  }>(
+    `SELECT object_id AS id, parked_reason AS code, narrow_state AS narrow FROM brain_marks
+      WHERE organisation_id = lower($1) AND object_type = $2 AND object_id = ANY($3::text[])
+        AND ${MARKS_OF_THINGS}`,
+    [organisationId, type, [...ids]],
+  );
+  return new Map(
+    rows.map(({ id, code, narrow }) => [
+      id,
+      { state: code === null ? "waiting" : "parked", code, narrow },
+    ]),
+  );
 }
 
 /** As long as this the person who clicked waits for The Brain. The rest is for the night. */
 export const CLICK_WAITS_MS = 10_000;
 
+export interface WaitOptions {
+  /** Shorter than `CLICK_WAITS_MS` for a door with less time. 0 = the night takes it. */
+  waitMs?: number;
+}
+
+/** Only downwards, and never below 0. Anything that is no number is left out. */
+const waitOf = (waitMs: number | undefined): number =>
+  waitMs === undefined || Number.isNaN(waitMs)
+    ? CLICK_WAITS_MS
+    : Math.min(Math.max(waitMs, 0), CLICK_WAITS_MS);
+
 /** One run for the organisation, for `afterCommit`. It answers in time, however slow The Brain is. */
 export async function followSoon(
   organisationId: string,
-  options: { deciders?: Deciders } = {},
+  options: WaitOptions & { deciders?: Deciders } = {},
 ): Promise<void> {
+  const wait = waitOf(options.waitMs);
+  if (wait === 0) return;
   const { followMarks } = await import("@/lib/access/brain-follow");
   const time = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -236,7 +359,7 @@ export async function followSoon(
       timer = setTimeout(() => {
         time.abort();
         resolve();
-      }, CLICK_WAITS_MS);
+      }, wait);
     }),
   ]);
   clearTimeout(timer);
@@ -251,7 +374,10 @@ export async function followSoon(
  * The mark stands with the change, also where nothing waits for the commit (a
  * script, the erasure of a person): then the night takes it.
  */
-export function brainHooks(followers: Followers): ThingHooks {
+export function brainHooks(
+  followers: Followers,
+  options: WaitOptions = {},
+): ThingHooks {
   // One map for each transaction: the step after the commit is one for all its changes.
   const decided = new WeakMap<SqlExecutor, Map<string, string>>();
   const follow = async (
@@ -270,7 +396,7 @@ export function brainHooks(followers: Followers): ThingHooks {
     if (userId !== null)
       for (const one of marked) deciders.set(keyOf(one), userId);
     afterCommit(sql, `brain:${ref.organisationId}`, () =>
-      followSoon(ref.organisationId, { deciders }),
+      followSoon(ref.organisationId, { deciders, waitMs: options.waitMs }),
     );
   };
   const changed = (sql: SqlExecutor, ref: ThingRef) => follow(sql, ref);

@@ -7,10 +7,12 @@ import {
   followSoon,
   keyOf,
   markForBrain,
+  prefixesOfThing,
   type BrainEntry,
   type BrainFollower,
   type Deciders,
   type MarkReason,
+  type ThingPrefixes,
 } from "@/lib/access/brain-marks";
 import { brainTargetOf, brainTargetOfAll } from "@/lib/access/brain-target";
 import { withAccessTx } from "@/lib/access/executor";
@@ -542,23 +544,27 @@ function notErased(
     : new Failure("forget", "KEPT", PARKED_FOR_MS, true, address);
 }
 
+/** One address, or everything under a start of addresses. */
+type Gone = { sourceRef: string } | { sourceRefPrefix: string };
+
 /** A deletion: it names its reason and ends only with an answer. */
 async function erase(
   client: BrainClient,
   mark: Mark,
-  sourceRef: string,
+  what: Gone,
   why: ForgetWhy,
 ): Promise<Failure | null> {
+  const address = "sourceRef" in what ? what.sourceRef : what.sourceRefPrefix;
   try {
     const result = await inTime(
       client.forget(
         { organisationId: mark.ref.organisationId },
-        { sourceRef, ...why },
+        { ...what, ...why },
       ),
     );
-    return notErased(result, why, sourceRef);
+    return notErased(result, why, address);
   } catch (error) {
-    throw failureOf("forget", error, mark, sourceRef);
+    throw failureOf("forget", error, mark, address);
   }
 }
 
@@ -665,6 +671,21 @@ async function whatToWrite(
   });
 }
 
+/** The starts of addresses the follower names for the place of now. Asked again in every round. */
+async function prefixesNow(
+  mark: Mark,
+  follower: BrainFollower | undefined,
+): Promise<ThingPrefixes> {
+  if (follower?.prefixesOf === undefined)
+    return { prefixes: [], badPrefix: null };
+  return withAccessTx(async (sql) =>
+    prefixesOfThing(sql, follower, {
+      ref: mark.ref,
+      target: await targetOf(sql, mark.ref, follower),
+    }),
+  );
+}
+
 async function workOn(
   marks: Marks,
   mark: Mark,
@@ -708,14 +729,32 @@ async function workOn(
         entry,
       ]);
 
-  const gone = [...new Set([...mark.sourceRefs, ...today])].filter(
-    (sourceRef) => !byAddress.has(sourceRef),
-  );
+  const starts = await prefixesNow(mark, follower).catch((error: unknown) => {
+    unread ??= failureOf("read", error, mark, null);
+    return null;
+  });
+  // Before the first request: a start that reaches further than the thing would delete a neighbour.
+  if (starts !== null && starts.badPrefix !== null)
+    throw new Failure(
+      "forget",
+      "BAD_PREFIX",
+      PARKED_FOR_MS,
+      true,
+      starts.badPrefix || null,
+    );
+
+  // The starts go first, so nothing that is written again is taken away after it.
+  const gone: Gone[] = [
+    ...(starts?.prefixes ?? []).map((sourceRefPrefix) => ({ sourceRefPrefix })),
+    ...[...new Set([...mark.sourceRefs, ...today])]
+      .filter((sourceRef) => !byAddress.has(sourceRef))
+      .map((sourceRef) => ({ sourceRef })),
+  ];
   const why = await whyForget(mark, deciders);
   let kept: Failure | null = null;
-  for (const sourceRef of gone) {
+  for (const what of gone) {
     await holds();
-    const open = await erase(client, mark, sourceRef, why);
+    const open = await erase(client, mark, what, why);
     kept ??= open;
   }
   // A kept entry holds every later write of this thing, also the narrowing one.
@@ -732,7 +771,7 @@ async function workOn(
   for (const [sourceRef, [first, ...more]] of byAddress) {
     await narrow(door, mark, first, now.object, async () => {
       await holds();
-      const open = await erase(client, mark, sourceRef, why);
+      const open = await erase(client, mark, { sourceRef }, why);
       if (open !== null) throw open;
     });
     for (const entry of more) await write(door, mark, entry, now.object, false);
