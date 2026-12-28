@@ -21,6 +21,7 @@ import { requireEmergencyCaller, requireSessionCaller } from "@/lib/rbac";
 import {
   callerMayWrite,
   guarded,
+  outsideRequest,
   platformMayWrite,
   routeTransaction,
   serviceMayWrite,
@@ -53,7 +54,7 @@ const routes = createAccessRoutes({
   labGroupLabels,
   checkLabGroups,
   labGroups,
-  onChanged: accessChanged,
+  onChanged: outsideRequest(accessChanged),
   service: serviceMayWrite(accessService),
   language: () => resolveLocale(),
   log: accessLog,

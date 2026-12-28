@@ -145,6 +145,16 @@ export async function assertMayTell(organisationId: string): Promise<void> {
 }
 
 /**
+ * Work a request only starts, for example the deliverer (`onChanged`). It runs
+ * on after the answer and for everybody, so it must not carry the note: it would
+ * take what this request may still tell for its own, and a refusal of its own
+ * would turn the answer of a save that stands into a 503.
+ */
+export function outsideRequest(start: () => void): () => void {
+  return () => current.exit(start);
+}
+
+/**
  * The platform's client for the access routes. Making a request and holding one
  * for its answer are writes there, after questions that may take long. Closing
  * one (`decideRequest`) does not ask: its answer is saved here by then.

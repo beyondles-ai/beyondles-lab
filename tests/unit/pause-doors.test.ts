@@ -134,6 +134,11 @@ describe("the access routes, whose handlers come from the shared package", () =>
       "transaction: routeTransaction(",
       "transaction: ((one) => one)(",
     ],
+    [
+      "onChanged",
+      "onChanged: outsideRequest(accessChanged)",
+      "onChanged: accessChanged",
+    ],
   ])("what does not ask is found: %s", (name, whole, bare) => {
     expect(changed((text) => text.replace(whole, bare))).toEqual([
       expect.stringContaining(`"${name}"`),

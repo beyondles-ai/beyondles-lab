@@ -219,8 +219,10 @@ const ROUTE_GUARD = "src/server/access/maintenance";
 /**
  * What the shared handlers are given, and the wrapper that asks: a proof about the
  * organisation it names, the transactions and the platform right before a write.
+ * `onChanged` starts the deliverer, which has to ask for itself.
  */
 const WRAPPED: Readonly<Record<string, string>> = {
+  onChanged: "outsideRequest",
   caller: "callerMayWrite",
   emergency: "callerMayWrite",
   service: "serviceMayWrite",

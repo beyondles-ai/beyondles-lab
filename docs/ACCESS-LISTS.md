@@ -197,7 +197,9 @@ third: whatever else writes, asks.
   product what a save has just changed, and the 201 for a request that already
   stands on the platform (only its line in the protocol is missing then).
 - The products client asks for the deliverer too: an entry that waits for a
-  consent tells no other product anything while the writes are closed.
+  consent tells no other product anything while the writes are closed. A save
+  only starts the deliverer: `onChanged` passes `outsideRequest`, or the
+  deliverer would take what that request may still tell for its own.
 - `putBack` must use a key the running job does not block: never the pg-boss
   policy `exclusive`, never `singletonSeconds`. Else the job is lost.
 - A job that sends a mail or pays for a call commits "is being sent" BEFORE the

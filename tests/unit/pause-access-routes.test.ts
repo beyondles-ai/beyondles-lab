@@ -27,6 +27,7 @@ import {
   assertStillOpen,
   callerMayWrite,
   guarded,
+  outsideRequest,
   platformMayWrite,
   routeTransaction,
 } from "@/server/access/maintenance";
@@ -202,6 +203,34 @@ describe("right before a write of a request", () => {
     });
     expect(told).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["right after the save", [SAVE]],
+    ["when the request itself may still tell what it saved", [SAVE, SELECT]],
+  ])(
+    "the deliverer a request starts asks for itself, %s: nobody is told, and the save keeps its answer",
+    async (_when, before) => {
+      const { transaction, send } = during();
+      const delivered: Promise<string>[] = [];
+      const onChanged = outsideRequest(() => {
+        delivered.push(
+          assertMayTell(ORG).then(
+            () => "told",
+            (error: Error) => error.name,
+          ),
+        );
+      });
+      const answer = await send(async () => {
+        for (const text of before)
+          await transaction((sql) => sql.query(text, []));
+        h.closed.add(ORG);
+        onChanged();
+        await Promise.all(delivered);
+      });
+      expect(await Promise.all(delivered)).toEqual(["AccessUnavailableError"]);
+      expect(answer.status).toBe(201);
+    },
+  );
 
   it("outside of a request it asks as well, as for the entries that wait", async () => {
     await expect(assertMayTell(ORG)).resolves.toBeUndefined();
