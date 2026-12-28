@@ -116,21 +116,36 @@ describe("the template", () => {
 });
 
 /**
- * `tests/access-migration/open-writes.ts` belongs to the Lab, so nothing but this
- * holds it: with a type that writes, the marks come before the writes open, and
- * the map is asked where the old code wrote.
+ * `tests/access-migration/open-writes.ts` and `run.ts` belong to the Lab, so
+ * nothing but this holds them: with a type that writes, the marks come before the
+ * writes open, the map is asked where the old code wrote, and the command hands
+ * in the function that starts the follower after the opening.
  */
-function openingProblems(followers: Followers, source: string): string[] {
+function openingProblems(
+  followers: Followers,
+  source: string,
+  command: string,
+): string[] {
   if (!Object.values(followers).some((one) => one.entriesOf !== undefined))
     return [];
   const text = withoutComments(source);
   const marks = text.search(/\bmarkAfterMove\s*\(/);
   const opens = text.search(/\bmaintenance\s*\.\s*open\s*\(/);
-  return marks !== -1 && marks < opens && /\bbrainMapProblem\s*\(/.test(text)
-    ? []
-    : [
-        "a type writes into The Brain, but open-writes does not mark what the old code wrote",
-      ];
+  const problems =
+    marks !== -1 && marks < opens && /\bbrainMapProblem\s*\(/.test(text)
+      ? []
+      : [
+          "a type writes into The Brain, but open-writes does not mark what the old code wrote",
+        ];
+  if (
+    !/\brunWithOpening\s*\([^;]*\bstartFollower,?\s*\);/.test(
+      withoutComments(command),
+    )
+  )
+    problems.push(
+      "a type writes into The Brain, but run.ts does not start the follower after the opening",
+    );
+  return problems;
 }
 
 /**
@@ -376,12 +391,13 @@ describe("the access checks", () => {
 
   it("a Lab that writes into The Brain marks what its old code wrote before the writes open", () => {
     const opening = files.read("tests/access-migration/open-writes.ts");
-    expect(openingProblems(brainFollowers, opening)).toEqual([]);
+    const command = files.read("tests/access-migration/run.ts");
+    expect(openingProblems(brainFollowers, opening, command)).toEqual([]);
 
     const writes: Followers = {
       note: { addressesOf: async () => [], entriesOf: async () => [] },
     };
-    expect(openingProblems(writes, opening)).toEqual([]);
+    expect(openingProblems(writes, opening, command)).toEqual([]);
     const red = [expect.stringContaining("does not mark")];
     for (const [call, instead] of [
       ["await markAfterMove(config, org)", "{ ok: true, says: '' }"],
@@ -390,8 +406,8 @@ describe("the access checks", () => {
     ]) {
       const without = opening.replace(call, () => instead);
       expect(without).not.toBe(opening);
-      expect(openingProblems(writes, without)).toEqual(red);
-      expect(openingProblems({}, without)).toEqual([]);
+      expect(openingProblems(writes, without, command)).toEqual(red);
+      expect(openingProblems({}, without, command)).toEqual([]);
     }
     const tooLate = opening
       .replace("await config.maintenance.open(org);", "")
@@ -399,7 +415,20 @@ describe("the access checks", () => {
         "const brain = await",
         () => "await config.maintenance.open(org);\n  const brain = await",
       );
-    expect(openingProblems(writes, tooLate)).toEqual(red);
+    expect(openingProblems(writes, tooLate, command)).toEqual(red);
+
+    // Without the fifth argument the old text stays readable until the night.
+    for (const instead of ["", "// startFollower\n"]) {
+      const silent = command.replace(
+        /startFollower,(\s*)\);/,
+        (_all, space: string) => `${instead}${space});`,
+      );
+      expect(silent).not.toBe(command);
+      expect(openingProblems(writes, opening, silent)).toEqual([
+        expect.stringContaining("does not start the follower"),
+      ]);
+      expect(openingProblems({}, opening, silent)).toEqual([]);
+    }
   });
 });
 
