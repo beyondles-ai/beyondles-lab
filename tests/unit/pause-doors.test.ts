@@ -128,7 +128,13 @@ describe("the access routes, whose handlers come from the shared package", () =>
       "requireEmergencyCaller",
     ],
     ["service", "serviceMayWrite(accessService)", "accessService"],
-  ])("a proof that does not ask is found: %s", (name, whole, bare) => {
+    ["platform", "platformMayWrite(accessPlatform())", "accessPlatform()"],
+    [
+      "transaction",
+      "transaction: routeTransaction(",
+      "transaction: ((one) => one)(",
+    ],
+  ])("what does not ask is found: %s", (name, whole, bare) => {
     expect(changed((text) => text.replace(whole, bare))).toEqual([
       expect.stringContaining(`"${name}"`),
     ]);

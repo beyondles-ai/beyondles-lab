@@ -19,9 +19,10 @@ import {
 } from "@/lib/platform-client/next/access-routes";
 import { requireEmergencyCaller, requireSessionCaller } from "@/lib/rbac";
 import {
-  assertStillOpen,
   callerMayWrite,
   guarded,
+  platformMayWrite,
+  routeTransaction,
   serviceMayWrite,
 } from "@/server/access/maintenance";
 import { accessProducts } from "@/server/access/products";
@@ -41,11 +42,8 @@ const routes = createAccessRoutes({
   caller: callerMayWrite(requireSessionCaller),
   emergency: callerMayWrite(requireEmergencyCaller),
   userToken: async () => (await getAuthToken())?.trim() || null,
-  transaction: async (work) => {
-    await assertStillOpen();
-    return withAccessTx((sql) => work(sql));
-  },
-  platform: accessPlatform(),
+  transaction: routeTransaction((work) => withAccessTx((sql) => work(sql))),
+  platform: platformMayWrite(accessPlatform()),
   // The neighbours (`products.ts`): a departure asks them who else can use what works with the
   // leaver's private things (contract 18.1), the dialog names them, a link can be proven by them.
   products: accessProducts(),

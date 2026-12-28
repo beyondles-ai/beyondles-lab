@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const h = vi.hoisted(() => ({
+  closed: new Set<string>(),
+  /** What happens while the platform makes a token. */
+  onToken: (): unknown => undefined,
+}));
+vi.mock("@/lib/access/maintenance", () => ({
+  writesClosed: async (id: string) => h.closed.has(id),
+}));
+
 import { AccessUnavailableError } from "@/lib/platform-client/core/access-list";
 import {
   accessProducts,
@@ -35,6 +44,8 @@ const callsTo = (url: string) => calls.filter((call) => call.url === url);
 const headersOf = (call: Call | undefined) => new Headers(call?.init.headers);
 
 beforeEach(() => {
+  h.closed.clear();
+  h.onToken = () => undefined;
   calls = [];
   registry = () => products({ key: "horaizon", baseUrl: HORAIZON });
   vi.stubEnv("PLATFORM_API_URL", PLATFORM);
@@ -49,11 +60,14 @@ beforeEach(() => {
           : null;
       calls.push({ url, init, body });
       if (url === REGISTRY) return registry();
-      if (url === TOKEN)
+      if (url === TOKEN) {
+        h.onToken();
         return good({
           token: `token-for-${String(body?.organisationId)}`,
           expiresAt: new Date(Date.now() + 300_000).toISOString(),
         });
+      }
+      if (url.endsWith("/consents/register")) return good({ items: [] });
       if (url === SUMMARY)
         return good({
           items: [
@@ -155,6 +169,34 @@ describe("the other products", () => {
       expect(calls.map(({ url }) => url)).toEqual([REGISTRY]);
     },
   );
+
+  describe("telling another product who is on a list", () => {
+    const REGISTER = `${HORAIZON}/api/platform/access/consents/register`;
+    const tell = () =>
+      accessProducts()!.registerConsents("horaizon", ORG, PERSON, {
+        usedBy: CAP,
+        usedByLabel: null,
+        circle: [`user:${PERSON}`],
+        items: [],
+      } as never);
+
+    it("open: it is told", async () => {
+      await expect(tell()).resolves.toEqual({
+        ok: true,
+        answer: { items: [] },
+      });
+      expect(callsTo(REGISTER)).toHaveLength(1);
+    });
+
+    it("the writes close while the token is fetched: nothing is sent, and it counts as no answer", async () => {
+      h.onToken = () => h.closed.add(ORG);
+      await expect(tell()).rejects.toBeInstanceOf(AccessUnavailableError);
+      expect(callsTo(TOKEN)).toHaveLength(1);
+      expect(callsTo(REGISTER)).toEqual([]);
+      // Asking a question goes on: it stores nothing there.
+      await expect(ask()).resolves.toBeDefined();
+    });
+  });
 
   it("a registry that did not answer is asked again at the next question", async () => {
     registry = () => new Response("", { status: 502 });

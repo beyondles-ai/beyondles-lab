@@ -210,11 +210,16 @@ function guardedAmong(
 /* ----------------------------------------------------------- the access routes */
 
 const ROUTE_GUARD = "src/server/access/maintenance";
-/** What the shared handlers ask for a proof, and the wrapper that asks about the organisation it names. */
-const PROOFS: Readonly<Record<string, string>> = {
+/**
+ * What the shared handlers are given, and the wrapper that asks: a proof about the
+ * organisation it names, the transactions and the platform right before a write.
+ */
+const WRAPPED: Readonly<Record<string, string>> = {
   caller: "callerMayWrite",
   emergency: "callerMayWrite",
   service: "serviceMayWrite",
+  transaction: "routeTransaction",
+  platform: "platformMayWrite",
 };
 
 /** The names a file imports from the guard of the access routes. */
@@ -244,9 +249,10 @@ function fromRouteGuard(file: string, source: ts.SourceFile): Set<string> {
 
 /**
  * The shared handlers of the access routes write, and know nothing of the pause.
- * Each set they come in has to pass `guarded`, and each proof its wrapper, or
- * lists change while the organisation moves. The reader above cannot see it: the
- * three sets lie in one object, and one that asks makes the whole file look good.
+ * Each set they come in has to pass `guarded`, and what they are given its
+ * wrapper (`WRAPPED`), or lists change while the organisation moves. The reader
+ * above cannot see it: the three sets lie in one object, and one that asks makes
+ * the whole file look good.
  */
 function accessRouteGuardProblems(
   file: string,
@@ -281,15 +287,15 @@ function accessRouteGuardProblems(
         config !== undefined && ts.isObjectLiteralExpression(config)
           ? config.properties
           : [];
-      for (const [name, wrapper] of Object.entries(PROOFS)) {
-        const proof = given.find((one) => one.name?.getText(source) === name);
+      for (const [name, wrapper] of Object.entries(WRAPPED)) {
+        const member = given.find((one) => one.name?.getText(source) === name);
         const value =
-          proof !== undefined && ts.isPropertyAssignment(proof)
-            ? proof.initializer
+          member !== undefined && ts.isPropertyAssignment(member)
+            ? member.initializer
             : undefined;
         if (!wrappedBy(value, wrapper))
           problems.push(
-            `${file}: the proof "${name}" of the access routes does not pass ${wrapper} of ${ROUTE_GUARD}.ts`,
+            `${file}: "${name}" of the access routes does not pass ${wrapper} of ${ROUTE_GUARD}.ts`,
           );
       }
     }

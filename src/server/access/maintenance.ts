@@ -5,7 +5,10 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { writesClosed } from "@/lib/access/maintenance";
 import {
   AccessUnavailableError,
+  type AccessPlatformClient,
   type Caller,
+  type RunInTransaction,
+  type SqlExecutor,
 } from "@/lib/platform-client/core/access-list";
 import type {
   AccessServiceConfig,
@@ -24,6 +27,10 @@ interface Note {
   closed: boolean;
   /** Named by the proof, or by the body behind the platform's key. */
   organisationId?: string;
+  /** Where the request stands after a transaction that wrote (see `assertMayTell`). */
+  afterSave?: "no" | "saved" | "read again";
+  /** What was asked for stands on the platform: a refusal after that is no "try again". */
+  standsElsewhere?: boolean;
 }
 const current = new AsyncLocalStorage<Note>();
 
@@ -73,7 +80,7 @@ export async function assertRouteMayWrite(
 }
 
 /**
- * Before every transaction of a WRITING request. Between the proof and the save
+ * Right before every write of a WRITING request. Between the proof and the save
  * the shared handlers ask the platform and other products, and a departure goes
  * through many things one by one: that can take longer than the closing waits.
  * What was committed before stays, and the answer is the same 503: whoever asks
@@ -82,6 +89,83 @@ export async function assertRouteMayWrite(
 export async function assertStillOpen(): Promise<void> {
   const organisationId = current.getStore()?.organisationId;
   if (organisationId !== undefined) await assertRouteMayWrite(organisationId);
+}
+
+/** Also `FOR UPDATE`: whoever locks a row is about to write it. No column is called like that. */
+const WRITES = /\b(insert|update|delete)\b/i;
+
+/**
+ * The transactions of the access routes. One that writes asks right before its
+ * first writing statement, and with a no it rolls back as a whole. One that only
+ * reads goes on: after a save the shared handlers read the list once more to tell
+ * another product who is on it now, and that belongs to the save.
+ */
+export function routeTransaction(run: RunInTransaction): RunInTransaction {
+  return async <T>(work: (sql: SqlExecutor) => Promise<T>): Promise<T> => {
+    const note = current.getStore();
+    if (!note?.writes) return run(work);
+    // Read before the connection is taken: inside, the answer comes from the cache of 5 seconds.
+    if (note.organisationId !== undefined)
+      await writesClosed(note.organisationId);
+    const { afterSave } = note;
+    note.afterSave = "no";
+    const turn: { asked?: Promise<void> } = {};
+    const result = await run(async (sql) => {
+      const query = sql.query.bind(sql);
+      // The same object: what waits for the commit is kept under it (`after-commit.ts`).
+      sql.query = async <R>(text: string, params: readonly unknown[]) => {
+        if (WRITES.test(text)) await (turn.asked ??= assertStillOpen());
+        return query<R>(text, params);
+      };
+      const done = await work(sql);
+      // A hook may have swallowed the refusal.
+      await turn.asked;
+      return done;
+    });
+    if (turn.asked !== undefined) note.afterSave = "saved";
+    else if (afterSave === "saved") note.afterSave = "read again";
+    return result;
+  };
+}
+
+/**
+ * Before another product is told who is on a list (`products.ts`): it stores
+ * that. The one exception is what a save of this request still owes it: exactly
+ * one reading transaction lies between the two (`resendCircle` of the package).
+ * Before a save the package reads twice or more, so any other order asks.
+ */
+export async function assertMayTell(organisationId: string): Promise<void> {
+  const note = current.getStore();
+  if (note?.afterSave === "read again") return;
+  if (!(await writesClosed(organisationId))) return;
+  if (note?.writes) note.closed = true;
+  throw new AccessUnavailableError(
+    "Writes are closed while the organisation moves to the access lists.",
+  );
+}
+
+/**
+ * The platform's client for the access routes. Making a request and holding one
+ * for its answer are writes there, after questions that may take long. Closing
+ * one (`decideRequest`) does not ask: its answer is saved here by then.
+ */
+export function platformMayWrite(
+  platform: AccessPlatformClient,
+): AccessPlatformClient {
+  return {
+    ...platform,
+    createRequest: async (input, userToken) => {
+      await assertStillOpen();
+      const answer = await platform.createRequest(input, userToken);
+      const note = current.getStore();
+      if (answer.ok && note !== undefined) note.standsElsewhere = true;
+      return answer;
+    },
+    claimRequest: async (input, userToken) => {
+      await assertStillOpen();
+      return platform.claimRequest(input, userToken);
+    },
+  };
 }
 
 type Asked<A extends unknown[], T> = (...input: A) => Promise<T | null>;
@@ -161,7 +245,9 @@ export function guarded(
           }
         }
         const response = await handlers[method](request, context);
-        return note.closed ? maintenance() : response;
+        // Asked again, the platform would only refuse the second request.
+        const stands = note.standsElsewhere === true && response.ok;
+        return note.closed && !stands ? maintenance() : response;
       });
     };
   return {

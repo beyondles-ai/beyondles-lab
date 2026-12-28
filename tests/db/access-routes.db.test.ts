@@ -833,6 +833,37 @@ describe.skipIf(!url)("the access routes", () => {
     ]);
   });
 
+  it("the writes close as a request for access reaches the platform: the answer says that it stands, and nothing is written here", async () => {
+    const id = await note({ entries: [[`user:${cem}`, "see"]] });
+    world.also = (path) =>
+      path.endsWith("/requests")
+        ? { requestId: randomUUID(), expiresAt: new Date().toISOString() }
+        : undefined;
+    let made = 0;
+    vi.stubGlobal(
+      "fetch",
+      async (input: string | URL | Request, init: RequestInit = {}) => {
+        const answer = await world.fetch(input, init);
+        if (init.method === "POST" && String(input).endsWith("/requests")) {
+          made += 1;
+          await closeWrites(org.id, { wait: async () => undefined });
+          forgetMaintenance();
+        }
+        return answer;
+      },
+    );
+    try {
+      const answer = await as(cem)("POST", `note/${id}/requests`, {
+        level: "change",
+      });
+      expect([answer.status, answer.code]).toEqual([201, undefined]);
+      expect(made).toBe(1);
+      expect(await eventsOf(id)).toEqual([]);
+    } finally {
+      await openWrites(org.id);
+    }
+  });
+
   describe("while the writes of the organisation are closed", () => {
     beforeEach(async () => {
       await closeWrites(org.id, { wait: async () => undefined });

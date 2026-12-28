@@ -1,5 +1,7 @@
 import "server-only";
 
+import { AsyncLocalStorage } from "node:async_hooks";
+
 import {
   AccessUnavailableError,
   createAccessProductClient,
@@ -8,6 +10,7 @@ import {
 import type { DoorConfig } from "@/lib/platform-client/core/types";
 import { readDoorConfig } from "@/lib/platform/door";
 import { createOnBehalfClient } from "@/lib/platform/on-behalf";
+import { assertMayTell } from "@/server/access/maintenance";
 
 /**
  * How this Lab asks another product about a thing that works with one of its own
@@ -58,9 +61,13 @@ function clientFor(door: DoorConfig): AccessProductClient {
   });
   let known: { at: number; addresses: ReadonlyMap<string, string> } | null =
     null;
-  return createAccessProductClient({
+  const asksFirst = new AsyncLocalStorage<() => Promise<void>>();
+  const client = createAccessProductClient({
     // A token and a person's id go to the address of the registry and to no other.
-    fetch: (url, init) => fetch(url, { ...init, redirect: "error" }),
+    fetch: async (url, init) => {
+      await asksFirst.getStore()?.();
+      return fetch(url, { ...init, redirect: "error" });
+    },
     async target({ product, organisationId, userId }) {
       if (!USING_PRODUCTS.includes(product)) return null;
       if (known === null || Date.now() - known.at >= REGISTRY_TTL_MS)
@@ -75,6 +82,16 @@ function clientFor(door: DoorConfig): AccessProductClient {
       return { baseUrl, token };
     },
   });
+  return {
+    ...client,
+    // The one call that opens something at the other product, for people of a list that may never be
+    // saved here. So it asks whether the writes are open, after the address and the token were fetched.
+    registerConsents: (product, organisationId, userId, body) =>
+      asksFirst.run(
+        () => assertMayTell(organisationId),
+        () => client.registerConsents(product, organisationId, userId, body),
+      ),
+  };
 }
 
 let built: { key: string; client: AccessProductClient } | null = null;

@@ -181,9 +181,15 @@ the registry; nothing has to be set.
   package, so each part asks before it starts.
 - A transaction that may take longer than a few seconds asks once more as its
   last statement, and rolls back.
-- An access route that writes asks before each of its transactions
-  (`assertStillOpen`). It may answer 503 although its first save stands; asking
-  again finds it done.
+- An access route that writes asks right before each write: `routeTransaction`
+  before the first writing statement of a transaction, `platformMayWrite` before
+  a request is made or held on the platform, `products.ts` before another product
+  is told who is on a list. It may answer 503 although its first save stands;
+  asking again finds it done. Two things are never refused: telling the other
+  product what a save has just changed, and the 201 for a request that already
+  stands on the platform (only its line in the protocol is missing then).
+- The products client asks for the deliverer too: an entry that waits for a
+  consent tells no other product anything while the writes are closed.
 - `putBack` must use a key the running job does not block: never the pg-boss
   policy `exclusive`, never `singletonSeconds`. Else the job is lost.
 - A job that sends a mail or pays for a call commits "is being sent" BEFORE the
