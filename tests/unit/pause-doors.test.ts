@@ -50,43 +50,55 @@ const real: PauseCheckInput = {
   noOwnGuard: PAUSE_NO_OWN_GUARD,
 };
 
-describe("the doors of this Lab", () => {
-  it("every door that writes asks whether the writes are open", () => {
-    expect(pauseProblems(real)).toEqual([]);
-  });
+/** The two checks of the real Lab read every source file: more than the default of 5 s on a runner. */
+const WHOLE_TREE_MS = 30_000;
 
-  it("each of them is found when its line is missing", () => {
-    const line = /await assertWritesOpen\((actor\.|input\.)?organisationId\);/g;
-    const services = [
-      "src/server/services/notes.ts",
-      "src/server/services/note-sections.ts",
-      "src/server/services/platform-reassign.ts",
-      "src/server/services/api-keys.ts",
-    ];
-    const without: PauseCheckInput["files"] = {
-      list: (dir) => files.list(dir),
-      read: (name) =>
-        services.includes(name)
-          ? files.read(name).replace(line, "")
-          : files.read(name),
-    };
-    const found = pauseProblems({ ...real, files: without });
-    for (const text of [
-      ...[
-        "createNote",
-        "updateNote",
-        "deleteNote",
-        "expireNotes",
-        "createNoteSection",
-        "updateNoteSection",
-        "deleteNoteSection",
-        "createApiKey",
-        "revokeApiKey",
-      ].map((fn) => `(pause) ${fn} writes`),
-      "the route POST /api/platform/reassign-owner",
-    ])
-      expect(found).toContainEqual(expect.stringContaining(text));
-  });
+describe("the doors of this Lab", () => {
+  it(
+    "every door that writes asks whether the writes are open",
+    () => {
+      expect(pauseProblems(real)).toEqual([]);
+    },
+    WHOLE_TREE_MS,
+  );
+
+  it(
+    "each of them is found when its line is missing",
+    () => {
+      const line =
+        /await assertWritesOpen\((actor\.|input\.)?organisationId\);/g;
+      const services = [
+        "src/server/services/notes.ts",
+        "src/server/services/note-sections.ts",
+        "src/server/services/platform-reassign.ts",
+        "src/server/services/api-keys.ts",
+      ];
+      const without: PauseCheckInput["files"] = {
+        list: (dir) => files.list(dir),
+        read: (name) =>
+          services.includes(name)
+            ? files.read(name).replace(line, "")
+            : files.read(name),
+      };
+      const found = pauseProblems({ ...real, files: without });
+      for (const text of [
+        ...[
+          "createNote",
+          "updateNote",
+          "deleteNote",
+          "expireNotes",
+          "createNoteSection",
+          "updateNoteSection",
+          "deleteNoteSection",
+          "createApiKey",
+          "revokeApiKey",
+        ].map((fn) => `(pause) ${fn} writes`),
+        "the route POST /api/platform/reassign-owner",
+      ])
+        expect(found).toContainEqual(expect.stringContaining(text));
+    },
+    WHOLE_TREE_MS,
+  );
 });
 
 describe("the access routes, whose handlers come from the shared package", () => {
