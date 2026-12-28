@@ -22,9 +22,19 @@ import { basenameOf, type SourceFiles } from "@/lib/doors/readers/source-files";
  * `assertWritesOpen` (src/lib/access/maintenance.ts), also through `pausedCode`,
  * `jobMayRun` and helpers of the Lab.
  *
- * What it is not: it reads text. It sees that the question is asked somewhere on
- * the way, not that the answer is obeyed or comes first. `tests/db/pause.db.test.ts` calls every
- * writing function with closed writes and compares the rows.
+ * WHAT IT CANNOT SEE: it reads text. ONE question anywhere on the way is enough
+ * for it, also one that comes after the write, stands in a branch that does not
+ * run, or is not obeyed. So a function that lost its question before the write
+ * and still asks later stays green here. The order is not judged on purpose: the
+ * write often lies in a helper, in a callback or in the shared package, and the
+ * question in a door or a helper, so the order of the lines is not the order of
+ * the run. A check that only looked right would be trusted.
+ *
+ * The proof is a run on real rows: `tests/db/pause.db.test.ts` calls every
+ * writing function of the manifest with closed writes, wants `maintenance`, and
+ * compares every row. A mail or a call that went out is no row. That, writes that
+ * close during a long run, and routes outside of the manifest need tests of their
+ * own (docs/ACCESS-LISTS.md, step 2).
  */
 export interface PauseCheckInput {
   files: SourceFiles;

@@ -48,9 +48,16 @@ because somebody can make a row in between. One row, and it is two releases.
    restore replays every line. A function with `access: own` or `humanOnly` can
    never stand there. `PAUSE_SAVES_NOTHING` is for functions that only cost
    something, `PAUSE_NO_OWN_GUARD` for handlers no outsider reaches. The check
-   reads text: it sees that the guard is asked, not that the answer is obeyed. So
+   reads text: one question anywhere on the way is enough for it, also one that
+   comes after the write or is not obeyed. It proves no order. So
    copy `tests/db/pause.db.test.ts` too and add a call for each of your writing
-   functions. A writing function without a list counts as well: the template
+   functions: it closes the writes, wants `maintenance` and compares every row.
+   Keep its first test, which compares the calls with the manifest, or a new
+   function has no proof and nobody hears of it. A route outside of the manifest,
+   something sent outside (it is no row) and a run during which the writes close
+   need a test of their own
+   (`tests/unit/pause-access-routes.test.ts`, `tests/unit/pause-during-runs.test.ts`).
+   A writing function without a list counts as well: the template
    refuses to make or revoke a worker key in the pause.
    _feat: add the maintenance guard for the move to the access lists_
 3. **The tables and fields.** Copy the migration `access_lists` of the template

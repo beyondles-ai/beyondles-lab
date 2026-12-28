@@ -797,7 +797,8 @@ the parity test fails the build when it is not.
   (`src/components/access/paused-page.tsx`): back in a few minutes, 503, nothing
   about the thing. `tests/unit/pause-doors.test.ts` finds every action and route
   that does not ask. What the hooks of the registry ask after the commit counts
-  for no door. The few exceptions stand in the Lab-owned
+  for no door. It cannot tell whether the question comes before the write; that
+  is proven by `tests/db/pause.db.test.ts` on real rows. The few exceptions stand in the Lab-owned
   `src/server/pause-open-doors.ts`. The same test holds
   `src/server/access/routes.ts` to its guard: each set of the shared handlers
   passes `guarded`, and each proof, the transactions, the platform client and the
