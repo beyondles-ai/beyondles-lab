@@ -7,6 +7,7 @@ import {
   followSoon,
   keyOf,
   markForBrain,
+  mayHaveWritten,
   prefixesOfThing,
   type BrainEntry,
   type BrainFollower,
@@ -206,8 +207,8 @@ class Marks {
 
   /** `false` = there is something newer to do for this thing already. */
   async later(mark: Mark, failure: Failure): Promise<boolean> {
-    // A write nobody answered may still arrive. The lease stays until it cannot
-    // any more, so nobody forgets too early, and an erased organisation is told.
+    // A request nobody answered may still arrive. The lease stays until it cannot
+    // any more, so nobody forgets or writes too early, and an erased organisation is told.
     const lease = failure.mayArrive
       ? ""
       : ", lease_token = NULL, leased_until = NULL";
@@ -394,6 +395,21 @@ const mayStillArrive = (written: boolean, error: unknown) =>
     !["UNREACHABLE", "BAD_RESPONSE"].includes(error.code)
   );
 
+/**
+ * The same for a forget: one that arrives late would delete what a later run
+ * wrote. A 500 or 503 is an answer of The Brain, so nothing is on its way any more.
+ * A time-out, a broken line and what only the edge says (502, 504, 52x) are none.
+ * A refused token has no status either, but it carries a word: nothing left then.
+ */
+const forgetMayArrive = (error: unknown): boolean =>
+  !isBrainClientError(error) ||
+  (error.code === "UNREACHABLE" &&
+    (error.status === 0
+      ? error.serverCode === null
+      : error.status === 502 ||
+        error.status === 504 ||
+        (error.status >= 520 && error.status <= 529)));
+
 /** What an answer of a write may say and still be done (24z.26 a). */
 const DONE_WARNINGS = ["READER_NOT_ACTIVE", "DECIDER_NOT_CONFIRMED"];
 
@@ -564,7 +580,7 @@ async function erase(
     );
     return notErased(result, why, address);
   } catch (error) {
-    throw failureOf("forget", error, mark, address);
+    throw failureOf("forget", error, mark, address, forgetMayArrive(error));
   }
 }
 
@@ -581,6 +597,9 @@ async function narrow(
 ): Promise<void> {
   const address = entry.sourceRef;
   door.state.written = false;
+  // Which of the two requests was the last to leave.
+  const mayArrive = (error: unknown) =>
+    door.state.written ? mayStillArrive(true, error) : forgetMayArrive(error);
   let result: NarrowResult;
   try {
     result = await inTime(
@@ -593,13 +612,7 @@ async function narrow(
     // Nothing was sent, or nobody answered in time. What cannot be written takes the old entry away.
     if (isBrainClientError(error) && error.code === "VALIDATION")
       await unsent();
-    throw failureOf(
-      "write",
-      error,
-      mark,
-      address,
-      mayStillArrive(door.state.written, error),
-    );
+    throw failureOf("write", error, mark, address, mayArrive(error));
   }
   if (door.state.stopped !== null) throw door.state.stopped;
   if (result.error !== null) {
@@ -608,7 +621,7 @@ async function narrow(
       result.error,
       mark,
       address,
-      mayStillArrive(door.state.written, result.error),
+      mayArrive(result.error),
     );
     if (result.state === "taken_away") failure.narrowState = "taken_away";
     throw failure;
@@ -695,9 +708,9 @@ async function workOn(
   const config = brainConfigState();
   const client = config.state === "ok" ? brain() : null;
   if (config.state !== "ok" || client === null) {
-    // Nothing was ever written through such a setting. But a setting can get lost for an
-    // hour, and a Lab that writes must not lose a narrowing with it.
-    if (follower?.entriesOf === undefined) return;
+    // Nothing was ever written through such a setting. But a setting can get lost, and what an
+    // earlier version wrote still lies there: only a type that never wrote is done (24z.22 s).
+    if (!mayHaveWritten(follower)) return;
     throw new Failure("forget", "NOT_CONFIGURED", HOUR_MS, false);
   }
   const holds = async () => {
@@ -802,7 +815,7 @@ async function handle(
       if (error instanceof Failure) {
         report(mark, error);
         if (await marks.later(mark, error)) return error;
-        // Changed meanwhile, but a write of before may still arrive: not now.
+        // Changed meanwhile, but a request of before may still arrive: not now.
         if (error.mayArrive) return error;
       } else if (!(error instanceof Moved)) {
         await marks.free(mark);
@@ -879,8 +892,8 @@ export async function followMarks(
 
 /**
  * The marks of an organisation behind which nothing is any more: the thing of
- * this Lab, or one of those something was made from, is erased. Only of what
- * this Lab writes; of the rest there is no text in The Brain.
+ * this Lab, or one of those something was made from, is erased. Of every type
+ * that writes or may have written; one that never wrote has no text in The Brain.
  */
 async function marksOfErased(
   sql: SqlExecutor,
@@ -889,7 +902,7 @@ async function marksOfErased(
   const found: ThingRef[] = [];
   const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
   for (const [type, follower] of Object.entries(brainFollowers)) {
-    if (follower.entriesOf === undefined) continue;
+    if (!mayHaveWritten(follower)) continue;
     const declared = Object.hasOwn(accessRegistry.types, type)
       ? accessRegistry.types[type as AccessType]
       : null;
@@ -946,7 +959,7 @@ export async function forgetErased(
     (await marksOfErased(sql, org)).map(({ type, id }) => `${type}\n${id}`),
   );
   for (const { type, id } of also) {
-    if (brainFollowers[type]?.entriesOf === undefined) continue;
+    if (!mayHaveWritten(brainFollowers[type])) continue;
     const rows = await sql.query(
       `SELECT 1 FROM brain_marks WHERE organisation_id = $1 AND object_type = $2 AND object_id = $3`,
       [org, type, id],

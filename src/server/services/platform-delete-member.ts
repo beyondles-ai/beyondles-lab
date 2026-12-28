@@ -4,7 +4,7 @@ import type { Prisma } from "@prisma/client";
 
 import { brainFollowers } from "@/lib/access/hooks";
 import { forgetErased } from "@/lib/access/brain-follow";
-import { keyOf, markForBrain, markThing, withAddresses } from "@/lib/access/brain-marks";
+import { keyOf, markForBrain, markThing, mayHaveWritten, withAddresses } from "@/lib/access/brain-marks";
 import {
   eraseNeverShared,
   eraseOutsideFirst,
@@ -692,8 +692,9 @@ async function forgetAll(
  * alone would let this door answer "erased" while the text still lies there.
  * What was shared stays, and so do its entries.
  *
- * Not configured is "nothing there" only in a Lab that never writes. In one that
- * does, a setting got lost and nobody can forget: then the item is failed.
+ * Not configured is "nothing there" only for types that never wrote (`neverWrote`,
+ * src/lib/access/hooks.ts). For every other one a setting got lost and nobody can
+ * forget, also when the Lab writes no more: then the item is failed.
  */
 async function erasePersonalFiles(scope: PersonScope): Promise<DeletionItem[]> {
   const items: DeletionItem[] = [];
@@ -702,7 +703,7 @@ async function erasePersonalFiles(scope: PersonScope): Promise<DeletionItem[]> {
     const target = `memory ${type}:* (private ${accessRegistry.types[type].table})`;
     const addresses = new Set<string>();
     const prefixes = new Set<string>();
-    let writes = false;
+    let mayLieThere = false;
     let refused = false;
     for (const ref of refs)
       for (const one of await withAddresses(sql, brainFollowers, ref)) {
@@ -712,7 +713,7 @@ async function erasePersonalFiles(scope: PersonScope): Promise<DeletionItem[]> {
           refused = true;
           console.error(`[platform/delete-member] prefix=refused ref=${one.ref.type}:${one.ref.id} prefix=${one.badPrefix}`);
         }
-        writes ||= brainFollowers[one.ref.type]?.entriesOf !== undefined;
+        mayLieThere ||= mayHaveWritten(brainFollowers[one.ref.type]);
       }
     // Before the first request: such a start would delete the entries of a neighbour, and without it something stays.
     if (refused) {
@@ -725,8 +726,8 @@ async function erasePersonalFiles(scope: PersonScope): Promise<DeletionItem[]> {
     const outcome = await forgetAll(scope.organisationId, [...addresses], [...prefixes], { reason: "source_forbids" });
     if (outcome.failed.length > 0)
       items.push(brainDeletionItem(target, { status: "failed", code: outcome.failed[0].code, detail: "" }));
-    else if (outcome.notConfigured !== null && writes)
-      items.push(notForgotten(target, `${outcome.notConfigured} This Lab writes there, so nothing was erased.`));
+    else if (outcome.notConfigured !== null && mayLieThere)
+      items.push(notForgotten(target, `${outcome.notConfigured} This Lab may have written there, so nothing was erased.`));
     else if (outcome.notConfigured !== null)
       items.push(brainDeletionItem(target, { status: "not_configured", detail: outcome.notConfigured }));
     else if (outcome.refused.length > 0)

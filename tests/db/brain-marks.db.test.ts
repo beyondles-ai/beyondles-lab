@@ -947,9 +947,9 @@ describe.skipIf(!url)("marks for The Brain", () => {
       expect(await markOf(id)).toBeDefined();
       delete followers.note.entriesOf;
       expect(await brainFollowJob(inHours(2))).toMatchObject({
-        counts: { done: 1, waiting: 0 },
+        counts: { done: 0, waiting: 1 },
       });
-      expect(await markOf(id)).toBeUndefined();
+      expect(await markOf(id)).toBeDefined();
       expect(fetch).not.toHaveBeenCalled();
     });
 

@@ -62,8 +62,21 @@ export interface BrainFollower {
     sql: SqlExecutor,
     thing: { ref: ThingRef; target: MemoryObject | null },
   ): Promise<string[]>;
-  /** What is worth knowing now. `[]` = only forget. Left out = this Lab writes nothing. */
+  /**
+   * What is worth knowing now. `[]` = only forget. Left out = this Lab writes
+   * nothing any more, which says nothing about what an earlier version wrote.
+   */
   entriesOf?(sql: SqlExecutor, thing: OpenedForBrain): Promise<BrainEntry[]>;
+  /**
+   * This type NEVER had an entry in The Brain, in no version of this Lab. The
+   * reason, in words. Only with it is there nothing to forget while The Brain
+   * is not set up here: a mark settles, and a deletion may say "skipped". Never
+   * beside `entriesOf`, and never for a type that wrote once: its text would
+   * then count as forgotten and still lie there. The move of an organisation
+   * refuses it unless the migration map says "none" for every thing of this
+   * type (tests/support/brain-after-move.ts).
+   */
+  neverWrote?: string;
   /**
    * Things made from this one. They are marked together with it. What lies INSIDE
    * it as a type of the registry comes by itself, named here or not.
@@ -80,6 +93,17 @@ export interface BrainFollower {
    */
   addsReadersBecause?: string;
 }
+
+/**
+ * May a text of this type lie in The Brain? Everybody who has to say whether
+ * something is forgotten asks this and nothing else. `true` whenever nobody said
+ * the opposite: no follower, no word, an empty word. Whoever writes now is heard
+ * before his word.
+ */
+export const mayHaveWritten = (follower: BrainFollower | undefined): boolean =>
+  follower === undefined ||
+  follower.entriesOf !== undefined ||
+  !follower.neverWrote?.trim();
 
 /**
  * Not a thing: the row that stays for a few minutes when an organisation was

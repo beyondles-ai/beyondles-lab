@@ -2,12 +2,13 @@ import "server-only";
 
 import type { Prisma } from "@prisma/client";
 
-import { eraseBrainMarks, forgetErasure, requestMayArrive } from "@/lib/access/brain-marks";
+import { eraseBrainMarks, forgetErasure, mayHaveWritten, requestMayArrive } from "@/lib/access/brain-marks";
+import { brainFollowers } from "@/lib/access/hooks";
 import { writesClosed } from "@/lib/access/maintenance";
 import { db } from "@/lib/db";
 import { LAB_KEY } from "@/lib/lab";
 import { fromPrisma } from "@/lib/platform-client/core/access-list";
-import { forgetMemory, type ForgetOutcome, MEMORY_REF_PREFIXES } from "@/lib/platform/memory";
+import { forgetMemory, type ForgetOutcome, MEMORY_REF_PREFIXES, sourceRefOf } from "@/lib/platform/memory";
 
 /**
  * The tenant deletion: erase EVERYTHING this Lab stores for one organisation
@@ -38,7 +39,8 @@ import { forgetMemory, type ForgetOutcome, MEMORY_REF_PREFIXES } from "@/lib/pla
  * step also runs when the organisation is already gone here, so a repeated
  * run after a failed forget tries again. A write that was on its way to The
  * Brain while the rows went can still arrive after that: then the first answer
- * is "not done", and only a run after that time says "done".
+ * is "not done", and only a run after that time says "done". A Lab that may
+ * have written and has lost its setting says "not done" as well.
  */
 export type Treatment = "delete" | "anonymise" | "retain";
 
@@ -177,10 +179,27 @@ export function brainDeletionItem(
 const MAY_ARRIVE = "a write from before the erasure may still arrive at The Brain, ask again in a few minutes";
 
 /**
+ * Every start of addresses to forget, each with "may something lie under it":
+ * the prefixes this Lab names, and those of its followers, so a type somebody
+ * left out of the list is asked about all the same. A prefix without a follower
+ * may hold something, because nobody said the opposite.
+ */
+function prefixesToForget(): [prefix: string, mayLieThere: boolean][] {
+  const followed = new Map(Object.entries(brainFollowers).map(([type, follower]) => [sourceRefOf(type, ""), follower]));
+  const left = [...followed].filter(([, follower]) => mayHaveWritten(follower)).map(([prefix]) => prefix);
+  return [...new Set([...MEMORY_REF_PREFIXES, ...left])].map((prefix) => [prefix, mayHaveWritten(followed.get(prefix))]);
+}
+
+/**
  * Data outside the database. Runs after the commit; never throws. The Brain:
  * one forget per object prefix this Lab writes under, as the last thing. It is
- * no evidence while a write from before the erasure may still arrive after it:
+ * no evidence while a request from before the erasure may still arrive after it:
  * then every line is "failed", and the platform asks again.
+ *
+ * Without a usable setting nobody can forget. That is "skipped" only for a type
+ * that never wrote (`neverWrote`, src/lib/access/hooks.ts). For every other one
+ * it is "failed", also when the organisation is long gone here, and the trace of
+ * the erasure stays until The Brain has answered (contract 24z.22 s, 24z.36 a).
  */
 async function eraseExternalStores(
   storedOrganisationId: string,
@@ -192,10 +211,17 @@ async function eraseExternalStores(
     return true;
   });
   const items: DeletionItem[] = [];
-  for (const prefix of MEMORY_REF_PREFIXES) {
+  for (const [prefix, mayLieThere] of prefixesToForget()) {
     const outcome = await forgetMemory(storedOrganisationId, { sourceRefPrefix: prefix }, { reason: "customer_leaves" });
     const item = brainDeletionItem(`memory ${prefix}*`, outcome);
-    items.push(mayArrive ? { ...item, itemCount: null, outcome: "failed", detail: MAY_ARRIVE } : item);
+    // The missing setting is named first: waiting alone would never end it.
+    const open =
+      outcome.status === "not_configured" && mayLieThere
+        ? `${outcome.detail} This Lab may have written there, so nothing counts as forgotten.`
+        : mayArrive
+          ? MAY_ARRIVE
+          : null;
+    items.push(open === null ? item : { ...item, itemCount: null, outcome: "failed", detail: open });
   }
   if (items.every(({ outcome }) => outcome !== "failed"))
     await forgetErasure(sql, storedOrganisationId).catch((error: unknown) => {

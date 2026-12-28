@@ -2,7 +2,11 @@ import path from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
-import type { BrainFollower, Followers } from "@/lib/access/brain-marks";
+import {
+  mayHaveWritten,
+  type BrainFollower,
+  type Followers,
+} from "@/lib/access/brain-marks";
 import * as hooksFile from "@/lib/access/hooks";
 import * as labPrincipalsFile from "@/lib/access/lab-principals";
 import * as registryFile from "@/lib/access/registry";
@@ -91,6 +95,37 @@ describe("what a Lab wires itself", () => {
     expect(asked({ ...all, onPurge: undefined }, {}, says(["fact"]))).toEqual([
       expect.stringMatching(/^savePage writes .*miss onPurge$/),
     ]);
+  });
+
+  it("a type says that it never wrote only with a reason, and never beside what it writes", () => {
+    const wrong = (followers: Followers) =>
+      Object.keys(followers).filter(
+        (name) =>
+          followers[name].neverWrote !== undefined &&
+          mayHaveWritten(followers[name]),
+      );
+    expect(wrong(brainFollowers)).toEqual([]);
+
+    const quiet: BrainFollower = { addressesOf: async () => [] };
+    const neverWrote = "No version of this Lab wrote one.";
+    // Without the word a type may have written, and that is allowed to stand.
+    expect(wrong({ page: quiet, post: follower })).toEqual([]);
+    expect(wrong({ page: { ...quiet, neverWrote } })).toEqual([]);
+    for (const page of [
+      { ...follower, neverWrote },
+      { ...quiet, neverWrote: "" },
+      { ...quiet, neverWrote: "  " },
+    ])
+      expect(wrong({ page, post: { ...quiet, neverWrote } })).toEqual(["page"]);
+  });
+
+  it("whatever nobody spoke for may lie in The Brain", () => {
+    const quiet: BrainFollower = { addressesOf: async () => [] };
+    const neverWrote = "No version of this Lab wrote one.";
+    expect(mayHaveWritten(undefined)).toBe(true);
+    expect(mayHaveWritten(quiet)).toBe(true);
+    expect(mayHaveWritten({ ...follower, neverWrote })).toBe(true);
+    expect(mayHaveWritten({ ...quiet, neverWrote })).toBe(false);
   });
 
   it("a container that stands on the list of what lies in it says that it uses it", () => {
