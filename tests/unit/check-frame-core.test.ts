@@ -732,6 +732,23 @@ describe("profile core", () => {
     );
     expect(report.findings).toEqual([]);
   });
+
+  it("reads a route in a folder called test: below app that is an address, no test", () => {
+    const key = "export const key = process.env.OPENAI_API_KEY;\n";
+    const report = coreProfileReport(
+      product({
+        "app/api/mailings/[id]/test/send.ts": key,
+        // These stay tests: a folder of tests, also one that copies the app, and a file by its name.
+        "test/setup.ts": key,
+        "tests/app/test/send.ts": key,
+        "app/api/mailings/[id]/test/send.test.ts": key,
+        "app/api/__tests__/send.ts": key,
+      }),
+    );
+    expect(report.findings).toEqual([
+      "[4] app/api/mailings/[id]/test/send.ts:1 reads an AI provider key (keys live on the platform only)",
+    ]);
+  });
 });
 
 describe("the command line", () => {

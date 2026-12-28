@@ -346,8 +346,19 @@ export function productIo(root) {
   };
 }
 
+/**
+ * Below `app` a folder called `test` is an address of the product, such as
+ * `app/api/mailings/[id]/test/route.ts` that sends a test mail: it is read.
+ * Tests that lie beside the code there are known by the names of their files.
+ */
 const isTest = (rel) =>
-  rel.split("/").some((segment) => TEST_SEGMENTS.has(segment)) ||
+  rel
+    .split("/")
+    .some(
+      (segment, at, segments) =>
+        TEST_SEGMENTS.has(segment) &&
+        !(segment === "test" && segments.slice(0, at).includes("app")),
+    ) ||
   /\.(test|spec)\.[cm]?[jt]sx?$/.test(rel) ||
   rel.includes("__smoke__");
 const isDoc = (rel) => rel.split("/").includes("docs") || rel.endsWith(".md");
