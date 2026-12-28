@@ -159,12 +159,35 @@ function definitionFindings(rel, text) {
   return out;
 }
 
+/** The shared dialog and its button live here; they call the hook themselves. */
+const SHARE_UI = "src/components/share/";
+
+/**
+ * The link of a notice that asks for a decision opens the dialog only where
+ * `useAccessLink` is called (contract 24z.28, C24). The shared button does; a
+ * dialog behind a button of the Lab's own has to.
+ */
+function accessLinkFindings(rel, text) {
+  if (!rel.endsWith(".tsx") || rel.startsWith(SHARE_UI)) return [];
+  const code = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  return /<AccessDialog\b/.test(code) && !/\buseAccessLink\s*\(/.test(code)
+    ? [
+        `${rel}: renders <AccessDialog> without useAccessLink(), so the link of a notice opens nothing; use <AccessButton> or call the hook (docs/FRAME.md section 3)`,
+      ]
+    : [];
+}
+
 export function accessCodeFindings(ctx) {
   const out = requiredFindings(ctx);
   for (const rel of codeFilesIn(ctx, ["src"], /\.(ts|tsx|js|mjs)$/)) {
     if (OLD_FILES.includes(rel)) continue;
     const text = ctx.read(rel);
-    out.push(...oldRuleFindings(rel, text), ...spreadFindings(rel, text), ...definitionFindings(rel, text));
+    out.push(
+      ...oldRuleFindings(rel, text),
+      ...spreadFindings(rel, text),
+      ...definitionFindings(rel, text),
+      ...accessLinkFindings(rel, text),
+    );
   }
   return out;
 }

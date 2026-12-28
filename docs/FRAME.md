@@ -184,8 +184,11 @@ How the example object uses it, and every Lab after it:
   `?access=consent`) through `useAccessLink`
   (`src/components/share/access`, `tests/unit/access-link.test.ts`). The button
   "Access" uses it. A Lab with a page of its own for a thing that opens the
-  dialog itself has to do the same; no check of the frame finds one that does
-  not.
+  dialog itself has to do the same: block 31 fails a file outside
+  `src/components/share` that renders `<AccessDialog>` without the call. A
+  dialog rendered under another name it cannot see.
+- **The link of a thing that is opened in the Suite** is that one address; only a
+  path gets `NEXT_PUBLIC_APP_URL` in front (`tests/unit/thing-links-suite.test.ts`).
 - **The locked page** says that a thing exists only to somebody whose way
   there proves it: a signed link or a thing he may see. Everybody else gets
   the not-found page, the same as for an unknown address. Title, owner and

@@ -528,6 +528,26 @@ describe("block 31: no local access code", () => {
     ).toEqual([]);
   });
 
+  it("fails a page that opens the access dialog from a button of its own without the hook of the notices' link", () => {
+    const ownButton = 'export const Own = () => <AccessDialog open={open} onOpenChange={set} />;\n';
+    expect(findings({ "src/components/notes/OwnButton.tsx": ownButton })).toEqual([
+      expect.stringMatching(/^src\/components\/notes\/OwnButton\.tsx: renders <AccessDialog> without useAccessLink\(\)/),
+    ]);
+    // A comment that names the hook is no call of it.
+    expect(findings({ "src/components/notes/OwnButton.tsx": `// useAccessLink(props)\n${ownButton}` })).toHaveLength(1);
+  });
+
+  it("passes the dialog with the hook, the shared button, and the shared folder itself", () => {
+    expect(
+      findings({
+        "src/components/notes/OwnButton.tsx":
+          'const link = useAccessLink(props);\nexport const Own = () => <AccessDialog open={link.part !== null} />;\n',
+        "src/app/(app)/notes/[noteId]/page.tsx": "export default () => <ThingAccessButton />;\n",
+        "src/components/share/access/AccessButton.tsx": "export const B = () => <AccessDialog open />;\n",
+      }),
+    ).toEqual([]);
+  });
+
   it("demands the registry and the Lab's own groups", () => {
     expect(accessCodeFindings(ctxOf({ "src/lib/x.ts": "export {};\n" }))).toEqual([
       expect.stringMatching(/^missing: src\/lib\/access\/registry\.ts/),
