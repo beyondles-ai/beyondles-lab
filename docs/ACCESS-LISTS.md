@@ -218,6 +218,15 @@ swallowed. `due` is the job's own count, taken before the run.
    the meantime gets the pause answer, is asked again and is never counted as
    done. From this row on a departure is a case with `/api/platform/offboarding`
    and never the old hand-over call.
+   A Lab whose things lie in slots of agents keeps a copy of the first slot
+   files of Beyondles HorAIzon (contract 24z.38 e). After the restart and before
+   `open-writes`, `run slot-circles` and `run compare-slots <this Lab's key>
+   <that copy>` in Beyondles HorAIzon (`docs/ACCESS-MOVE.md` there) have to end
+   with 0. What grew in between is taken back first: take the new people off the
+   agent, or empty the slot. It is shared again after `open-writes`, which asks
+   the owner. Somebody who may share those agents has to be reachable that day.
+   A Lab that closes no writes, because it moves no data, sets the row after its
+   release; the restart or the wait follows then.
 8. **`open-writes`** (`tests/access-migration/open-writes.ts`), and with that the one message each owner gets about the
    move, if there is one: the platform knows its kind only when the new release
    runs. The command refuses while no final run has completed.
