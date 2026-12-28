@@ -185,9 +185,11 @@ export type MachineAccess =
   | { ok: false; reason: MachineDenyReason };
 
 /**
- * A WORKER key: no person behind it. Sees only `visibility = ORGANISATION`,
- * creates nothing private, books door calls without a user, survives every
- * single person leaving.
+ * A WORKER key: it acts for the organisation, not for a person. Sees only
+ * `visibility = ORGANISATION`, creates nothing private, books door calls without
+ * a user. Who made it is stored and gives it no right: his departure freezes the
+ * key unless he is an organisation admin, his deletion and `reassign-owner`
+ * revoke it (docs/FRAME.md 5.4).
  */
 export function workerAccessContext(organisationId: string): AccessContext {
   return sharedWorkerAccessContext(organisationId, PRODUCT);

@@ -21,8 +21,10 @@ import { assertWritesOpen } from "@/lib/access/maintenance";
  *    keys and the protocol follow; who else sees it stays as it was (a change
  *    of owner is not a share);
  *  - every still active key of the organisation the person created is
- *    revoked (revoked, not deleted: the row stays as evidence). WORKER keys
- *    have no creator and are not touched, so nightly jobs survive a departure.
+ *    revoked (revoked, not deleted: the row stays as evidence). That takes the
+ *    company keys (WORKER) the person made as well: a company key stores its
+ *    maker, so its nightly jobs need a new key. A company key from before the
+ *    maker was stored names nobody and is not touched.
  *
  * The platform compares ids case-insensitively; the stored id is the token's
  * spelling. So organisation and person are matched without case;

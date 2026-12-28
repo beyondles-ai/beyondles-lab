@@ -35,8 +35,9 @@ enum Visibility {
 enum ApiKeyKind {
   /// Created for a PERSON: acts in that person's view, dies with their access.
   USER
-  /// Created for the ORGANISATION: no person behind it, sees only
-  /// organisation-wide rows, survives every single person leaving.
+  /// Created for the ORGANISATION: sees only organisation-wide rows. Its maker
+  /// is stored and gives it no right. His departure freezes the key unless he is
+  /// an organisation admin; his deletion and `reassign-owner` revoke it.
   WORKER
 }
 
@@ -146,8 +147,9 @@ model ApiKey {
   /// sha256 of the plaintext. The plaintext is shown exactly once.
   keyHash         String     @unique
   organisationId  String
-  /// Suite userId of the person who created the key and in whose view it
-  /// acts. `null` = worker key (no person behind it).
+  /// Suite userId of the person who created the key. A USER key acts in his
+  /// view; a WORKER key acts for the organisation. `null` on a WORKER key = made
+  /// before the maker was stored, or the maker was deleted.
   createdByUserId String?
   kind            ApiKeyKind @default(USER)
   /// What the key may do (`src/lib/scopes.ts`): `read`, `write`, the Lab's
