@@ -58,6 +58,9 @@ export const MANDATORY_FILES = [
   "tests/unit/bearer-verifiers.test.ts",
   "tests/unit/lab-platform-door.test.ts",
   "tests/unit/customer-domains.test.ts",
+  // The address of The Brain against the platform's, asked of the Lab's own
+  // `brainAddressProblem` (docs/FRAME.md 4a): host and port, nothing cut off.
+  "tests/unit/brain-address.test.ts",
   // The notification bell's same-origin route and its test (docs/FRAME.md 9.7,
   // block 33). The type list is optional: a Lab without member events deletes it.
   "src/app/api/platform-notifications/[...path]/route.ts",
