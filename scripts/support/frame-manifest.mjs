@@ -28,7 +28,16 @@
  *   src/lib/access/hooks.ts                    what this Lab does when a list changes (its followers for The Brain)
  *   src/lib/access/labels.ts                   how far each thing of a list reaches, typed on the Lab's own model
  *   src/server/access-exclusions.ts            the Lab's functions without a level, each with its reason
- *   src/server/access/sources.ts               who this Lab asks about people who are not here (audienceSources)
+ *   src/server/access/sources.ts               whom this Lab asks about people who are not here (audienceSources)
+ *                                              and about who uses a thing (pendingSources.products)
+ *   src/server/access/products.ts              USING_PRODUCTS: which products can use a thing of this Lab;
+ *                                              tests/unit/access-products.test.ts goes with it
+ *   src/server/access/service.ts               the Lab's wiring of the access service
+ *   tests/leak/**, tests/db/**                 they run on the Lab's own things, register-door.test.ts among them
+ *   tests/unit/key-refusals.test.ts            drives the doors of the example things
+ *   tests/unit/thing-links.test.ts             reads the Lab's own outbox and routes, and does not type check
+ *                                              in a Lab without things
+ *   tests/unit/ci-node.test.ts                 runs on the fixtures of the template's frame check
  *   tests/access-migration/**                  the Lab's own move: its map, its settings, its open-writes
  *   src/server/access-unfiltered.ts            the Lab's queries without the access filter, each with its reason
  *   src/server/access/sees-hidden.ts           the Lab's queries that also find the trash and locked rows, each with its reason
@@ -144,6 +153,7 @@ export const FRAME_FILES = [
   "src/lib/session-cookies.ts",
   "src/instrumentation.ts",
   "src/lib/platform/brain-status.ts",
+  "src/lib/platform/connections.ts",
   "src/lib/platform/customer-mail.ts",
   "src/lib/platform/door.ts",
   "src/lib/platform/embeddings.ts",
@@ -164,6 +174,7 @@ export const FRAME_FILES = [
   "src/lib/tool-door/obo-door.ts",
   "src/lib/tool-door/release-gate.ts",
   "src/server/machine-door.ts",
+  "src/server/access/keys-without-maker.ts",
   "src/server/jobs/run-job.ts",
   "src/server/jobs/alert.ts",
   "src/server/jobs/deletion-guard.ts",
@@ -212,7 +223,9 @@ export const FRAME_FILES = [
   "scripts/support/memory-door.mjs",
   "scripts/support/messages.mjs",
   "tests/support/brain-after-move.ts",
+  "tests/support/brain-contract.ts",
   "tests/support/brain-wiring-check.ts",
+  "tests/support/fake-brain.ts",
   "tests/support/hidden-check.ts",
   "tests/support/lab-groups-check.ts",
   "tests/support/made-from-check.ts",
@@ -222,6 +235,7 @@ export const FRAME_FILES = [
   "tests/support/pointing-probe.ts",
   "tests/support/registry-imports.ts",
   "tests/unit/access-wiring.test.ts",
+  "tests/unit/brain-address.test.ts",
   "LICENSE",
 ];
 
