@@ -100,6 +100,10 @@ jobs:
       # sync, together with scripts/support/doors-pins.json made from it.
       - name: Shared code is unchanged
         uses: beyondles-ai/beyondles-shared/check@07f137ffba5ee0e89254b04c09b1c6a391757ec2
+        with:
+          # The Node of production (package.json engines): the check then also
+          # fails on a call of a function that this Node does not have.
+          node: "22"
 
   # Inside beyondles-ai only (external builders have no cards): the PR title
   # names its type and the card, e.g. "feat(#123): ..." or "fix(notes #123): ...".
