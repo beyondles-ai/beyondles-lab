@@ -4,7 +4,7 @@ import type { Prisma } from "@prisma/client";
 
 import { assertSameContainer, containerOf, containerOfThing } from "@/lib/access/container";
 import { withAccessTx } from "@/lib/access/executor";
-import { jobMayRun } from "@/lib/access/jobs-wait";
+import { endedByPause } from "@/lib/access/jobs-wait";
 import { accessChanged } from "@/lib/access/loop";
 import { assertWritesOpen } from "@/lib/access/maintenance";
 import { ownershipOfNew } from "@/lib/access/ownership";
@@ -252,7 +252,10 @@ export async function expireNotes(
   let deleted = 0;
   let waiting = 0;
   for (let from = 0; from < doomed.length; from += EXPIRE_BATCH) {
-    if (!(await jobMayRun(organisationId))) {
+    try {
+      await assertWritesOpen(organisationId);
+    } catch (error) {
+      if (!endedByPause(error)) throw error;
       waiting = doomed.length - from;
       break;
     }
