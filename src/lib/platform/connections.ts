@@ -36,16 +36,16 @@ function currentEnv(): Env {
   };
 }
 
-/** Beyondles Connections in production. A staging Lab never points here. */
-export const PRODUCTION_CONNECTIONS_HOSTS: readonly string[] = [
-  "apilab.beyondles.ai",
-  "apilab.beyondles.com",
-  "connections.beyondles.ai",
-  "connections.beyondles.com",
-];
-
 /** "staging" as a word of its own in a host name. A production Lab never points there. */
 const STAGING_HOST = /(^|[.-])staging([.-]|$)/;
+
+/**
+ * An address of Beyondles. Without "staging" in it, it is production, and a
+ * staging Lab never points there. No list of hosts: Connections has an old and a
+ * new address, and a frame file names no key of a product
+ * (`tests/unit/frame-any-lab-key.test.ts`).
+ */
+const BEYONDLES_HOST = /(^|\.)beyondles\.(ai|com)$/;
 
 /** The client's own rule for an address, asked from the client, so the two cannot differ. */
 function refusedByClient(url: string): boolean {
@@ -74,7 +74,11 @@ export function connectionsAddressProblem(
   if (refusedByClient(url))
     return "it has to be an https address (plain http only to this computer), without a user, a query or a fragment.";
   const host = new URL(url).hostname.toLowerCase().replace(/\.$/, "");
-  if (environment === "staging" && PRODUCTION_CONNECTIONS_HOSTS.includes(host))
+  if (
+    environment === "staging" &&
+    BEYONDLES_HOST.test(host) &&
+    !STAGING_HOST.test(host)
+  )
     return "it is the production Connections; a staging Lab talks to staging only.";
   if (environment === "production" && STAGING_HOST.test(host))
     return "it is a staging address; a production Lab talks to production only.";
