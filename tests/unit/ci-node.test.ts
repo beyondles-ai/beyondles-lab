@@ -78,7 +78,8 @@ describe("block 3: the Node of the shared check", () => {
         f.includes("the shared check step"),
       ),
     ).toEqual([]);
-    const without = ci.replace(/^ +with:\r?\n +node: .*\r?\n/m, "");
+    // The block may carry comment lines that say why.
+    const without = ci.replace(/^ +with:\r?\n(?: +#.*\r?\n)* +node: .*\r?\n/m, "");
     expect(without).not.toBe(ci);
     expect(
       ciFindings(ctxOf({ ".github/workflows/ci.yml": without, ...files })).filter((f: string) =>
