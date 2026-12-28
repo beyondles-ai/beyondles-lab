@@ -47,6 +47,8 @@ export type ApiErrorCode =
   | "mcp_disabled"
   /** Dev #453: the key's creator left; it rests until an admin decides or the person returns. */
   | "key_frozen"
+  /** Dev #453: a Beyondles key that goes on after its person left, but not for this Lab. */
+  | "key_audience_ended"
   /** Dev #453: writes are closed for minutes while the organisation moves to the access lists. */
   | "maintenance"
   /** Dev #453: only a person in a signed-in session does this (contract code). */
