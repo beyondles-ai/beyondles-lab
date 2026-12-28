@@ -29,21 +29,43 @@ export async function closedOrganisationIds(): Promise<string[]> {
   return rows.map((row) => row.organisation_id);
 }
 
+/** A column of the organisation without the closed ones. */
+type NotClosed = { notIn: string[]; mode: "insensitive" };
+
 /** What a sweep adds to its `where`. Empty when nothing is closed. */
 export type OpenOrganisations = {
-  organisationId?: { notIn: string[]; mode: "insensitive" };
+  organisationId?: NotClosed;
 };
 
 /**
  * Put it into `AND`, never into a spread: `{ AND: [await openOrganisationsOnly(), … ] }`.
  * A condition of the same name beside it would replace it without a word.
+ *
+ * A model that calls the field of the organisation something else names it (the
+ * Prisma field, not the column of the registry). Through a relation the answer
+ * is nested: `{ account: await openOrganisationsOnly("suiteOrganisationId") }`.
+ *
+ * `nullable` is for a field that may be empty: without it the database drops
+ * the rows of no organisation in silence, and the sweep never sees them. The
+ * answer is then an `OR`, one more reason for `AND`. It speaks of the field
+ * only, not of a row that lacks the relation it is nested in.
  */
-export async function openOrganisationsOnly(): Promise<OpenOrganisations> {
+export function openOrganisationsOnly(): Promise<OpenOrganisations>;
+export function openOrganisationsOnly<C extends string>(
+  column: C,
+  options?: { nullable?: boolean },
+): Promise<{ [K in C]?: NotClosed } | { OR: object[] }>;
+export async function openOrganisationsOnly(
+  column = "organisationId",
+  options: { nullable?: boolean } = {},
+): Promise<object> {
   const closed = await closedOrganisationIds();
+  if (closed.length === 0) return {};
   // The rows of a Lab may hold an id in another spelling than the access tables.
-  return closed.length > 0
-    ? { organisationId: { notIn: closed, mode: "insensitive" } }
-    : {};
+  const open = {
+    [column]: { notIn: closed, mode: "insensitive" } satisfies NotClosed,
+  };
+  return options.nullable ? { OR: [{ [column]: null }, open] } : open;
 }
 
 /** For a job of one organisation. `false` = its writes are closed now. Throws when nobody can tell. */
