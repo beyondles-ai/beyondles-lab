@@ -15,6 +15,8 @@ vi.mock("server-only", () => ({}));
  */
 const h = vi.hoisted(() => ({
   closed: new Set<string>(),
+  /** Organisations with a rehearsal and no completed final run. */
+  begun: [] as string[],
   /** The statements that reached the database. */
   statements: [] as string[],
   onStatement: (_text: string): unknown[] => [],
@@ -25,7 +27,7 @@ const ORG = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 vi.mock("@/lib/db", () => ({
   db: {
     accessMigration: {
-      findMany: async () => [],
+      findMany: async () => h.begun.map((organisationId) => ({ organisationId })),
       findUnique: async () => null,
     },
   },
@@ -61,9 +63,12 @@ import { asksBeforeOutside } from "@/lib/access/jobs-wait";
 import { accessRegistry } from "@/lib/access/registry";
 import { accessPurgeJob } from "@/server/jobs/access-purge";
 import { accessReconcileJob } from "@/server/jobs/access-reconcile";
+import { reportJobRun } from "@/server/jobs/alert";
+import { runJob } from "@/server/jobs/run-job";
 
 beforeEach(() => {
   h.closed.clear();
+  h.begun = [];
   h.statements = [];
   h.onStatement = () => [];
   h.drift = [];
@@ -184,10 +189,8 @@ describe("access-reconcile", () => {
         repaired: 0,
         orphans_deleted: 0,
         owner_problems: 0,
-        moving: 1,
+        waiting: 1,
       },
-      complete: false,
-      reason: "migration_open",
     });
     expect(h.statements).toHaveLength(1);
     // Half a night says nothing about the whole: the health answer keeps what it knew.
@@ -200,5 +203,47 @@ describe("access-reconcile", () => {
     expect(tablesRead()).toHaveLength(
       Object.keys(accessRegistry.types).length,
     );
+  });
+
+  /** One run through the job frame: its line, and what the reporting desk hears. */
+  const throughTheFrame = async () => {
+    const lines: string[] = [];
+    const states: string[] = [];
+    await runJob("access-reconcile", () => accessReconcileJob(now), {
+      log: (line) => void lines.push(line),
+      record: async () => undefined,
+      now: () => now,
+      report: (result) =>
+        reportJobRun(result, {
+          report: async ({ state }) => {
+            states.push(state);
+            return true;
+          },
+        }),
+    });
+    return { lines, states };
+  };
+
+  it("closed at the start: it reads nothing, says that it waits, and the desk hears no failure", async () => {
+    // During the final run the row of the move is there as well, and not completed.
+    h.begun = [ORG];
+    h.closed.add(ORG);
+    expect(await throughTheFrame()).toEqual({
+      lines: ["job=access-reconcile status=complete counts=waiting=1"],
+      states: ["ok"],
+    });
+    expect(h.statements).toEqual([]);
+    expect(h.drift).toEqual([]);
+  });
+
+  it("a rehearsal without its final run is no pause: that is still reported", async () => {
+    h.begun = [ORG];
+    expect(await throughTheFrame()).toEqual({
+      lines: [
+        "job=access-reconcile status=incomplete counts=moving=1 error=migration_open",
+      ],
+      states: ["failing"],
+    });
+    expect(h.statements).toEqual([]);
   });
 });

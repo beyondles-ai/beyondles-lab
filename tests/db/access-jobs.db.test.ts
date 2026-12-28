@@ -149,10 +149,9 @@ describe.skipIf(!url)("the nightly jobs", () => {
       `UPDATE access_migration SET completed_at = now() WHERE organisation_id = $1`,
       [other.id],
     );
+    // A wait and no failure: nothing is reported, and the wrong keys are found after the opening.
     expect(await JOBS["access-reconcile"]!(now)).toEqual({
-      counts: { moving: 1 },
-      complete: false,
-      reason: "migration_open",
+      counts: { waiting: 1 },
     });
     expect(await keys()).toEqual([]);
     await openWrites(other.id);

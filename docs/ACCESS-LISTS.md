@@ -207,7 +207,24 @@ third: whatever else writes, asks.
 - The deliverer of the access events keeps running: it settles what the move
   needs. That is why `ACCESS_JOBS` does not hold it.
 - `access-reconcile` waits for all organisations until the writes of the last one
-  are open again (`migration_open`), not only until its final run completed.
+  are open again, not only until its final run completed. In the pause that is no
+  failure.
+
+**What an operator sees of `access-reconcile`:**
+
+- `status=complete counts=waiting=1`: the writes of one organisation are closed.
+  Nothing was checked, for no organisation, nothing is wrong and no alert goes
+  out. It is due again at its next run, the next night. The line may also hold
+  the counts of the batches before the closing.
+- The date of the last run in the health answer (`lastReconcileAt`) moves on with
+  such a run, `keysDrift` keeps what the last whole night found. After
+  `open-writes` nobody has to do anything; who does not want to wait for the
+  night starts `npm run job -- access-reconcile`.
+- `waiting` night after night: a pause was forgotten. No alert says so. Finish
+  the move with `open-writes`, or take it back with `restore-owners`.
+- `status=incomplete … error=migration_open`, with an alert: an organisation has
+  a rehearsal and its final run is still to come. Its writes are open, and the
+  check rests for everybody until the move is finished.
 
 The platform's erasure of a whole organisation waits as well: it answers one
 failed item and erases nothing, and the platform asks again after the opening.

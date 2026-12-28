@@ -1515,7 +1515,8 @@ it true by construction; `npm run check:frame` and the unit tests keep it so.
   desk's own dead-man.
 - **Three nightly jobs for the access lists.** `access-reconcile` computes again
   who sees each thing and repairs a difference (not while an organisation moves,
-  until its writes are open again); `access-purge` erases what lay
+  until its writes are open again; in the pause it is complete and says
+  `waiting`, which raises no alert); `access-purge` erases what lay
   in the trash or was locked for 30 days; `brain-follow` works off the marks for
   The Brain that a click could not finish, and fails with `marks_parked` or
   `marks_failed`. The host's cron runs all three through
