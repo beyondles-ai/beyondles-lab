@@ -7,6 +7,7 @@ import { accessLinkProofs, accessPlatform } from "@/lib/access/platform";
 import { accessRegistry } from "@/lib/access/registry";
 import { LAB_NAME } from "@/lib/lab";
 import {
+  addressOf,
   startAccessOutboxLoop,
   type AccessOutboxLoopInput,
   type ThingRef,
@@ -22,12 +23,10 @@ import { accessLog, pendingSources } from "@/server/access/sources";
  * Every write leaves its events in its own transaction; this loop sends them
  * afterwards, as often as it takes. Several processes are safe together.
  */
+/** A path of this Lab behind its address, an address of the Suite as it is (24m.8). */
 function linkOf(ref: ThingRef): string | null {
-  const base = publicBaseUrl();
-  const type = accessRegistry.types[ref.type];
-  return base === null || type === undefined
-    ? null
-    : accessLinkProofs().address(`${base}${type.link(ref.id)}`, ref);
+  const address = addressOf(accessRegistry, ref, publicBaseUrl() ?? "");
+  return address === null ? null : accessLinkProofs().address(address, ref);
 }
 
 export function accessOutboxInput(): AccessOutboxLoopInput {

@@ -11,7 +11,11 @@ import { withAccessTx } from "@/lib/access/executor";
 import { openThing, type OpenedThing } from "@/lib/access/load";
 import { accessLinkProofs } from "@/lib/access/platform";
 import { accessRegistry, type AccessType } from "@/lib/access/registry";
-import type { Caller, ThingRef } from "@/lib/platform-client/core/access-list";
+import {
+  addressOf,
+  type Caller,
+  type ThingRef,
+} from "@/lib/platform-client/core/access-list";
 import { publicBaseUrl, selfBaseUrl } from "@/lib/self-address";
 
 /** What the pages of one thing need: its level, the address to copy, and the locked page. */
@@ -39,10 +43,13 @@ export function openForPage(
  * access. Only for a thing the person sees: the proof says that it exists.
  */
 export function linkToCopyOf(ref: ThingRef & Ref): string {
-  return accessLinkProofs().address(
-    `${publicBaseUrl() ?? ""}${accessRegistry.types[ref.type].link(ref.id)}`,
-    ref,
-  );
+  const link = accessRegistry.types[ref.type].link(ref.id);
+  // Without a usable address of this Lab a path stays a path. Anything else that
+  // is no address of the thing is not handed on.
+  const address =
+    addressOf(accessRegistry, ref, publicBaseUrl() ?? "") ??
+    (/^\/(?!\/)/.test(link) ? link : "");
+  return accessLinkProofs().address(address, ref);
 }
 
 export function linkToCopy({ thing }: OpenedThing): string {
