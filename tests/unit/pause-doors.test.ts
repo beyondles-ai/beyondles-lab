@@ -80,6 +80,11 @@ describe("the doors of this Lab", () => {
             ? files.read(name).replace(line, "")
             : files.read(name),
       };
+      // One question left anywhere on the way satisfies the check, so every one has to be gone.
+      for (const name of services)
+        expect(without.read(name), name).not.toMatch(
+          /\b(assertWritesOpen|writesClosed|pausedCode|jobMayRun|saveIfStill)\(/,
+        );
       const found = pauseProblems({ ...real, files: without });
       for (const text of [
         ...[
