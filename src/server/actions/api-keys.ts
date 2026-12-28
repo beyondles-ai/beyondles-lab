@@ -36,6 +36,7 @@ async function unlessPaused<T>(call: Promise<T>): Promise<T> {
  * Creating one asks the platform NOW, not from its 60 s cache: a key minted
  * from a session whose token the platform already refuses would be younger
  * than the token floor and outlive it.
+ * The signed-in person is stored as its maker, so the key stops when he leaves.
  */
 export async function createApiKeyAction(formData: FormData): Promise<void> {
   const ctx = await requireFreshAccessOrNull();
@@ -52,6 +53,8 @@ export async function createApiKeyAction(formData: FormData): Promise<void> {
       name: parsed.data.name,
       kind: "worker",
       scopes,
+      // From the session, never from the form.
+      madeBy: ctx.access?.userId,
     }),
   );
   const jar = await cookies();

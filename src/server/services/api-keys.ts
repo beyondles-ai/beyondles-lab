@@ -43,6 +43,11 @@ export async function createApiKey(input: {
   kind: "worker";
   /** Normalised here: unknown values dropped, nothing usable = read only. */
   scopes: readonly Scope[];
+  /**
+   * The Suite user id of whoever makes it. Without one nobody can tell later
+   * with whom the key has to go (`src/server/access/keys-without-maker.ts`).
+   */
+  madeBy?: string | null;
 }): Promise<{ id: string; plaintext: string }> {
   await assertWritesOpen(input.organisationId);
   // Checked at run time too: an old form or client may still send a personal kind.
@@ -60,8 +65,10 @@ export async function createApiKey(input: {
       keyHash: hash,
       kind: "WORKER",
       scopes: normaliseKeyScopes(input.scopes),
-      // A worker key has no person behind it, on purpose.
-      createdByUserId: null,
+      // The maker gives a worker key no right, and no door names him. He is stored so
+      // that the key stops with him: `companyKeys` in src/lib/access/registry.ts. In
+      // lower case, because the departure compares the id as it stands.
+      createdByUserId: input.madeBy?.trim().toLowerCase() || null,
     },
     select: { id: true },
   });

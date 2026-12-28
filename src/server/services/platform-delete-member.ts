@@ -30,6 +30,7 @@ import {
   type ThingRef,
 } from "@/lib/platform-client/core/access-list";
 import { forgetMemory, forgetMemoryMany, type ForgetManyOutcome, type ForgetWhy } from "@/lib/platform/memory";
+import { revokeCompanyKeysMadeBy } from "@/server/access/keys-without-maker";
 import { accessLog, pendingSources } from "@/server/access/sources";
 import { brainDeletionItem, type DeletionItem } from "@/server/services/platform-delete";
 
@@ -288,7 +289,7 @@ export const PERSON_PLAN: readonly PersonPlanEntry[] = [
     table: "api_keys",
     column: "createdByUserId",
     treatment: "anonymise",
-    scope: "kind WORKER (belongs to the organisation), creator set to NULL",
+    scope: "kind WORKER (belongs to the organisation), revoked while active, creator set to NULL",
   },
 ];
 
@@ -347,10 +348,16 @@ export interface PersonScope {
   soleUses?: readonly string[];
 }
 
+/** The rows a statement changed, and what else its line has to say. */
+interface Counted {
+  count: number;
+  also: string;
+}
+
 type PersonExecutor = (
   tx: Prisma.TransactionClient,
   scope: PersonScope,
-) => Promise<number>;
+) => Promise<number | Counted>;
 
 /** Match a user id without regard to case, like the platform does. */
 const ci = (userId: string) => ({
@@ -469,13 +476,15 @@ export const PERSON_EXECUTORS: Record<string, PersonExecutor> = {
         where: { organisationId, createdByUserId: ci(userId), kind: "USER" },
       })
     ).count,
-  api_keys_worker: async (tx, { organisationId, userId }) =>
-    (
-      await tx.apiKey.updateMany({
-        where: { organisationId, createdByUserId: ci(userId), kind: "WORKER" },
-        data: { createdByUserId: null },
-      })
-    ).count,
+  api_keys_worker: async (tx, { organisationId, userId }) => {
+    // First: once the maker is cleared, nobody can tell any more which keys were his.
+    const revoked = await revokeCompanyKeysMadeBy(tx, { organisationId, userId });
+    const { count } = await tx.apiKey.updateMany({
+      where: { organisationId, createdByUserId: ci(userId), kind: "WORKER" },
+      data: { createdByUserId: null },
+    });
+    return { count, also: `revoked now: ${revoked}` };
+  },
 };
 
 const ACTION: Record<PersonTreatment, string> = {
@@ -970,14 +979,15 @@ export async function deletePerson(
         marked = going.marked;
         for (const entry of PERSON_PLAN) {
           if (entry.treatment === "not_personal") continue;
-          const count = await PERSON_EXECUTORS[entry.id](tx, scope);
+          const done = await PERSON_EXECUTORS[entry.id](tx, scope);
+          const { count, also } = typeof done === "number" ? { count: done, also: null } : done;
           lines.push({
             store: "postgres",
             target: `${entry.table}.${entry.column}`,
             action: ACTION[entry.treatment],
             itemCount: count,
             outcome: "success",
-            detail: entry.scope,
+            detail: also === null ? entry.scope : `${entry.scope}; ${also}`,
           });
         }
         const email = options.email?.trim().toLowerCase();

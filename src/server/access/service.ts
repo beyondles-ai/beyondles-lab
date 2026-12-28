@@ -21,6 +21,7 @@ import { door } from "@/lib/platform/door";
 import type { OnBehalfClaims } from "@/lib/platform/on-behalf";
 import { checkOnBehalfToken } from "@/lib/tool-door/obo-door";
 import { accessHealth } from "@/server/access/health";
+import { countingKeysWithoutMaker } from "@/server/access/keys-without-maker";
 
 /**
  * The proofs behind `/api/platform/access` and `/api/platform/offboarding`
@@ -108,5 +109,5 @@ export const accessService: AccessServiceConfig = {
   callerOf: (organisationId, userId) => callerOfPerson(organisationId, userId),
   health: accessHealth,
   personHadAccess,
-  leaving,
+  leaving: countingKeysWithoutMaker(leaving),
 };

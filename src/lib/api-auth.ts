@@ -47,9 +47,10 @@ import { areaScope, isAreaId } from "@/lib/doors/areas";
  *                TODAY: the Lab asks the platform per request what she may
  *                see. Lost access = dead key (403), not "then only
  *                organisation-wide".
- *     - WORKER — a key this Lab issued for the ORGANISATION. No person behind
- *                it: only organisation-wide rows, nothing private, survives
- *                departures.
+ *     - WORKER — a key this Lab issued for the ORGANISATION. It acts for no
+ *                person: only organisation-wide rows, nothing private. The row
+ *                knows who made it, and nobody here hears that: it gives no
+ *                right, it only stops the key with that person (Dev #453).
  *     - BEYONDLES KEY (`bk_...`, created by a person in the Suite, Settings,
  *                Access) — exchanged at the platform for a key token
  *                (`src/lib/tool-door/key-exchange.ts`), which then takes the
@@ -355,7 +356,8 @@ export async function requireApiKey(request: Request): Promise<ApiKeyContext> {
     organisationId: row.organisationId,
     keyId: row.id,
     keyName: row.name,
-    createdByUserId: row.createdByUserId,
+    // The maker of a company key is not the person of the call: no log line and no caller names him.
+    createdByUserId: kind === "worker" ? null : row.createdByUserId,
     kind,
     access: access.context,
     caller,
