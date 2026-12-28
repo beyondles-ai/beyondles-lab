@@ -18,7 +18,7 @@ import {
 import { brainTargetOf, brainTargetOfAll } from "@/lib/access/brain-target";
 import { withAccessTx } from "@/lib/access/executor";
 import { brainFollowers } from "@/lib/access/hooks";
-import { closedOrganisationIds } from "@/lib/access/jobs-wait";
+import { closedOrganisationIds, jobMayRun } from "@/lib/access/jobs-wait";
 import { accessRegistry, type AccessType } from "@/lib/access/registry";
 import {
   BrainClientError,
@@ -62,6 +62,12 @@ import type { JobOutcome } from "@/server/jobs/run-job";
  * a second runner and an erased organisation all stop this one before its next
  * request. A request that was already on its way is caught by the order: the mark
  * is still there, or was set anew, and the next run forgets before it writes.
+ *
+ * CLOSED WRITES are asked about at the same place, before every request, because
+ * one mark can take minutes. Closed: nothing more is sent, and nothing is noted at
+ * the mark. It waits as it was, its lease runs out by itself, and the next run
+ * starts it from the beginning. Stopped between the two requests of a narrowing the
+ * text is missing in The Brain until then, never open to the old circle.
  *
  * No caller names a brain. The Lab says what is worth knowing (`entriesOf`); the
  * place comes from the list, loaded here without a caller.
@@ -282,6 +288,9 @@ class Failure extends Error {
 
 /** The mark is not of this run any more, or not in the state it read. */
 class Moved extends Error {}
+
+/** The writes of the organisation were closed while this mark was worked on. */
+class Paused extends Error {}
 
 function failureOf(
   step: "forget" | "write" | "read",
@@ -763,6 +772,7 @@ async function workOn(
     throw new Failure("forget", "NOT_CONFIGURED", HOUR_MS, false);
   }
   const holds = async () => {
+    if (!(await jobMayRun(mark.ref.organisationId))) throw new Paused();
     if (!(await marks.renew(mark))) throw new Moved();
   };
 
@@ -845,7 +855,8 @@ function report({ ref }: Mark, { step, code, address }: Failure): void {
   );
 }
 
-type End = "done" | "gone" | Failure;
+/** `paused` = the writes were closed meanwhile: neither done nor a try that went wrong. */
+type End = "done" | "gone" | "paused" | Failure;
 
 async function handle(
   marks: Marks,
@@ -853,14 +864,19 @@ async function handle(
   deciders?: Deciders,
 ): Promise<End> {
   let mark: Mark | null = first;
+  // Asked after every wait for The Brain, before anything is noted at the mark.
+  const paused = async () => !(await jobMayRun(first.ref.organisationId));
   // A thing somebody changes all the time goes back into the queue in between.
   for (let round = 0; mark !== null && round < 5; round += 1) {
     try {
       await workOn(marks, mark, deciders);
+      if (await paused()) return "paused";
       if (await marks.finish(mark)) return "done";
     } catch (error) {
+      if (error instanceof Paused) return "paused";
       if (error instanceof Failure) {
         report(mark, error);
+        if (await paused()) return "paused";
         if (await marks.later(mark, error)) return error;
         // Changed meanwhile, but a request of before may still arrive: not now.
         if (error.mayArrive) return error;
@@ -938,7 +954,7 @@ export async function followMarks(
       count.done += 1;
       failures.delete(mark.ref.organisationId);
       inARow = 0;
-    } else if (end !== "gone") {
+    } else if (end !== "gone" && end !== "paused") {
       if (!end.quiet) count.failed += 1;
       if (!ofOneThing(end))
         failures.set(

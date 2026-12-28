@@ -1072,6 +1072,76 @@ describe.skipIf(!url)("marks for The Brain", () => {
       }
     });
 
+    describe("the writes close while a mark is worked on", () => {
+      const closing = () =>
+        closeWrites(org.id, { wait: async () => undefined });
+      afterEach(async () => {
+        await client.query(
+          `DELETE FROM access_migration WHERE organisation_id = $1`,
+          [org.id],
+        );
+        forgetMaintenance();
+      });
+
+      it.each([
+        ["the forget", "forget", ["forget"]],
+        ["the write", "remember", ["forget", "remember"]],
+      ])(
+        "during %s: nothing is sent or noted after it, and the next run finishes",
+        async (_what, path, sent) => {
+          const id = await seedThing(client, org, { ownerUserId: anna });
+          store.set(`company note:${id}`, "Of before");
+          await mark(id);
+          onRequest = async (request, apply) => {
+            const answer = apply();
+            if (request.path === path) await closing();
+            return answer;
+          };
+          expect(await run()).toEqual({
+            done: 0,
+            waiting: 1,
+            parked: 0,
+            failed: 0,
+          });
+          expect(requests.map((request) => request.path)).toEqual(sent);
+          expect(await markOf(id)).toMatchObject({
+            attempts: 0,
+            parked_reason: null,
+          });
+          expect(lines()).toEqual([]);
+
+          onRequest = (_request, apply) => apply();
+          await openWrites(org.id);
+          // The lease of the run that stopped has to end first.
+          expect(await run({ now: inHours(1) })).toMatchObject({
+            done: 1,
+            waiting: 0,
+          });
+          expect(written(id)).toEqual([`user:${anna} A title`]);
+          expect(await markOf(id)).toBeUndefined();
+        },
+      );
+
+      it("and The Brain refuses that request: it waits, it is no try that went wrong", async () => {
+        const id = await seedThing(client, org, { ownerUserId: anna });
+        await mark(id);
+        onRequest = async () => {
+          await closing();
+          return failed(503, "BRAIN_STORE_UNAVAILABLE");
+        };
+        expect(await run()).toEqual({
+          done: 0,
+          waiting: 1,
+          parked: 0,
+          failed: 0,
+        });
+        expect(await markOf(id)).toMatchObject({ attempts: 0, later: false });
+        onRequest = (_request, apply) => apply();
+        await openWrites(org.id);
+        expect((await run({ now: inHours(1) })).done).toBe(1);
+      });
+    });
+
     it("a slow Brain does not hold the click: it is answered after 10 seconds, and the mark waits", async () => {
       const id = await seedThing(client, org, { ownerUserId: anna });
       const owner = await actorOf(org.id, { userId: anna });
