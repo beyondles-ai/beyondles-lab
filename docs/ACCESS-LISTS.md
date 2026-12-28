@@ -351,9 +351,13 @@ kept by law, is used by something others can use, or has a history nobody knows.
   and it is handed over: nothing is erased on a guess. There is no setting of its
   own, the address comes from the platform's registry and the token from the
   platform door (`tests/unit/access-products.test.ts`,
-  `tests/db/person-erased-products.db.test.ts`). A departure does not ask yet. A
-  Lab whose things no Capability can use leaves `products` out and does not copy
-  `products.ts`; everything used then stays and goes to the successor.
+  `tests/db/person-erased-products.db.test.ts`). A departure asks the same way:
+  `src/server/access/routes.ts` hands `accessProducts()` to `createAccessRoutes`
+  (`tests/db/access-routes.db.test.ts`). With it the dialog asks Beyondles
+  HorAIzon about its Capabilities as well, and a link from there can prove
+  itself. A Lab whose things no Capability can use leaves `products` out in both
+  places and does not copy `products.ts`; everything used then stays and goes to
+  the successor.
 - **Company keys the person made** are revoked before his id is cleared from
   them, also those of an administrator, which a departure leaves running
   (`tests/db/company-key-maker.db.test.ts`). A scheduled job that used one needs

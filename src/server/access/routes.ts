@@ -22,6 +22,7 @@ import {
   guarded,
   serviceMayWrite,
 } from "@/server/access/maintenance";
+import { accessProducts } from "@/server/access/products";
 import { accessService } from "@/server/access/service";
 import { accessLog, pendingSources } from "@/server/access/sources";
 
@@ -40,6 +41,9 @@ const routes = createAccessRoutes({
   userToken: async () => (await getAuthToken())?.trim() || null,
   transaction: (work) => withAccessTx((sql) => work(sql)),
   platform: accessPlatform(),
+  // The neighbours (`products.ts`): a departure asks them who else can use what works with the
+  // leaver's private things (contract 18.1), the dialog names them, a link can be proven by them.
+  products: accessProducts(),
   linkSecret: accessLinkSecret(),
   pending: pendingSources,
   membersOf,

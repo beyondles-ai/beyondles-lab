@@ -16,7 +16,7 @@ import { PLATFORM, signToken, type TestClaims } from "../support/on-behalf";
 import { APP, KEYS, accessWorld, setWorldEnv } from "./access-world";
 import { seedThing } from "./actors";
 import { testDatabaseUrl } from "./database-url";
-import { dropOrg, seedOrg, type SeededOrg } from "./seed";
+import { dropOrg, seedEntry, seedOrg, type SeededOrg } from "./seed";
 
 /**
  * The access routes of this Lab as a browser and as other services reach them
@@ -766,6 +766,71 @@ describe.skipIf(!url)("the access routes", () => {
     expect(
       (await db.note.findUniqueOrThrow({ where: { id: alone } })).lockedAt,
     ).toBeNull();
+  });
+
+  it("a departure asks the product whose Capability works with a private note", async () => {
+    const leaver = randomUUID();
+    world.people.set(leaver, { gone: true });
+    const capability = `cap:${randomUUID()}`;
+    const used = await note({ ownerUserId: leaver });
+    // Put there directly: `entries` of the seed would count the note as shared once.
+    await seedEntry(client, org, "note", used, capability, "see");
+    // Beyondles HorAIzon as the registry names it: only the leaver can use this Capability.
+    const horaizon = "https://horaizon.test";
+    const questions: unknown[] = [];
+    world.also = (path) => {
+      if (path === "/api/registry/products")
+        return { products: [{ key: "horaizon", baseUrl: horaizon }] };
+      if (path === "/api/on-behalf/token")
+        return {
+          token: "obo",
+          expiresAt: new Date(Date.now() + 300_000).toISOString(),
+        };
+      return undefined;
+    };
+    vi.stubGlobal(
+      "fetch",
+      async (input: string | URL | Request, init: RequestInit = {}) => {
+        if (String(input) !== `${horaizon}/api/platform/access/things/summary`)
+          return world.fetch(String(input), init);
+        questions.push(JSON.parse(String(init.body)));
+        const item = { usedBy: capability, label: null, ownerName: null };
+        return Response.json({
+          success: true,
+          data: { items: [{ ...item, people: 1, othersCanUse: false }] },
+        });
+      },
+    );
+
+    const ids = {
+      caseId: randomUUID(),
+      organisationId: org.id,
+      userId: leaver,
+    };
+    const key = { "x-api-key": KEYS.reassign };
+    const listed = await step(
+      "POST",
+      "inventory",
+      { ...ids, adminUserId: admin, ordinaryMember: true },
+      key,
+    );
+    expect([listed.status, listed.code]).toEqual([200, undefined]);
+    expect(questions).toEqual([
+      expect.objectContaining({ soleUserId: leaver, usedBy: [capability] }),
+    ]);
+    const executed = await step(
+      "POST",
+      "execute",
+      { ...ids, successorUserId: ben },
+      key,
+    );
+    expect([executed.status, executed.code]).toEqual([200, undefined]);
+    // Private as before: locked, and nobody got it.
+    const after = await db.note.findUniqueOrThrow({ where: { id: used } });
+    expect([after.ownerUserId, after.lockedAt === null]).toEqual([
+      leaver,
+      false,
+    ]);
   });
 
   describe("while the writes of the organisation are closed", () => {
