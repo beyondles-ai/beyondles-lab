@@ -81,7 +81,7 @@ import {
 } from "./patch";
 import { P, countingPrincipals, parsePrincipal } from "./principals";
 import { hasOutsideErase, isGroupWithoutPerson, placeOf, typeOf } from "./registry";
-import { aroundThing, meansOthers, namesOf, provenOthers, reachHere, usersOf } from "./using";
+import { aroundThing, meansOthers, namesOf, notKnownThere, provenOthers, reachHere, usersOf } from "./using";
 import {
   AccessUnavailableError,
   AccessUsageError,
@@ -98,7 +98,6 @@ import {
   type EntryOrigin,
   type EventVia,
   type JudgedThing,
-  type OffboardingFacts,
   type Ownership,
   type PrincipalKind,
   type ProposedChange,
@@ -723,8 +722,8 @@ function checkCaller(input: WriteAccessInput): Refusal | null {
     if (input.op === "purge" && (input.reason === "person-erased") !== isUuid(input.userId)) {
       throw notAllowed("The reason person-erased needs the person, and no other purge names one.");
     }
-    if (input.op === "purge" && input.reason !== "person-erased" && input.soleUses !== undefined) {
-      throw notAllowed("Only the reason person-erased takes the uses of one person.");
+    if (input.op === "purge" && input.reason === "expired" && input.soleUses !== undefined) {
+      throw notAllowed("Only the erasing of a person and the nightly job take the uses of one person.");
     }
     return null;
   }
@@ -1593,6 +1592,10 @@ async function mayPurge(
   if (others.length > 0) return refuse(409, "CONTAINS_OTHER_OWNERS", { count: others.length });
   const needed = erased === null ? null : await neededByOthers(at, children, erased, input.soleUses);
   if (needed !== null && needed !== "doubt") return needed;
+  if (!byPerson && !expired && erased === null) {
+    const stays = await neededAtNight(at, children, input.soleUses);
+    if (stays !== null) return stays;
+  }
   const place = thing.managedBy === null ? null : parsePrincipal(thing.managedBy)?.group;
   if (byPerson && (place === "org-admins" || place === "product-admins") && input.confirm !== true) {
     return refuse(409, "CONFIRM_REQUIRED");
@@ -1673,45 +1676,101 @@ async function neededByOthers(
   userId: string,
   soleUses: readonly string[] | undefined,
 ): Promise<Refusal | "doubt" | null> {
-  const asked = new Map<RegisteredType, string[]>([[at.declared, [at.ref.id]]]);
-  for (const { declared, id } of children) asked.set(declared, [...(asked.get(declared) ?? []), id]);
-  const facts: Array<OffboardingFacts | undefined> = [];
-  const personal = new Set<string>();
-  for (const [type, ids] of asked) {
-    const answer = await type.offboardingFacts?.(at.tx, ids);
-    facts.push(...ids.map((id) => answer?.get(id)));
-    for (const id of ids) if (answer?.get(id)?.personal === true) personal.add(`${type.name}/${id}`);
-  }
+  const { missing, personal } = await factsOf(at, children);
   const used = await usedByOthers(at, personal, userId, soleUses);
   if (used === "yes") return refuse(409, "MUST_KEEP", { why: "used_by_others" });
-  if (facts.includes(undefined)) return refuse(409, "FACTS_MISSING");
-  return used === "unclear" || (await unknownHistory(at, children, personal)) ? "doubt" : null;
+  if (missing) return refuse(409, "FACTS_MISSING");
+  return used !== "no" || (await unknownHistory(at, children, personal)) ? "doubt" : null;
 }
 
-/** 18.1 (c): does something that anybody else can see or start work with it, a part of it, or its container? */
+/**
+ * The night does not erase by the date alone. When a departure set it, by a lock or by the deletion of the
+ * person, the rule of the hand-over is asked once more: a lot can happen in 30 days, and a run that found
+ * the proof may have ended before it could hand over. Proven: the thing stays for its new owner. A product
+ * that was not asked or did not answer: it waits. Asked and not proven: its 30 days are over, it goes.
+ *
+ * Not asked for a date its owner set himself, for his own outside account, which nobody is ever handed
+ * (18.1), and for what is on its way out already (24y.5).
+ */
+async function neededAtNight(
+  at: Locked,
+  children: readonly Child[],
+  soleUses: readonly string[] | undefined,
+): Promise<Refusal | null> {
+  const { tx, ref, thing } = at;
+  const leaver = thing.managedBy === null ? thing.ownerUserId : null;
+  if (leaver === null || !(datedByLock(thing) || (await datedByDeparture(tx, ref, thing, leaver)) !== null)) return null;
+  const { personal } = await factsOf(at, children);
+  if (personal.has(`${ref.type}/${ref.id}`) || (await erasingOutside(at))) return null;
+  if (await seenByOthers(at, children, leaver.toLowerCase())) return refuse(409, "MUST_KEEP", { why: "shared" });
+  const used = await usedByOthers(at, personal, leaver, soleUses, true);
+  if (used === "yes") return refuse(409, "MUST_KEEP", { why: "used_by_others" });
+  return used === "unasked" ? refuse(409, "ERASE_LATER", { why: NOT_ANSWERED }) : null;
+}
+
+/** In `details.why` of `ERASE_LATER`: a product still has to say who else can use the thing. */
+export const NOT_ANSWERED = "NOT_ANSWERED";
+
+/** What the product says about the thing and its parts. `missing`: it says nothing about one of them. */
+async function factsOf(at: Locked, children: readonly Child[]): Promise<{ missing: boolean; personal: Set<string> }> {
+  const asked = new Map<RegisteredType, string[]>([[at.declared, [at.ref.id]]]);
+  for (const { declared, id } of children) asked.set(declared, [...(asked.get(declared) ?? []), id]);
+  const personal = new Set<string>();
+  let missing = false;
+  for (const [type, ids] of asked) {
+    const answer = await type.offboardingFacts?.(at.tx, ids);
+    for (const id of ids) {
+      const its = answer?.get(id);
+      if (its === undefined) missing = true;
+      else if (its.personal === true) personal.add(`${type.name}/${id}`);
+    }
+  }
+  return { missing, personal };
+}
+
+/**
+ * 18.1 (c): does something that anybody else can see or start work with it, a part of it, or its container?
+ * `"unasked"`: that depends on a product `soleUses` has no answer of. `"unclear"`: asked, and nobody knows.
+ *
+ * `night`: the hand-over judges a container with everything in it first, and what takes its list from there
+ * goes along. The night comes to the part first, so it looks at the whole container itself.
+ */
 async function usedByOthers(
   at: Locked,
   personal: ReadonlySet<string>,
   userId: string,
   soleUses: readonly string[] | undefined,
-): Promise<"yes" | "no" | "unclear"> {
+  night = false,
+): Promise<"yes" | "no" | "unasked" | "unclear"> {
   const { tx, registry, ref } = at;
   const around = await aroundThing(tx, registry, ref);
   if (around === null) return "unclear";
   const { itself, parts, container } = around;
   const own = !personal.has(`${itself.type}/${itself.id}`);
+  // His own outside account goes with everything in it, so at night it keeps no part back either.
+  const account = night && container !== null && (await personalAmong(tx, typeOf(registry, container.type), [container.id])).size > 0;
   const things = [
     ...(own ? [itself] : []),
     ...parts.filter(({ type, id }) => !personal.has(`${type}/${id}`)),
-    ...(own && container !== null ? [container] : []),
+    ...(own && container !== null && !account ? [container] : []),
   ];
+  if (night && container !== null && !account) {
+    const whole = await aroundThing(tx, registry, { ...container, organisationId: ref.organisationId });
+    if (whole === null) return "unclear";
+    for (const declared of new Set(whole.parts.map(({ type }) => typeOf(registry, type)))) {
+      const ids = whole.parts.filter(({ type }) => type === declared.name).map(({ id }) => id);
+      const accounts = await personalAmong(tx, declared, ids);
+      things.push(...ids.filter((id) => !accounts.has(id)).map((id) => ({ type: declared.name, id })));
+    }
+  }
   const reach = await reachHere(tx, registry, { organisationId: ref.organisationId, userId }, await usersOf(tx, ref.organisationId, things));
   if (reach.others) return "yes";
   // Another product was asked before this transaction. Only what `soleUses` marks as used by others is
   // proof; a use it does not name began after the question, or nobody asked about it, and that is doubt.
   if (soleUses !== undefined && reach.elsewhere.some((principal) => soleUses.includes(provenOthers(principal)))) return "yes";
-  const open = reach.elsewhere.some((principal) => soleUses?.includes(principal) !== true);
-  return open || reach.unclear ? "unclear" : "no";
+  const open = reach.elsewhere.filter((principal) => soleUses?.includes(principal) !== true);
+  if (open.some((principal) => soleUses?.includes(notKnownThere(principal)) !== true)) return "unasked";
+  return open.length > 0 || reach.unclear ? "unclear" : "no";
 }
 
 /**

@@ -1041,10 +1041,12 @@ export type WriteAccessOperation =
       /** Only with `person-erased`: whose thing it has to be. */
       userId?: string;
       /**
-       * Only with `person-erased`: what `askSoleUses` answered about the using things of other products,
-       * unchanged. `cap:…` or `thing:…` as it is: nobody but this person can see or start it. With
-       * `others:` before it others can, and only that keeps the thing (`MUST_KEEP`). Marked `unknown:`,
-       * missing in the list, or no list at all: nobody can say, so the thing waits for the night.
+       * With `person-erased`, and from the nightly job, which asks by itself (`purgeDue`): what
+       * `askSoleUses` answered about the using things of other products, unchanged. `cap:…` or `thing:…`
+       * as it is: nobody but this person can see or start it. With `others:` before it others can, and
+       * only that keeps the thing (`MUST_KEEP`). Marked `unknown:`: nobody can say, so the thing waits for
+       * its date, and then it goes. Missing in the list, or no list at all: nobody was asked, and then the
+       * nightly job erases it neither (`ERASE_LATER`, `details.why` `NOT_ANSWERED`).
        */
       soleUses?: readonly string[];
     }
@@ -1992,8 +1994,16 @@ export interface OffboardingReinstateAnswer {
 /** `purgeDue`: `skipped` = kept by law, or containers with things of somebody else (14). */
 export interface PurgeDueResult {
   purged: number;
-  skipped: Array<{ ref: ThingRef; code: "MUST_KEEP" | "CONTAINS_OTHER_OWNERS" }>;
-  /** Addition: due, but what lies outside is not erased yet. Asked again the next night. Missing = none. */
+  skipped: Array<{
+    ref: ThingRef;
+    code: "MUST_KEEP" | "CONTAINS_OTHER_OWNERS";
+    /** Of a person who left, and others need it: it waits for a new owner. Missing = kept by law. */
+    why?: "used_by_others" | "shared";
+  }>;
+  /**
+   * Addition: due, but what lies outside is not erased yet, or another product did not say who else uses
+   * the thing. Asked again the next night. Missing = none.
+   */
   later?: number;
 }
 export interface OwnedSharedAnswer {

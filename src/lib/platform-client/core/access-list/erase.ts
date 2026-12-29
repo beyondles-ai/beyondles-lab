@@ -66,8 +66,10 @@ export function eraseThing(input: EraseThingInput): Promise<WriteAccessResult> {
 /** With something the nightly job writes in the transaction that erases. Not in the barrel. */
 export async function eraseWith(
   input: EraseThingInput,
-  { alongside, onLater }: {
+  { alongside, onLater, askedUses }: {
     alongside?: (tx: SqlExecutor) => Promise<void>;
+    /** Who else can use what works with the thing: the job asked about many of a person at once. */
+    askedUses?: readonly string[];
     /** Why it has to wait, for a job that has more to do. */
     onLater?: (why: string) => void;
   } = {},
@@ -79,7 +81,7 @@ export async function eraseWith(
           transaction, registry, organisationId: ref.organisationId, userId: input.userId, things: [ref],
           products: input.products, log,
         })
-      : undefined;
+      : askedUses;
   const operation = {
     ref,
     caller,

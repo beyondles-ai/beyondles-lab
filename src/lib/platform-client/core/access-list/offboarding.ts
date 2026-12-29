@@ -46,8 +46,8 @@ import {
   type ThingRef,
   type WriteAccessResult,
 } from "./types";
-import { Users, namesOf, provesOthers, type OthersCanUse } from "./using";
-import { consentSave, datedType, eraseByNight, giveBack, lockLonger, recordConsentChanges, writeAccess } from "./write";
+import { NightQuestion, Users, namesOf, provesOthers, type OthersCanUse } from "./using";
+import { NOT_ANSWERED, consentSave, datedType, eraseByNight, giveBack, lockLonger, recordConsentChanges, writeAccess } from "./write";
 
 /** 18.1: things per transaction. */
 const PAGE = 200;
@@ -501,7 +501,8 @@ export async function offboardingInventory(
       if (locks) for (const kind of one.stopsInside) stops.set(kind, (stops.get(kind) ?? 0) + 1);
       // A second look of this case moves no date.
       if (thing.lockedAt !== null && before.has(id)) continue;
-      // He threw it away himself and it has its date already. Nobody has to decide anything.
+      // In the trash with a date already: he threw it away himself, or an earlier deletion dated it. That one
+      // keeps its day, also after a second departure (API.md). Before the night takes it, it asks once more.
       if (locks && thing.lockedAt === null && thing.deletedAt !== null && thing.purgeAfter !== null) continue;
       if (!locks) seen.add(`${type.name}/${id}`);
       if (!locks) sharedInside.add(`${type.name}/${id}`);
@@ -1186,6 +1187,12 @@ export interface PurgeDueInput {
   registry: AccessRegistry;
   /** Needed when a type has no organisation column: one call per organisation (6.7). */
   organisationId?: string;
+  /**
+   * To ask who else can use the things that work with those of a person who left. Nothing of his is erased
+   * by its date alone. `null` = there is nobody to ask: what another product works with waits, and after
+   * three days that is an alarm every night.
+   */
+  products: AccessProductClient | null;
   now?: Date;
   log: Log;
 }
@@ -1202,19 +1209,59 @@ const DAY_MS = 86_400_000;
 /** Refusals of the write that only mean: this thing is not due any more. */
 const PASSING: readonly string[] = ["NOT_FOUND", "VERSION_CONFLICT", "NOT_IN_TRASH", "NOT_DUE", "OWNER_INVALID"];
 
-/** The nightly job of 14: erases what was in the trash or locked for 30 days. */
+/** Things with something outside whose uses are asked about together. The rest may not get its turn tonight. */
+const ASKED_TOGETHER = 25;
+
+/**
+ * The nightly job of 14: erases what was in the trash or locked for 30 days. What a departure had dated is
+ * asked about first, outside of every transaction (`NightQuestion`), and the write decides with the answer.
+ */
 export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
   const { transaction, registry, log } = input;
   const now = input.now ?? new Date();
   const result: PurgeDueResult = { purged: 0, skipped: [] };
 
-  type Outcome = PurgeDueResult["skipped"][number] | "later" | boolean;
-  type Due = { ref: ThingRef; since: Date };
+  type Outcome = PurgeDueResult["skipped"][number] | "later" | "not-answered" | boolean;
+  /** `leaver`: whose departure perhaps set the date. The write looks again, under the lock. */
+  type Due = { ref: ThingRef; since: Date; leaver: string | null };
+  const failures = new Map<string, number>();
+  const newQuestion = (): NightQuestion => new NightQuestion(registry, input.products, failures, log);
+  /** What to hand to the write for these things. Things of one person are asked about in one go. */
+  const usesOf = async (question: NightQuestion, due: readonly Due[]): Promise<ReadonlyMap<Due, readonly string[]>> => {
+    const uses = new Map<Due, readonly string[]>();
+    const people = new Map<string, { organisationId: string; userId: string; its: Due[] }>();
+    for (const one of due) {
+      if (one.leaver === null) continue;
+      const { organisationId } = one.ref;
+      const key = `${organisationId}/${one.leaver}`;
+      const person = people.get(key) ?? { organisationId, userId: one.leaver, its: [] };
+      person.its.push(one);
+      people.set(key, person);
+    }
+    for (const { its, ...person } of people.values()) {
+      try {
+        const said = await question.ask(transaction, person, its.map(({ ref }) => ref));
+        for (const one of its) uses.set(one, said);
+      } catch (error) {
+        // Without an answer the write leaves alone what others may use. The night goes on for everybody else.
+        log({
+          level: "error",
+          code: "ACCESS_PURGE_FAILED",
+          message: "It could not be looked up who uses some things of a person who left. What others may use stays, and it is tried again tomorrow.",
+          detail: { type: its[0]?.ref.type, count: its.length, error: error instanceof Error ? error.name : "unknown" },
+        });
+      }
+    }
+    return uses;
+  };
   const judged = (ref: ThingRef, written: WriteAccessResult): Outcome => {
     if (written.ok) return true;
     const { code } = written;
-    if (code === "MUST_KEEP" || code === "CONTAINS_OTHER_OWNERS") return { ref, code };
-    if (code === "ERASE_LATER") return "later";
+    const why = (written.details as { why?: unknown } | undefined)?.why;
+    if (code === "MUST_KEEP" || code === "CONTAINS_OTHER_OWNERS") {
+      return { ref, code, ...(why === "used_by_others" || why === "shared" ? { why } : {}) };
+    }
+    if (code === "ERASE_LATER") return why === NOT_ANSWERED ? "not-answered" : "later";
     // Everything else means that it was restored, moved or erased a moment ago, or that the
     // product said no (24m.7). Then it comes up every night, and somebody has to know why.
     if (!PASSING.includes(code)) {
@@ -1227,16 +1274,19 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
     }
     return false;
   };
-  const purgeOne = async (tx: SqlExecutor, ref: ThingRef): Promise<Outcome> => {
-    const written = await writeAccess(tx, registry, { ref, caller: systemCaller("purge-job", ref.organisationId), now, op: "purge" });
+  const purgeOne = async (tx: SqlExecutor, ref: ThingRef, soleUses: readonly string[] | undefined): Promise<Outcome> => {
+    const written = await writeAccess(tx, registry, {
+      ref, caller: systemCaller("purge-job", ref.organisationId), now, op: "purge", ...(soleUses === undefined ? {} : { soleUses }),
+    });
     if (written.ok) await closeItems(tx, ref);
     return judged(ref, written);
   };
   /** With something outside: one thing at a time, in transactions of its own (24y.5). */
-  const purgeOutside = async (ref: ThingRef, onLater: (why: string) => void): Promise<Outcome> => {
+  const purgeOutside = async (ref: ThingRef, askedUses: readonly string[] | undefined, onLater: (why: string) => void): Promise<Outcome> => {
     const caller = systemCaller("purge-job", ref.organisationId);
     const alongside = (tx: SqlExecutor): Promise<void> => closeItems(tx, ref);
-    return judged(ref, await eraseWith({ transaction, registry, ref, caller, now, log }, { alongside, onLater }));
+    const more = { alongside, onLater, ...(askedUses === undefined ? {} : { askedUses }) };
+    return judged(ref, await eraseWith({ transaction, registry, ref, caller, now, log }, more));
   };
   /** The case of an offboarding does not wait for what is gone. */
   const closeItems = async (tx: SqlExecutor, ref: ThingRef): Promise<void> => {
@@ -1257,10 +1307,14 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
       );
     }
   };
-  const note = (outcome: Outcome): void => {
+  /** Per type: since when the things are due that wait for the answer of another product. */
+  const unanswered = new Map<string, Date[]>();
+  const note = (outcome: Outcome, { ref, since }: Due): void => {
     if (outcome === true) result.purged += 1;
-    else if (outcome === "later") result.later = (result.later ?? 0) + 1;
-    else if (outcome !== false) result.skipped.push(outcome);
+    else if (outcome === "later" || outcome === "not-answered") {
+      result.later = (result.later ?? 0) + 1;
+      if (outcome === "not-answered") unanswered.set(ref.type, [...(unanswered.get(ref.type) ?? []), since]);
+    } else if (outcome !== false) result.skipped.push(outcome);
   };
 
   /** The things of one type and one organisation, whose outside is asked no longer than the budget allows. */
@@ -1272,12 +1326,15 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
     const budget = setTimeout(() => void (spent = true), OUTSIDE_MS);
     let timeouts = 0;
     let done = 0;
+    const question = newQuestion();
+    let uses: ReadonlyMap<Due, readonly string[]> = new Map();
     try {
-      for (const { ref } of inTurn) {
+      for (const one of inTurn) {
         if (spent || timeouts >= TIMEOUTS_MAX) break;
+        if (done % ASKED_TOGETHER === 0) uses = await usesOf(question, inTurn.slice(done, done + ASKED_TOGETHER));
         done += 1;
         let hung = false;
-        await attempt(ref, () => purgeOutside(ref, (why) => void (hung = why === "TIMEOUT")));
+        await attempt(one, () => purgeOutside(one.ref, uses.get(one), (why) => void (hung = why === "TIMEOUT")));
         timeouts = hung ? timeouts + 1 : 0;
       }
     } finally {
@@ -1302,9 +1359,10 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
       });
     }
   };
-  const attempt = async (ref: ThingRef, work: () => Promise<Outcome>): Promise<void> => {
+  const attempt = async (one: Due, work: () => Promise<Outcome>): Promise<void> => {
+    const { ref } = one;
     try {
-      note(await work());
+      note(await work(), one);
     } catch (error) {
       log({
         level: "error",
@@ -1328,6 +1386,7 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
     const id = quoteIdentifier(columns.id);
     const outside = hasOutsideErase(registry, type.name);
     const waiting = new Map<string, Due[]>();
+    const question = newQuestion();
     let after: string | null = null;
     for (;;) {
       const page: Due[] = await transaction(async (tx) => {
@@ -1338,16 +1397,21 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
         }
         if (after !== null) where += ` AND ${id} > ${idParam(type, `$${params.push(after)}`)}`;
         const org = columns.organisationId === null ? "NULL" : `${quoteIdentifier(columns.organisationId)}::text`;
-        const rows = await tx.query<{ id: string; org: string | null; since: Date }>(
-          `SELECT ${id}::text AS id, ${org} AS org, ${quoteIdentifier(columns.purgeAfter)} AS since FROM ${quoteIdentifier(type.table)} WHERE ${where} ORDER BY ${id} LIMIT ${PAGE}`,
+        const rows = await tx.query<{ id: string; org: string | null; since: Date; owner: string | null; locked: Date | null }>(
+          `SELECT ${id}::text AS id, ${org} AS org, ${quoteIdentifier(columns.purgeAfter)} AS since, ${quoteIdentifier(columns.ownerUserId)}::text AS owner, ${quoteIdentifier(columns.lockedAt)} AS locked FROM ${quoteIdentifier(type.table)} WHERE ${where} ORDER BY ${id} LIMIT ${PAGE}`,
           params,
         );
-        return rows
+        const due = rows
           .filter((row) => isThingId(type, row.id))
           .map((row) => ({
             ref: { type: type.name, id: row.id, organisationId: row.org ?? (input.organisationId as string) },
             since: new Date(row.since),
+            leaver: row.owner,
+            locked: row.locked !== null,
           }));
+        const dated = await datedAmong(tx, type.name, due.map(({ ref }) => ref));
+        // Only what a departure dated is asked about. His own date in the trash is nobody's question.
+        return due.map(({ ref, since, leaver, locked }) => ({ ref, since, leaver: locked || dated(ref) ? leaver : null }));
       });
       if (outside) {
         for (const one of page) {
@@ -1356,22 +1420,50 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
           else its.push(one);
         }
       } else {
+        const uses = await usesOf(question, page);
         try {
           const outcomes = await transaction(async (tx) => {
-            const made: Outcome[] = [];
-            for (const { ref } of page) made.push(await purgeOne(tx, ref));
+            const made: Array<[Outcome, Due]> = [];
+            for (const one of page) made.push([await purgeOne(tx, one.ref, uses.get(one)), one]);
             return made;
           });
-          outcomes.forEach(note);
+          for (const [outcome, one] of outcomes) note(outcome, one);
         } catch {
           // One thing that cannot be erased must not keep the other 199 for ever.
-          for (const { ref } of page) await attempt(ref, () => transaction((tx) => purgeOne(tx, ref)));
+          for (const one of page) await attempt(one, () => transaction((tx) => purgeOne(tx, one.ref, uses.get(one))));
         }
       }
       if (page.length < PAGE) break;
       after = (page[page.length - 1] as Due).ref.id;
     }
     for (const due of waiting.values()) await outsideOf(type.name, due);
+  }
+  for (const [type, since] of unanswered) {
+    const why = NOT_ANSWERED;
+    log({
+      level: "warn",
+      code: "ACCESS_ERASE_LATER",
+      message: "Another product did not say who else uses some things of a person who left. They stay, and it is asked again the next night.",
+      detail: { type, why, count: since.length },
+    });
+    const overdue = since.filter((date) => now.getTime() - date.getTime() >= OVERDUE_MS).length;
+    if (overdue > 0) {
+      log({
+        level: "error",
+        code: "ACCESS_ERASE_OVERDUE",
+        message: "Things of a person who left should be gone for days, and another product still does not say who else uses them.",
+        detail: { type, why, count: overdue },
+      });
+    }
+  }
+  const needed = result.skipped.filter(({ why }) => why !== undefined);
+  if (needed.length > 0) {
+    log({
+      level: "error",
+      code: "ACCESS_PURGE_IN_USE",
+      message: "Things of a person who left are needed by others and have no new owner yet. They stay until the deletion of the person is run again: it hands them over.",
+      detail: { count: needed.length, things: needed.slice(0, 50).map(({ ref }) => ({ type: ref.type, id: ref.id })) },
+    });
   }
   if (result.skipped.length > 0) {
     log({
@@ -1382,6 +1474,22 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
     });
   }
   return result;
+}
+
+/** Which of these carry the mark of a deletion (`datedType`). In one question per organisation. */
+async function datedAmong(tx: SqlExecutor, type: string, refs: readonly ThingRef[]): Promise<(ref: ThingRef) => boolean> {
+  const ids = new Map<string, string[]>();
+  for (const { organisationId, id } of refs) ids.set(organisationId, [...(ids.get(organisationId) ?? []), id]);
+  const found = new Set<string>();
+  for (const [organisationId, its] of ids) {
+    const rows = await tx.query<{ id: string }>(
+      `SELECT object_id AS id FROM access_offboarding_items
+        WHERE organisation_id = $1 AND object_type = $2 AND object_id = ANY($3::text[])`,
+      [organisationId, datedType(type), its],
+    );
+    for (const { id } of rows) found.add(`${organisationId}/${id}`);
+  }
+  return ({ organisationId, id }) => found.has(`${organisationId}/${id}`);
 }
 
 /* ------------------------------------------------------------------------ person deletion */

@@ -5,7 +5,7 @@
  * an outage, and it throws, so that the same call decides later.
  */
 import { needsEntryConsent } from "./consents";
-import { idParam, loadThing } from "./executor";
+import { idParam, loadThing, type LoadedThing } from "./executor";
 import { quoteIdentifier } from "./filters";
 import { P, parsePrincipal } from "./principals";
 import {
@@ -73,11 +73,16 @@ export async function namesOf(
 export interface Reach {
   /** Proven: somebody else can see or start one of them. */
   others: boolean;
-  /** One of them could not be judged: it is not there, its type is not known, or a name cannot be read. */
+  /**
+   * One of them could not be judged: it is not there, its type is not known, a name cannot be read, or it
+   * was shared once and nobody knows who still works with it.
+   */
   unclear: boolean;
   /** Using things only somebody else can judge. Complete only while `others` is `false`. */
   elsewhere: string[];
 }
+
+const doubtful = ({ privateHistory, firstSharedAt }: LoadedThing): boolean => privateHistory === "unknown" || firstSharedAt !== null;
 
 /**
  * (c) for using things of this product. One that is used by something itself is followed to its end: his
@@ -119,6 +124,9 @@ export async function reachHere(
       return { others: true, unclear, elsewhere };
     }
     if (listed.some((one) => parsePrincipal(one) === null)) unclear = true;
+    // Shared once, or nobody knows: whoever saw it then may still work with what it uses.
+    const over = inherited === null ? null : await loadThing(tx, registry, inherited);
+    if (doubtful(found) || (inherited !== null && (over === null || doubtful(over)))) unclear = true;
     for (const user of [...its.using.values(), ...(above?.using.values() ?? [])].flat()) names.add(user);
   }
   return { others: false, unclear, elsewhere };
@@ -146,6 +154,11 @@ export class Users {
   /** What was said so far about the using things of other products, in the marks of `soleUses`. */
   soleUses(): string[] {
     return [...this.answers.keys()].filter((principal) => ownUser(this.registry, principal) === null).map((principal) => this.marked(principal));
+  }
+
+  /** Was this one asked about and answered, if only with "not known there"? */
+  knows(principal: string): boolean {
+    return this.answers.has(principal);
   }
 
   marked(principal: string): string {
@@ -301,6 +314,92 @@ export const notKnownThere = (principal: string): string => `unknown:${principal
 /** In `soleUses`: the product was asked, and others can see or start this one. The only proof there is. */
 export const provenOthers = (principal: string): string => `others:${principal}`;
 
+/**
+ * The using things of other products that have to be asked about before these things are judged.
+ * `wholeContainer`: also about everything else in what a thing takes its list from, as the night judges it.
+ */
+async function usesElsewhere(
+  tx: SqlExecutor,
+  registry: AccessRegistry,
+  person: LeavingPerson,
+  things: ReadonlyArray<ThingName>,
+  wholeContainer = false,
+): Promise<string[]> {
+  const { organisationId } = person;
+  const all: ThingName[] = [];
+  const containers = new Map<string, ThingName>();
+  for (const { type, id } of things) {
+    const around = await aroundThing(tx, registry, { type, id, organisationId });
+    if (around === null) continue;
+    all.push(around.itself, ...around.parts, ...(around.container === null ? [] : [around.container]));
+    if (around.container !== null) containers.set(`${around.container.type}/${around.container.id}`, around.container);
+  }
+  if (wholeContainer) {
+    for (const container of containers.values()) {
+      all.push(...((await aroundThing(tx, registry, { ...container, organisationId }))?.parts ?? []));
+    }
+  }
+  // Also what works with them through his own things. Each by itself: a yes for one of the things says
+  // nothing about the others. Proven here, it is left out: the purge sees it in the same tables.
+  const elsewhere = new Set<string>();
+  for (const user of await usersOf(tx, organisationId, all)) {
+    const reach = await reachHere(tx, registry, person, [user]);
+    if (!reach.others) for (const principal of reach.elsewhere) elsewhere.add(principal);
+  }
+  return [...elsewhere];
+}
+
+/** So many failures of one product in a row, and it is not asked again before the next night. */
+const FAILURES_MAX = 3;
+
+/**
+ * The question of `askSoleUses` for the nightly job, which goes on when a product is silent: what it did
+ * not say is missing in the answer, and the purge leaves such a thing where it is. One question per person
+ * and product for all things of a call, and no answer is asked for twice.
+ */
+export class NightQuestion {
+  private readonly people = new Map<string, { users: Users; silent: Set<string> }>();
+
+  /** `failures`: of each product, in a row. Shared by the questions of one night. */
+  constructor(
+    private readonly registry: AccessRegistry,
+    private readonly products: AccessProductClient | null,
+    private readonly failures: Map<string, number>,
+    private readonly log: Log,
+  ) {}
+
+  async ask(transaction: RunInTransaction, person: LeavingPerson, things: ReadonlyArray<ThingName>): Promise<string[]> {
+    const { registry, products, failures } = this;
+    const using = await transaction((tx) => usesElsewhere(tx, registry, person, things, true));
+    const productOf = new Map(using.map((principal) => [principal, otherProduct(registry, principal)]));
+    // No product can ever be asked about these.
+    const nobodys = using.filter((principal) => productOf.get(principal) === null).map(notKnownThere);
+    if (products === null) return nobodys;
+
+    const key = `${person.organisationId}/${person.userId}`;
+    const its = this.people.get(key) ?? { users: new Users(registry, person, person.userId, products, this.log), silent: new Set<string>() };
+    this.people.set(key, its);
+    const said: string[] = [];
+    for (const product of new Set(productOf.values())) {
+      if (product === null) continue;
+      const about = using.filter((principal) => productOf.get(principal) === product);
+      if (!its.silent.has(product) && (failures.get(product) ?? 0) < FAILURES_MAX) {
+        try {
+          await its.users.ask(transaction, about);
+          failures.delete(product);
+        } catch (error) {
+          if (!(error instanceof AccessUnavailableError)) throw error;
+          its.silent.add(product);
+          failures.set(product, (failures.get(product) ?? 0) + 1);
+        }
+      }
+      // What it said before it fell silent still counts.
+      said.push(...about.filter((principal) => its.users.knows(principal)).map((principal) => its.users.marked(principal)));
+    }
+    return [...nobodys, ...said];
+  }
+}
+
 export interface AskSoleUsesInput {
   transaction: RunInTransaction;
   registry: AccessRegistry;
@@ -329,21 +428,7 @@ export interface AskSoleUsesInput {
  */
 export async function askSoleUses(input: AskSoleUsesInput): Promise<string[]> {
   const { transaction, registry, organisationId, userId, things } = input;
-  const using = await transaction(async (tx) => {
-    const all: ThingName[] = [];
-    for (const { type, id } of things) {
-      const around = await aroundThing(tx, registry, { type, id, organisationId });
-      if (around !== null) all.push(around.itself, ...around.parts, ...(around.container === null ? [] : [around.container]));
-    }
-    // Also what works with them through his own things. Each by itself: a yes for one of the things says
-    // nothing about the others. Proven here, it is left out: the purge sees it in the same tables.
-    const elsewhere = new Set<string>();
-    for (const user of await usersOf(tx, organisationId, all)) {
-      const reach = await reachHere(tx, registry, { organisationId, userId }, [user]);
-      if (!reach.others) for (const principal of reach.elsewhere) elsewhere.add(principal);
-    }
-    return [...elsewhere];
-  });
+  const using = await transaction((tx) => usesElsewhere(tx, registry, { organisationId, userId }, things));
   if (using.length === 0) return [];
   if (!input.products) {
     const silent = new Set(using.map((principal) => otherProduct(registry, principal)).filter((product) => product !== null));

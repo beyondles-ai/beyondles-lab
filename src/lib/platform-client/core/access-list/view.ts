@@ -368,7 +368,9 @@ async function loadUsing(
 /**
  * `things/summary` for things of this product (13.7). A thing it does not know is left out: nobody can
  * use what is not there. `othersCanUse` is `true` only when that is proven, because whoever asks hands a
- * private thing over with it (owner's decision of 29 Dec 2026).
+ * private thing over with it (owner's decision of 29 Dec 2026), and `false` only when nothing is open,
+ * because whoever asks erases at once with that. What nobody here can say for sure is left out as well:
+ * whoever asks takes a missing one for doubt.
  */
 export async function summarizeThings(
   sources: AccessViewSources,
@@ -382,16 +384,19 @@ export async function summarizeThings(
     if (soleUserId === undefined) return found;
     // The stored entries, also of a thing at rest or in the trash: they come back (18.1).
     for (const name of found.keys()) {
-      others.set(name, (await reachHere(tx, sources.registry, { organisationId, userId: soleUserId }, [name])).others);
+      const reach = await reachHere(tx, sources.registry, { organisationId, userId: soleUserId }, [name]);
+      if (reach.others || (!reach.unclear && reach.elsewhere.length === 0)) others.set(name, reach.others);
     }
-    return found;
+    return new Map([...found].filter(([name]) => others.has(name)));
   });
   const names = await loadNames(sources, {
     organisationId,
     actorUserId: body.userId,
     language: input.language,
     reader: input.reader,
-    principals: [...using.values()].map(({ owner }) => principalOf(owner)),
+    // A job asks in the name of the person who is gone: nobody reads the names, and the platform may not
+    // answer him any more.
+    principals: body.userId === soleUserId ? [] : [...using.values()].map(({ owner }) => principalOf(owner)),
   });
   const members = membersReader(sources, organisationId);
   const items = await each([...using], async ([usedBy, one]) => ({
