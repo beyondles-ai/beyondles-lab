@@ -316,6 +316,48 @@ describe.skipIf(!url)("a private thing that a Capability works with", () => {
     expect(await nightOf(note)).toBeInstanceOf(Date);
   });
 
+  it.each<[string, () => void]>([
+    [
+      "the product knows the Capability and cannot say",
+      () =>
+        (summary = () =>
+          good({ items: [{ ...item(capability, true), othersCanUse: null }] })),
+    ],
+    [
+      "this Lab says that there is no other product, and a row names one",
+      () =>
+        vi.spyOn(sources, "otherProducts").mockReturnValue(NO_OTHER_PRODUCTS),
+    ],
+    [
+      "there is no platform door",
+      () => vi.spyOn(sources, "otherProducts").mockReturnValue(null),
+    ],
+  ])(
+    "%s: a deletion that is repeated after the 30 days does not erase it either",
+    async (_what, happens) => {
+      const note = await usedNote();
+      const real = sources.otherProducts();
+      happens();
+      expect((await erase()).ok).toBe(false);
+      expect(await nightOf(note)).toBeInstanceOf(Date);
+      await client.query(
+        `UPDATE notes SET "purgeAfter" = now() - interval '1 minute' WHERE id = $1`,
+        [note],
+      );
+      for (let run = 0; run < 2; run += 1) {
+        const answer = await erase();
+        expect(answer.ok).toBe(false);
+        expect(answer.failures.join()).toContain("somebody has to look");
+        expect(await ownerOf(note)).toBe(leaver);
+      }
+      // Now somebody answers: asked and not proven, and the 30 days are over.
+      vi.spyOn(sources, "otherProducts").mockReturnValue(real);
+      summary = () => good({ items: [] });
+      expect((await erase()).failures).toEqual([]);
+      expect(await ownerOf(note)).toBeUndefined();
+    },
+  );
+
   it("a thing of a product that is not named here cannot be asked about, and nothing is decided", async () => {
     const note = await usedNote("thing:leadlab/lead/1");
     const said = (await erase()).failures.join();
@@ -443,7 +485,8 @@ describe.skipIf(!url)("a private thing that a Capability works with", () => {
       const waits = { purged: 0, skipped: 0, waiting: 0, later: 1 };
       expect(await accessPurgeJob(new Date())).toEqual({ counts: waits });
       await client.query(
-        `UPDATE notes SET "purgeAfter" = "purgeAfter" - interval '3 days' WHERE id = $1`,
+        // Both, as a lock writes them: three days older.
+        `UPDATE notes SET "lockedAt" = "lockedAt" - interval '3 days', "purgeAfter" = "purgeAfter" - interval '3 days' WHERE id = $1`,
         [note],
       );
       expect(await accessPurgeJob(new Date())).toEqual({

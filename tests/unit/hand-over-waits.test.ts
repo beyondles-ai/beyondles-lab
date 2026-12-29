@@ -10,7 +10,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * tests/db/person-erased.db.test.ts. This file holds what `hand-over.ts` does
  * with the answers.
  */
-type Answer = { ok: true } | { ok: false; status: 409; code: string };
+type Answer =
+  | { ok: true }
+  | { ok: false; status: 409; code: string; details?: { why: string } };
 type Asked = {
   id: string;
   soleUses?: readonly string[];
@@ -19,7 +21,7 @@ type Asked = {
       product: string,
       organisationId: string,
       body: { usedBy: string[] },
-    ) => Promise<{ items: { usedBy: string; othersCanUse: boolean }[] }>;
+    ) => Promise<{ items: { usedBy: string; othersCanUse: boolean | null }[] }>;
   } | null;
   /** Of the registry it was asked with, over all types: the hooks, and which types count as having a step outside. */
   hooks?: string[];
@@ -67,10 +69,13 @@ vi.mock("@/lib/db", () => {
       return h.sections.map((id) => ({ id, seen: false }));
     if (/ AS container FROM "note_sections"/.test(text))
       return h.sections.map((id) => ({ id, container: "around" }));
-    if (/"purgeAfter" > now\(\)/.test(text))
+    if (/"purgeAfter" > now\(\) AS coming/.test(text))
       return of(0)
         .filter((id) => h.nights.has(id))
-        .map((id) => ({ id }));
+        .map((id) => ({
+          id,
+          coming: h.nights.get(id)!.getTime() > Date.now(),
+        }));
     if (/"purgeAfter" AS night/.test(text))
       return [{ night: h.nights.get(String(params[0])) ?? null }];
     return [];
@@ -108,6 +113,16 @@ vi.mock(
       if (code === "ERASE_LATER")
         h.nights.set(id, h.nights.get(id) ?? new Date(Date.now() + MONTH));
       if (code === "OUTSIDE_LATER") h.nights.set(id, new Date(Date.now() - 1));
+      // Its 30 days are over, and another product still has to say who else can use it.
+      if (code === "NOT_ANSWERED") {
+        h.nights.set(id, h.nights.get(id) ?? new Date(Date.now() - 1));
+        return {
+          ok: false,
+          status: 409,
+          code: "ERASE_LATER",
+          details: { why: "NOT_ANSWERED" },
+        };
+      }
       return {
         ok: false,
         status: 409,
@@ -321,6 +336,34 @@ describe("what waits for its night", () => {
     expect(answer.open).toEqual(["ERASE_LATER", "ERASE_LATER"]);
     expect([...answer.waits.keys()]).toEqual(["note/doubt"]);
   });
+
+  it("with a step outside: what another product still has to say waits also after its date", async () => {
+    h.outside = true;
+    h.ids = ["silent", "a"];
+    h.says.set("silent", "NOT_ANSWERED");
+    const answer = await eraseOutsideFirst(whose, { soleUses: [], log });
+    expect(answer.erased).toBe(1);
+    expect(answer.open).toEqual(["ERASE_LATER"]);
+    expect([...answer.waits.keys()]).toEqual(["note/silent"]);
+    expect(h.moved).toEqual([]);
+  });
+
+  it("what has waited longest without an answer does not stand in front of what nobody has looked at", async () => {
+    h.ids = [
+      ...Array.from({ length: 25 }, (_, at) => `silent-${at}`),
+      "new-1",
+      "new-2",
+    ];
+    for (const id of h.ids.slice(0, 25)) {
+      h.says.set(id, "NOT_ANSWERED");
+      h.nights.set(id, new Date(Date.now() - 1));
+    }
+    await dateWhatWaits(whose, ["note"], [], Date.now() - 1);
+    // One batch of 25: both new ones are in it.
+    const asked = new Set(h.asked.map(({ id }) => id));
+    expect(asked.size).toBe(25);
+    expect([...asked]).toEqual(expect.arrayContaining(["new-1", "new-2"]));
+  });
 });
 
 describe("somebody with very many things", () => {
@@ -422,13 +465,14 @@ describe("what other products said is passed on as it is", () => {
     ]);
   };
 
-  it("one the other product does not know, and one nobody asked about, stay open and never become used by others", async () => {
+  it("one the other product does not know is left out; one that is not in the list is no answer, or its thing would be erased", async () => {
     h.outside = true;
     h.ids = ["a"];
     await eraseOutsideFirst(whose, { soleUses: SAID, log });
     expect(await heard()).toEqual([
       ["cap:his", false],
       ["cap:shared", true],
+      ["cap:new", null],
     ]);
   });
 

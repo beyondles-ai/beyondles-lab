@@ -330,6 +330,18 @@ describe("deletePerson", () => {
       expect(JSON.stringify(out)).not.toMatch(/n1|s1/);
     });
 
+    it("one that still waits after its date: the answer says that a product has not answered and somebody has to look", async () => {
+      const coming: [string, Date] = ["note/n1", new Date(Date.now() + 60_000)];
+      dateWhatWaits.mockResolvedValueOnce(waiting(new Map([coming])));
+      expect((await deletePerson(ORG, USER, TO, RUN)).items[0]?.detail).not.toContain("somebody has to look");
+      dateWhatWaits.mockResolvedValueOnce(waiting(new Map([coming, ["note/n2", new Date(Date.now() - 1)]])));
+      const detail = (await deletePerson(ORG, USER, TO, RUN)).items[0]?.detail;
+      expect(detail).toContain("2 private things of the person wait");
+      expect(detail).toContain("somebody has to look");
+      expect(detail).toContain("for 1 of them that day is over, and another product still has to say who else can use what works with it");
+      expect(detail).toContain("NO_OTHER_PRODUCTS");
+    });
+
     it("when the date has passed the same call comes to its end", async () => {
       dateWhatWaits.mockResolvedValueOnce(waiting(two));
       expect((await deletePerson(ORG, USER, TO, RUN)).ok).toBe(false);

@@ -370,7 +370,8 @@ export interface PersonScope {
   toUserId: string;
   /**
    * What works with his things in other products and only he can use, asked before the transaction. The
-   * answer of `askSoleUses` unchanged: an entry `unknown:cap:…` says that the product does not know it.
+   * answer of `askSoleUses` unchanged: an entry `unknown:cap:…` says that the product does not know it, and
+   * a name that is missing has no answer yet, so its thing waits, also after its 30 days.
    * `undefined` = nobody was asked.
    */
   soleUses?: readonly string[];
@@ -578,7 +579,7 @@ const goingWithThePerson = (sql: SqlExecutor, scope: PersonScope) =>
  *
  * Also about what a part takes its list from, with everything in it: whether the
  * part stays is judged by that (`stayInside` in hand-over.ts). A use nobody asked
- * about is doubt.
+ * about, or a product that cannot say (`null`), makes the thing wait until there is an answer.
  *
  * Throws `AccessUnavailableError` when a product does not answer. That decides
  * nothing: the deletion is not done, and the next one asks again.
@@ -754,7 +755,13 @@ interface WentBefore {
 function theyWait(waits: Waiting): string {
   const last = new Date(Math.max(...[...waits.values()].map((night) => night.getTime())));
   const many = waits.size === 1 ? "1 private thing of the person waits" : `${waits.size} private things of the person wait`;
-  return `${many} for the nightly job until ${last.toISOString().slice(0, 10)}, because nobody can prove that nobody else worked with it; ask again every day until this is done, also after that day`;
+  // Only what nobody has answered yet waits after its date, and asking again may not help by itself.
+  const over = [...waits.values()].filter((night) => night.getTime() <= Date.now()).length;
+  const stuck =
+    over === 0
+      ? ""
+      : `; for ${over} of them that day is over, and another product still has to say who else can use what works with it: if this does not end by itself, somebody has to look (the product does not answer, or this Lab says NO_OTHER_PRODUCTS although a row names one)`;
+  return `${many} for the nightly job until ${last.toISOString().slice(0, 10)}, because nobody can prove that nobody else worked with it; ask again every day until this is done, also after that day${stuck}`;
 }
 
 /** The same lines, and the first one that failed also says what waits: whoever reads it hears both. */

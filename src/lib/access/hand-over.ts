@@ -28,8 +28,10 @@ import {
 import {
   meansOthers,
   namesOf,
+  notKnownThere,
   provenOthers,
 } from "@/lib/platform-client/core/access-list/using";
+import { NOT_ANSWERED } from "@/lib/platform-client/core/access-list/write";
 
 export interface HandOver {
   organisationId: string;
@@ -315,8 +317,9 @@ export function forQuestions(registry: AccessRegistry): AccessRegistry {
 
 /**
  * For the package: who else can use them was asked before the transaction, and this is what came back.
- * What the other product does not know, and what nobody asked about, is left out here. Both are doubt,
- * never "others use it".
+ * What the other product does not know is left out here, as that product left it out. What is not in the
+ * list has no answer yet (`null`): left out as well it would count as "not known there", and its thing
+ * would be erased once its date has passed. Neither ever means "others use it".
  */
 const answering = (soleUses: SoleUses): AccessProductClient | null =>
   soleUses === undefined
@@ -327,12 +330,17 @@ const answering = (soleUses: SoleUses): AccessProductClient | null =>
           _organisationId: string,
           { usedBy = [] }: { usedBy?: string[] },
         ) => ({
-          items: usedBy.flatMap((one) => {
+          items: usedBy.flatMap<{
+            usedBy: string;
+            othersCanUse: boolean | null;
+          }>((one) => {
             if (soleUses.includes(provenOthers(one)))
               return [{ usedBy: one, othersCanUse: true }];
-            return soleUses.includes(one)
-              ? [{ usedBy: one, othersCanUse: false }]
-              : [];
+            if (soleUses.includes(one))
+              return [{ usedBy: one, othersCanUse: false }];
+            return soleUses.includes(notKnownThere(one))
+              ? []
+              : [{ usedBy: one, othersCanUse: null }];
           }),
         }),
       } as unknown as AccessProductClient);
@@ -517,7 +525,8 @@ async function dateGiven(
 
 /**
  * What an earlier run gave its date comes last. Otherwise a run for somebody with
- * very many things would ask about the same ones again and never reach the others.
+ * very many things would ask about the same ones again and never reach the others. A date that has passed
+ * comes between: such a thing may go now, or a product still has to answer.
  */
 async function datedLast(
   sql: SqlExecutor,
@@ -525,18 +534,17 @@ async function datedLast(
   ids: readonly string[],
 ): Promise<string[]> {
   const { table, columns } = accessRegistry.types[type];
-  const dated = new Set(
+  const coming = new Map(
     (
-      await sql.query<{ id: string }>(
-        `SELECT "${columns.id}"::text AS id FROM "${table}" WHERE "${columns.id}"::text = ANY($1::text[]) AND "${columns.purgeAfter}" > now()`,
+      await sql.query<{ id: string; coming: boolean }>(
+        `SELECT "${columns.id}"::text AS id, "${columns.purgeAfter}" > now() AS coming FROM "${table}" WHERE "${columns.id}"::text = ANY($1::text[]) AND "${columns.purgeAfter}" IS NOT NULL`,
         [ids],
       )
-    ).map(({ id }) => id),
+    ).map((row) => [row.id, row.coming]),
   );
-  return [
-    ...ids.filter((id) => !dated.has(id)),
-    ...ids.filter((id) => dated.has(id)),
-  ];
+  return [undefined, false, true].flatMap((when) =>
+    ids.filter((id) => coming.get(id) === when),
+  );
 }
 
 /** Which of these are the person's own outside account (a sign-in, a mailbox)? */
@@ -675,7 +683,8 @@ const judge = (
  * Brain. Only these are certain to go.
  *
  * While something waits, the deletion of the person is not done. A thing whose date has passed does not
- * wait any more: the next deletion erases it, or the night did.
+ * wait any more: the next deletion erases it, or the night did. Only one that another product has not
+ * answered about waits on, in both.
  *
  * `types`: all of them, what is contained first. Throws when the writes close. When a type says too little
  * about itself, the others get their dates first, and then it throws `RefusedError`.
@@ -959,11 +968,16 @@ export async function eraseOutsideFirst(
           if (result.ok) erased += 1;
           else if (result.code === "ERASE_LATER") {
             open.push(result.code);
-            // Two answers in one word. Doubt has a date to come. A step outside that is not done is due.
+            // Two answers in one word. Doubt has a date to come, or a product still has to answer. A step
+            // outside that is not done is due.
+            const { why } = (result.details ?? {}) as { why?: unknown };
             const night = await withAccessTx((sql) =>
               nightOf(sql, whose.type, id),
             );
-            if (night !== null && night.getTime() > Date.now())
+            if (
+              night !== null &&
+              (why === NOT_ANSWERED || night.getTime() > Date.now())
+            )
               waits.set(waitingKey(whose.type, id), night);
           } else if (asked.accounts.has(id))
             open.push(accountCode(result.code));

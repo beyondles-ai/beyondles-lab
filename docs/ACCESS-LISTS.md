@@ -411,7 +411,8 @@ Data of outsiders and something planned hand nothing over.
   `access_offboarding_items`), and `deletedBy` stays as it was. The deletion answers
   "failed": how many wait and until which day. With up to 200 things nothing is
   handed over in the meantime. After that day the nightly job or the next deletion
-  erases them. The date must be committed, so `dateWhatWaits` runs before the
+  erases them, except what another product still has to answer about: that waits on in
+  both, and the answer says so. The date must be committed, so `dateWhatWaits` runs before the
   transaction of the deletion, which opens only when nothing waits. Inside it
   `eraseNeverShared` throws `WaitsForTheNightError` for one that came up since.
 - **The order of a deletion:** ask the other products, give the dates, let The Brain
@@ -450,7 +451,9 @@ Data of outsiders and something planned hand nothing over.
   waits), or `NO_OTHER_PRODUCTS` in a Lab whose things no other product can use. A
   forgotten client is never read as that word. The word only says that no row will name
   another product. When one does all the same, the word is wrong: the thing waits like
-  for a silent product, it is never erased, and an error of the night names the product.
+  for a silent product, neither the night nor a deletion erases it, and an error names the
+  product. Until somebody corrects the word or the row, the deletion of that person is not
+  done.
   Cost: one question per person, product and type for each 200 things, and a few
   small reads for each dated thing. Thousands in one night have not been measured.
 - **"Done" is checked, not assumed.** At the end of its transaction the deletion
@@ -491,13 +494,19 @@ Data of outsiders and something planned hand nothing over.
   `products` in `pendingSources`) with `things/summary` and `soleUserId`, before
   the deletion's transaction. A plain `othersCanUse: false` for every Capability
   lets the thing go with the person at once, a plain `true` for one hands it over.
-  A Capability that product does not know or cannot judge (`null`), or no platform door,
-  is doubt: the thing waits 30 days. No usable answer decides nothing: the deletion is
+  A Capability that product does not know is doubt: the thing waits 30 days and goes
+  then. When the product cannot judge it (`null`), when there is no platform door, or
+  when a row contradicts `NO_OTHER_PRODUCTS`, there is no answer yet: the thing gets its
+  date too, and neither the night nor a repeated deletion erases it after that date
+  before somebody has answered. The deletion stays "failed" and says that somebody has to
+  look. Two products whose private things use each other wait for each other like that:
+  take out one of the two rows. No usable answer at all decides nothing: the deletion is
   not done, and the next one asks again. The answer names the products that were silent.
   `askSoleUses` says all of that in one list: `cap:…` only he can use it,
   `others:cap:…` others can, `unknown:cap:…` the product does not know it. Only
-  `others:` proves that a thing is shared. What is not in the list was not asked
-  about, and that is doubt, so never read "not in the list" as "others use it".
+  `others:` proves that a thing is shared. What is not in the list has no answer, so
+  never read "not in the list" as "others use it", and never as "not known there" either:
+  the first hands a private thing over, the second erases one that others may need.
   Hand the list on as it came, `undefined` included. Ask about a thing together
   with everything it is judged with: `askWhoUsesThem` also asks about the container
   a part takes its list from (`containersOf`), with everything in that.
