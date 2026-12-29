@@ -27,7 +27,12 @@ const h = vi.hoisted(() => {
   const transaction = vi.fn(
     async (fn: (tx: unknown) => Promise<unknown>, ...options: unknown[]) => {
       void options;
-      return fn(dbMock);
+      inside = true;
+      try {
+        return await fn(dbMock);
+      } finally {
+        inside = false;
+      }
     },
   );
   dbMock.$transaction = transaction;
@@ -54,10 +59,16 @@ const h = vi.hoisted(() => {
   /** Which parts follow the list of what they lie in. */
   const containersOf = vi.fn<(sql: unknown, type: string, ids: readonly string[]) => Promise<{ id: string; container: string }[]>>();
   /** A type with a step outside, and a person with more than 200 things. */
-  const his = { outside: false, many: false };
+  const his = { outside: false, many: false, left: 0 };
+  let inside = false;
   /** Who else uses his things, as another product says it. */
   const asksProducts = vi.fn<(input: { things: { type: string; id: string }[] }) => Promise<string[]>>(async () => []);
-  dbMock.$queryRawUnsafe = vi.fn(async (text: string) => (his.many && /count\(\*\)/.test(text) ? [{ n: 201 }] : []));
+  // Counted before the transaction: is it very much? At its end: what still belongs to him (`left`).
+  dbMock.$queryRawUnsafe = vi.fn(async (text: string) => {
+    if (!/count\(\*\)/.test(text)) return [];
+    if (inside) return [{ n: /"notes"/.test(text) ? his.left : 0 }];
+    return his.many ? [{ n: 201 }] : [];
+  });
   return {
     note,
     apiKey,
@@ -125,7 +136,7 @@ beforeEach(() => {
   erase.mockImplementation(async (_sql, whose) => (whose.type === "note" ? 2 : 0));
   note.updateMany.mockResolvedValue({ count: 3 });
   neverShared.mockResolvedValue([]);
-  Object.assign(h.his, { outside: false, many: false });
+  Object.assign(h.his, { outside: false, many: false, left: 0 });
   h.containersOf.mockResolvedValue([]);
   h.eraseOutsideFirst.mockResolvedValue({ ...NOTHING, erased: 0, open: [] });
   h.settleInBatches.mockResolvedValue({ ...NOTHING, open: null });
@@ -436,6 +447,16 @@ describe("deletePerson", () => {
         expect(said.match(/2 private things of the person wait for the nightly job until 2027-01-28/g)).toHaveLength(1);
       });
     });
+  });
+
+  it.each([false, true])("something still belongs to the person at the end (very many: %s): never done, all of it is taken back", async (many) => {
+    Object.assign(h.his, { many, left: 2 });
+    const out = await deletePerson(ORG, USER, TO, RUN);
+    expect(out.ok).toBe(false);
+    expect(out.failures.join()).toContain(
+      "2 things still belong to the person after the hand-over, somebody has to look, transaction rolled back",
+    );
+    await expect(transaction.mock.results.at(-1)?.value).rejects.toThrow();
   });
 
   it("a run after a failed run completes every planned statement", async () => {

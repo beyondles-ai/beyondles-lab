@@ -628,9 +628,8 @@ function whoIsSilent({ products = [] }: AccessUnavailableError): string {
 /** So many things of one person go in the one transaction. With more of them they go before it, in small steps. */
 const AT_ONCE = 200;
 
-/** Everything he owns counts, shared or not: each of them is erased or handed over. */
-async function hasVeryMany({ organisationId, userId }: PersonScope): Promise<boolean> {
-  const sql = fromPrisma(db);
+/** How many things the person owns, of every type, in any spelling of the two ids. */
+async function thingsOwned(sql: SqlExecutor, { organisationId, userId }: PersonScope): Promise<number> {
   let count = 0;
   for (const type of Object.keys(accessRegistry.types) as AccessType[]) {
     const rows = await sql.query<{ n: number }>(
@@ -639,7 +638,18 @@ async function hasVeryMany({ organisationId, userId }: PersonScope): Promise<boo
     );
     count += rows[0]?.n ?? 0;
   }
-  return count > AT_ONCE;
+  return count;
+}
+
+/** Everything he owns counts, shared or not: each of them is erased or handed over. */
+const hasVeryMany = async (scope: PersonScope): Promise<boolean> => (await thingsOwned(fromPrisma(db), scope)) > AT_ONCE;
+
+/** Neither erased nor handed over, and nobody said why. "Done" would leave the person in the row for good. */
+class StillOwnedError extends Error {
+  override readonly name = "StillOwnedError";
+  constructor(count: number) {
+    super(`${count === 1 ? "1 thing still belongs" : `${count} things still belong`} to the person after the hand-over, somebody has to look`);
+  }
 }
 
 /** As long as this everything that goes before the transaction, all types together. The platform waits two minutes. */
@@ -744,7 +754,7 @@ interface WentBefore {
 function theyWait(waits: Waiting): string {
   const last = new Date(Math.max(...[...waits.values()].map((night) => night.getTime())));
   const many = waits.size === 1 ? "1 private thing of the person waits" : `${waits.size} private things of the person wait`;
-  return `${many} for the nightly job until ${last.toISOString().slice(0, 10)}, because nobody can prove that nobody else worked with it; ask again after that day`;
+  return `${many} for the nightly job until ${last.toISOString().slice(0, 10)}, because nobody can prove that nobody else worked with it; ask again every day until this is done, also after that day`;
 }
 
 /** The same lines, and the first one that failed also says what waits: whoever reads it hears both. */
@@ -941,8 +951,8 @@ class Asked extends Error {
 
 /**
  * Does something in this outside account have to stay, because the law keeps it or
- * something others can use works with it? The nightly job does not ask that again:
- * it erases what has a date. So the shared package is asked to erase now, in a
+ * something others can use works with it? The nightly job does not ask that about an
+ * account: it erases one that has a date. So the shared package is asked to erase now, in a
  * transaction that is always taken back, and with a registry that calls no hook
  * (`forQuestions`).
  *
@@ -1176,9 +1186,10 @@ export async function deletePerson(
     const night = await leaveToTheNight(scope);
     return stopped(theyWait(waits), night === "" ? "" : `; an outside account of the person waits as well${night}`);
   };
-  /** All was taken back. With the reason when the package gave one: its codes are safe to repeat, any other error is not. */
+  /** All was taken back. With the reason where it is made of codes and numbers: any other error is not safe to repeat. */
   const takenBack = (error: unknown): PersonDeletion => {
-    const why = error instanceof Error && error.name === "RefusedError" ? `${error.message}, ` : "";
+    const why =
+      error instanceof StillOwnedError || (error instanceof Error && error.name === "RefusedError") ? `${error.message}, ` : "";
     return stopped(`${why}transaction rolled back`);
   };
   /** Gives what has to wait its date, and says what goes. `stop` = that failed, and this is the answer. */
@@ -1257,6 +1268,8 @@ export async function deletePerson(
             detail: also === null ? entry.scope : `${entry.scope}; ${also}`,
           });
         }
+        const left = await thingsOwned(sql, scope);
+        if (left > 0) throw new StillOwnedError(left);
         const email = options.email?.trim().toLowerCase();
         if (email) {
           for (const entry of ADDRESS_PLAN) {
