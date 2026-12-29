@@ -971,6 +971,8 @@ token can carry is `401 unauthorized` (`tests/unit/key-refusals.test.ts`).
 - `GET /api/health` reports `onBehalf: "ok" | "unconfigured"`.
 - Lab-to-Lab calls: `createLabToolClient` (`src/lib/tool-door/lab-client.ts`)
   gets a token with the Lab's own service key and calls the target's door.
+  A call for a person says its `origin`, so that a personal key stays a member
+  there (docs/ACCESS-LISTS.md, "A call that is passed on").
   The payload both Labs exchange is one shared schema, and each side has a
   contract test against it (rule R29).
 - **MCP answers keep their shape** (rule R30). An error names the failing

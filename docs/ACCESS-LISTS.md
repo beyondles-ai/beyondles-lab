@@ -945,6 +945,47 @@ names, and every frame file (`node scripts/support/frame-manifest.mjs --list
 14. `suiteBaseUrl` answers `null` without a Suite address. A page of the Lab that
     links into the Suite leaves the link out then, as
     `src/app/(app)/settings/page.tsx` of the template does.
+15. Calls to other products say their origin, see the next section. Take
+    `tests/unit/call-origin.test.ts` along and add a case for every outgoing client
+    of the Lab.
+
+## A call that is passed on
+
+A personal key acts as a member, and so does a program its person signed in to. The
+next product cannot see that in a plain token and would give the full person back. So
+a request that names a person also names its origin:
+
+```ts
+const origin = originOf(actor.caller, ["otherlab:read"]); // words of the TARGET
+await tools.callTool({
+  audience: "otherlab",
+  organisationId,
+  userId,
+  origin,
+  tool,
+});
+await brain()?.recall(
+  { organisationId, userId, origin: originOf(actor.caller, ["brain:read"]) },
+  query,
+);
+```
+
+- `originOf` gives `"person"` for the screen and for a plain token of another Lab,
+  and the key for a key. A chat, a run, a company key and a job are refused
+  (`NO_ORIGIN`): they do not speak for a person. A person who comes by the plain
+  token of Beyondles HorAIzon cannot be passed on either: nothing names a key there.
+- Never write `"person"` by hand in the service behind a door. It belongs only where
+  the call gives nobody a right, as in `src/server/access/products.ts`.
+- Without an origin nothing is sent: `BAD_REQUEST`, or `VALIDATION` from the client of
+  The Brain. The type check names every place that has not decided.
+- **A job stores the origin** next to the person. Otherwise it wakes up as the full
+  person. Jobs for The Brain that were queued with a person before this copy have no
+  origin and are dropped: let that queue run empty before the release.
+- A sign-in through a door of the Lab's own (OAuth) hands `personCaller` the id of the
+  sign-in as `keyId`, not the id of the hourly token. The id must be a uuid; from any
+  other id the Lab derives a stable one.
+- The platform goes first. One that does not know the request yet answers `400`, and
+  the call fails. It never falls back to a plain token.
 
 ## One spelling of the organisation
 
