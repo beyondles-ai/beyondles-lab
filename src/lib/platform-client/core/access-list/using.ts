@@ -1,13 +1,21 @@
 /**
  * Who uses a thing, and can anybody but one person see or start what uses it (SPEC-access-core 18.1 c)?
- * Asked when a person leaves and when he is erased. One answer for both: nobody asked and no answer
- * both mean yes, because nothing is erased on a guess.
+ * Asked when a person leaves and when he is erased. Only a proven yes is a yes: doubt never hands a
+ * private thing over (owner's decision of 29 Dec 2026). A product that fails to answer is no doubt but
+ * an outage, and it throws, so that the same call decides later.
  */
 import { needsEntryConsent } from "./consents";
 import { idParam, loadThing } from "./executor";
 import { quoteIdentifier } from "./filters";
 import { P, parsePrincipal } from "./principals";
-import type { AccessProductClient, AccessRegistry, Log, RunInTransaction, SqlExecutor } from "./types";
+import {
+  AccessUnavailableError,
+  type AccessProductClient,
+  type AccessRegistry,
+  type Log,
+  type RunInTransaction,
+  type SqlExecutor,
+} from "./types";
 
 /** Whose things it is about. */
 interface LeavingPerson {
@@ -19,10 +27,15 @@ export type OthersCanUse = (usingPrincipal: string) => boolean;
 /** Kinds that mean people. A job, a key, a run or a thing says nothing about them (18.1). */
 const PEOPLE = ["user", "team", "org", "platform_group", "lab_group", "public"];
 
-export function meansOthers(principal: string, userId: string): boolean {
+/** The proof that a thing is shared: a readable name of somebody else. */
+export function provesOthers(principal: string, userId: string): boolean {
   const kind = parsePrincipal(principal)?.kind;
-  // Unreadable is a doubt, too.
-  return kind === undefined || (PEOPLE.includes(kind) && principal !== P.user(userId));
+  return kind !== undefined && PEOPLE.includes(kind) && principal !== P.user(userId);
+}
+
+/** For the checks that only hold an erasing back and hand nothing over: unreadable counts, too. */
+export function meansOthers(principal: string, userId: string): boolean {
+  return parsePrincipal(principal) === null || provesOthers(principal, userId);
 }
 
 export async function namesOf(
@@ -56,34 +69,69 @@ export async function namesOf(
   return { entries, using };
 }
 
-/** (c) for using things of this product: can anybody but the person see or start it? */
-export async function othersCanUseHere(
+/** What the tables of this product say about who stands behind some using things. */
+export interface Reach {
+  /** Proven: somebody else can see or start one of them. */
+  others: boolean;
+  /** One of them could not be judged: it is not there, its type is not known, or a name cannot be read. */
+  unclear: boolean;
+  /** Using things only somebody else can judge. Complete only while `others` is `false`. */
+  elsewhere: string[];
+}
+
+/**
+ * (c) for using things of this product. One that is used by something itself is followed to its end: his
+ * private thing may work for a capability everybody starts.
+ */
+export async function reachHere(
   tx: SqlExecutor,
   registry: AccessRegistry,
   person: LeavingPerson,
-  type: string,
-  id: string,
-): Promise<boolean> {
-  if (!Object.prototype.hasOwnProperty.call(registry.types, type)) return true;
-  const found = await loadThing(tx, registry, { type, id, organisationId: person.organisationId });
-  if (found === null) return true;
-  const { thing, parent } = found;
-  const inherited = thing.inherits ? parent : null;
-  const owned = thing.ownerUserId === null && thing.managedBy === null && parent !== null ? parent : thing;
-  if (owned.ownerUserId !== person.userId || (inherited !== null && inherited.ownerUserId !== person.userId)) return true;
-  const its = await namesOf(tx, person.organisationId, type, [id]);
-  const above =
-    inherited === null ? null : await namesOf(tx, person.organisationId, inherited.type, [inherited.id]);
-  // Used by something itself: who stands behind that is one question too far, so it counts.
-  if (its.using.size > 0 || (above?.using.size ?? 0) > 0) return true;
-  return [...(its.entries.get(id) ?? []), ...(above?.entries.values() ?? [])]
-    .flat()
-    .some((principal) => meansOthers(principal, person.userId));
+  principals: Iterable<string>,
+): Promise<Reach> {
+  // Grows while it is walked. A name that is in there already is not walked twice, so a circle ends.
+  const names = new Set(principals);
+  const elsewhere: string[] = [];
+  let unclear = false;
+  const isOther = (one: { ownerUserId: string | null; managedBy: string | null }): boolean =>
+    one.managedBy !== null || (one.ownerUserId !== null && one.ownerUserId.toLowerCase() !== person.userId.toLowerCase());
+  for (const name of names) {
+    const own = ownUser(registry, name);
+    if (own === null) {
+      elsewhere.push(name);
+      continue;
+    }
+    const { type, id } = own;
+    const known = Object.prototype.hasOwnProperty.call(registry.types, type);
+    const found = known ? await loadThing(tx, registry, { type, id, organisationId: person.organisationId }) : null;
+    if (found === null) {
+      unclear = true;
+      continue;
+    }
+    const { thing, parent } = found;
+    const inherited = thing.inherits ? parent : null;
+    const owned = thing.ownerUserId === null && thing.managedBy === null && parent !== null ? parent : thing;
+    const its = await namesOf(tx, person.organisationId, type, [id]);
+    const above =
+      inherited === null ? null : await namesOf(tx, person.organisationId, inherited.type, [inherited.id]);
+    const listed = [...its.entries.values(), ...(above?.entries.values() ?? [])].flat();
+    if (isOther(owned) || (inherited !== null && isOther(inherited)) || listed.some((one) => provesOthers(one, person.userId))) {
+      return { others: true, unclear, elsewhere };
+    }
+    if (listed.some((one) => parsePrincipal(one) === null)) unclear = true;
+    for (const user of [...its.using.values(), ...(above?.using.values() ?? [])].flat()) names.add(user);
+  }
+  return { others: false, unclear, elsewhere };
 }
 
-/** Answers of (c), kept for one run. Nobody asked and no answer both read as `true`. */
+/**
+ * Answers of (c), kept for one run. `true` only when it is proven. What nobody will ever answer reads as
+ * `false`: there is no client, the other product has no such thing, the name cannot be read.
+ */
 export class Users {
   private readonly answers = new Map<string, boolean>();
+  /** What another product really spoke about. A `false` for anything else is only a guess. */
+  readonly judged = new Set<string>();
 
   constructor(
     private readonly registry: AccessRegistry,
@@ -93,50 +141,75 @@ export class Users {
     private readonly log: Log,
   ) {}
 
-  readonly othersCanUse: OthersCanUse = (principal) => this.answers.get(principal) ?? true;
+  readonly othersCanUse: OthersCanUse = (principal) => this.answers.get(principal) ?? false;
 
+  /** Throws `AccessUnavailableError` when a product fails to answer: then nothing may be decided yet. */
   async ask(transaction: RunInTransaction, principals: Iterable<string>): Promise<void> {
-    const here: Array<{ principal: string; type: string; id: string }> = [];
+    const asked = [...new Set(principals)].filter((principal) => !this.answers.has(principal));
+    const here = asked.filter((principal) => ownUser(this.registry, principal) !== null);
+    const reached = new Map<string, Reach>();
+    if (here.length > 0) {
+      await transaction(async (tx) => {
+        for (const principal of here) {
+          reached.set(principal, await reachHere(tx, this.registry, this.person, [principal]));
+        }
+      });
+    }
+    // Also those that stand behind his own things.
+    const outside = [...asked.filter((principal) => !reached.has(principal)), ...[...reached.values()].flatMap(({ elsewhere }) => elsewhere)];
     const elsewhere = new Map<string, string[]>();
-    for (const principal of new Set(principals)) {
+    for (const principal of new Set(outside)) {
       if (this.answers.has(principal)) continue;
-      const own = ownUser(this.registry, principal);
-      if (own !== null) {
-        here.push({ principal, ...own });
-        continue;
-      }
       const parsed = parsePrincipal(principal);
       const product = parsed?.kind === "cap" ? "horaizon" : parsed?.kind === "thing" ? parsed.productKey : null;
       if (product === null || product === this.registry.productKey || !parsed?.id) continue;
       if (parsed.kind === "thing" && !parsed.type) continue;
       elsewhere.set(product, [...(elsewhere.get(product) ?? []), principal]);
     }
-    if (here.length > 0) {
-      await transaction(async (tx) => {
-        for (const { principal, type, id } of here) {
-          this.answers.set(principal, await othersCanUseHere(tx, this.registry, this.person, type, id));
-        }
-      });
+    for (const [product, usedBy] of elsewhere) await this.askProduct(product, usedBy);
+    for (const [principal, reach] of reached) {
+      this.answers.set(principal, reach.others || reach.elsewhere.some(this.othersCanUse));
     }
-    for (const [product, usedBy] of elsewhere) {
+  }
+
+  private async askProduct(product: string, usedBy: string[]): Promise<void> {
+    const unknown = (level: "warn" | "error", message: string, detail: object): void =>
+      this.log({ level, code: "ACCESS_OFFBOARDING_USERS_UNKNOWN", message, detail: { product, ...detail } });
+    const said = new Map<string, boolean>();
+    if (this.products) {
+      let silent = 0;
       try {
-        const answer = await this.products?.thingsSummary(product, this.person.organisationId, {
+        const answer = await this.products.thingsSummary(product, this.person.organisationId, {
           userId: this.askedFor,
           usedBy,
           soleUserId: this.person.userId,
         });
-        for (const item of answer?.items ?? []) {
-          if (usedBy.includes(item.usedBy)) this.answers.set(item.usedBy, item.othersCanUse !== false);
+        for (const { usedBy: name, othersCanUse } of answer.items) {
+          if (!usedBy.includes(name)) continue;
+          if (othersCanUse === undefined) silent += 1;
+          else {
+            said.set(name, othersCanUse);
+            this.judged.add(name);
+          }
         }
       } catch (error) {
-        this.log({
-          level: "warn",
-          code: "ACCESS_OFFBOARDING_USERS_UNKNOWN",
-          message: "A product did not say who else can use its things. The things they use count as shared.",
-          detail: { product, count: usedBy.length, error: error instanceof Error ? error.name : "unknown" },
-        });
+        const why = error instanceof Error ? error.name : "unknown";
+        unknown("warn", "A product did not say who else can use its things. Nothing is decided, the same call asks again.", { count: usedBy.length, error: why });
+        if (error instanceof AccessUnavailableError) throw error;
+        throw new AccessUnavailableError("Another product could not be asked who else can use its things.", error);
+      }
+      if (silent > 0) {
+        unknown("error", "A product knows its things and did not say who else can use them. Nothing is decided, the same call asks again.", { count: silent });
+        throw new AccessUnavailableError("Another product did not say who else can use its things.");
       }
     }
+    const left = usedBy.filter((name) => !said.has(name)).length;
+    if (left > 0) {
+      const why = this.products ? "NOT_KNOWN_THERE" : "NOT_CONNECTED";
+      unknown("warn", "Nobody can say who else can use some things. What they use does not count as shared.", { count: left, why });
+    }
+    // Remembered, so that it is asked and told once in a run.
+    for (const name of usedBy) this.answers.set(name, said.get(name) ?? false);
   }
 }
 
@@ -194,13 +267,16 @@ export function ownUser(registry: AccessRegistry, principal: string): { type: st
     : null;
 }
 
+/** In `soleUses`: the product was asked and does not know this one. A stale reference is doubt, not "only his". */
+export const notKnownThere = (principal: string): string => `unknown:${principal}`;
+
 export interface AskSoleUsesInput {
   transaction: RunInTransaction;
   registry: AccessRegistry;
   organisationId: string;
   userId: string;
   things: ReadonlyArray<{ type: string; id: string }>;
-  /** `null`: nobody can be asked, so everything another product uses counts as used by others. */
+  /** `null`: nobody can be asked. As soon as another product uses one of the things, that throws. */
   products: AccessProductClient | null;
   log: Log;
 }
@@ -209,6 +285,12 @@ export interface AskSoleUsesInput {
  * For `soleUses` of a purge with the reason `person-erased`: which users of these things, in other
  * products, can nobody but this person see or start? Asks the network, so never call it inside a
  * transaction. `eraseThing` with `products` does it by itself.
+ *
+ * Throws `AccessUnavailableError` when a product fails to answer or cannot be asked: what follows erases
+ * at once, so an open question is no answer. The deletion is "not done", and it is asked again.
+ *
+ * One the other product does not know comes back marked (`unknown:cap:…`). Pass the list on as it is: the
+ * thing is then neither handed over nor erased at once, it waits 30 days (`ERASE_LATER`).
  */
 export async function askSoleUses(input: AskSoleUsesInput): Promise<string[]> {
   const { transaction, registry, organisationId, userId, things } = input;
@@ -218,9 +300,22 @@ export async function askSoleUses(input: AskSoleUsesInput): Promise<string[]> {
       const around = await aroundThing(tx, registry, { type, id, organisationId });
       if (around !== null) all.push(around.itself, ...around.parts, ...(around.container === null ? [] : [around.container]));
     }
-    return (await usersOf(tx, organisationId, all)).filter((principal) => ownUser(registry, principal) === null);
+    // Also what works with them through his own things. Each by itself: a yes for one of the things says
+    // nothing about the others. Proven here, it is left out: the purge sees it in the same tables.
+    const elsewhere = new Set<string>();
+    for (const user of await usersOf(tx, organisationId, all)) {
+      const reach = await reachHere(tx, registry, { organisationId, userId }, [user]);
+      if (!reach.others) for (const principal of reach.elsewhere) elsewhere.add(principal);
+    }
+    return [...elsewhere];
   });
+  if (using.length === 0) return [];
+  if (!input.products) {
+    throw new AccessUnavailableError("Other products use these things, and there is no client to ask them who else can.");
+  }
   const users = new Users(registry, { organisationId, userId }, userId, input.products, input.log);
-  if (using.length > 0) await users.ask(transaction, using);
-  return using.filter((principal) => !users.othersCanUse(principal));
+  await users.ask(transaction, using);
+  return using
+    .filter((principal) => !users.othersCanUse(principal))
+    .map((principal) => (users.judged.has(principal) ? principal : notKnownThere(principal)));
 }

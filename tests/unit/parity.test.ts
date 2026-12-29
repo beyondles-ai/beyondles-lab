@@ -502,7 +502,14 @@ describe("areas and the function catalogue (#495)", () => {
       scopes: ["read"],
       rest: { method: "GET", path: "/api/v1/notes" },
       mcp: { tool: "examplelab_list_notes" },
+      effects: [],
+      humanOnly: false,
     });
+    // What a function does beyond the product, as the manifest names it: a
+    // caller that runs by itself reads it here before it offers the function.
+    expect(
+      catalogue.functions.find((fn) => fn.id === "summariseNote"),
+    ).toMatchObject({ effects: ["cost"], humanOnly: false });
   });
 
   it("fails for a function without an area, an unknown area and an area that collides with a scope", () => {

@@ -9,7 +9,7 @@ import {
   type AreaDefinition,
   type LocalisedText,
 } from "./areas";
-import { isExcluded, type FunctionEntry, type HttpMethod, type InfrastructureRoute } from "./manifest";
+import { isExcluded, type FunctionEffect, type FunctionEntry, type HttpMethod, type InfrastructureRoute } from "./manifest";
 
 /**
  * The FUNCTION CATALOGUE of a product (card #495): what a person choosing a Beyondles key's rights
@@ -24,8 +24,12 @@ import { isExcluded, type FunctionEntry, type HttpMethod, type InfrastructureRou
  *     "areas":     [{ "id", "title": { en, de }, "description"?: { en, de } }],         declared order
  *     "scopes":    [{ "name", "title", "description"?, "dangerous", "grantable" }],       by name
  *     "functions": [{ "id", "area", "title", "scopes": [...], "rest": { method, path } | null,
- *                     "mcp": { tool } | null }] }                                       by area, then id
+ *                     "mcp": { tool } | null, "effects": [...], "humanOnly" }] }        by area, then id
  *
+ *  - `effects`: what the manifest names, "cost" (spends money) before "outward" (acts outside the
+ *    product), [] for none. `humanOnly`: true = only a person in a signed-in session, never a key,
+ *    a token or a run. The builder always writes both; a document from before them has neither,
+ *    and there absent means unknown, not none.
  *  - Scope names are SHORT (no product prefix) everywhere in the document.
  *  - Included: every function with a REST door or an MCP door that requires at least one scope.
  *    Left out: screen-only functions, public ones (`scopes: []`) and worker-only ones
@@ -128,6 +132,10 @@ export interface CatalogueFunction {
   scopes: string[];
   rest: { method: HttpMethod; path: string } | null;
   mcp: { tool: string } | null;
+  /** "cost" before "outward", [] for none. Absent only in a document from before the field. */
+  effects?: FunctionEffect[];
+  /** Only a person in a signed-in session. Absent only in a document from before the field. */
+  humanOnly?: boolean;
 }
 
 export interface FunctionCatalogue {
@@ -190,6 +198,8 @@ export const FUNCTION_CATALOGUE_INFRASTRUCTURE_ROUTE: InfrastructureRoute = {
 };
 
 const MAX_PROBLEMS = 50;
+/** Every `FunctionEffect`, in the order the document writes them. */
+const EFFECTS: readonly FunctionEffect[] = ["cost", "outward"];
 
 // --- small helpers ------------------------------------------------------------------------
 
@@ -273,6 +283,11 @@ function requiredScopes(entry: unknown): string[] {
   return Array.isArray(scopes) ? scopes.filter((scope): scope is string => typeof scope === "string") : [];
 }
 
+/** The known effects a list names, each once, in the order of the document. */
+function knownEffects(effects: unknown): FunctionEffect[] {
+  return Array.isArray(effects) ? EFFECTS.filter((effect) => effects.includes(effect)) : [];
+}
+
 /** In the document: a machine door, at least one scope, not worker-only. */
 function isIncluded(entry: unknown, doors: Door): boolean {
   return (doors.rest !== null || doors.tool !== null) && requiredScopes(entry).length > 0 && own(entry, "trigger") !== "worker";
@@ -352,6 +367,8 @@ export function buildFunctionCatalogue(input: FunctionCatalogueInput): FunctionC
       scopes: [...new Set(requiredScopes(entry))],
       rest: doors.rest ? { method: doors.rest.method, path: doors.rest.path } : null,
       mcp: doors.tool !== null ? { tool: doors.tool } : null,
+      effects: knownEffects(own(entry, "effects")),
+      humanOnly: own(entry, "humanOnly") === true,
     });
   }
   functions.sort((a, b) => (areaIndex.get(a.area)! - areaIndex.get(b.area)!) || compare(a.id, b.id));
@@ -504,6 +521,15 @@ function collectManifestProblems(input: FunctionCatalogueInput): string[] {
     if (requiredScopes(entry).length > limits.scopesPerFunction) {
       problems.push(`function ${id} requires more than ${limits.scopesPerFunction} scopes`);
     }
+    const effects = own(entry, "effects");
+    if (effects !== undefined && !Array.isArray(effects)) problems.push(`function ${id}: effects must be a list`);
+    for (const effect of Array.isArray(effects) ? effects : []) {
+      if (!EFFECTS.includes(effect as FunctionEffect)) {
+        problems.push(`function ${id}: effect "${String(effect)}" is not one of ${EFFECTS.join(", ")}`);
+      }
+    }
+    const humanOnly = own(entry, "humanOnly");
+    if (humanOnly !== undefined && typeof humanOnly !== "boolean") problems.push(`function ${id}: humanOnly must be true or false`);
     if (doors.tool !== null && !isToolName(doors.tool)) {
       problems.push(`function ${id}: tool "${doors.tool}" must match ${TOOL_NAME} and not be a prototype name`);
     }
@@ -772,7 +798,45 @@ function parseUnsafe(value: unknown): ParseFunctionCatalogueResult {
       problems.add(`function ${id} has neither a REST door nor a tool`);
       valid = false;
     }
-    if (valid && title && typeof area === "string") functions.push({ id, area, title, scopes: required, rest, mcp });
+    // Both optional: a document from before them stays as it is. Present, they are read strictly.
+    let effects: FunctionEffect[] | undefined;
+    const rawEffects = own(fn, "effects");
+    if (rawEffects !== undefined && rawEffects !== null) {
+      if (!Array.isArray(rawEffects)) {
+        problems.add(`function ${id}: effects must be a list`);
+        valid = false;
+      } else {
+        const unknown = rawEffects.findIndex((effect) => !EFFECTS.includes(effect as FunctionEffect));
+        const twice = EFFECTS.find((effect) => rawEffects.indexOf(effect) !== rawEffects.lastIndexOf(effect));
+        if (unknown >= 0) {
+          problems.add(`function ${id}: effect "${String(rawEffects[unknown])}" is not one of ${EFFECTS.join(", ")}`);
+          valid = false;
+        } else if (twice) {
+          problems.add(`function ${id} lists the effect "${twice}" twice`);
+          valid = false;
+        } else effects = knownEffects(rawEffects);
+      }
+    }
+    const rawHumanOnly = own(fn, "humanOnly");
+    let humanOnly: boolean | undefined;
+    if (typeof rawHumanOnly === "boolean") humanOnly = rawHumanOnly;
+    else if (rawHumanOnly !== undefined && rawHumanOnly !== null) {
+      problems.add(`function ${id}: humanOnly must be true or false`);
+      valid = false;
+    }
+
+    if (valid && title && typeof area === "string") {
+      functions.push({
+        id,
+        area,
+        title,
+        scopes: required,
+        rest,
+        mcp,
+        ...(effects !== undefined ? { effects } : {}),
+        ...(humanOnly !== undefined ? { humanOnly } : {}),
+      });
+    }
   }
 
   if (problems.lines.length > 0) return { ok: false, problems: [...problems.lines] };

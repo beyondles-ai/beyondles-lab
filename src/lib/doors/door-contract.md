@@ -254,6 +254,9 @@ its manifest, its areas and its scope texts (`catalogue.ts`), never kept by hand
   `dangerous` is set by hand (default `false`) on scopes that delete, erase, send to the outside,
   cancel, publish, revoke, administer or spend credits; `grantable: false` keeps a scope off
   Beyondles keys altogether (owner decisions, worker-only or own-key-only scopes).
+  Each function also carries `effects` (`cost` before `outward`, `[]` for none) and `humanOnly`
+  (only a person in a signed-in session); a document from before them has neither, and absent
+  there means unknown, not none.
   `vocabulary` is the scope model's `ALL_SCOPES` (plus legacy names still on keys): every name in
   it must be a base scope or listed in `scopes`, and the collision rule checks it too, so an extra
   that only a service checks (HR Lab `people:write`) still blocks the area `people`. No id, area id,
@@ -269,7 +272,8 @@ its manifest, its areas and its scope texts (`catalogue.ts`), never kept by hand
   never blocking or crashing the start, one log line without secrets per failure, retries after
   1, 5 and 30 minutes. An address that is not http(s) logs one line and publishes nothing. The
   push never follows a redirect (a 3xx is a refusal), so the key reaches no other host.
-- `parseFunctionCatalogue` is the strict reader (unknown fields dropped; at most 600 functions,
+- `parseFunctionCatalogue` is the strict reader (unknown fields dropped; `effects` and `humanOnly`
+  optional, refused when malformed; at most 600 functions,
   15 areas, 64 scopes, 300 characters per text, 1 MB; output sorted like the builder's: areas as
   declared, scopes by name, functions by area position then id). The platform validates every push
   with its port of it; `tests/fixtures/function-catalogue.v1.json` is the shared example both sides

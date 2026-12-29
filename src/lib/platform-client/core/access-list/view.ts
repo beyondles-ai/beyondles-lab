@@ -77,6 +77,7 @@ import {
   type UsedThingView,
   type WriteAccessResult,
 } from "./types";
+import { reachHere } from "./using";
 import { isAnswerFor, loadReleased, usingThings, writeAccess, type UsingThing } from "./write";
 
 export type AccessLanguage = "en" | "de";
@@ -364,21 +365,27 @@ async function loadUsing(
   return found;
 }
 
-/** Kinds that say nothing about people (18.1). Everything else means that others are in. */
-const NO_PEOPLE: readonly string[] = ["svc", "key", "runs", "thing"];
-
 /**
- * `things/summary` for things of this product (13.7). A thing it does not know is left out, and
- * whoever asks reads that as "others can use it".
+ * `things/summary` for things of this product (13.7). A thing it does not know is left out: nobody can
+ * use what is not there. `othersCanUse` is `true` only when that is proven, because whoever asks hands a
+ * private thing over with it (owner's decision of 29 Dec 2026).
  */
 export async function summarizeThings(
   sources: AccessViewSources,
   input: { organisationId: string; reader: Caller | null; body: ThingsSummaryBody; language: AccessLanguage },
 ): Promise<ThingsSummaryAnswer> {
   const { organisationId, body } = input;
-  const using = await sources.transaction((tx) =>
-    loadUsing(tx, sources.registry, organisationId, input.reader, unique(body.usedBy)),
-  );
+  const { soleUserId } = body;
+  const others = new Map<string, boolean>();
+  const using = await sources.transaction(async (tx) => {
+    const found = await loadUsing(tx, sources.registry, organisationId, input.reader, unique(body.usedBy));
+    if (soleUserId === undefined) return found;
+    // The stored entries, also of a thing at rest or in the trash: they come back (18.1).
+    for (const name of found.keys()) {
+      others.set(name, (await reachHere(tx, sources.registry, { organisationId, userId: soleUserId }, [name])).others);
+    }
+    return found;
+  });
   const names = await loadNames(sources, {
     organisationId,
     actorUserId: body.userId,
@@ -392,16 +399,9 @@ export async function summarizeThings(
     label: one.title,
     ownerName: names.ownerOf(one.owner),
     ...(await countPeople(members, one.reached)),
-    // Stored entries count here: they come back, and nothing is erased on a guess (18.1).
-    ...(body.soleUserId === undefined ? {} : { othersCanUse: othersIn(one.principals, body.soleUserId) }),
+    ...(soleUserId === undefined ? {} : { othersCanUse: others.get(usedBy) === true }),
   }));
   return { items };
-}
-function othersIn(principals: readonly string[], userId: string): boolean {
-  return principals.some((principal) => {
-    const kind = parsePrincipal(principal)?.kind;
-    return kind === undefined || (!NO_PEOPLE.includes(kind) && principal !== `user:${userId}`);
-  });
 }
 
 /* ------------------------------------------------------------------------ the dialog, rows */

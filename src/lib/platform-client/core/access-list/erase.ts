@@ -46,7 +46,8 @@ export interface EraseThingInput {
   userId?: string;
   /**
    * Only read with `person-erased`: to ask who else can use the things of other products that work with
-   * this one. Without it each of them counts as used by others, and the thing stays (`MUST_KEEP`).
+   * this one. One that fails to answer throws `AccessUnavailableError`, and nothing is erased. Without
+   * `products` a thing another one works with waits 30 days for the nightly purge (`ERASE_LATER`).
    */
   products?: AccessProductClient | null;
   now?: Date;
@@ -55,7 +56,8 @@ export interface EraseThingInput {
 
 /**
  * Erases one thing for good. Never call it inside a transaction: it opens its own. `409 ERASE_LATER` =
- * what lies outside is not gone yet, so nothing is erased, and the nightly job goes on.
+ * what lies outside is not gone yet, or a thing of a deleted person waits for its date because nobody can
+ * prove that it was private. Nothing is erased, and the nightly job goes on.
  */
 export function eraseThing(input: EraseThingInput): Promise<WriteAccessResult> {
   return eraseWith(input);

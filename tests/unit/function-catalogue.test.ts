@@ -55,10 +55,26 @@ describe("GET /api/v1/functions.json", () => {
   });
 
   it("carries no cost, price or rate field", async () => {
+    // Field NAMES: no amount and no limit is ever published. The word "cost"
+    // as a value of `effects` only says that a function spends something.
     const text = await catalogueRoute().text();
     expect(text).not.toMatch(
-      /"(cost|costs|price|prices|euro|rate|rateLimit)"/i,
+      /"(cost|costs|price|prices|euro|rate|rateLimit)"\s*:/i,
     );
+    expect(text).not.toMatch(/\d\s*(€|EUR|ct\b)/i);
+  });
+
+  it("names per function what it does beyond the product", async () => {
+    const body = (await catalogueRoute().json()) as {
+      functions: { id: string; effects?: string[]; humanOnly?: boolean }[];
+    };
+    for (const fn of body.functions) {
+      expect(Array.isArray(fn.effects), fn.id).toBe(true);
+      expect(typeof fn.humanOnly, fn.id).toBe("boolean");
+    }
+    expect(
+      body.functions.find((fn) => fn.id === "summariseNote")?.effects,
+    ).toEqual(["cost"]);
   });
 });
 

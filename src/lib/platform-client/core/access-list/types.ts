@@ -699,7 +699,9 @@ export interface ConsentScope {
 }
 
 export interface OffboardingFacts {
+  /** Hands nothing over and keeps nothing back (owner's decision of 29 Dec 2026). */
   holdsOutsiderData: boolean;
+  /** Counted for `stops`: what ends when the person leaves. It hands nothing over either. */
   hasScheduled: boolean;
   /**
    * Addition (18.1, 12.1 rule 7): the person's own outside account, as a mailbox or a calendar.
@@ -1016,16 +1018,20 @@ export type WriteAccessOperation =
       /**
        * System callers only. `expired` (24b.6): `product-sync`. `person-erased` (addition, 24y.5):
        * `person-deletion`, for a thing of `userId` that nobody else ever saw. It needs no trash and no
-       * date. What the law keeps, what holds data of outsiders, what has something planned, what
-       * something others can see works with (18.1 c) and what was perhaps shared before the move stays:
-       * `MUST_KEEP` (24z.3). It is handed over, whatever `details.why` says.
+       * date. What the law keeps and what something others can see works with (18.1 c) stays: `MUST_KEEP`.
+       * It is handed over, whatever `details.why` says. A schedule and data of outsiders keep nothing
+       * (owner's decision of 29 Dec 2026). What was perhaps shared before the move, and what nobody was
+       * asked about, is not handed over either: it goes into the trash with a date in 30 days and answers
+       * `ERASE_LATER`. Commit then, or the date is lost.
        */
       reason?: "expired" | "person-erased";
       /** Only with `person-erased`: whose thing it has to be. */
       userId?: string;
       /**
        * Only with `person-erased`: the using things of other products (`cap:…`, `thing:…`) that nobody
-       * but this person can see or start, from `askSoleUses`. One that is missing counts as used by others.
+       * but this person can see or start, from `askSoleUses`. One that is missing in the list counts as used
+       * by others. Without the list nobody was asked, and the thing waits for the night, as it does for
+       * one the list marks as unknown.
        */
       soleUses?: readonly string[];
     }

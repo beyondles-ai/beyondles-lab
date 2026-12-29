@@ -2,12 +2,15 @@
  * A person leaves (SPEC-access-core 18.1), the nightly purge (14) and the deletion of a person in
  * the tables of the lists (18.5).
  *
- * The groups are decided here and nowhere else. The one thing that must never happen is that
- * something others work with is erased, so every doubt ends in `shared`: that goes on a list for
- * a human and erases nothing.
+ * The groups are decided here and nowhere else. Private, never shared things are erased, and only
+ * shared things can be handed on (owner's decision of 29 Dec 2026). So `shared` needs a proof: somebody
+ * else is on the list, it was shared once, or somebody else can see or start what works with it. A
+ * schedule, data of outsiders and doubt are none. What is not proven is locked, and the nightly purge
+ * erases it 30 days later.
  *
  * Every step is a transaction of at most 200 things. A run that was cut off is simply started
- * again. Other products are asked between the transactions, never inside one.
+ * again. Other products are asked between the transactions, never inside one. One that fails to answer
+ * cuts the run off (`AccessUnavailableError`), so an outage decides nothing in either direction.
  */
 import { ENTRY_CONSENT, endConsents, endNobodyAsked, listedPrincipals, loadConsents } from "./consents";
 import { OVERDUE_MS, eraseWith } from "./erase";
@@ -43,7 +46,7 @@ import {
   type ThingRef,
   type WriteAccessResult,
 } from "./types";
-import { Users, meansOthers, namesOf, type OthersCanUse } from "./using";
+import { Users, namesOf, provesOthers, type OthersCanUse } from "./using";
 import { consentSave, eraseByNight, lockLonger, recordConsentChanges, writeAccess } from "./write";
 
 /** 18.1: things per transaction. */
@@ -204,7 +207,7 @@ function refusalOf(answer: unknown): OffboardingRefusal | null {
 /** What is known about one thing of the person, itself and through what lies in it. */
 interface Looked {
   loaded: LoadedThing;
-  /** (a), (b), (d), (e), (f): one of them is enough. */
+  /** (a), (b), (f): one of them is enough. No schedule and no data of outsiders is one of them. */
   shared: boolean;
   /** (a) alone, for the person's own outside accounts. */
   listed: boolean;
@@ -214,6 +217,8 @@ interface Looked {
   erasable: boolean;
   /** Something in it stays when it goes: kept, of somebody else, for the successor, or of a type nobody decided about. */
   holds: boolean;
+  /** The type of each part without an owner that has something planned. It ends when this one is locked. */
+  stopsInside: string[];
   facts: OffboardingFacts | null;
 }
 
@@ -258,7 +263,7 @@ async function look(
     const inherited = thing.inherits && parent !== null ? parent : null;
     const listed =
       [...(names.entries.get(id) ?? []), ...(inherited === null ? [] : (above?.entries.get(inherited.id) ?? []))].some(
-        (principal) => meansOthers(principal, userId),
+        (principal) => provesOthers(principal, userId),
       ) ||
       (inherited !== null && inherited.ownerUserId !== userId);
     found.set(id, {
@@ -267,15 +272,14 @@ async function look(
       shared:
         listed ||
         loaded.firstSharedAt !== null ||
-        (inherited !== null && (aboveRows?.get(inherited.id)?.firstSharedAt ?? null) !== null) ||
-        its?.holdsOutsiderData === true ||
-        its?.hasScheduled === true,
+        (inherited !== null && (aboveRows?.get(inherited.id)?.firstSharedAt ?? null) !== null),
       using: new Set([
         ...(names.using.get(id) ?? []),
         ...(inherited === null ? [] : (above?.using.get(inherited.id) ?? [])),
       ]),
       erasable: its !== null && type.retention !== undefined,
       holds: false,
+      stopsInside: [],
       facts: its,
     });
   }
@@ -314,8 +318,9 @@ async function look(
       if (own && child.offboardingFacts === undefined) parent.erasable = false;
       if (row.owner || row.managed) continue;
       if (its === null || child.retention === undefined) parent.erasable = false;
-      if (row.first !== null || its?.holdsOutsiderData === true || its?.hasScheduled === true) parent.shared = true;
-      if ((partNames.entries.get(row.id) ?? []).some((name) => meansOthers(name, userId))) {
+      if (its?.hasScheduled === true) parent.stopsInside.push(child.name);
+      if (row.first !== null) parent.shared = true;
+      if ((partNames.entries.get(row.id) ?? []).some((name) => provesOthers(name, userId))) {
         parent.listed = true;
         parent.shared = true;
       }
@@ -365,7 +370,7 @@ export interface OffboardingInventoryInput {
   body: OffboardingInventoryBody;
   /** The admin of the case as the rule sees him. A title is shown only if he may see the thing. `null` = no titles. */
   admin: Caller | null;
-  /** To ask who else can use the things that use his. `null` = everything used by another product counts as shared. */
+  /** To ask who else can use the things that use his. `null` = nobody can say it, so that alone makes nothing shared. */
   products: AccessProductClient | null;
   /** For the number of people behind a team. Without it, and without `membersOf`, only single persons are counted. */
   platform?: MembersSource["platform"];
@@ -390,7 +395,10 @@ function withoutErasure(registry: AccessRegistry): AccessRegistry {
   return { ...registry, types };
 }
 
-/** Lists what the person owns and, in the same step, locks what nobody else works with. */
+/**
+ * Lists what the person owns and, in the same step, locks what is not provably shared. Throws
+ * `AccessUnavailableError` when another product fails to answer who uses something: start it again.
+ */
 export async function offboardingInventory(
   input: OffboardingInventoryInput,
 ): Promise<Result<OffboardingInventoryAnswer>> {
@@ -471,14 +479,16 @@ export async function offboardingInventory(
         const ref = { type: type.name, id, organisationId };
         if (one.holds || (await eraseByNight(tx, registry, { ref, userId, now: now() })) === null) withoutDate += 1;
       }
-      // Locked already, by this case or one before: decided, and nobody can have shared it since. A second
-      // look of this case moves no date.
-      if (thing.lockedAt !== null && before.has(id)) continue;
+      // Locked already, by this case or one before: decided, and nobody can have shared it since.
       const group =
         thing.lockedAt !== null
           ? privateHistory === "unknown" ? "unknown" : "private"
           : groupOf(type, one, users.othersCanUse);
       const locks = group === "private" || group === "unknown";
+      // What a part without an owner has planned ends with its parent, and only here somebody hears of it.
+      if (locks) for (const kind of one.stopsInside) stops.set(kind, (stops.get(kind) ?? 0) + 1);
+      // A second look of this case moves no date.
+      if (thing.lockedAt !== null && before.has(id)) continue;
       // He threw it away himself and it has its date already. Nobody has to decide anything.
       if (locks && thing.lockedAt === null && thing.deletedAt !== null && thing.purgeAfter !== null) continue;
       if (!locks) seen.add(`${type.name}/${id}`);

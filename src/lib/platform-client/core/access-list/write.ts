@@ -81,7 +81,7 @@ import {
 } from "./patch";
 import { P, countingPrincipals, parsePrincipal } from "./principals";
 import { hasOutsideErase, isGroupWithoutPerson, placeOf, typeOf } from "./registry";
-import { aroundThing, meansOthers, namesOf, othersCanUseHere, ownUser, usersOf } from "./using";
+import { aroundThing, meansOthers, namesOf, notKnownThere, reachHere, usersOf } from "./using";
 import {
   AccessUnavailableError,
   AccessUsageError,
@@ -1540,7 +1540,10 @@ async function eraseAll(at: Locked, { children, after }: Erasable, caller: Calle
   return done(at, at.thing.accessVersion, true);
 }
 
-/** Every check of a purge. Reads and locks, and writes nothing. `last`: after the step outside (24y.5). */
+/**
+ * Every check of a purge. Reads and locks, and writes nothing but the date of a thing nobody can prove
+ * private (`ERASE_LATER`). `last`: after the step outside (24y.5).
+ */
 async function mayPurge(
   at: Locked,
   input: Op<"purge">,
@@ -1587,10 +1590,8 @@ async function mayPurge(
   if ((await keptAmong(at.tx, at.registry, ref.type, [ref.id])).has(ref.id)) return refuse(409, "MUST_KEEP");
   const others = ofOthers(thing, children, erased);
   if (others.length > 0) return refuse(409, "CONTAINS_OTHER_OWNERS", { count: others.length });
-  if (erased !== null) {
-    const stays = await neededByOthers(at, children, erased, input.soleUses ?? []);
-    if (stays !== null) return stays;
-  }
+  const needed = erased === null ? null : await neededByOthers(at, children, erased, input.soleUses);
+  if (needed !== null && needed !== "doubt") return needed;
   const place = thing.managedBy === null ? null : parsePrincipal(thing.managedBy)?.group;
   if (byPerson && (place === "org-admins" || place === "product-admins") && input.confirm !== true) {
     return refuse(409, "CONFIRM_REQUIRED");
@@ -1598,6 +1599,13 @@ async function mayPurge(
 
   const no = await refusedByProduct(at, { operation: "purge", wider: false }, { narrower: true, caller });
   if (no !== null) return no;
+
+  // It had its 30 days when it lies here with a date that has passed: the night would erase it as well.
+  const waited = putAway(thing) && thing.purgeAfter !== null && thing.purgeAfter.getTime() <= at.now.getTime();
+  if (needed === "doubt" && !waited) {
+    await dateForNight(at, children, erased as string);
+    return refuse(409, "ERASE_LATER");
+  }
 
   const { reason } = input;
   return { children, after: reason !== undefined ? { reason } : byPerson ? { byOwner: true } : {} };
@@ -1650,16 +1658,20 @@ async function seenByOthers(at: Locked, children: readonly Child[], userId: stri
 }
 
 /**
- * 24z.3: what holds data of outsiders or has something planned goes to the successor with the person's
- * shared things. Losing a customer's dealings cannot be undone. Where the product says nothing about a
- * thing nobody may guess. His own outside account is never handed on (18.1), so nothing keeps it.
+ * Does something others can see or start work with it (18.1 c)? Then it is shared and goes to the
+ * successor. A schedule or data of outsiders hands nothing over (owner's decision of 29 Dec 2026).
+ * Where the product says nothing about a thing nobody may guess. His own outside account is never handed
+ * on (18.1), so nothing keeps it.
+ *
+ * `"doubt"`: nobody can prove that it was private. That hands nothing over either, but this erasing has
+ * no 30 days, so the thing gets them (`dateForNight`).
  */
 async function neededByOthers(
   at: Locked,
   children: readonly Child[],
   userId: string,
-  soleUses: readonly string[],
-): Promise<Refusal | null> {
+  soleUses: readonly string[] | undefined,
+): Promise<Refusal | "doubt" | null> {
   const asked = new Map<RegisteredType, string[]>([[at.declared, [at.ref.id]]]);
   for (const { declared, id } of children) asked.set(declared, [...(asked.get(declared) ?? []), id]);
   const facts: Array<OffboardingFacts | undefined> = [];
@@ -1669,12 +1681,10 @@ async function neededByOthers(
     facts.push(...ids.map((id) => answer?.get(id)));
     for (const id of ids) if (answer?.get(id)?.personal === true) personal.add(`${type.name}/${id}`);
   }
-  const kept = facts.filter((its) => its !== undefined && its.personal !== true);
-  if (kept.some((its) => its?.holdsOutsiderData !== false)) return refuse(409, "MUST_KEEP", { why: "outsider_data" });
-  if (kept.some((its) => its?.hasScheduled !== false)) return refuse(409, "MUST_KEEP", { why: "scheduled" });
-  if (await usedByOthers(at, personal, userId, soleUses)) return refuse(409, "MUST_KEEP", { why: "used_by_others" });
-  if (await unknownHistory(at, children, personal)) return refuse(409, "MUST_KEEP", { why: "history_unknown" });
-  return facts.includes(undefined) ? refuse(409, "FACTS_MISSING") : null;
+  const used = await usedByOthers(at, personal, userId, soleUses);
+  if (used === "yes") return refuse(409, "MUST_KEEP", { why: "used_by_others" });
+  if (facts.includes(undefined)) return refuse(409, "FACTS_MISSING");
+  return used === "unclear" || (await unknownHistory(at, children, personal)) ? "doubt" : null;
 }
 
 /** 18.1 (c): does something that anybody else can see or start work with it, a part of it, or its container? */
@@ -1682,11 +1692,11 @@ async function usedByOthers(
   at: Locked,
   personal: ReadonlySet<string>,
   userId: string,
-  soleUses: readonly string[],
-): Promise<boolean> {
+  soleUses: readonly string[] | undefined,
+): Promise<"yes" | "no" | "unclear"> {
   const { tx, registry, ref } = at;
   const around = await aroundThing(tx, registry, ref);
-  if (around === null) return true;
+  if (around === null) return "unclear";
   const { itself, parts, container } = around;
   const own = !personal.has(`${itself.type}/${itself.id}`);
   const things = [
@@ -1694,21 +1704,17 @@ async function usedByOthers(
     ...parts.filter(({ type, id }) => !personal.has(`${type}/${id}`)),
     ...(own && container !== null ? [container] : []),
   ];
-  for (const principal of await usersOf(tx, ref.organisationId, things)) {
-    const user = ownUser(registry, principal);
-    // Another product was asked before this transaction. What nobody said counts as a yes.
-    if (user === null) {
-      if (!soleUses.includes(principal)) return true;
-    } else if (await othersCanUseHere(tx, registry, { organisationId: ref.organisationId, userId }, user.type, user.id)) {
-      return true;
-    }
-  }
-  return false;
+  const reach = await reachHere(tx, registry, { organisationId: ref.organisationId, userId }, await usersOf(tx, ref.organisationId, things));
+  if (reach.others) return "yes";
+  // Another product was asked before this transaction, and `soleUses` names every user that is his alone.
+  const open = reach.elsewhere.filter((principal) => soleUses?.includes(principal) !== true);
+  if (soleUses !== undefined && open.some((principal) => !soleUses.includes(notKnownThere(principal)))) return "yes";
+  return open.length > 0 || reach.unclear ? "unclear" : "no";
 }
 
 /**
- * Moved rows of which nobody knows whether they were shared are not "private" (18.1). An offboarding gives
- * them 30 locked days. This erasing has none, so they are handed over instead.
+ * Moved rows of which nobody knows whether they were shared are not "private" (18.1), and not shared
+ * either. An offboarding gives them 30 locked days, and so does the deletion of a person.
  */
 async function unknownHistory(at: Locked, children: readonly Child[], personal: ReadonlySet<string>): Promise<boolean> {
   const { ref, thing, parent, loaded } = at;
@@ -1855,6 +1861,15 @@ export async function eraseByNight(
   const at: Locked = { ...save, loaded: locked.loaded, thing, parent, entries: await loadEntries(tx, save.ref) };
   const children = await childrenOf(at);
   if ((await nightRefuses(at, children, userId)) || (await partsStay(at, children, userId))) return null;
+  return dateForNight(at, children, userId);
+}
+
+/**
+ * Gives a thing of a person who goes the date from which the nightly purge erases it, 30 days from now. One
+ * that has a date keeps it. One that is still at work goes into the trash. The checks are the caller's.
+ */
+async function dateForNight(at: Locked, children: readonly Child[], userId: string): Promise<{ purgeAfter: Date }> {
+  const { tx, thing, declared } = at;
   // A date the night could never keep: said now, not every night.
   requireEventIds(at, children);
 
@@ -1884,8 +1899,9 @@ export async function eraseByNight(
 /**
  * Does a part stay when the account goes, although it is his? What others work with goes to the successor
  * (18.1), and the nightly purge does not ask for that: it takes along what lies in the thing. A part
- * without an owner is the account itself, so there only somebody on its list counts. What the product
- * says nothing about stays.
+ * without an owner is the account itself, so there only somebody on its list counts. A schedule or data of
+ * outsiders hands no part over, so neither holds the date back (owner's decision of 29 Dec 2026). What
+ * the product says nothing about stays. Doubt holds back here: `null` hands nothing over.
  */
 async function partsStay(at: Locked, children: readonly Child[], userId: string): Promise<boolean> {
   const { tx, ref, loaded } = at;
@@ -1904,10 +1920,9 @@ async function partsStay(at: Locked, children: readonly Child[], userId: string)
         continue;
       }
       if (everShared || (inherits && loaded.firstSharedAt !== null)) return true;
-      if (said.holdsOutsiderData !== false || said.hasScheduled !== false) return true;
     }
   }
-  return usedByOthers(at, noQuestion, userId, []);
+  return (await usedByOthers(at, noQuestion, userId, [])) !== "no";
 }
 
 /** Row, parts, entries, waiting entries, blocked marks and consents of one thing (14). */
