@@ -2127,17 +2127,15 @@ describe.skipIf(!url)("a person is erased", () => {
       const note = await mine(due);
       let up = false;
       outside(types.note, () => (up ? "done" : { later: "BRAIN_DOWN" }));
-      expect((await accessPurgeJob(new Date())).counts).toEqual({
-        purged: 0,
-        skipped: 0,
-        waiting: 0,
-        later: 1,
+      // Due for years: a person has to hear of it.
+      expect(await accessPurgeJob(new Date())).toEqual({
+        counts: { purged: 0, skipped: 0, waiting: 0, later: 1, overdue: 1 },
+        complete: false,
+        reason: "overdue",
       });
       up = true;
-      expect((await accessPurgeJob(new Date())).counts).toEqual({
-        purged: 1,
-        skipped: 0,
-        waiting: 0,
+      expect(await accessPurgeJob(new Date())).toEqual({
+        counts: { purged: 1, skipped: 0, waiting: 0 },
       });
       expect(await ownerOf(note)).toBeUndefined();
     });
