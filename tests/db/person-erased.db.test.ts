@@ -618,7 +618,8 @@ describe.skipIf(!url)("a person is erased", () => {
   /** What Beyondles HorAIzon says about one Capability. `undefined` = it does not know it. */
   const capabilitySays = (
     capability: string,
-    says: () => boolean | undefined,
+    /** `null` = it knows it and cannot say. */
+    says: () => boolean | null | undefined,
   ) =>
     askInstead({
       thingsSummary: async (
@@ -800,7 +801,7 @@ describe.skipIf(!url)("a person is erased", () => {
    */
   it.each([
     ["only his", false, "erased"],
-    ["not known there", undefined, "erased"],
+    ["not known there", undefined, "erased after 30 days"],
     ["used by others", true, "handed over"],
   ] as const)(
     "a private section beside one that a Capability works with, which is %s",
@@ -819,13 +820,20 @@ describe.skipIf(!url)("a person is erased", () => {
         [beside],
       );
       await seedEntry(client, org, "note_section", beside, capability, "see");
+      if (says === undefined) {
+        // Asked and not proven: the note may still turn out to be used by others, and the section goes with it.
+        expect((await erase()).ok).toBe(false);
+        expect(await ownerOf(secret)).toBe(leaver);
+        expect(await nightOf(secret)).toBeInstanceOf(Date);
+        await daysPass(note, secret);
+      }
       expect((await erase()).failures).toEqual([]);
       expect(asked).toBeGreaterThan(0);
       for (const id of [note, beside])
         expect(await ownerOf(id)).toBe(successor);
       // Nobody else ever saw it. It is the text of a kept note only when others really work with the note.
       expect(await ownerOf(secret)).toBe(
-        end === "erased" ? undefined : successor,
+        end === "handed over" ? successor : undefined,
       );
     },
   );
@@ -1332,6 +1340,42 @@ describe.skipIf(!url)("a person is erased", () => {
         expect((await erase()).failures).toEqual([]);
         for (const id of unknown) expect(await ownerOf(id)).toBeUndefined();
         expect(await ownerOf(shared)).toBe(successor);
+      },
+      60_000,
+    );
+
+    it.each([false, true])(
+      "a section beside one of which a product cannot say who works with it: no batch erases it, on no day (with a step outside: %s)",
+      async (withOutside) => {
+        const capability = `cap:${randomUUID()}`;
+        let says: boolean | null = null;
+        capabilitySays(capability, () => says);
+        const note = await mine();
+        const plain = await mine({ noteId: note, inherits: true });
+        const used = await mine({ noteId: note, inherits: true });
+        await seedEntry(client, org, "note_section", used, capability, "see");
+        const ran = withOutside
+          ? outside(types.note_section, () => "done")
+          : [];
+
+        for (const passed of [false, true]) {
+          // More than 200 things in every run, so each batch commits.
+          const others = await many(201);
+          if (passed) await daysPass(note, plain, used);
+          expect((await erase()).ok).toBe(false);
+          for (const id of others) expect(await ownerOf(id)).toBeUndefined();
+          for (const id of [note, plain, used]) {
+            expect(await ownerOf(id)).toBe(leaver);
+            expect(await nightOf(id)).toBeInstanceOf(Date);
+          }
+        }
+        expect(ran).toEqual([]);
+
+        // Others use it after all: the note goes to the successor with everything in it.
+        says = true;
+        expect((await erase()).failures).toEqual([]);
+        for (const id of [note, plain, used])
+          expect(await ownerOf(id)).toBe(successor);
       },
       60_000,
     );

@@ -1269,7 +1269,9 @@ The answer is `{ source, organisationId, runId, ok, items, failures }`. Each
 item is `{ store, target, action, itemCount, outcome, detail }` with `outcome`
 one of `success | skipped | failed`; the platform copies the items into its
 deletion log unchanged. In 6b a failed item may also carry `waitsFor`, the keys of
-the products that did not say who else uses a thing of the person.
+the products that did not say who else uses a thing of the person, or `waitsUntil`,
+the last date of private things that wait for the nightly job. It is sent only while
+every date lies ahead, so the platform raises no alarm for an ordinary wait.
 
 `DELETION_PLAN` in `src/server/services/platform-delete.ts` is the one place
 that decides, table by table: `delete`, `anonymise` or `retain` (the last two

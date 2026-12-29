@@ -322,7 +322,8 @@ describe("deletePerson", () => {
       expect(handOver).not.toHaveBeenCalled();
       expect(out.items).toHaveLength(1);
       // The fields of the contract and no other.
-      expect(Object.keys(out.items[0]!).sort()).toEqual(["action", "detail", "itemCount", "outcome", "store", "target"]);
+      const fields = Object.keys(out.items[0]!).filter((name) => name !== "waitsUntil");
+      expect(fields.sort()).toEqual(["action", "detail", "itemCount", "outcome", "store", "target"]);
       expect(out.items[0]).toMatchObject({ outcome: "failed", itemCount: null });
       expect(out.items[0]?.detail).toContain("2 private things of the person wait");
       expect(out.items[0]?.detail).toContain("2027-01-28");
@@ -340,6 +341,16 @@ describe("deletePerson", () => {
       expect(detail).toContain("somebody has to look");
       expect(detail).toContain("for 1 of them that day is over, and another product still has to say who else can use what works with it");
       expect(detail).toContain("NO_OTHER_PRODUCTS");
+    });
+
+    it("`waitsUntil` is the last date, and only while every date lies ahead: a wait raises no alarm, a date that passed does", async () => {
+      const [near, far] = [new Date(Date.now() + 60_000), new Date(Date.now() + 120_000)];
+      dateWhatWaits.mockResolvedValueOnce(waiting(new Map([["note/n1", far], ["note/n2", near]])));
+      expect((await deletePerson(ORG, USER, TO, RUN)).items[0]?.waitsUntil).toBe(far.toISOString());
+      dateWhatWaits.mockResolvedValueOnce(waiting(new Map([["note/n1", far], ["note/n2", new Date(Date.now() - 1)]])));
+      expect((await deletePerson(ORG, USER, TO, RUN)).items[0]).not.toHaveProperty("waitsUntil");
+      dateWhatWaits.mockRejectedValueOnce(new Error("down"));
+      expect((await deletePerson(ORG, USER, TO, RUN)).items[0]).not.toHaveProperty("waitsUntil");
     });
 
     it("when the date has passed the same call comes to its end", async () => {

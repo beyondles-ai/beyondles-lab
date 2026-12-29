@@ -134,6 +134,11 @@ export interface DeletionItem {
   detail: string | null;
   /** Only with a failed item: the keys of the products whose answer is missing. Never an id. */
   waitsFor?: readonly string[];
+  /**
+   * Only with a failed item that is no failure but a wait: the last date, as ISO. The platform raises no
+   * alarm before it. Left out as soon as one date has passed or anything else is wrong.
+   */
+  waitsUntil?: string;
 }
 
 export interface TenantDeletion {

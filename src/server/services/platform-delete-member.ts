@@ -1157,7 +1157,7 @@ export async function deletePerson(
   // What went before the transaction is gone for good, so "nothing was erased" is said only when it is true.
   const before: DeletionItem[] = [];
   let files: DeletionItem[] = [];
-  const stopped = (why: string, night = "", waitsFor: readonly string[] = []): PersonDeletion => {
+  const stopped = (why: string, night = "", waits: Pick<DeletionItem, "waitsFor" | "waitsUntil"> = {}): PersonDeletion => {
     const wentWell = (items: DeletionItem[]) => items.filter((item) => item.outcome === "success" && item.itemCount !== 0);
     const [forgotten, gone] = [wentWell(files), wentWell(before)];
     const erased = [
@@ -1175,7 +1175,7 @@ export async function deletePerson(
         itemCount: null,
         outcome: "failed",
         detail: `${why}, ${erased.length === 0 ? "nothing was erased" : erased.join(", ")}${night}`,
-        ...(waitsFor.length === 0 ? {} : { waitsFor }),
+        ...waits,
       },
     ]);
   };
@@ -1186,13 +1186,16 @@ export async function deletePerson(
     scope.soleUses = await askWhoUsesThem(scope);
   } catch (error) {
     if (!(error instanceof AccessUnavailableError)) throw error;
-    return stopped(whoIsSilent(error), "", error.products);
+    return stopped(whoIsSilent(error), "", error.products?.length ? { waitsFor: error.products } : {});
   }
 
   /** Not done, and why. His accounts get their dates as well, or they would start their 30 days only after these. */
   const waitingFor = async (waits: Waiting): Promise<PersonDeletion> => {
     const night = await leaveToTheNight(scope);
-    return stopped(theyWait(waits), night === "" ? "" : `; an outside account of the person waits as well${night}`);
+    if (night !== "") return stopped(theyWait(waits), `; an outside account of the person waits as well${night}`);
+    const nights = [...waits.values()].map((date) => date.getTime());
+    const until = nights.every((date) => date > Date.now()) ? { waitsUntil: new Date(Math.max(...nights)).toISOString() } : {};
+    return stopped(theyWait(waits), "", until);
   };
   /** All was taken back. With the reason where it is made of codes and numbers: any other error is not safe to repeat. */
   const takenBack = (error: unknown): PersonDeletion => {
