@@ -1,6 +1,8 @@
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { originOf } from "@/lib/platform-client/core/access-list";
+
 import {
   JWKS_URL,
   PLATFORM,
@@ -513,11 +515,14 @@ describe("tokens of the time before the lists", () => {
     });
   });
 
-  it("a Beyondles key of an admin is a member, whatever role its token says", async () => {
+  it.each([
+    ["a customer's program", "suite"],
+    ["another Lab that passes the call on", "leadlab"],
+  ])("a key of an admin is a member, sent by %s", async (_from, cp) => {
     h.groups = () => GROUPS;
     const { access, caller, scopes } = await withToken({
       typ: "beyondles-obo-key+jwt",
-      cp: "suite",
+      cp,
       sub: ANNA,
       role: "admin",
       key: KEY,
@@ -536,12 +541,21 @@ describe("tokens of the time before the lists", () => {
       orgRole: "member",
     });
     expect(scopes).toEqual(["read"]);
+    // And one product further it is the same key again.
+    expect(originOf(caller, ["brain:read"])).toEqual({
+      keyId: KEY,
+      scopes: ["brain:read"],
+    });
   });
 
   it("from Beyondles HorAIzon the person comes without the admin groups and roles", async () => {
     const { access, caller } = await withToken({ sub: ANNA });
     expect(caller.principals).toEqual(WITHOUT_ADMIN);
     expect(access).toMatchObject({ productRole: "user", orgRole: "member" });
+    // Nothing names a key here, and as "person" the next product would give the roles back.
+    expect(() => originOf(caller, ["brain:read"])).toThrow(
+      expect.objectContaining({ code: "NO_ORIGIN" }),
+    );
   });
 
   it("a private agent carries its owner's principals without the admin groups, as a run", async () => {

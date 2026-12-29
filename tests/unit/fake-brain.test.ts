@@ -135,7 +135,7 @@ describe("who stands in the token", () => {
     const fake = play("today");
     await client().remember(JOB, entry());
     await client().remember(
-      { organisationId: ORG, userId: ANNA },
+      { organisationId: ORG, userId: ANNA, origin: "person" },
       entry({ sourceRef: "note:two" }),
     );
     expect(fake.sent.map((one) => [one.path, one.person])).toEqual([

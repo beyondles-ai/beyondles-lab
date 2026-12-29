@@ -76,11 +76,13 @@ function clientFor(door: DoorConfig): AccessProductClient {
         known = { addresses: await readAddresses(door), at: Date.now() };
       const baseUrl = known.addresses.get(product);
       if (!baseUrl) return null;
-      const token = await tokens.getToken({
-        audience: product,
-        organisationId,
-        ...(userId === null ? {} : { userId }),
-      });
+      const call = { audience: product, organisationId };
+      const token = await tokens.getToken(
+        // Always "person", also for a caller by key. A yes is given or asked for only after a click at
+        // the screen (the shared package refuses the rest before it comes here), and a move by key
+        // tells the circle only where nobody is missing. No product takes a consent from a key token.
+        userId === null ? call : { ...call, userId, origin: "person" },
+      );
       return { baseUrl, token };
     },
   });
