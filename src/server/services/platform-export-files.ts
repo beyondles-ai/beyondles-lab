@@ -12,6 +12,8 @@ import type { TenantExport } from "@/server/services/platform-export";
  * listing every file that could not be read. `null` (the default) keeps the
  * plain JSON answer.
  *
+ * The route hands in the organisation's id in lower case, as every table holds it.
+ *
  * Rules (check 35b): export EXPORT_FILES; when set, the code filters by
  * `organisationId` in the `where` of every query (no `not`, `OR` or raw SQL);
  * every yielded file names its `organisationId` and the route drops any file

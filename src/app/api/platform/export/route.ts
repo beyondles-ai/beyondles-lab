@@ -72,8 +72,9 @@ export async function GET(request: NextRequest): Promise<Response> {
     const exportedBy = UUID.test(by) ? by.toLowerCase() : undefined;
     const data = await exportOrganisation(parsed.data.organisationId, { filesInArchive: zip, exportedBy });
     if (EXPORT_FILES && zip) {
-      const files = EXPORT_FILES(parsed.data.organisationId, data);
-      return new Response(zipStream(zipEntries(data, files, parsed.data.organisationId)), {
+      // The files are looked up and compared in the one spelling the database holds; only the echo keeps the request's.
+      const stored = parsed.data.organisationId.toLowerCase();
+      return new Response(zipStream(zipEntries(data, EXPORT_FILES(stored, data), stored)), {
         headers: {
           "Content-Type": "application/zip",
           "Content-Disposition": 'attachment; filename="export.zip"',

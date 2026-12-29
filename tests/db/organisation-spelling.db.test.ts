@@ -117,9 +117,22 @@ describe.skipIf(!url)("an organisation whose id comes in capitals", () => {
     expect(await ownerOf(own)).toBeUndefined();
   });
 
-  it("the export holds its things", async () => {
-    const note = await shared();
-    expect(JSON.stringify(await exportOrganisation(loud))).toContain(note);
+  it("the export holds its things: the same in both spellings, and only the echo differs", async () => {
+    const ofAll = await seedThing(client, org, {
+      ownerUserId: leaver,
+      entries: [[`org:${org.id}`, "see"]],
+    });
+    // Shared with one colleague only: that is no thing of the whole organisation, in no spelling.
+    const ofTwo = await shared();
+    const [inCapital, inLower] = [
+      await exportOrganisation(loud),
+      await exportOrganisation(org.id),
+    ];
+    expect(inCapital.organisationId).toBe(loud);
+    expect(inCapital.entities.notes).toMatchObject([{ id: ofAll }]);
+    expect(inCapital.entities).toEqual(inLower.entities);
+    expect(inCapital.omitted).toEqual(inLower.omitted);
+    expect(JSON.stringify(inCapital)).not.toContain(ofTwo);
   });
 
   it("the database refuses another spelling", async () => {
