@@ -179,8 +179,8 @@ export interface Caller {
   /** Run only: `owner` of the cap token, or `agt.owner` of an old one. */
   readonly capabilityOwnerUserId: string | null;
   /**
-   * Human, via, person reach: the context services may read roles from. Already reduced for via
-   * and run (8.2). Else `null`.
+   * Human, via, person reach: the context services may read roles from. Already reduced for a chat, a
+   * run and a personal key (8.2). Else `null`.
    */
   readonly context: AccessContext | null;
   /**
@@ -196,7 +196,10 @@ export interface Caller {
   readonly callingProduct?: string;
 }
 
-/** `session` = the Suite's session cookie; `key` = a personal key; `token` = a verified token (8.1). */
+/**
+ * `session` = the Suite's session cookie; `key` = a personal key, or a program the person signed in to
+ * his account: the person as a member; `token` = a verified token (8.1).
+ */
 export type PrincipalsMode = "session" | "key" | "token";
 
 /** The groups a product computes itself. Gets the context after reduction (8.2). */
@@ -210,6 +213,7 @@ export interface PrincipalsOptions {
   /** Mandatory, without a default: a forgotten mode must not make a session out of a machine. */
   mode: PrincipalsMode;
   labPrincipals?: LabPrincipals;
+  /** Own groups an admin role stands behind. A chat, a run and a key do not carry them (8.2). */
   adminLikeGroups?: readonly string[];
   scopes?: readonly string[] | null;
   keyId?: string;

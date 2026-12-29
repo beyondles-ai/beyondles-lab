@@ -69,6 +69,8 @@ export const PERSONAL_READ_KEY_ID = id("e2", 102);
 export const COMPANY_KEY_ID = id("e3", 103);
 export const COMPANY_READ_KEY_ID = id("e4", 104);
 export const WORKER_KEY_ID = id("e6", 106);
+export const ORG_ADMIN_KEY_ID = id("e7", 107);
+export const PRODUCT_ADMIN_KEY_ID = id("e8", 108);
 export const AGENT_ID = id("e5", 105);
 /** The product that calls as a service. */
 export const CALLING_PRODUCT = "suite";
@@ -221,6 +223,8 @@ export function leakCast(options: Pick<ActorOptions, "allScopes" | "readScopes" 
     personalKeys: [
       { id: PERSONAL_KEY_ID, userId: PEOPLE.anna, organisationId: ORG1, scopes: keyScopes },
       { id: PERSONAL_READ_KEY_ID, userId: PEOPLE.anna, organisationId: ORG1, scopes: options.readScopes },
+      { id: ORG_ADMIN_KEY_ID, userId: PEOPLE.olga, organisationId: ORG1, scopes: keyScopes },
+      { id: PRODUCT_ADMIN_KEY_ID, userId: PEOPLE.hanna, organisationId: ORG1, scopes: keyScopes },
     ],
     companyKeys: [
       { id: COMPANY_KEY_ID, organisationId: ORG1, scopes: keyScopes },
@@ -275,11 +279,11 @@ export function leakActors(options: ActorOptions): Actor[] {
       { typ: "beyondles-obo-via+jwt", sub: PEOPLE[person], via: ref, scp: allScopes },
       PEOPLE[person],
     );
-  const personalKey = (name: string, keyId: string, scopes: readonly string[]): Actor => ({
+  const personalKey = (name: string, person: PersonName, keyId: string, scopes: readonly string[]): Actor => ({
     name,
-    signIn: { kind: "personal-key", keyId, userId: PEOPLE.anna, organisationId: ORG1, scopes },
+    signIn: { kind: "personal-key", keyId, userId: PEOPLE[person], organisationId: ORG1, scopes },
     organisationId: ORG1,
-    userId: PEOPLE.anna,
+    userId: PEOPLE[person],
     machine: "personal-key",
     scopes,
   });
@@ -309,8 +313,11 @@ export function leakActors(options: ActorOptions): Actor[] {
     session("nils", ORG1, ", without the product"),
     session("hanna", ORG1, ", product admin"),
     via("hanna, product admin, in a chat", "hanna", agent),
-    personalKey("personal key of anna", PERSONAL_KEY_ID, keyScopes),
-    personalKey("read-only personal key of anna", PERSONAL_READ_KEY_ID, readScopes),
+    personalKey("personal key of anna", "anna", PERSONAL_KEY_ID, keyScopes),
+    personalKey("read-only personal key of anna", "anna", PERSONAL_READ_KEY_ID, readScopes),
+    // The key of an admin acts as a member (owner, 29 December 2026).
+    personalKey("personal key of olga, organisation admin", "olga", ORG_ADMIN_KEY_ID, keyScopes),
+    personalKey("personal key of hanna, product admin", "hanna", PRODUCT_ADMIN_KEY_ID, keyScopes),
     companyKey("company key", COMPANY_KEY_ID, keyScopes),
     companyKey("read-only company key", COMPANY_READ_KEY_ID, readScopes),
     ...(options.workerScopes === undefined ? [] : [companyKey("worker key", WORKER_KEY_ID, options.workerScopes, "worker-key")]),

@@ -117,6 +117,9 @@ request. Two types every door takes, told apart by the header `typ`, and four a 
   for it. The classic claims plus, all REQUIRED: `sub` and `role` (the key's owner), `scp` (the
   key's scopes at THIS audience only: every entry starts with `<aud>:`; the platform never writes
   another product's scopes into it) and `key` (the key's id). No `agt`.
+  The key acts as its owner without the administrator roles, exactly like an agent (`role` is
+  `member`, and a door that asks for the live role takes the administrator away as well). A
+  function for administrators answers it with the refusal an agent gets.
 
 - **The four run types** (since #453, `on-behalf-run.ts`), each with its own `scp` (1 to 64 entries at
   this audience) and strict about unknown claims:

@@ -374,6 +374,10 @@ const PERSON_SOURCES: readonly string[] = ["platform", "local", "api-key"];
  * `context` is the one AFTER the product's own ungoverned policy. Without a product role the
  * caller carries nothing. A Suite token in a header is a `token`, never a `session`: only the
  * product's own session helper may say `session`, and only for the Suite's cookie.
+ *
+ * With `key` the person acts as a member, like through an agent (8.2; owner, 29 Dec 2026): nobody
+ * sits at the screen, and a key lies in programs the company does not see. This is the only place
+ * that decides it, so whoever reads `principals` or `context` of the caller follows.
  */
 export async function principalsOf(
   context: AccessContext,
@@ -396,19 +400,21 @@ export async function principalsOf(
   if (mode === "session" && context.source === "api-key") {
     throw new AccessUsageError("MODE_MISMATCH", "This context came from the machine route.");
   }
+  const acting = mode === "key" ? reduceContext(context) : context;
+  const without = mode === "key" ? (options.adminLikeGroups ?? []) : [];
   const principals =
-    context.productRole === null
+    acting.productRole === null
       ? []
       : [
-          ...platformPrincipals(context, options.productKey, options.log),
-          ...(await labGroupsOf(context, "human", { ...options, without: [] })),
+          ...platformPrincipals(acting, options.productKey, options.log),
+          ...(await labGroupsOf(acting, "human", { ...options, without })),
         ];
   return makeCaller("human", context.organisationId, principals, {
     personUserId: lower(context.userId),
     humanPresent: mode === "session",
     keyId: mode === "session" ? null : (options.keyId ?? null),
     scopes: mode === "session" ? null : (options.scopes ?? null),
-    context,
+    context: acting,
   });
 }
 
@@ -734,6 +740,7 @@ export async function runPrincipals(
         productKey: options.productKey,
         mode: "key",
         labPrincipals: options.labPrincipals,
+        adminLikeGroups: options.adminLikeGroups,
         keyId: need(claims.key, "key"),
         scopes: claims.scp ?? [],
         log: options.log,
