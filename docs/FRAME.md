@@ -1286,7 +1286,10 @@ their user id remains except anonymised evidence rows. `PERSON_PLAN` in
 that can hold a Suite user with `delete_rows`, `reassign`, `anonymise` or
 `not_personal` (reason required). In the template: a `Note` owned by the person
 is deleted when nobody else ever saw it (`firstSharedAt` empty, old column
-`PRIVATE`) and handed to the successor otherwise; the person leaves every
+`PRIVATE`) and handed to the successor otherwise; when nobody can prove that it
+was private it is locked for 30 days, and until then the answer is `ok: false`
+with one `failed` item that says how many wait and until which day
+(docs/ACCESS-LISTS.md, "When a person is erased"); the person leaves every
 access list and circle through the shared `personDeletion`; a
 `USER` API key they created is deleted, a `WORKER` key they made is revoked
 and then loses its maker (section 5.4). `tests/unit/platform-delete-member-coverage.test.ts` parses the

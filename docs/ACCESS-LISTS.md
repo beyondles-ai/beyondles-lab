@@ -396,28 +396,51 @@ manifest and into the service.** The shared package does not ask it.
 ## When a person is erased
 
 What nobody else ever saw is erased through the shared package, with `onPurge`
-for the thing and what lies inside it. What was shared goes to the successor.
-So does a private thing that holds data of outsiders, has something planned, is
-kept by law, is used by something others can use, or has a history nobody knows.
+for the thing and what lies inside it. Only shared things go to the successor
+(decided by the company owner, 29 Dec 2026, contract 24z.39). Shared is also what
+something others can use works with, although nobody else is on its list. The law
+is the one other reason: a type with `retention: "keep"` goes to the successor.
+Data of outsiders and something planned hand nothing over.
 
+- **What nobody can prove private waits.** Its history is not known, or nobody can
+  say who else can use what works with it. It is locked with a date in 30 days, and
+  the deletion answers "failed": how many wait and until which day. Nothing is
+  handed over in the meantime. After that day the nightly job or the next deletion
+  erases them. The date must be committed, so `dateWhatWaits` runs before the
+  transaction of the deletion, which opens only when nothing waits. Inside it
+  `eraseNeverShared` throws `WaitsForTheNightError` for one that came up since.
+- **`onHidden` ends what is planned.** A schedule keeps nothing any more, so a
+  thing that waits is locked while its reminder, job or channel is still there.
+  The hook is called for the locked thing and not for its parts: end what the
+  parts have planned as well, also of a part that names nobody. The example notes
+  plan nothing; that the hook is called is held by
+  `tests/db/person-erased.db.test.ts`. A Lab that plans something adds a test
+  that nothing of it runs afterwards.
 - **Every type needs `retention` and `offboardingFacts`**, contained types too.
   Without them the deletion of a person answers "not done".
   `tests/unit/parity.test.ts` checks it.
 - **A private thing that a Capability works with.** The template asks
   Beyondles HorAIzon (`src/server/access/products.ts`, `USING_PRODUCTS`, set as
   `products` in `pendingSources`) with `things/summary` and `soleUserId`, before
-  the deletion's transaction. Only a plain `othersCanUse: false` for every
-  Capability lets the thing go with the person. No answer, or no platform door,
-  and it is handed over: nothing is erased on a guess. There is no setting of its
-  own, the address comes from the platform's registry and the token from the
-  platform door (`tests/unit/access-products.test.ts`,
+  the deletion's transaction. A plain `othersCanUse: false` for every Capability
+  lets the thing go with the person at once, a plain `true` for one hands it over.
+  A Capability that product does not know, or no platform door, is doubt: the thing
+  waits 30 days. No usable answer decides nothing: the deletion is not done, and
+  the next one asks again. `askSoleUses` says all of that in one list. Hand it on
+  as it came, `unknown:cap:…` and `undefined` included: a filter, or `?? []`,
+  turns "nobody knows" into "others use it", and a private thing is handed over.
+  There is no setting of its own, the address comes from the platform's registry
+  and the token from the platform door (`tests/unit/access-products.test.ts`,
   `tests/db/person-erased-products.db.test.ts`). A departure asks the same way:
   `src/server/access/routes.ts` hands `accessProducts()` to `createAccessRoutes`
-  (`tests/db/access-routes.db.test.ts`). With it the dialog asks
+  (`tests/db/access-routes.db.test.ts`); while a product does not answer, the
+  doors `offboarding/inventory` and `access/owned-shared` say
+  `503 ACCESS_UNAVAILABLE`. With it the dialog asks
   Beyondles HorAIzon about its Capabilities as well, and a link from there can
   prove itself. A Lab whose things no Capability can use leaves `products` out in both
-  places and does not copy `products.ts`; everything used then stays and goes to
-  the successor.
+  places and does not copy `products.ts`; what is used all the same then waits 30
+  days and is erased. A product that can work with a thing of the Lab and is not in
+  `USING_PRODUCTS` can never be asked: the deletion of that person is never done.
 - **Company keys the person made** are revoked before his id is cleared from
   them, also those of an administrator, which a departure leaves running
   (`tests/db/company-key-maker.db.test.ts`). A scheduled job that used one needs
@@ -425,7 +448,7 @@ kept by law, is used by something others can use, or has a history nobody knows.
 - **What The Brain holds** of what nobody else ever saw is forgotten before the
   rows go, by address and by the starts of `prefixesOf`
   (`tests/db/person-erased-night.db.test.ts`).
-- **What stays, stays whole:** the sections that follow a note go with it to the
+- **What has to stay, stays whole:** the sections that follow a note go with it to the
   successor. A lock that an offboarding set before is opened, or he would never
   see it and the night would erase it.
 - **The person's own outside account** (`offboardingFacts` says `personal`) is
@@ -444,28 +467,31 @@ kept by law, is used by something others can use, or has a history nobody knows.
   An account that is a part of something else needs the person in its owner column,
   and it is erased before what contains it is handed over: keep contained types
   first in `PERSON_PLAN`.
-- **An outside account with something in it that has to stay**, above all data of
-  outsiders in a part nobody owns, gets no date from the deletion, and the answer
-  says so. Somebody has to look: move that part away, then ask again.
+- **An outside account with something in it that has to stay**, a part nobody owns
+  that others work with, gets no date from the deletion, and the answer says so.
+  Somebody has to look: move that part away, then ask again. Data of outsiders in
+  it keeps nothing: the account is erased with it.
 
-  What is open: the nightly job does not ask this itself. An account that got its
-  date another way, from the lock of an offboarding or in the trash, is erased
-  with that part when the date comes. This stands in the shared package
-  (`nightRefuses` and `mayPurge` in `write.ts`) and is corrected with its next
-  copy, never in the Lab. Until then a test marked `it.fails` in
-  `tests/db/person-erased-night.db.test.ts` holds it. That copy is a condition
-  before a Lab with outside accounts goes live.
+  The nightly job does not ask who works with a part. An account that got its date
+  another way, from the lock of an offboarding or in the trash, is erased with that
+  part when the date comes.
 - **A type with `outsideErase`** is erased before the transaction, thing by
   thing: see "Erasing something that also lies outside".
 - **Somebody with more than 200 things, shared or not:** they are erased and
   handed over in small transactions first, for about a minute together with the
   outside steps. What has to stay goes to the successor in the same step in which
   it is found, so every run comes further. What is left is "failed, ask again",
-  and the next run goes on from there.
+  and the next run goes on from there. What has to wait gets its date in these
+  steps, the other private things go, and nothing shared is handed over before the
+  night was there.
 - `src/server/services/platform-delete-member.ts` belongs to the Lab. Take
-  `askWhoUsesThem`, `hasVeryMany`, `eraseWhatLiesOutside` and `settleManyFirst` over from the
-  template and hand `soleUses` to `eraseNeverShared` and `handOver`. Without the
-  call before the transaction a type with `outsideErase` is refused with
+  `askWhoUsesThem` with the `catch` around its call, `hasVeryMany`,
+  `eraseWhatLiesOutside`, `settleManyFirst`, `theyWait`, `waitingFor`,
+  `datesFirst` with both its calls, and the branch for `WaitsForTheNightError`
+  over from the template, and hand `soleUses` to `eraseNeverShared` and `handOver`.
+  Without the call of `dateWhatWaits` a person with one thing in doubt can never
+  be deleted: the transaction stops at it every time, and no date is ever set.
+  Without the call before the transaction a type with `outsideErase` is refused with
   `OUTSIDE_FIRST`.
 
 ## Erasing something that also lies outside
@@ -801,8 +827,9 @@ names, and every frame file (`node scripts/support/frame-manifest.mjs --list
 6. `src/server/services/platform-delete-member.ts`: compare with the template's.
    It revokes the company keys of the person (`revokeCompanyKeysMadeBy`, before
    the maker is cleared), asks `askWhoUsesThem` before the transaction and hands
-   `soleUses` to `eraseNeverShared` and `handOver`, gives a private account that
-   stays its night, and forgets the starts of addresses.
+   `soleUses` to `eraseNeverShared` and `handOver`, gives what nobody can prove
+   private its date before the transaction (`dateWhatWaits`), gives a private
+   account that stays its night, and forgets the starts of addresses.
 7. Keys: the action and the service of the key screen pass and store the maker
    (`madeBy`, `createdByUserId`, lower case, from the session). Own code that
    reads `kind === "worker"` also asks `beyondlesKeyId === null`. A Lab that
@@ -819,10 +846,11 @@ names, and every frame file (`node scripts/support/frame-manifest.mjs --list
    `pendingSources.products` uses `Object.defineProperty`
    (`tests/db/person-erased.db.test.ts`). Take
    `tests/db/person-erased-products.db.test.ts` and point it at a type of the
-   Lab. A test of the Lab that holds the old answer (a used thing always stays)
-   is replaced by these. A departure asks too: in `src/server/access/routes.ts`
-   import `accessProducts` and hand `products: accessProducts(),` to
-   `createAccessRoutes`, and take along the test "a departure asks the product
+   Lab. A test of the Lab that holds the old answer (a used thing, one with
+   data of outsiders, a schedule or an unknown history goes to the successor)
+   is replaced by these and by `tests/db/person-erased.db.test.ts`. A departure
+   asks too: in `src/server/access/routes.ts` import `accessProducts` and hand
+   `products: accessProducts(),` to `createAccessRoutes`, and take along the test "a departure asks the product
    whose Capability works with a private note" of
    `tests/db/access-routes.db.test.ts`, pointed at a type of the Lab. Skip this
    step where no Capability can use a thing.
