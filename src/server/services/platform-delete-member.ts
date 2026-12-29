@@ -6,13 +6,16 @@ import { brainFollowers } from "@/lib/access/hooks";
 import { forgetErased } from "@/lib/access/brain-follow";
 import { keyOf, markForBrain, markThing, mayHaveWritten, withAddresses } from "@/lib/access/brain-marks";
 import {
+  containersOf,
   dateWhatWaits,
   eraseNeverShared,
   eraseOutsideFirst,
+  forQuestions,
   handOver,
   neverShared,
   privateAccountsOf,
   settleInBatches,
+  type Judged,
   type Settled,
   type Waiting,
 } from "@/lib/access/hand-over";
@@ -37,7 +40,7 @@ import {
 } from "@/lib/platform-client/core/access-list";
 import { EDGE_FAILURES, forgetMemory, forgetMemoryMany, type ForgetManyOutcome, type ForgetWhy } from "@/lib/platform/memory";
 import { revokeCompanyKeysMadeBy } from "@/server/access/keys-without-maker";
-import { accessLog, pendingSources } from "@/server/access/sources";
+import { accessLog, askableProducts, pendingSources } from "@/server/access/sources";
 import { brainDeletionItem, type DeletionItem } from "@/server/services/platform-delete";
 
 /**
@@ -79,11 +82,13 @@ import { brainDeletionItem, type DeletionItem } from "@/server/services/platform
  * and what the law keeps. A schedule or data of outsiders hands nothing over.
  *
  * WHAT NOBODY CAN PROVE PRIVATE WAITS: its history is not known, or nobody can say
- * who else can use what works with it. It is locked away with a date in 30 days,
- * and until then the deletion is not done. The answer says how many wait and until
- * when, the platform asks again, and nothing is handed over in the meantime. The
- * date needs a transaction that commits, so `dateWhatWaits` runs before the one of
- * the deletion, which is only opened when nothing waits.
+ * who else can use what works with it. It goes into the trash with a date in 30
+ * days, and until then the deletion is not done. The answer says how many wait and
+ * until when, and the platform asks again. The date needs a transaction that
+ * commits, so `dateWhatWaits` runs before the one of the deletion, which is only
+ * opened when nothing waits. It also comes before the memory in The Brain is
+ * forgotten: a failure there must not keep the 30 days from starting, and only
+ * what `dateWhatWaits` says goes for certain is forgotten.
  *
  * The person's own outside account that nobody else can use today is never handed
  * over either (18.1, 24z.16): when the package does not erase it, the deletion is
@@ -569,6 +574,10 @@ const goingWithThePerson = (sql: SqlExecutor, scope: PersonScope) =>
  * `products` (src/server/access/sources.ts) nobody can be asked, and what another
  * product works with waits for its night.
  *
+ * Also about what a part takes its list from, with everything in it: whether the
+ * part stays is judged by that (`stayInside` in hand-over.ts). A use nobody asked
+ * about is doubt.
+ *
  * Throws `AccessUnavailableError` when a product does not answer. That decides
  * nothing: the deletion is not done, and the next one asks again.
  */
@@ -576,8 +585,17 @@ async function askWhoUsesThem(scope: PersonScope): Promise<readonly string[] | u
   const { products } = pendingSources;
   if (!products) return undefined;
   const sql = fromPrisma(db);
-  const things = (await onlyHis(sql, scope, typesInsideFirst())).flatMap(({ refs }) => refs);
-  if (things.length === 0) return undefined;
+  const his = await onlyHis(sql, scope, typesInsideFirst());
+  if (his.length === 0) return undefined;
+  const asked = new Map<string, { type: string; id: string }>();
+  const ask = (type: string, id: string) => asked.set(`${type}/${id}`, { type, id });
+  for (const { type, refs } of his) {
+    for (const { id } of refs) ask(type, id);
+    const { parent } = accessRegistry.types[type];
+    if (parent === undefined) continue;
+    for (const { container } of await containersOf(sql, type, refs.map(({ id }) => id))) ask(parent.type, container);
+  }
+  const things = [...asked.values()];
   return askSoleUses({
     transaction: (work) => work(sql),
     registry: accessRegistry,
@@ -587,6 +605,22 @@ async function askWhoUsesThem(scope: PersonScope): Promise<readonly string[] | u
     products,
     log: accessLog,
   });
+}
+
+/** Why nothing is decided. Keys of products only, no id. One this Lab cannot ask stays silent until somebody adds it. */
+function whoIsSilent({ products = [] }: AccessUnavailableError): string {
+  const [silent, unknown] = [true, false].map((known) => products.filter((key) => askableProducts.includes(key) === known));
+  const named = (keys: readonly string[] = []) => (keys.length === 0 ? "" : ` (${keys.join(", ")})`);
+  return [
+    ...(silent?.length || !unknown?.length
+      ? [`another product did not say who else can use what works with his things${named(silent)}, ask again in a few minutes`]
+      : []),
+    ...(unknown?.length
+      ? [
+          `another product did not say who else can use what works with his things${named(unknown)}, and this Lab cannot ask it: somebody has to add it to USING_PRODUCTS, asking again before that changes nothing`,
+        ]
+      : []),
+  ].join("; ");
 }
 
 /** So many things of one person go in the one transaction. With more of them they go before it, in small steps. */
@@ -690,7 +724,7 @@ async function settleManyFirst(scope: PersonScope, until: number, veryMany: bool
               action: "delete_rows",
               itemCount: null,
               outcome: "failed" as const,
-              detail: `not everything is done yet (${open}), ask again in a few minutes${waits.size > 0 ? `; ${theyWait(waits)}` : ""}`,
+              detail: `not everything is done yet (${open}), ask again in a few minutes`,
             },
           ]),
     ],
@@ -708,6 +742,13 @@ function theyWait(waits: Waiting): string {
   const last = new Date(Math.max(...[...waits.values()].map((night) => night.getTime())));
   const many = waits.size === 1 ? "1 private thing of the person waits" : `${waits.size} private things of the person wait`;
   return `${many} for the nightly job until ${last.toISOString().slice(0, 10)}, because nobody can prove that nobody else worked with it; ask again after that day`;
+}
+
+/** The same lines, and the first one that failed also says what waits: whoever reads it hears both. */
+function andWhatWaits(items: DeletionItem[], waits: Waiting): DeletionItem[] {
+  const at = items.findIndex(({ outcome }) => outcome === "failed");
+  if (waits.size === 0 || at < 0) return items;
+  return items.map((item, index) => (index === at ? { ...item, detail: `${item.detail ?? "not done"}; ${theyWait(waits)}` } : item));
 }
 
 /** So many addresses, or starts of addresses, are asked for at the same time. */
@@ -763,10 +804,11 @@ async function forgetAll(
  * uploads). Runs BEFORE the transaction: a failure here returns one failed
  * item and leaves the database untouched, so the platform's next run still
  * finds every id. The template has one such store: what the Lab wrote into The
- * Brain for the things nobody but the person ever saw, of every type with a
- * follower (src/lib/access/hooks.ts), with the parts that go with them. A mark
- * alone would let this door answer "erased" while the text still lies there.
- * What was shared stays, and so do its entries.
+ * Brain for the things of the person that are erased now (`going`), of every type
+ * with a follower (src/lib/access/hooks.ts), with the parts that go with them. A
+ * mark alone would let this door answer "erased" while the text still lies there.
+ * What goes to the successor stays, and so do its entries. What waits is forgotten
+ * through the mark of its `onHidden`.
  *
  * Not configured is "nothing there" only for types that never wrote (`neverWrote`,
  * src/lib/access/hooks.ts). For every other one a setting got lost and nobody can
@@ -775,10 +817,15 @@ async function forgetAll(
  * `paused`: the writes closed on the way, so not every address was asked for and
  * the run must not go on, also if they open again a moment later.
  */
-async function erasePersonalFiles(scope: PersonScope): Promise<{ items: DeletionItem[]; paused: boolean }> {
+async function erasePersonalFiles(
+  scope: PersonScope,
+  going: readonly ThingRef[],
+): Promise<{ items: DeletionItem[]; paused: boolean }> {
   const items: DeletionItem[] = [];
   const sql = fromPrisma(db);
-  for (const { type, refs } of await goingWithThePerson(sql, scope)) {
+  for (const type of (Object.keys(accessRegistry.types) as AccessType[]).filter(followed)) {
+    const refs = going.filter((ref) => ref.type === type);
+    if (refs.length === 0) continue;
     const target = `memory ${type}:* (private ${accessRegistry.types[type].table})`;
     const addresses = new Set<string>();
     const prefixes = new Set<string>();
@@ -799,9 +846,9 @@ async function erasePersonalFiles(scope: PersonScope): Promise<{ items: Deletion
       items.push(notForgotten(target, "The Lab named a start of addresses that reaches further than the thing (BAD_PREFIX), so nothing was forgotten"));
       continue;
     }
-    // Not `leaver_private`: that word is for references of what goes for certain, and this list also holds
-    // what others work with or the law keeps. That goes to the successor (24z.39) and is not known here yet.
-    // For a Lab job both words erase the same, and the mark writes a kept thing again.
+    // Not `leaver_private`: that word is for what is gone for certain, and the rows are still there. Something
+    // may be shared until the transaction, and then the thing goes to the successor (24z.39). For a Lab job
+    // both words erase the same, and the mark writes a kept thing again.
     const outcome = await forgetAll(scope.organisationId, [...addresses], [...prefixes], { reason: "source_forbids" });
     if (outcome.paused) {
       if (outcome.deleted > 0)
@@ -879,7 +926,8 @@ class Asked extends Error {
  * Does something in this outside account have to stay, because the law keeps it or
  * something others can use works with it? The nightly job does not ask that again:
  * it erases what has a date. So the shared package is asked to erase now, in a
- * transaction that is always taken back.
+ * transaction that is always taken back, and with a registry that calls no hook
+ * (`forQuestions`).
  *
  * It names "was shared once" first and would hide the rest behind it. So for the
  * length of the question neither the account nor a part of it was ever shared.
@@ -906,7 +954,7 @@ async function holdsWhatStays(ref: ThingRef, userId: string): Promise<boolean> {
           caller,
           reason: "person-erased",
           userId: userId.toLowerCase(),
-          registry: accessRegistry,
+          registry: forQuestions(accessRegistry),
           // Nobody is asked. What only another product could say is doubt here, and `eraseByNight` holds back for it.
           products: null,
           log: () => undefined,
@@ -937,7 +985,7 @@ async function holdsWhatStays(ref: ThingRef, userId: string): Promise<boolean> {
  * It never throws: the deletion is "failed, ask again" either way, and the next
  * run sets the date that is missing.
  */
-async function leaveToTheNight({ organisationId, userId }: PersonScope): Promise<string> {
+async function leaveToTheNight({ organisationId, userId, soleUses }: PersonScope): Promise<string> {
   let last: Date | null = null;
   let without = false;
   let failed = false;
@@ -963,7 +1011,7 @@ async function leaveToTheNight({ organisationId, userId }: PersonScope): Promise
         }
         // The other products were asked in between.
         await assertWritesOpen(organisationId);
-        const dated = await db.$transaction((tx) => eraseByNight(fromPrisma(tx), accessRegistry, { ref, userId }), {
+        const dated = await db.$transaction((tx) => eraseByNight(fromPrisma(tx), accessRegistry, { ref, userId, soleUses }), {
           maxWait: 10_000,
           timeout: 30_000,
         });
@@ -1099,18 +1147,11 @@ export async function deletePerson(
   const PAUSED = "changes are paused while the organisation moves to the access lists";
   if (await writesClosed(scope.organisationId)) return stopped(PAUSED);
 
-  const personal = await erasePersonalFiles(scope);
-  files = personal.items;
-  if (personal.paused) return stopped(PAUSED);
-  if (files.some((item) => item.outcome === "failed")) return result(files);
-  // That step can take long, so the question is asked again.
-  if (await writesClosed(scope.organisationId)) return stopped(PAUSED);
-
   try {
     scope.soleUses = await askWhoUsesThem(scope);
   } catch (error) {
     if (!(error instanceof AccessUnavailableError)) throw error;
-    return stopped("another product did not say who else can use what works with his things, ask again in a few minutes");
+    return stopped(whoIsSilent(error));
   }
 
   /** Not done, and why. His accounts get their dates as well, or they would start their 30 days only after these. */
@@ -1118,34 +1159,46 @@ export async function deletePerson(
     const night = await leaveToTheNight(scope);
     return stopped(theyWait(waits), night === "" ? "" : `; an outside account of the person waits as well${night}`);
   };
-  /** Gives what has to wait its date. `null` = nothing waits. */
-  const datesFirst = async (): Promise<PersonDeletion | null> => {
+  /** All was taken back. With the reason when the package gave one: its codes are safe to repeat, any other error is not. */
+  const takenBack = (error: unknown): PersonDeletion => {
+    const why = error instanceof Error && error.name === "RefusedError" ? `${error.message}, ` : "";
+    return stopped(`${why}transaction rolled back`);
+  };
+  /** Gives what has to wait its date, and says what goes. `stop` = that failed, and this is the answer. */
+  const datesFirst = async (): Promise<Judged | { stop: PersonDeletion }> => {
     try {
-      const waits = await dateWhatWaits(scope, typesInsideFirst(), scope.soleUses);
-      return waits.size === 0 ? null : await waitingFor(waits);
+      return await dateWhatWaits(scope, typesInsideFirst(), scope.soleUses);
     } catch (error) {
-      if (endedByPause(error)) return stopped(PAUSED);
+      if (endedByPause(error)) return { stop: stopped(PAUSED) };
       console.error("[platform/delete-member] the dates of what waits failed:", error);
-      return stopped("transaction rolled back");
+      return { stop: takenBack(error) };
     }
   };
 
+  // Before anything outside of this database: when The Brain is down the 30 days start all the same, and
+  // only what goes for certain is forgotten there.
+  const judged = await datesFirst();
+  if ("stop" in judged) return judged.stop;
+  const waits = new Map(judged.waits);
+  // With very many things the others go on in small steps, or one that waits would hold up thousands.
   const veryMany = await hasVeryMany(scope);
-  // With very many things the small steps give the dates themselves: asking all of them first would take
-  // every run its whole time.
-  if (!veryMany) {
-    const waiting = await datesFirst();
-    if (waiting !== null) return waiting;
-  }
-  // Only now: with very many things the question itself takes long, and no run may end before its first step.
+  if (waits.size > 0 && !veryMany) return waitingFor(waits);
+
+  const personal = await erasePersonalFiles(scope, judged.going);
+  files = personal.items;
+  if (personal.paused) return stopped(PAUSED);
+  if (files.some((item) => item.outcome === "failed")) return result(andWhatWaits(files, waits));
+  // That step can take long, so the question is asked again.
+  if (await writesClosed(scope.organisationId)) return stopped(PAUSED);
+
+  // Only now: with very many things what comes before takes long, and no run may end before its first step.
   const until = Date.now() + BEFORE_THE_DELETION_MS;
-  const waits = new Map<string, Date>();
   for (const step of [eraseWhatLiesOutside, settleManyFirst]) {
     const went = await step(scope, until, veryMany);
     before.push(...went.items);
     for (const [key, night] of went.waits) waits.set(key, night);
     if (before.some((item) => item.outcome === "failed"))
-      return result([...files, ...(await withTheNight(before, scope))]);
+      return result([...files, ...(await withTheNight(andWhatWaits(before, waits), scope))]);
   }
   if (waits.size > 0) return waitingFor(waits);
   if (await writesClosed(scope.organisationId)) return stopped(PAUSED);
@@ -1197,12 +1250,15 @@ export async function deletePerson(
   } catch (error) {
     if (endedByPause(error)) return stopped(PAUSED);
     // Something came up since the dates were given. Its date rolled back with the rest, so it gets it now.
-    if (error instanceof Error && error.name === "WaitsForTheNightError")
-      return (await datesFirst()) ?? stopped("transaction rolled back");
+    if (error instanceof Error && error.name === "WaitsForTheNightError") {
+      const again = await datesFirst();
+      if ("stop" in again) return again.stop;
+      return again.waits.size > 0 ? waitingFor(again.waits) : takenBack(error);
+    }
     console.error("[platform/delete-member] transaction failed:", error);
     // By its name: only then the message is made of codes.
     const account = error instanceof Error && error.name === "PrivateAccountError";
-    if (!account) return stopped("transaction rolled back");
+    if (!account) return takenBack(error);
     const night = await leaveToTheNight(scope);
     return stopped(
       `an outside account of the person can neither be erased nor handed over (${error.message}), transaction rolled back`,

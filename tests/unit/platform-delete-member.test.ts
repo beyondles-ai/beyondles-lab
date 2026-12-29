@@ -37,12 +37,44 @@ const h = vi.hoisted(() => {
   const erase = vi.fn(async (_sql: unknown, whose: { type: string }) => (whose.type === "note" ? 2 : 0));
   const neverShared = vi.fn<(sql: unknown, whose: { type: string }) => Promise<string[]>>(async () => []);
   // What it writes and what it takes back: tests/unit/hand-over-waits.test.ts.
-  const dateWhatWaits = vi.fn<(...input: unknown[]) => Promise<ReadonlyMap<string, Date>>>(async () => new Map());
+  type Ref = { type: string; id: string; organisationId: string };
+  const dateWhatWaits =
+    vi.fn<
+      (
+        whose: { organisationId: string },
+        types: readonly string[],
+        soleUses?: readonly string[],
+      ) => Promise<{ waits: ReadonlyMap<string, Date>; going: Ref[] }>
+    >();
+  type WentBefore = { settled: object[]; waits: ReadonlyMap<string, Date> };
+  const eraseOutsideFirst = vi.fn<() => Promise<WentBefore & { erased: number; open: string[] }>>();
+  const settleInBatches = vi.fn<() => Promise<WentBefore & { open: string | null }>>();
+  /** Which parts follow the list of what they lie in. */
+  const containersOf = vi.fn<(sql: unknown, type: string, ids: readonly string[]) => Promise<{ id: string; container: string }[]>>();
+  /** A type with a step outside, and a person with more than 200 things. */
+  const his = { outside: false, many: false };
   /** Who else uses his things, as another product says it. */
-  const asksProducts = vi.fn<() => Promise<string[]>>(async () => []);
-  return { note, apiKey, organisationFindFirst, dbMock, transaction, handOver, erase, neverShared, dateWhatWaits, asksProducts };
+  const asksProducts = vi.fn<(input: { things: { type: string; id: string }[] }) => Promise<string[]>>(async () => []);
+  dbMock.$queryRawUnsafe = vi.fn(async (text: string) => (his.many && /count\(\*\)/.test(text) ? [{ n: 201 }] : []));
+  return {
+    note,
+    apiKey,
+    organisationFindFirst,
+    dbMock,
+    transaction,
+    handOver,
+    erase,
+    neverShared,
+    dateWhatWaits,
+    eraseOutsideFirst,
+    settleInBatches,
+    containersOf,
+    his,
+    asksProducts,
+  };
 });
 const { note, apiKey, organisationFindFirst, transaction, handOver, erase, neverShared, dateWhatWaits, asksProducts } = h;
+const NOTHING = { settled: [], waits: new Map<string, Date>() };
 
 vi.mock("@/lib/db", () => ({ db: h.dbMock }));
 vi.mock("@/lib/access/hand-over", () => ({
@@ -50,11 +82,15 @@ vi.mock("@/lib/access/hand-over", () => ({
   eraseNeverShared: h.erase,
   neverShared: h.neverShared,
   dateWhatWaits: h.dateWhatWaits,
+  eraseOutsideFirst: h.eraseOutsideFirst,
+  settleInBatches: h.settleInBatches,
+  containersOf: h.containersOf,
   privateAccountsOf: async () => [],
 }));
 vi.mock("@/lib/platform-client/core/access-list", async (original) => ({
   ...(await original<typeof import("@/lib/platform-client/core/access-list")>()),
   askSoleUses: h.asksProducts,
+  hasOutsideErase: (_registry: unknown, type: string) => h.his.outside && type === "note",
 }));
 
 import { DELETE } from "@/app/api/platform/member/route";
@@ -87,6 +123,16 @@ beforeEach(() => {
   erase.mockImplementation(async (_sql, whose) => (whose.type === "note" ? 2 : 0));
   note.updateMany.mockResolvedValue({ count: 3 });
   neverShared.mockResolvedValue([]);
+  Object.assign(h.his, { outside: false, many: false });
+  h.containersOf.mockResolvedValue([]);
+  h.eraseOutsideFirst.mockResolvedValue({ ...NOTHING, erased: 0, open: [] });
+  h.settleInBatches.mockResolvedValue({ ...NOTHING, open: null });
+  // Nothing waits, and everything only he ever saw goes.
+  dateWhatWaits.mockImplementation(async ({ organisationId }, types) => {
+    const going = [];
+    for (const type of types) for (const id of await neverShared(null, { type })) going.push({ type, id, organisationId });
+    return { waits: new Map(), going };
+  });
   handOver.mockImplementation(async (_sql, move) => (move.type === "note" ? 3 : 0));
   apiKey.deleteMany.mockResolvedValue({ count: 1 });
   apiKey.updateMany.mockResolvedValue({ count: 1 });
@@ -245,9 +291,16 @@ describe("deletePerson", () => {
       ["note/n1", last],
       ["note_section/s1", soon],
     ]);
+    const waiting = (waits: ReadonlyMap<string, Date>) => ({ waits, going: [] });
+    /** The door of the platform is set, so another product can be asked, and he has one note. */
+    const connected = () => {
+      vi.stubEnv("PLATFORM_API_URL", "https://platform.test");
+      vi.stubEnv("PLATFORM_API_KEY", "lab-service-key");
+      neverShared.mockImplementation(async (_sql, { type }) => (type === "note" ? ["n1"] : []));
+    };
 
     it("not done: the answer says how many wait and until when, and the transaction of the deletion is not opened", async () => {
-      dateWhatWaits.mockResolvedValueOnce(two);
+      dateWhatWaits.mockResolvedValueOnce(waiting(two));
       const out = await deletePerson(ORG, USER, TO, RUN);
       expect(out.ok).toBe(false);
       expect(transaction).not.toHaveBeenCalled();
@@ -264,7 +317,7 @@ describe("deletePerson", () => {
     });
 
     it("when the date has passed the same call comes to its end", async () => {
-      dateWhatWaits.mockResolvedValueOnce(two);
+      dateWhatWaits.mockResolvedValueOnce(waiting(two));
       expect((await deletePerson(ORG, USER, TO, RUN)).ok).toBe(false);
       expect((await deletePerson(ORG, USER, TO, RUN)).ok).toBe(true);
     });
@@ -272,7 +325,9 @@ describe("deletePerson", () => {
     it("it came up since: everything rolls back, the date is given in a transaction of its own, and the answer is the same", async () => {
       const late = Object.assign(new Error("a note waits"), { name: "WaitsForTheNightError" });
       erase.mockRejectedValueOnce(late);
-      dateWhatWaits.mockResolvedValueOnce(new Map()).mockResolvedValueOnce(new Map([["note/n1", last]]));
+      dateWhatWaits
+        .mockResolvedValueOnce(waiting(new Map()))
+        .mockResolvedValueOnce(waiting(new Map([["note/n1", last]])));
       const out = await deletePerson(ORG, USER, TO, RUN);
       expect(dateWhatWaits).toHaveBeenCalledTimes(2);
       expect(out.ok).toBe(false);
@@ -281,10 +336,8 @@ describe("deletePerson", () => {
     });
 
     it("what the other products said goes on unchanged, also what one of them does not know", async () => {
-      vi.stubEnv("PLATFORM_API_URL", "https://platform.test");
-      vi.stubEnv("PLATFORM_API_KEY", "lab-service-key");
-      neverShared.mockImplementation(async (_sql, { type }) => (type === "note" ? ["n1"] : []));
-      const said = ["cap:his", "unknown:cap:gone"];
+      connected();
+      const said = ["cap:his", "unknown:cap:gone", "others:cap:shared"];
       asksProducts.mockResolvedValueOnce(said);
       await deletePerson(ORG, USER, TO, RUN);
       expect(dateWhatWaits.mock.calls[0]?.[2]).toEqual(said);
@@ -292,16 +345,94 @@ describe("deletePerson", () => {
       expect(handOver.mock.calls[0]?.[1]).toMatchObject({ soleUses: said });
     });
 
-    it("another product does not answer: not done, in the shape of the contract, and nothing is touched", async () => {
-      vi.stubEnv("PLATFORM_API_URL", "https://platform.test");
-      vi.stubEnv("PLATFORM_API_KEY", "lab-service-key");
-      neverShared.mockImplementation(async (_sql, { type }) => (type === "note" ? ["n1"] : []));
-      asksProducts.mockRejectedValueOnce(new AccessUnavailableError("silent"));
+    it("what a part takes its list from is asked about too, once, or a use beside it would stay open", async () => {
+      connected();
+      neverShared.mockImplementation(async (_sql, { type }) => (type === "note" ? ["n1"] : ["s1", "s2", "s3"]));
+      h.containersOf.mockImplementation(async (_sql, type) =>
+        type === "note_section"
+          ? [
+              { id: "s1", container: "n2" },
+              { id: "s2", container: "n2" },
+              { id: "s3", container: "n1" },
+            ]
+          : [],
+      );
+      await deletePerson(ORG, USER, TO, RUN);
+      const things = asksProducts.mock.calls[0]![0].things.map(({ type, id }) => `${type}/${id}`);
+      expect(things.sort()).toEqual(["note/n1", "note/n2", "note_section/s1", "note_section/s2", "note_section/s3"]);
+    });
+
+    it("another product does not answer: not done, it is named, and nothing is touched", async () => {
+      connected();
+      asksProducts.mockRejectedValueOnce(new AccessUnavailableError("silent", undefined, ["horaizon"]));
       const out = await deletePerson(ORG, USER, TO, RUN);
       expect(out.ok).toBe(false);
-      expect(out.items[0]?.detail).toContain("another product did not say who else can use");
+      expect(out.items[0]?.detail).toContain("another product did not say who else can use what works with his things (horaizon)");
+      expect(out.items[0]?.detail).toContain("ask again in a few minutes");
+      expect(out.items[0]?.detail).toContain("nothing was erased");
       expect(dateWhatWaits).not.toHaveBeenCalled();
       expect(transaction).not.toHaveBeenCalled();
+    });
+
+    it("a product this Lab cannot ask: the answer says that somebody has to add it, not that a few minutes help", async () => {
+      connected();
+      asksProducts.mockRejectedValueOnce(new AccessUnavailableError("silent", undefined, ["leadlab"]));
+      const only = (await deletePerson(ORG, USER, TO, RUN)).items[0]?.detail;
+      expect(only).toContain("(leadlab)");
+      expect(only).toContain("USING_PRODUCTS");
+      expect(only).not.toContain("a few minutes");
+      asksProducts.mockRejectedValueOnce(new AccessUnavailableError("silent", undefined, ["horaizon", "leadlab"]));
+      const both = (await deletePerson(ORG, USER, TO, RUN)).items[0]?.detail;
+      expect(both).toMatch(/\(horaizon\).*a few minutes.*leadlab.*USING_PRODUCTS/);
+    });
+
+    it("at the door: 200, not done, and the silent product is named", async () => {
+      connected();
+      vi.stubEnv("PLATFORM_DELETE_KEY", "right");
+      asksProducts.mockRejectedValueOnce(new AccessUnavailableError("silent", undefined, ["horaizon"]));
+      const res = await DELETE(req(`?organisationId=${ORG}&userId=${USER}&toUserId=${TO}&runId=${RUN}`, "right"));
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { success: boolean; data: { ok: boolean; failures: string[] } };
+      expect(body).toMatchObject({ success: true, data: { ok: false } });
+      expect(body.data.failures.join()).toContain("(horaizon)");
+    });
+
+    it("the package refuses for a reason: the answer holds the reason, not only that all was taken back", async () => {
+      const why = "Erasing what lies in a note was refused: RETENTION_MISSING";
+      const refused = () => Object.assign(new Error(why), { name: "RefusedError" });
+      dateWhatWaits.mockRejectedValueOnce(refused());
+      expect((await deletePerson(ORG, USER, TO, RUN)).items[0]?.detail).toContain("RETENTION_MISSING");
+      erase.mockRejectedValueOnce(refused());
+      expect((await deletePerson(ORG, USER, TO, RUN)).items[0]?.detail).toContain("RETENTION_MISSING");
+      // Any other error may hold anything, so nothing of it is said.
+      dateWhatWaits.mockRejectedValueOnce(new Error("customer@example.com"));
+      expect((await deletePerson(ORG, USER, TO, RUN)).items[0]?.detail).toBe("transaction rolled back, nothing was erased");
+    });
+
+    describe("with more than 200 things", () => {
+      beforeEach(() => {
+        h.his.many = true;
+        dateWhatWaits.mockResolvedValue(waiting(two));
+      });
+      const detailOf = (out: Awaited<ReturnType<typeof deletePerson>>) => out.failures.join();
+
+      it("the others still go in small steps, and then the answer says what waits", async () => {
+        h.settleInBatches.mockResolvedValueOnce({ settled: [{ type: "note", erased: 201, handedOver: 0 }], open: "ERASE_LATER", waits: two });
+        const out = await deletePerson(ORG, USER, TO, RUN);
+        expect(h.settleInBatches).toHaveBeenCalledTimes(1);
+        expect(transaction).not.toHaveBeenCalled();
+        expect(out.items.map(({ itemCount }) => itemCount)).toEqual([201, null]);
+        expect(detailOf(out)).toContain("2 private things of the person wait for the nightly job until 2027-01-28");
+      });
+
+      it.each(["the step outside", "the small steps"])("%s fails while others wait: how many wait and until when is said as well", async (what) => {
+        h.his.outside = true;
+        if (what === "the step outside") h.eraseOutsideFirst.mockResolvedValueOnce({ ...NOTHING, erased: 0, open: ["ERASE_LATER"] });
+        else h.settleInBatches.mockResolvedValueOnce({ ...NOTHING, open: "FAILED" });
+        const said = detailOf(await deletePerson(ORG, USER, TO, RUN));
+        expect(said).toContain("ask again in a few minutes");
+        expect(said.match(/2 private things of the person wait for the nightly job until 2027-01-28/g)).toHaveLength(1);
+      });
     });
   });
 
@@ -371,6 +502,36 @@ describe("deletePerson and the memory door", () => {
       outcome: "success",
       detail: null,
     });
+  });
+
+  it("forgets only what really goes: what stays for others or by law keeps what The Brain knows of it", async () => {
+    dateWhatWaits.mockResolvedValueOnce({ waits: new Map(), going: [{ type: "note", id: "n2", organisationId: STORED_ORG }] });
+    const forgets = network(() => ok({ deleted: 1 }));
+    expect((await deletePerson(ORG, USER, TO, RUN)).ok).toBe(true);
+    expect(forgets.filter((f) => !f.transactionStarted).map((f) => f.body.sourceRef)).toEqual(["note:n2"]);
+  });
+
+  it("something waits: the dates come first, and nothing is forgotten before", async () => {
+    const forgets = network(() => ok({ deleted: 1 }));
+    dateWhatWaits.mockResolvedValueOnce({
+      waits: new Map([["note/n1", new Date("2027-01-28T10:00:00Z")]]),
+      going: [{ type: "note", id: "n2", organisationId: STORED_ORG }],
+    });
+    expect((await deletePerson(ORG, USER, TO, RUN)).failures.join()).toContain("1 private thing of the person waits");
+    expect(forgets).toEqual([]);
+  });
+
+  it("The Brain fails, and with more than 200 things others wait: they have their dates, and it is said", async () => {
+    network(() => err(503, "DOWN"));
+    h.his.many = true;
+    dateWhatWaits.mockResolvedValueOnce({
+      waits: new Map([["note/n1", new Date("2027-01-28T10:00:00Z")]]),
+      going: [{ type: "note", id: "n2", organisationId: STORED_ORG }],
+    });
+    const said = (await deletePerson(ORG, USER, TO, RUN)).failures.join();
+    expect(said).toContain("The Brain did not forget (UNREACHABLE)");
+    expect(said).toContain("1 private thing of the person waits for the nightly job until 2027-01-28");
+    expect(h.settleInBatches).not.toHaveBeenCalled();
   });
 
   it("leaves the database untouched when The Brain cannot forget, so the next run still finds every id", async () => {

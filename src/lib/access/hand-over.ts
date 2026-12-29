@@ -18,6 +18,7 @@ import {
   hasOutsideErase,
   writeAccess,
   type AccessProductClient,
+  type AccessRegistry,
   type Log,
   type SqlExecutor,
   type SystemCaller,
@@ -27,7 +28,7 @@ import {
 import {
   meansOthers,
   namesOf,
-  notKnownThere,
+  provenOthers,
 } from "@/lib/platform-client/core/access-list/using";
 
 export interface HandOver {
@@ -51,8 +52,9 @@ export interface HandOver {
 type Whose = { organisationId: string; type: AccessType; userId: string };
 
 /**
- * The answer of `askSoleUses`, as it came. `undefined` = nobody was asked, which is doubt. An empty list
- * is not the same: then somebody was asked, and others can use whatever works with the things.
+ * The answer of `askSoleUses`, as it came. Only a mark in it proves that others can use something. What
+ * is not in the list was not asked about, or came up since, and that is doubt. `undefined` = nobody was
+ * asked, which is doubt for everything.
  */
 type SoleUses = readonly string[] | undefined;
 
@@ -266,9 +268,55 @@ export class WaitsForTheNightError extends Error {
 }
 
 /**
+ * The package refuses something for a reason no retry changes by itself. `message` holds the type and the
+ * code, and no id, so the answer of the deletion may repeat it. `platform-delete-member.ts` knows it by
+ * its name.
+ */
+export class RefusedError extends Error {
+  override readonly name = "RefusedError";
+  constructor(
+    what: string,
+    readonly code: string,
+  ) {
+    super(`${what} was refused: ${code}`);
+  }
+}
+
+/** Why a run ended early, for its answer: the reason of the package, or that something failed. */
+const whyEnded = (error: unknown): string => {
+  if (endedByPause(error)) return "PAUSED";
+  return error instanceof RefusedError ? error.code : "FAILED";
+};
+
+/**
+ * The registry for a mere question: "could this go?". The question is taken back, but what a hook did
+ * outside of the database is not, and a step that waits for the commit (`after-commit.ts`) does not know
+ * savepoints. So a question calls no `onPurge`, no `onHidden` and no `begin`. With a step outside for
+ * every type the package also stops after its checks: not one row is erased, not even for a moment.
+ */
+export function forQuestions(registry: AccessRegistry): AccessRegistry {
+  return {
+    ...registry,
+    types: Object.fromEntries(
+      Object.entries(registry.types).map(([name, type]) => [
+        name,
+        {
+          ...type,
+          hooks: { ...type.hooks, onPurge: undefined, onHidden: undefined },
+          outsideErase: {
+            begin: async () => undefined,
+            run: async () => ({ later: "ONLY_A_QUESTION" }),
+          },
+        },
+      ]),
+    ),
+  };
+}
+
+/**
  * For the package: who else can use them was asked before the transaction, and this is what came back.
- * What the other product does not know is left out here as it was there, and nobody asked stays nobody
- * asked. Both are doubt, never "others use it".
+ * What the other product does not know, and what nobody asked about, is left out here. Both are doubt,
+ * never "others use it".
  */
 const answering = (soleUses: SoleUses): AccessProductClient | null =>
   soleUses === undefined
@@ -279,12 +327,13 @@ const answering = (soleUses: SoleUses): AccessProductClient | null =>
           _organisationId: string,
           { usedBy = [] }: { usedBy?: string[] },
         ) => ({
-          items: usedBy
-            .filter((one) => !soleUses.includes(notKnownThere(one)))
-            .map((one) => ({
-              usedBy: one,
-              othersCanUse: !soleUses.includes(one),
-            })),
+          items: usedBy.flatMap((one) => {
+            if (soleUses.includes(provenOthers(one)))
+              return [{ usedBy: one, othersCanUse: true }];
+            return soleUses.includes(one)
+              ? [{ usedBy: one, othersCanUse: false }]
+              : [];
+          }),
         }),
       } as unknown as AccessProductClient);
 
@@ -341,14 +390,16 @@ const mustStay = async (
 /**
  * What the package would say to erasing this thing now: its code, or `null` when
  * nothing stands against it. The rule stands in the package only, so it is asked
- * to erase, in a savepoint that is taken back.
+ * to erase, in a savepoint that is taken back, and with a registry that runs
+ * nothing (`forQuestions`).
  *
  * `forItsParts`: the question is about what follows the list of this thing. A
  * part beside them that others saw hands the thing to the successor before the
  * package looks at any of those reasons, so for the length of the question no
  * part was ever shared.
  *
- * `keepDate`: with `ERASE_LATER` the package gave the thing its date, and that
+ * `keepDate`: with `ERASE_LATER` the package is asked once more, now with the real
+ * registry. That gives the thing its date and calls `onHidden` once, and that
  * alone stays.
  */
 async function refusalOf(
@@ -373,9 +424,38 @@ async function refusalOf(
           [id, whose.userId.toLowerCase()],
         );
       }
+    const code = await answerWith(
+      forQuestions(accessRegistry),
+      sql,
+      whose,
+      id,
+      soleUses,
+    );
+    if (forItsParts && code !== null && NOBODY_MAY_GUESS.includes(code))
+      throw new RefusedError(`Erasing what lies in a ${whose.type}`, code);
+    if (!keepDate || code !== "ERASE_LATER") return code;
+    await sql.query("ROLLBACK TO SAVEPOINT person_erased", []);
+    const now = await answerWith(accessRegistry, sql, whose, id, soleUses);
+    dated = now === "ERASE_LATER";
+    return now;
+  } finally {
+    if (!dated) await sql.query("ROLLBACK TO SAVEPOINT person_erased", []);
+    await sql.query("RELEASE SAVEPOINT person_erased", []);
+  }
+}
+
+/** The first answer of the package to erasing this thing, before anything outside is touched. The caller takes it back. */
+async function answerWith(
+  registry: AccessRegistry,
+  sql: SqlExecutor,
+  whose: Whose,
+  id: string,
+  soleUses: SoleUses,
+): Promise<string | null> {
+  try {
     await eraseThing({
       ...erasing(whose, id),
-      registry: accessRegistry,
+      registry,
       products: answering(soleUses),
       transaction: async (work) => {
         const answer = await work(sql);
@@ -389,20 +469,11 @@ async function refusalOf(
       },
       log: () => undefined,
     });
-    throw new Error("The package erased without asking first.");
   } catch (error) {
     if (!(error instanceof Asked)) throw error;
-    const code = "code" in error.answer ? String(error.answer.code) : null;
-    if (forItsParts && code !== null && NOBODY_MAY_GUESS.includes(code))
-      throw new Error(
-        `Erasing what lies in a ${whose.type} was refused: ${code}`,
-      );
-    dated = keepDate && code === "ERASE_LATER";
-    return code;
-  } finally {
-    if (!dated) await sql.query("ROLLBACK TO SAVEPOINT person_erased", []);
-    await sql.query("RELEASE SAVEPOINT person_erased", []);
+    return "code" in error.answer ? String(error.answer.code) : null;
   }
+  throw new Error("The package erased without asking first.");
 }
 
 const waitingKey = (type: AccessType, id: string): string => `${type}/${id}`;
@@ -428,8 +499,7 @@ async function dateGiven(
   id: string,
 ): Promise<[string, Date]> {
   const night = await nightOf(sql, type, id);
-  if (night === null)
-    throw new Error(`A ${type} has to wait and got no date.`);
+  if (night === null) throw new Error(`A ${type} has to wait and got no date.`);
   return [waitingKey(type, id), night];
 }
 
@@ -469,6 +539,24 @@ async function personalAmong(
 }
 
 /**
+ * Which of these follow the list of what they lie in, and what that is. Whether such a part stays is asked
+ * of its container with everything in it, so whoever asks other products has to ask about that as well.
+ */
+export async function containersOf(
+  sql: SqlExecutor,
+  type: AccessType,
+  ids: readonly string[],
+): Promise<{ id: string; container: string }[]> {
+  const { table, columns, parent } = accessRegistry.types[type];
+  if (parent === undefined || ids.length === 0) return [];
+  return sql.query<{ id: string; container: string }>(
+    `SELECT "${columns.id}"::text AS id, "${parent.column}"::text AS container FROM "${table}"
+      WHERE "${columns.id}"::text = ANY($1::text[]) AND "${columns.inherits}" AND "${parent.column}" IS NOT NULL`,
+    [ids],
+  );
+}
+
+/**
  * Of these never shared things those that follow the list of a container which
  * has to stay (`mustStay`): the text of a kept note is in its sections, also when
  * the note goes to the successor because of another section. Where nothing demands
@@ -482,14 +570,10 @@ async function stayInside(
   ids: readonly string[],
   soleUses: SoleUses,
 ): Promise<ReadonlySet<string>> {
-  const { table, columns, parent } = accessRegistry.types[whose.type];
+  const { parent } = accessRegistry.types[whose.type];
   const staying = new Set<string>();
-  if (parent === undefined || ids.length === 0) return staying;
-  const rows = await sql.query<{ id: string; container: string }>(
-    `SELECT "${columns.id}"::text AS id, "${parent.column}"::text AS container FROM "${table}"
-      WHERE "${columns.id}"::text = ANY($1::text[]) AND "${columns.inherits}" AND "${parent.column}" IS NOT NULL`,
-    [ids],
-  );
+  if (parent === undefined) return staying;
+  const rows = await containersOf(sql, whose.type, ids);
   const around = { ...whose, type: parent.type as AccessType };
   const personal = await personalAmong(
     sql,
@@ -539,44 +623,59 @@ export async function eraseNeverShared(
   return erased;
 }
 
+/** What is known of a person's private things before the first of them is touched. */
+export interface Judged {
+  waits: Waiting;
+  /** What the package would erase now. Not what waits, and not what stays for others or by law. */
+  going: ThingRef[];
+}
+
 /**
  * Before the transaction of the deletion: gives every private thing of which nobody can prove that it
- * was private its date for the nightly job, 30 days from now, and answers all that wait. The package
- * locks it away with that (`onHidden`). Every step commits, or the date would be lost and the deletion
+ * was private its date for the nightly job, 30 days from now, and answers all that wait. The package puts
+ * it into the trash with that (`onHidden`). Every step commits, or the date would be lost and the deletion
  * would never end (contract 24z.39). Nothing is erased and nothing is handed over here.
+ *
+ * `going`: for whoever has to erase something outside of this database first, such as the memory in The
+ * Brain. Only these are certain to go.
  *
  * While something waits, the deletion of the person is not done. A thing whose date has passed does not
  * wait any more: the next deletion erases it, or the night did.
  *
- * `types`: all of them, what is contained first. Throws when the writes close.
+ * `types`: all of them, what is contained first. Throws when the writes close, and `RefusedError` when a
+ * type says too little about itself.
  */
 export async function dateWhatWaits(
   { organisationId, userId }: Omit<Whose, "type">,
   types: readonly AccessType[],
   soleUses: SoleUses,
-): Promise<Waiting> {
+): Promise<Judged> {
   const waits = new Map<string, Date>();
+  const going: ThingRef[] = [];
   for (const type of types) {
     const whose = { organisationId, type, userId };
     for (const ids of inBatches(await neverShared(fromPrisma(db), whose))) {
-      const dated = await inOneStep(organisationId, async (sql) => {
+      const step = await inOneStep(organisationId, async (sql) => {
         const his = await neverShared(sql, whose, ids);
         const inside = await stayInside(sql, whose, his, soleUses);
-        const found: [string, Date][] = [];
+        const dated: [string, Date][] = [];
+        const goes: ThingRef[] = [];
         for (const id of his) {
           if (inside.has(id)) continue;
           const code = await refusalOf(sql, whose, id, soleUses, {
             keepDate: true,
           });
           if (code === "ERASE_LATER")
-            found.push(await dateGiven(sql, type, id));
+            dated.push(await dateGiven(sql, type, id));
+          else if (code === null) goes.push({ type, id, organisationId });
         }
-        return found;
+        return { dated, goes };
       });
-      for (const [key, night] of dated) waits.set(key, night);
+      for (const [key, night] of step.dated) waits.set(key, night);
+      going.push(...step.goes);
     }
   }
-  return waits;
+  return { waits, going };
 }
 
 /**
@@ -621,7 +720,7 @@ async function eraseAmong(
         kept.push(id);
         continue;
       }
-      throw new Error(`Erasing a ${type} was refused: OUTSIDE_FIRST`);
+      throw new RefusedError(`Erasing a ${type}`, "OUTSIDE_FIRST");
     }
     const result = await writeAccess(sql, accessRegistry, {
       ...erasing(whose, id),
@@ -633,7 +732,7 @@ async function eraseAmong(
       waits.set(...(await dateGiven(sql, type, id)));
     else if (accounts.has(id)) refused.push(accountCode(result.code));
     else if (result.code === "MUST_KEEP") kept.push(id);
-    else throw new Error(`Erasing a ${type} was refused: ${result.code}`);
+    else throw new RefusedError(`Erasing a ${type}`, result.code);
   }
   return { erased, kept, refused, waits };
 }
@@ -820,7 +919,7 @@ export async function eraseOutsideFirst(
       await passOn();
     } catch (error) {
       // What went before is gone for good, so the caller has to hear the number.
-      open.push(endedByPause(error) ? "PAUSED" : "FAILED");
+      open.push(whyEnded(error));
       log({
         level: "error",
         code: "ACCESS_ERASE_FAILED",
@@ -1090,14 +1189,14 @@ async function transfer(
       op: "offboard" as const,
       caseId,
     };
-    // Opened before it moves. A date its owner had set himself, in his trash, stays.
+    // Opened before it moves. The package takes back a date the system had set in doubt, and calls
+    // `onShown`: now it is proven shared. A date its owner had set himself, in his trash, stays.
     if (locked.has(id)) {
       const opened = await writeAccess(sql, accessRegistry, {
         ...of,
         action: "unlock",
       });
-      if (!opened.ok)
-        throw new Error(`Opening a ${type} was refused: ${opened.code}`);
+      if (!opened.ok) throw new RefusedError(`Opening a ${type}`, opened.code);
     }
     const result = await writeAccess(sql, accessRegistry, {
       ...of,
@@ -1106,7 +1205,7 @@ async function transfer(
     });
     // All or nothing: a thing that stays with somebody who is gone belongs to nobody who can act.
     if (!result.ok)
-      throw new Error(`Handing over a ${type} was refused: ${result.code}`);
+      throw new RefusedError(`Handing over a ${type}`, result.code);
   }
   // The case that locked them waits for no purge any more, so its rows may go with the person.
   if (locked.size > 0)
@@ -1308,7 +1407,7 @@ export async function settleInBatches(input: {
         "The things of a person who is erased could not all be erased or handed over. The platform asks again.",
       detail: { error: error instanceof Error ? error.name : "unknown" },
     });
-    return answer("FAILED");
+    return answer(whyEnded(error));
   }
   return answer(null);
 }

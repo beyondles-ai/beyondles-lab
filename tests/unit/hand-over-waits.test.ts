@@ -21,6 +21,14 @@ type Asked = {
       body: { usedBy: string[] },
     ) => Promise<{ items: { usedBy: string; othersCanUse: boolean }[] }>;
   } | null;
+  /** Of the registry it was asked with, over all types: the hooks, and which types count as having a step outside. */
+  hooks?: string[];
+  outside?: string[];
+};
+/** The part of a registered type this file looks at. */
+type Type = {
+  hooks?: Record<string, unknown>;
+  outsideErase?: { begin: (sql: unknown, ref: unknown) => Promise<void> };
 };
 type Sql = { query: (text: string, params: unknown[]) => Promise<unknown[]> };
 
@@ -78,8 +86,7 @@ vi.mock("@/lib/db", () => {
 });
 vi.mock("@/lib/access/executor", async () => {
   const { db } = await import("@/lib/db");
-  const { fromPrisma } =
-    await import("@/lib/platform-client/core/access-list");
+  const { fromPrisma } = await import("@/lib/platform-client/core/access-list");
   return {
     withAccessTx: (work: (sql: unknown) => Promise<unknown>) =>
       db.$transaction((tx) => work(fromPrisma(tx as never))),
@@ -126,11 +133,27 @@ vi.mock(
         return said;
       },
       eraseThing: async (
-        input: { ref: { id: string } } & Asked & {
-            transaction: (work: (sql: Sql) => Promise<unknown>) => Promise<unknown>;
+        input: { ref: { id: string }; registry: { types: object } } & Asked & {
+            transaction: (
+              work: (sql: Sql) => Promise<unknown>,
+            ) => Promise<unknown>;
           },
       ) => {
-        h.asked.push({ id: input.ref.id, products: input.products });
+        const types = Object.entries(input.registry.types) as [string, Type][];
+        h.asked.push({
+          id: input.ref.id,
+          products: input.products,
+          hooks: [
+            ...new Set(
+              types.flatMap(([, { hooks = {} }]) =>
+                ["onHidden", "onPurge"].filter((name) => hooks[name]),
+              ),
+            ),
+          ],
+          outside: types
+            .filter(([, { outsideErase }]) => outsideErase !== undefined)
+            .map(([name]) => name),
+        });
         const said = (await input.transaction(async () =>
           answer(input.ref.id),
         )) as Answer;
@@ -213,7 +236,7 @@ describe("what waits for its night", () => {
   it("before the transaction of the deletion: only the date is kept, everything else is taken back", async () => {
     h.ids = ["a", "doubt"];
     h.says.set("doubt", "ERASE_LATER");
-    const waits = await dateWhatWaits(whose, ["note"], []);
+    const { waits } = await dateWhatWaits(whose, ["note"], []);
     expect([...waits]).toEqual([["note/doubt", h.nights.get("doubt")]]);
     expect(h.commits).toBe(1);
     const points = h.statements.filter((text) => /SAVEPOINT/.test(text));
@@ -222,16 +245,46 @@ describe("what waits for its night", () => {
       "SAVEPOINT person_erased",
       "ROLLBACK TO SAVEPOINT person_erased",
       "RELEASE SAVEPOINT person_erased",
-      // The date of the other one stays.
+      // The question about the other one is taken back as well. What gives it the date stays.
       "SAVEPOINT person_erased",
+      "ROLLBACK TO SAVEPOINT person_erased",
       "RELEASE SAVEPOINT person_erased",
     ]);
   });
 
-  it("nothing is in doubt: nothing waits", async () => {
+  /**
+   * A question is taken back, and what a hook did outside of the database is not. So only what
+   * really happens may run one.
+   */
+  it("a question is asked with a registry that runs nothing; only the date is given with the real one", async () => {
+    h.ids = ["a", "doubt", "stays"];
+    h.says.set("doubt", "ERASE_LATER");
+    h.says.set("stays", "MUST_KEEP");
+    await dateWhatWaits(whose, ["note"], []);
+    const all = ["note", "note_section"];
+    expect(
+      h.asked.map(({ id, hooks, outside }) => [id, hooks, outside]),
+    ).toEqual([
+      // With a step outside for every type the package only checks: not one row goes, not even for a moment.
+      ["a", [], all],
+      ["doubt", [], all],
+      ["doubt", ["onHidden", "onPurge"], []],
+      ["stays", [], all],
+    ]);
+  });
+
+  it("nothing is in doubt: nothing waits, and only what the package would erase is said to go", async () => {
     h.ids = ["a", "b"];
     h.says.set("b", "MUST_KEEP");
-    expect((await dateWhatWaits(whose, ["note"], [])).size).toBe(0);
+    const { waits, going } = await dateWhatWaits(whose, ["note"], []);
+    expect(waits.size).toBe(0);
+    expect(going).toEqual([{ type: "note", id: "a", organisationId: ORG }]);
+  });
+
+  it("what the package refuses for a reason keeps that reason in small steps", async () => {
+    h.ids = ["a"];
+    h.says.set("a", "RETENTION_MISSING");
+    expect((await settle([])).open).toBe("RETENTION_MISSING");
   });
 
   it("inside the transaction of the deletion it throws by a name of its own, because the date is lost with it", async () => {
@@ -256,8 +309,8 @@ describe("what waits for its night", () => {
 });
 
 describe("what other products said is passed on as it is", () => {
-  const CAPS = ["cap:his", "cap:gone", "cap:shared"];
-  const SAID = ["cap:his", "unknown:cap:gone"];
+  const CAPS = ["cap:his", "cap:gone", "cap:shared", "cap:new"];
+  const SAID = ["cap:his", "unknown:cap:gone", "others:cap:shared"];
   /** What the package hears when it asks once more, for the one thing. */
   const heard = async () => {
     const answer = await h.asked[0]?.products?.thingsSummary("horaizon", ORG, {
@@ -269,7 +322,7 @@ describe("what other products said is passed on as it is", () => {
     ]);
   };
 
-  it("one the other product does not know stays unknown, and never becomes used by others", async () => {
+  it("one the other product does not know, and one nobody asked about, stay open and never become used by others", async () => {
     h.outside = true;
     h.ids = ["a"];
     await eraseOutsideFirst(whose, { soleUses: SAID, log });

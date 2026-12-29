@@ -14,7 +14,7 @@ import {
   type PendingSources,
 } from "@/lib/platform-client/core/access-list";
 import { callerOfPerson, organisationHasProduct } from "@/lib/platform/access";
-import { accessProducts } from "@/server/access/products";
+import { accessProducts, USING_PRODUCTS } from "@/server/access/products";
 
 /** What the access routes and the outbox loop share: the same object in both (HOST-CONTRACT 9.1, 9.6). */
 
@@ -51,6 +51,13 @@ export const pendingSources: PendingSources = {
     return checkConsentLocally(tx, accessRegistry, question);
   },
 };
+
+/**
+ * Which products `pendingSources.products` can ask at all, for the answer of a
+ * deletion: a silent one is asked again, one that is not here somebody has to
+ * add. A Lab without `products` writes an empty list.
+ */
+export const askableProducts: readonly string[] = USING_PRODUCTS;
 
 /**
  * For "who may still see this" when nobody is asking: a mail, an assignment, a
