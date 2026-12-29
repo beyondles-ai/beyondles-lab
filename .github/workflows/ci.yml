@@ -99,7 +99,7 @@ jobs:
       # from, a reviewed state of 1.19.0 without a release tag. It moves with every
       # sync, together with scripts/support/doors-pins.json made from it.
       - name: Shared code is unchanged
-        uses: beyondles-ai/beyondles-shared/check@13139c626394e1c9bfa962ad20af3399c9b76290
+        uses: beyondles-ai/beyondles-shared/check@5a09f623ffd0696d571961611061ff2b01e227a0
         with:
           # The Node of production (package.json engines): the check then also
           # fails on a call of a function that this Node does not have.
