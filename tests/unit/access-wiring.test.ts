@@ -7,6 +7,7 @@ import {
   type BrainFollower,
   type Followers,
 } from "@/lib/access/brain-marks";
+import { COMPANY_KEYS } from "@/lib/access/company-keys";
 import * as hooksFile from "@/lib/access/hooks";
 import * as labPrincipalsFile from "@/lib/access/lab-principals";
 import * as registryFile from "@/lib/access/registry";
@@ -126,6 +127,20 @@ describe("what a Lab wires itself", () => {
     expect(mayHaveWritten(quiet)).toBe(true);
     expect(mayHaveWritten({ ...follower, neverWrote })).toBe(true);
     expect(mayHaveWritten({ ...quiet, neverWrote })).toBe(false);
+  });
+
+  it("the departure freezes the company keys in the table the other SQL reads", () => {
+    const keys = accessRegistry.companyKeys;
+    // A Lab whose registry declares none has nothing to hold together.
+    if (keys === null || keys === undefined) return;
+    const { table, organisationColumn, creatorColumn, frozenAtColumn } =
+      COMPANY_KEYS;
+    expect(keys).toEqual({
+      table,
+      organisationColumn,
+      creatorColumn,
+      frozenAtColumn,
+    });
   });
 
   it("a container that stands on the list of what lies in it says that it uses it", () => {

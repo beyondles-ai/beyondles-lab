@@ -1,7 +1,8 @@
 import "server-only";
 
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 
+import { COMPANY_KEYS } from "@/lib/access/company-keys";
 import type {
   LeavingStep,
   SqlExecutor,
@@ -18,17 +19,35 @@ import { accessLog } from "@/server/access/sources";
 /** The word in `stops` of the inventory. */
 export const COMPANY_KEYS_WITHOUT_MAKER = "company_keys_without_maker";
 
+/**
+ * A table or column of `src/lib/access/company-keys.ts`, quoted for SQL. A name
+ * cannot be a parameter, so only letters, digits and underscore get into the text.
+ */
+function sqlName(name: string): string {
+  if (!/^[A-Za-z0-9_]+$/.test(name))
+    throw new Error(
+      `src/lib/access/company-keys.ts: ${JSON.stringify(name)} is no table or column name`,
+    );
+  return `"${name}"`;
+}
+
 /** Company keys that work and name nobody. The key itself is never read, not even its hash. */
 async function keysWithoutMaker(
   tx: SqlExecutor,
   organisationId: string,
 ): Promise<{ id: string; name: string }[]> {
+  const keys = COMPANY_KEYS;
+  const id = sqlName(keys.idColumn);
+  const organisation =
+    keys.organisationColumn === undefined
+      ? ""
+      : `lower(${sqlName(keys.organisationColumn)}) = $1 AND `;
   return tx.query<{ id: string; name: string }>(
-    `SELECT id, name FROM api_keys
-      WHERE lower("organisationId") = $1 AND kind = 'WORKER' AND "createdByUserId" IS NULL
-        AND "revokedAt" IS NULL AND "frozenAt" IS NULL
-      ORDER BY id`,
-    [organisationId.toLowerCase()],
+    `SELECT ${id} AS id, ${sqlName(keys.nameColumn)} AS name FROM ${sqlName(keys.table)}
+      WHERE ${organisation}${sqlName(keys.kindColumn)} = 'WORKER' AND ${sqlName(keys.creatorColumn)} IS NULL
+        AND ${sqlName(keys.revokedAtColumn)} IS NULL AND ${sqlName(keys.frozenAtColumn)} IS NULL
+      ORDER BY ${id}`,
+    organisation === "" ? [] : [organisationId.toLowerCase()],
   );
 }
 
@@ -73,14 +92,21 @@ export function countingKeysWithoutMaker(
  * running: the platform does not say yet which role the person had, and a key that
  * goes on without anybody is the worse mistake.
  *
- * `revokedAt` has no time zone and holds UTC, as Prisma writes it.
+ * The column of the revocation has no time zone and holds UTC, as Prisma writes it.
  */
 export async function revokeCompanyKeysMadeBy(
   tx: Pick<Prisma.TransactionClient, "$executeRaw">,
   { organisationId, userId }: { organisationId: string; userId: string },
 ): Promise<number> {
+  const keys = COMPANY_KEYS;
+  const name = (value: string) => Prisma.raw(sqlName(value));
+  const revokedAt = name(keys.revokedAtColumn);
+  const inOrganisation =
+    keys.organisationColumn === undefined
+      ? Prisma.empty
+      : Prisma.sql`AND ${name(keys.organisationColumn)} = ${organisationId}`;
   return tx.$executeRaw`
-    UPDATE api_keys SET "revokedAt" = now() AT TIME ZONE 'UTC'
-     WHERE "organisationId" = ${organisationId} AND lower("createdByUserId") = ${userId.toLowerCase()}
-       AND kind = 'WORKER' AND "revokedAt" IS NULL`;
+    UPDATE ${name(keys.table)} SET ${revokedAt} = now() AT TIME ZONE 'UTC'
+     WHERE lower(${name(keys.creatorColumn)}) = ${userId.toLowerCase()} ${inOrganisation}
+       AND ${name(keys.kindColumn)} = 'WORKER' AND ${revokedAt} IS NULL`;
 }

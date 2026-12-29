@@ -23,6 +23,7 @@
  * Deliberately NOT listed (each with its reason):
  *   src/lib/scopes.ts                          LAB_SCOPES: the Lab's own scopes
  *   src/lib/access/registry.ts                 the Lab's own things that carry an access list (block 31)
+ *   src/lib/access/company-keys.ts             the table and columns of the Lab's company keys
  *   src/lib/access/lab-principals.ts           the groups only this Lab knows (block 31)
  *   src/lib/access/machine-groups.ts           the names of own groups that machines carry
  *   src/lib/access/hooks.ts                    what this Lab does when a list changes (its followers for The Brain)

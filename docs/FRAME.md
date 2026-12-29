@@ -1102,7 +1102,9 @@ rights. Every machine check of a function goes through `missingScopesFor` /
   inventory of a departure counts them as `company_keys_without_maker`, the log
   code `ACCESS_KEYS_WITHOUT_MAKER` names them, and they go on until an admin
   replaces them (`src/server/access/keys-without-maker.ts`, frame file;
-  `tests/db/company-key-maker.db.test.ts`).
+  `tests/db/company-key-maker.db.test.ts`). The names of the key table and its
+  columns are the Lab's own, in `src/lib/access/company-keys.ts`; the registry
+  takes `companyKeys` from there.
 - **A Lab that keeps an `environment` on its keys** takes it from
   `labEnvironment()`, the question the doors ask, so that no key can be made
   that every door then refuses (contract 24z.19 b).

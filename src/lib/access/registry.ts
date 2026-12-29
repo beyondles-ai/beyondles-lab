@@ -1,3 +1,4 @@
+import { COMPANY_KEYS } from "@/lib/access/company-keys";
 import { memoryHooks } from "@/lib/access/hooks";
 import { ADMIN_LIKE_GROUPS } from "@/lib/access/lab-principals";
 import { GROUPS_WITHOUT_PERSON } from "@/lib/access/machine-groups";
@@ -79,11 +80,12 @@ export const accessRegistry = defineAccessRegistry({
       hooks: memoryHooks,
     },
   },
+  // The names stand in src/lib/access/company-keys.ts, once for every reader.
   companyKeys: {
-    table: "api_keys",
-    organisationColumn: "organisationId",
-    creatorColumn: "createdByUserId",
-    frozenAtColumn: "frozenAt",
+    table: COMPANY_KEYS.table,
+    organisationColumn: COMPANY_KEYS.organisationColumn,
+    creatorColumn: COMPANY_KEYS.creatorColumn,
+    frozenAtColumn: COMPANY_KEYS.frozenAtColumn,
   },
 });
 
