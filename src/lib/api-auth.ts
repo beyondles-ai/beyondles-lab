@@ -9,6 +9,7 @@ import { readCredential } from "@/lib/credential";
 import { AccessUnavailableError, coveredCapability, type Caller } from "@/lib/platform-client/core/access-list";
 import { MACHINE_DENY_STATUS } from "@/lib/platform-client/core/types";
 import { API_KEY_PREFIX, LAB_KEY } from "@/lib/lab";
+import { organisationIdOf } from "@/lib/organisation-id";
 import { ensureOrganisationById } from "@/lib/rbac";
 import {
   companyKeyCaller,
@@ -521,8 +522,6 @@ function isClassic(typ: string | undefined): boolean {
   return typ === undefined || typ === "beyondles-obo+jwt";
 }
 
-const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /**
  * A token of a registered verifier (docs/FRAME.md 7c, check 35h). The
  * verifier only says "live token of person P in organisation O"; everything
@@ -556,8 +555,9 @@ async function requireRegisteredBearer(
       { "WWW-Authenticate": outcome.challenge },
     );
   }
-  const { organisationId, userId, tokenId, clientId, issuedAt, organisationName } = outcome.verified;
-  if (!UUID_SHAPE.test(organisationId) || !userId) {
+  const { userId, tokenId, clientId, issuedAt, organisationName } = outcome.verified;
+  const organisationId = organisationIdOf(outcome.verified.organisationId);
+  if (organisationId === null || !userId) {
     throw new ApiError(401, "unauthorized", "The access token names no organisation or person.", undefined, refusedTokenChallenge(request, verifier));
   }
 

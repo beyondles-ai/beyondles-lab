@@ -258,6 +258,14 @@ describe("a verified token is a person in an organisation with scopes, and every
   });
 });
 
+it("a token whose organisation stands in capitals is the same organisation (one spelling, Dev #453)", async () => {
+  const loud = "ABCDEFAB-1111-4111-8111-111111111111";
+  const token = suiteToken({ organisationId: loud });
+  const key = await requireApiKey(req("/api/v1/notes", { authorization: `Bearer ${token}` }, "POST"));
+  expect(key.organisationId).toBe(loud.toLowerCase());
+  expect(h.ensured).toEqual([loud.toLowerCase()]);
+});
+
 describe("organisation name from the verified Suite token", () => {
   it("a write names the organisation from the verified token, a read only fills in a placeholder", async () => {
     const token = suiteToken({ organisationName: "Acme GmbH" });

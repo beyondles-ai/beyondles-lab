@@ -43,7 +43,8 @@ enum ApiKeyKind {
 
 model Organisation {
   /// The Suite organisation uuid, taken from the signed-in token. Never a
-  /// local id, never a slug.
+  /// local id, never a slug. Always in lower case (`organisationIdOf`, and a
+  /// rule of the database: migration `organisation_id_lower`).
   id        String   @id
   /// Display values from the Suite. Deliberately NOT unique: they are not
   /// ours and the Suite may rename them at any time.

@@ -66,8 +66,7 @@ describe.skipIf(!url)("jobs in the pause", () => {
   const ago = (days: number) => new Date(now.getTime() - days * DAY);
   let org: SeededOrg;
   let other: SeededOrg;
-  /** Its rows hold the id in capitals; the switch keeps it in lower case. */
-  let loud: SeededOrg;
+  let third: SeededOrg;
 
   const close = (id: string) =>
     closeWrites(id, { wait: async () => undefined });
@@ -77,12 +76,7 @@ describe.skipIf(!url)("jobs in the pause", () => {
     await client.connect();
     org = await seedOrg(client);
     other = await seedOrg(client);
-    const id = randomUUID().toUpperCase();
-    await client.query(
-      `INSERT INTO organisations (id, slug, name, "updatedAt") VALUES ($1, 'x', 'X', now())`,
-      [id],
-    );
-    loud = { id, place: `group:product-admins:examplelab:${id}` };
+    third = await seedOrg(client);
   });
   beforeEach(() => {
     for (const method of ["warn", "log", "error"] as const)
@@ -91,7 +85,7 @@ describe.skipIf(!url)("jobs in the pause", () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     afterForget.run = async () => undefined;
-    const ids = [org.id, other.id, loud.id];
+    const ids = [org.id, other.id, third.id];
     await db.note.deleteMany({ where: { organisationId: { in: ids } } });
     await client.query(
       `DELETE FROM access_migration WHERE organisation_id = ANY($1::text[])`,
@@ -100,7 +94,7 @@ describe.skipIf(!url)("jobs in the pause", () => {
     forgetMaintenance();
   });
   afterAll(async () => {
-    for (const one of [org, other, loud]) await dropOrg(client, one);
+    for (const one of [org, other, third]) await dropOrg(client, one);
     await client.end();
     await db.$disconnect();
   });
@@ -113,7 +107,7 @@ describe.skipIf(!url)("jobs in the pause", () => {
       await client.query(
         `INSERT INTO access_migration (organisation_id, export_checksum, report)
          VALUES ($1, '', '{"last": {"mode": "rehearsal"}}'), ($2, '', '{"finalRun": null}')`,
-        [other.id, loud.id.toLowerCase()],
+        [other.id, third.id],
       );
       expect(await closedOrganisationIds()).toEqual([]);
 
@@ -129,7 +123,7 @@ describe.skipIf(!url)("jobs in the pause", () => {
     });
 
     it("an id with a sign that means anything in a pattern closes itself alone", async () => {
-      const [mine, likeMine] = ["wait_a%", "waitXabc"];
+      const [mine, likeMine] = ["wait_a%", "waitxabc"];
       for (const id of [mine, likeMine])
         await client.query(
           `INSERT INTO organisations (id, slug, name, "updatedAt") VALUES ($1, 'x', 'X', now())`,
@@ -171,12 +165,12 @@ describe.skipIf(!url)("jobs in the pause", () => {
       (entry) => entry.table === "note_sections",
     )!;
 
-    it("leaves a closed organisation out, also in capitals, and finds its rows after opening", async () => {
+    it("leaves two closed organisations out, one closed in capitals, and finds its rows after opening", async () => {
       const seed = (inside: SeededOrg) =>
         seedThing(client, inside, { ownerUserId: anna, createdAt: ago(400) });
-      const [shut, capitals, open] = [
+      const [shut, shutToo, open] = [
         await seed(org),
-        await seed(loud),
+        await seed(third),
         await seed(other),
       ];
       const section = await seedThing(client, org, {
@@ -186,7 +180,7 @@ describe.skipIf(!url)("jobs in the pause", () => {
       const store = retentionStore();
       const titles = async () =>
         Promise.all(
-          [shut, capitals, open].map(async (id) => (await note(id))?.title),
+          [shut, shutToo, open].map(async (id) => (await note(id))?.title),
         );
       const sectionTitle = async () =>
         (await db.noteSection.findUniqueOrThrow({ where: { id: section } }))
@@ -195,7 +189,7 @@ describe.skipIf(!url)("jobs in the pause", () => {
       const expired = await store.countExpired("notes", ago(365));
 
       await close(org.id);
-      await close(loud.id);
+      await close(third.id.toUpperCase());
       // Counted as they are redacted: the share guard must not judge by rows the job leaves alone.
       expect(await store.countLive("notes")).toBe(live - 2);
       expect(await store.countExpired("notes", ago(365))).toBe(expired - 2);
@@ -205,7 +199,7 @@ describe.skipIf(!url)("jobs in the pause", () => {
       expect(await sectionTitle()).toBe("A title");
 
       await openWrites(org.id);
-      await openWrites(loud.id);
+      await openWrites(third.id.toUpperCase());
       await store.redactExpired(notes, ago(365), now);
       await store.redactExpired(sections, ago(365), now);
       expect(await titles()).toEqual(Array(3).fill("[redacted]"));

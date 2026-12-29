@@ -142,6 +142,7 @@ export const FRAME_FILES = [
   "src/lib/mcp/legacy-tools.ts",
   "src/lib/zip-stream.ts",
   "src/lib/platform/mail-door.ts",
+  "src/lib/organisation-id.ts",
   "src/lib/organisation-name.ts",
   "ops/deploy/staging-auto-deploy.sh",
   "ops/deploy/production-deploy.sh",
