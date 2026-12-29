@@ -16,7 +16,7 @@ import type { BrainFollower } from "@/lib/access/brain-marks";
 
 import { seedThing, type ThingSeed } from "./actors";
 import { testDatabaseUrl } from "./database-url";
-import { dropOrg, seedOrg, type SeededOrg } from "./seed";
+import { dropOrg, seedOrg, seedUse, type SeededOrg } from "./seed";
 
 /**
  * Which word reaches The Brain from the follower and from the deletion of a
@@ -160,9 +160,11 @@ describe.skipIf(!url)("why The Brain is told to forget", () => {
     it("names a private thing that is handed over among its references, and never calls it leaver_private", async () => {
       const [kept, plain] = [await mine(), await mine()];
       const shared = await mine({ entries: [[`user:${randomUUID()}`, "see"]] });
-      // Something is planned with it, so it must not be erased (contract 24z.3).
-      types.note.offboardingFacts = async (_tx: unknown, ids: readonly string[]) =>
-        new Map(ids.map((id) => [id, { personal: false, holdsOutsiderData: false, hasScheduled: id === kept }]));
+      // A colleague's note works with it, so it must not be erased (contract 24z.39).
+      await seedUse(client, org, "note", [kept], {
+        type: "note",
+        id: await seedThing(client, org, { ownerUserId: randomUUID() }),
+      });
       const answer = await erase();
       expect(answer.failures).toEqual([]);
       expect(await ownerOf(kept)).toBe(successor);

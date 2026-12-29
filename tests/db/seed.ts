@@ -117,6 +117,24 @@ export async function seedEntry(
   );
 }
 
+/**
+ * Another thing of this Lab works with these. When `by` belongs to somebody else, that proves that others
+ * use them (contract 24z.39), and the rows here prove it: no other product has to be asked.
+ */
+export async function seedUse(
+  client: Client,
+  org: SeededOrg,
+  type: string,
+  objectIds: readonly string[],
+  by: { type: string; id: string },
+): Promise<void> {
+  await client.query(
+    `INSERT INTO access_entries (organisation_id, object_type, object_id, principal, level)
+     SELECT $1, $2, id, $3, 'see' FROM unnest($4::text[]) AS t(id)`,
+    [org.id, type, `thing:examplelab/${by.type}/${by.id}`, objectIds],
+  );
+}
+
 /** One row in each of the seven tables that names `person` in every column that can hold a person. */
 export async function seedPersonEverywhere(
   client: Client,

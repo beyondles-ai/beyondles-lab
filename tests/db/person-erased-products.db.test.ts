@@ -18,9 +18,11 @@ import { dropOrg, seedEntry, seedOrg, type SeededOrg } from "./seed";
 
 /**
  * A private thing a Capability works with, when its person is erased (Dev #453,
- * contract 18.1): Beyondles HorAIzon is asked who else can use that Capability.
- * Only its plain "nobody" lets the thing go with the person. Everything else,
- * and above all no answer, hands it over: nothing is erased on a guess.
+ * contract 18.1, 24z.39): Beyondles HorAIzon is asked who else can use that
+ * Capability. Only its plain "nobody" lets the thing go with the person at once,
+ * and only its plain "others can" hands it over. When it does not know the
+ * Capability the thing waits 30 days for the nightly job. No answer decides
+ * nothing: the deletion is not done, and the next one asks again.
  *
  * On real rows, with the real rule and the client this Lab really uses
  * (src/server/access/products.ts). Only the network is played.
@@ -138,6 +140,13 @@ describe.skipIf(!url)("a private thing that a Capability works with", () => {
         [id],
       )
     ).rows[0]?.owner;
+  const nightOf = async (id: string): Promise<Date | null | undefined> =>
+    (
+      await client.query<{ night: Date | null }>(
+        `SELECT "purgeAfter" AS night FROM notes WHERE id = $1`,
+        [id],
+      )
+    ).rows[0]?.night;
 
   it("is erased with its person when nobody else can use the Capability", async () => {
     const note = await usedNote();
@@ -219,15 +228,6 @@ describe.skipIf(!url)("a private thing that a Capability works with", () => {
           )),
     ],
     [
-      "an answer about a Capability of another organisation",
-      () =>
-        (summary = () => good({ items: [item(`cap:${randomUUID()}`, false)] })),
-    ],
-    [
-      "an answer that leaves it out",
-      () => (summary = () => good({ items: [] })),
-    ],
-    [
       "an answer without the word",
       () => (summary = () => good({ items: [item(capability)] })),
     ],
@@ -256,27 +256,66 @@ describe.skipIf(!url)("a private thing that a Capability works with", () => {
         (registry = () =>
           good({ products: [{ key: "horaizon", baseUrl: null }] })),
     ],
-  ])("is handed over and never erased after %s", async (_why, goesWrong) => {
-    const note = await usedNote();
-    goesWrong();
-    expect((await erase()).failures).toEqual([]);
-    expect(calls[0]?.url).toBe(REGISTRY);
-    expect(await ownerOf(note)).toBe(successor);
-  });
+  ])(
+    "after %s nothing is decided: not done, neither erased nor handed over, no date",
+    async (_why, goesWrong) => {
+      const note = await usedNote();
+      const plain = await seedThing(client, org, { ownerUserId: leaver });
+      goesWrong();
+      const answer = await erase();
+      expect(answer.ok).toBe(false);
+      expect(answer.failures.join()).toContain(
+        "another product did not say who else can use",
+      );
+      expect(answer.failures.join()).toContain("nothing was erased");
+      expect(calls[0]?.url).toBe(REGISTRY);
+      for (const id of [note, plain]) {
+        expect(await ownerOf(id)).toBe(leaver);
+        expect(await nightOf(id)).toBeNull();
+      }
+    },
+  );
 
-  it("without the platform door nobody is asked, and it is handed over", async () => {
+  it.each<[string, () => void]>([
+    [
+      "speaks about a Capability of another organisation",
+      () =>
+        (summary = () => good({ items: [item(`cap:${randomUUID()}`, false)] })),
+    ],
+    ["leaves it out", () => (summary = () => good({ items: [] }))],
+  ])(
+    "waits for the nightly job when the answer %s, and is not handed over",
+    async (_how, says) => {
+      const note = await usedNote();
+      says();
+      const answer = await erase();
+      expect(answer.ok).toBe(false);
+      expect(answer.failures.join()).toContain(
+        "1 private thing of the person waits for the nightly job until",
+      );
+      expect(questions()).toHaveLength(1);
+      expect(await ownerOf(note)).toBe(leaver);
+      expect(await nightOf(note)).toBeInstanceOf(Date);
+    },
+  );
+
+  it("without the platform door nobody is asked, and it waits for the nightly job", async () => {
     vi.stubEnv("PLATFORM_API_URL", "");
     const note = await usedNote();
-    expect((await erase()).failures).toEqual([]);
+    expect((await erase()).ok).toBe(false);
     expect(calls).toEqual([]);
-    expect(await ownerOf(note)).toBe(successor);
+    expect(await ownerOf(note)).toBe(leaver);
+    expect(await nightOf(note)).toBeInstanceOf(Date);
   });
 
-  it("a thing of a product that is not named is not asked about, and keeps it", async () => {
+  it("a thing of a product that is not named here cannot be asked about, and nothing is decided", async () => {
     const note = await usedNote("thing:leadlab/lead/1");
-    expect((await erase()).failures).toEqual([]);
+    expect((await erase()).failures.join()).toContain(
+      "another product did not say who else can use",
+    );
     expect(calls).toEqual([]);
-    expect(await ownerOf(note)).toBe(successor);
+    expect(await ownerOf(note)).toBe(leaver);
+    expect(await nightOf(note)).toBeNull();
   });
 
   it("nobody is asked about a person whose things nothing works with", async () => {

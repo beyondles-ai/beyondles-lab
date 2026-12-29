@@ -21,7 +21,7 @@ import {
 
 import { seedThing, type ThingSeed } from "./actors";
 import { testDatabaseUrl } from "./database-url";
-import { dropOrg, seedOrg, type SeededOrg } from "./seed";
+import { dropOrg, seedOrg, seedUse, type SeededOrg } from "./seed";
 
 /**
  * What the deletion of a person says about the things it could not finish (Dev
@@ -154,14 +154,23 @@ describe.skipIf(!url)("a person is erased, and something has to wait", () => {
         ]),
       );
   /** These are his own outside accounts, and these hold data of outsiders. */
-  const say = (accounts: readonly string[], kept: readonly string[] = []) => {
+  const say = (
+    accounts: readonly string[],
+    outsiders: readonly string[] = [],
+  ) => {
     const about = facts((id) => ({
       personal: accounts.includes(id),
-      holdsOutsiderData: kept.includes(id),
+      holdsOutsiderData: outsiders.includes(id),
     }));
     types.note.offboardingFacts = about;
     types.note_section.offboardingFacts = about;
   };
+  /** A colleague's note works with it: that has to stay (contract 24z.39). */
+  const othersUse = async (type: "note" | "note_section", id: string) =>
+    seedUse(client, org, type, [id], {
+      type: "note",
+      id: await seedThing(client, org, { ownerUserId: colleague }),
+    });
   const sharedOnce = (id: string) =>
     client.query(`UPDATE notes SET "firstSharedAt" = now() WHERE id = $1`, [
       id,
@@ -296,7 +305,8 @@ describe.skipIf(!url)("a person is erased, and something has to wait", () => {
       const holder = await mine();
       // His own, so it is no part of the account itself: it goes to the successor one day.
       const part = await mine({ noteId: holder, inherits: true });
-      say([dated, holder], [part]);
+      say([dated, holder]);
+      await othersUse("note_section", part);
       const answer = await erase();
       expect(answer.ok).toBe(false);
       const due = (await stateOf(dated))?.due;
@@ -313,8 +323,29 @@ describe.skipIf(!url)("a person is erased, and something has to wait", () => {
         expect(said).not.toContain(secret);
     });
 
-    describe("with data of outsiders in a part that names nobody", () => {
-      /** The part is the account itself: it has no owner of its own. */
+    it("beside something that has to wait for the night, both get their dates in the same run", async () => {
+      const account = await thrownAway();
+      const unknown = await mine();
+      await client.query(
+        `UPDATE notes SET "privateHistory" = 'unknown' WHERE id = $1`,
+        [unknown],
+      );
+      say([account]);
+      const answer = await erase();
+      expect(answer.ok).toBe(false);
+      const said = answer.failures.join();
+      expect(said).toContain("1 private thing of the person waits");
+      expect(said).toContain("an outside account of the person waits as well");
+      for (const id of [account, unknown])
+        expect((await stateOf(id))?.due).toBeInstanceOf(Date);
+      await nightAfter(31);
+      for (const id of [account, unknown])
+        expect(await stateOf(id)).toBeUndefined();
+      expect((await erase()).failures).toEqual([]);
+    });
+
+    // Decided by the company owner on 29 Dec 2026 (contract 24z.39).
+    it("data of outsiders in a part that names nobody keeps nothing: the account goes at once, and also by night", async () => {
       const holding = async (seed: ThingSeed = {}) => {
         const account = await mine(seed);
         const part = await mine({
@@ -323,6 +354,30 @@ describe.skipIf(!url)("a person is erased, and something has to wait", () => {
           inherits: true,
         });
         say([account], [part]);
+        return [account, part];
+      };
+      const byNight = await holding({
+        deletedAt: new Date(Date.now() - 31 * DAY),
+        purgeAfter: new Date(Date.now() - DAY),
+      });
+      await nightAfter(0);
+      for (const id of byNight) expect(await stateOf(id)).toBeUndefined();
+      const atOnce = await holding();
+      expect((await erase()).failures).toEqual([]);
+      for (const id of atOnce) expect(await stateOf(id)).toBeUndefined();
+    });
+
+    describe("with a part that names nobody and that others work with", () => {
+      /** The part is the account itself: it has no owner of its own. */
+      const holding = async () => {
+        const account = await mine();
+        const part = await mine({
+          noteId: account,
+          ownerUserId: null,
+          inherits: true,
+        });
+        say([account]);
+        await othersUse("note_section", part);
         return { account, part };
       };
 
@@ -370,25 +425,6 @@ describe.skipIf(!url)("a person is erased, and something has to wait", () => {
             locked: null,
             due: null,
           });
-        },
-      );
-
-      /**
-       * Open in the shared package, not in this Lab: the nightly purge asks no
-       * facts (`mayPurge` in write.ts, the branch without a reason), so it takes
-       * such an account along once it has a date. `docs/ACCESS-LISTS.md`, "What
-       * is open". With the next shared copy this test passes: then take the
-       * `fails` away.
-       */
-      it.fails(
-        "the nightly job itself leaves it alone, whoever gave it the date",
-        async () => {
-          const { account } = await holding({
-            deletedAt: new Date(Date.now() - 31 * DAY),
-            purgeAfter: new Date(Date.now() - DAY),
-          });
-          await nightAfter(0);
-          expect(await stateOf(account)).toBeDefined();
         },
       );
     });
@@ -698,7 +734,7 @@ describe.skipIf(!url)("a person is erased, and something has to wait", () => {
       const kept = await mine();
       // Made from his note, and somebody else's.
       const made = await seedThing(client, org, { ownerUserId: colleague });
-      say([], [kept]);
+      await othersUse("note", kept);
       const { alsoMark } = followers.note!;
       followers.note = {
         ...followers.note!,

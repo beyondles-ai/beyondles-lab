@@ -833,6 +833,83 @@ describe.skipIf(!url)("the access routes", () => {
     ]);
   });
 
+  // Contract 24z.39 c. A 200 without it would tell the administrator that nothing of the kind is there.
+  it("a departure while that product does not answer: 503 at both doors, nothing is locked, and the same call goes on later", async () => {
+    // Nobody of the other tests: these notes stay behind.
+    const [leaver, stays] = [randomUUID(), randomUUID()];
+    world.people.set(leaver, { gone: true });
+    world.people.set(stays, {});
+    const capability = `cap:${randomUUID()}`;
+    const [used, own] = [
+      await note({ ownerUserId: leaver }),
+      await note({ ownerUserId: stays }),
+    ];
+    for (const id of [used, own])
+      await seedEntry(client, org, "note", id, capability, "see");
+    const horaizon = "https://horaizon.test";
+    world.also = (path) => {
+      if (path === "/api/registry/products")
+        return { products: [{ key: "horaizon", baseUrl: horaizon }] };
+      if (path === "/api/on-behalf/token")
+        return {
+          token: "obo",
+          expiresAt: new Date(Date.now() + 300_000).toISOString(),
+        };
+      return undefined;
+    };
+    let up = false;
+    vi.stubGlobal(
+      "fetch",
+      async (input: string | URL | Request, init: RequestInit = {}) => {
+        if (String(input) !== `${horaizon}/api/platform/access/things/summary`)
+          return world.fetch(String(input), init);
+        if (!up) throw new TypeError("fetch failed");
+        const item = { usedBy: capability, label: null, ownerName: null };
+        return Response.json({
+          success: true,
+          data: { items: [{ ...item, people: 1, othersCanUse: true }] },
+        });
+      },
+    );
+
+    const key = { "x-api-key": KEYS.reassign };
+    const inventory = () =>
+      step(
+        "POST",
+        "inventory",
+        {
+          caseId: randomUUID(),
+          organisationId: org.id,
+          userId: leaver,
+          adminUserId: admin,
+          ordinaryMember: true,
+        },
+        key,
+      );
+    const ownedShared = () =>
+      serve(
+        "POST",
+        "owned-shared",
+        { organisationId: org.id, userId: stays },
+        { ...key, "x-user-token": world.tokenOf(stays) },
+      );
+    for (const ask of [inventory, ownedShared]) {
+      const answer = await ask();
+      expect([answer.status, answer.code]).toEqual([503, "ACCESS_UNAVAILABLE"]);
+      expect(answer.text).not.toContain(used);
+      expect(answer.text).not.toContain(own);
+    }
+    expect(
+      await db.note.findUniqueOrThrow({ where: { id: used } }),
+    ).toMatchObject({ lockedAt: null, purgeAfter: null, ownerUserId: leaver });
+
+    up = true;
+    const listed = await inventory();
+    expect([listed.status, listed.text.includes(used)]).toEqual([200, true]);
+    const shared = await ownedShared();
+    expect([shared.status, shared.text.includes(own)]).toEqual([200, true]);
+  });
+
   it("the writes close as a request for access reaches the platform: the answer says that it stands, and nothing is written here", async () => {
     const id = await note({ entries: [[`user:${cem}`, "see"]] });
     world.also = (path) =>

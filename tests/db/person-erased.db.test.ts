@@ -22,14 +22,21 @@ import {
 
 import { actorOf, seedThing, type ThingSeed } from "./actors";
 import { testDatabaseUrl } from "./database-url";
-import { dropOrg, seedEntry, seedOrg, type SeededOrg } from "./seed";
+import {
+  dropOrg,
+  seedEntry,
+  seedOrg,
+  seedUse,
+  type SeededOrg,
+} from "./seed";
 
 /**
  * What nobody but the person ever saw goes with him, through the shared package
- * (contract 18.1, 24y.5, 24z.3), and what a job or the own service creates for a
- * person or for the place. On real rows, with the real rule. The two example
- * types get what a Lab may declare: a step outside, documents that are kept,
- * facts about outsiders.
+ * (contract 18.1, 24y.5, 24z.39), and what a job or the own service creates for a
+ * person or for the place. Only what others see or work with, and what the law
+ * keeps, goes to the successor. What nobody can prove private waits 30 days. On
+ * real rows, with the real rule. The two example types get what a Lab may
+ * declare: a step outside, documents that are kept, facts about outsiders.
  */
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/access/registry", async (original) => {
@@ -49,6 +56,7 @@ if (url) process.env.DATABASE_URL = url;
 const { db } = await import("@/lib/db");
 const { withAccessTx } = await import("@/lib/access/executor");
 const {
+  dateWhatWaits,
   eraseNeverShared,
   eraseOutsideFirst,
   handOver,
@@ -137,6 +145,37 @@ describe.skipIf(!url)("a person is erased", () => {
   const mine = (seed: ThingSeed = {}) =>
     seedThing(client, org, { ownerUserId: leaver, ...seed });
   const erase = () => deletePerson(org.id, leaver, successor, randomUUID());
+  /** A colleague's note works with them, so others use them although nobody stands on their lists. */
+  const othersUse = async (type: "note" | "note_section", ...ids: string[]) =>
+    seedUse(client, org, type, ids, {
+      type: "note",
+      id: await seedThing(client, org, { ownerUserId: colleague }),
+    });
+  /** Rows from before the lists: nobody can say whether they were shared then. */
+  const nobodyKnows = async (...ids: string[]) => {
+    for (const table of ["notes", "note_sections"])
+      await client.query(
+        `UPDATE ${table} SET "privateHistory" = 'unknown' WHERE id = ANY($1)`,
+        [ids],
+      );
+  };
+  /** When the nightly job may erase it. `null` = never, `undefined` = the row is gone. */
+  const nightOf = async (id: string): Promise<Date | null | undefined> =>
+    (
+      await client.query<{ night: Date | null }>(
+        `SELECT "purgeAfter" AS night FROM notes WHERE id = $1
+         UNION ALL SELECT "purgeAfter" FROM note_sections WHERE id = $1`,
+        [id],
+      )
+    ).rows[0]?.night;
+  /** The 30 days are over, and the nightly job was not there yet. */
+  const daysPass = async (...ids: string[]) => {
+    for (const table of ["notes", "note_sections"])
+      await client.query(
+        `UPDATE ${table} SET "purgeAfter" = now() - interval '1 minute' WHERE id = ANY($1) AND "purgeAfter" IS NOT NULL`,
+        [ids],
+      );
+  };
   /** As rows from before the lists may still name him. */
   const inCapitals = async (id: string) => {
     for (const table of ["notes", "note_sections"])
@@ -258,9 +297,7 @@ describe.skipIf(!url)("a person is erased", () => {
 
     it("the note first or its sections first: the same end", async () => {
       const [plain, kept] = [await mine(), await mine()];
-      types.note.offboardingFacts = facts((id) => ({
-        holdsOutsiderData: id === kept,
-      }));
+      await othersUse("note", kept);
       const gone = [plain, await mine({ noteId: plain, inherits: true })];
       const stay = [kept, await mine({ noteId: kept, inherits: true })];
       await withAccessTx(async (sql) => {
@@ -318,64 +355,189 @@ describe.skipIf(!url)("a person is erased", () => {
     );
   });
 
-  describe("what has to stay goes to the successor", () => {
-    it.each([
-      ["data of outsiders", { holdsOutsiderData: true }],
-      ["something planned", { hasScheduled: true }],
-    ])(
-      "%s: with the sections that follow the note, and with nothing else",
-      async (_name, about) => {
-        const [kept, plain] = [await mine(), await mine()];
-        types.note.offboardingFacts = facts((id) => (id === kept ? about : {}));
-        const follows = await mine({ noteId: kept, inherits: true });
-        const nobodys = await seedThing(client, org, { noteId: kept });
-        const secret = await mine({ noteId: kept });
-        const plainPart = await mine({ noteId: plain, inherits: true });
-        expect((await erase()).failures).toEqual([]);
-        expect(await ownerOf(kept)).toBe(successor);
-        expect(await ownerOf(follows)).toBe(successor);
-        // A part without an owner of its own belongs to whoever has the note.
-        expect(await ownerOf(nobodys)).toBeNull();
-        for (const id of [secret, plain, plainPart])
-          expect(await ownerOf(id)).toBeUndefined();
-        const { rows } = await client.query(
-          `SELECT "createdBy", "accessKeys" FROM notes WHERE id = $1`,
-          [kept],
-        );
-        expect(JSON.stringify(rows)).not.toContain(leaver);
-      },
-    );
+  // Decided by the company owner on 29 Dec 2026 (contract 24z.39).
+  it.each([
+    ["data of outsiders", { holdsOutsiderData: true }],
+    ["something planned", { hasScheduled: true }],
+  ])(
+    "%s in it, or in a part of it: private all the same, erased and never handed over",
+    async (_name, about) => {
+      const [itself, holder] = [await mine(), await mine()];
+      const part = await mine({ noteId: holder, inherits: true });
+      const nobodys = await seedThing(client, org, { noteId: holder });
+      const says = facts((id) =>
+        [itself, part, nobodys].includes(id) ? about : {},
+      );
+      types.note.offboardingFacts = says;
+      types.note_section.offboardingFacts = says;
+      expect((await erase()).failures).toEqual([]);
+      for (const id of [itself, holder, part, nobodys])
+        expect(await ownerOf(id)).toBeUndefined();
+    },
+  );
 
-    it("a section with data of outsiders keeps its note, and what follows the same note", async () => {
+  describe("what has to stay goes to the successor", () => {
+    it("others work with it: with the sections that follow the note, and with nothing else", async () => {
+      const [kept, plain] = [await mine(), await mine()];
+      await othersUse("note", kept);
+      const follows = await mine({ noteId: kept, inherits: true });
+      const nobodys = await seedThing(client, org, { noteId: kept });
+      const secret = await mine({ noteId: kept });
+      const plainPart = await mine({ noteId: plain, inherits: true });
+      expect((await erase()).failures).toEqual([]);
+      expect(await ownerOf(kept)).toBe(successor);
+      expect(await ownerOf(follows)).toBe(successor);
+      // A part without an owner of its own belongs to whoever has the note.
+      expect(await ownerOf(nobodys)).toBeNull();
+      for (const id of [secret, plain, plainPart])
+        expect(await ownerOf(id)).toBeUndefined();
+      const { rows } = await client.query(
+        `SELECT "createdBy", "accessKeys" FROM notes WHERE id = $1`,
+        [kept],
+      );
+      expect(JSON.stringify(rows)).not.toContain(leaver);
+    });
+
+    it("a section others work with keeps its note, and what follows the same note", async () => {
       const note = await mine();
       const kept = await mine({ noteId: note, inherits: true });
       const beside = await mine({ noteId: note, inherits: true });
-      types.note_section.offboardingFacts = facts((id) => ({
-        holdsOutsiderData: id === kept,
-      }));
+      await othersUse("note_section", kept);
       expect((await erase()).failures).toEqual([]);
       for (const id of [note, kept, beside])
         expect(await ownerOf(id)).toBe(successor);
     });
 
-    it("a document the law keeps, and one whose earlier sharing nobody knows", async () => {
-      const unknown = await mine();
-      await client.query(
-        `UPDATE notes SET "privateHistory" = 'unknown' WHERE id = $1`,
-        [unknown],
-      );
-      const known = await mine();
-      expect((await erase()).failures).toEqual([]);
-      expect(await ownerOf(unknown)).toBe(successor);
-      expect(await ownerOf(known)).toBeUndefined();
-
+    it("a document the law keeps", async () => {
       types.note.retention = "keep";
       const document = await mine();
       expect((await erase()).failures).toEqual([]);
       expect(await ownerOf(document)).toBe(successor);
     });
+  });
 
-    it("what a capability uses: the other product is asked before the transaction, and no answer keeps it", async () => {
+  describe("what nobody can prove private waits for the night", () => {
+    it("earlier sharing nobody knows: not done, it says how many and until when, and nothing else moves", async () => {
+      const [unknown, known] = [await mine(), await mine()];
+      const shared = await mine({ entries: [[`user:${colleague}`, "see"]] });
+      await nobodyKnows(unknown);
+      const answer = await erase();
+      expect(answer.ok).toBe(false);
+      // The date is committed, although the deletion is not done.
+      const night = await nightOf(unknown);
+      const days = (night!.getTime() - Date.now()) / DAY;
+      expect(days).toBeGreaterThan(29.9);
+      expect(days).toBeLessThanOrEqual(30);
+      expect(answer.failures.join()).toContain(
+        `1 private thing of the person waits for the nightly job until ${night!.toISOString().slice(0, 10)}`,
+      );
+      expect(answer.failures.join()).toContain("nothing was erased");
+      expect(JSON.stringify(answer)).not.toContain(unknown);
+      for (const id of [unknown, known, shared])
+        expect(await ownerOf(id)).toBe(leaver);
+      expect(await actionsOf(unknown)).toEqual(["access.trashed"]);
+      for (const id of [known, shared]) {
+        expect(await nightOf(id)).toBeNull();
+        expect(await actionsOf(id)).toEqual([]);
+      }
+
+      // Asked again within the 30 days, the date does not move.
+      expect((await erase()).ok).toBe(false);
+      expect(await nightOf(unknown)).toEqual(night);
+      expect(await actionsOf(unknown)).toEqual(["access.trashed"]);
+
+      // The days are over: the deletion itself comes to its end, also before the nightly job.
+      await daysPass(unknown);
+      expect((await erase()).failures).toEqual([]);
+      for (const id of [unknown, known])
+        expect(await ownerOf(id)).toBeUndefined();
+      expect(await ownerOf(shared)).toBe(successor);
+    });
+
+    it("the nightly job erases it, and the next deletion is done", async () => {
+      const [unknown, known] = [await mine(), await mine()];
+      await nobodyKnows(unknown);
+      expect((await erase()).ok).toBe(false);
+      await accessPurgeJob(new Date(Date.now() + 29 * DAY));
+      expect(await ownerOf(unknown)).toBe(leaver);
+      await accessPurgeJob(new Date(Date.now() + 31 * DAY));
+      expect(await ownerOf(unknown)).toBeUndefined();
+      expect(await ownerOf(known)).toBe(leaver);
+      expect((await erase()).failures).toEqual([]);
+      expect(await ownerOf(known)).toBeUndefined();
+    });
+
+    /**
+     * Contract 24z.39 f. The example notes plan nothing. A Lab whose things have a schedule, a reminder
+     * or a job ends them here, for the thing AND its parts: the hook is called for the locked thing only.
+     */
+    it("onHidden is called for a thing that waits, and reaches its parts, also one that names nobody", async () => {
+      const note = await mine();
+      const parts = [
+        await mine({ noteId: note, inherits: true }),
+        await seedThing(client, org, { noteId: note }),
+      ];
+      await client.query(
+        `UPDATE notes SET "privateHistory" = 'unknown' WHERE id = $1`,
+        [note],
+      );
+      const hidden: string[] = [];
+      const { hooks } = types.note;
+      types.note.hooks = {
+        ...hooks,
+        onHidden: async (sql, ref, by) => {
+          hidden.push(ref.id);
+          await hooks?.onHidden?.(sql, ref, by);
+        },
+      };
+      expect((await erase()).ok).toBe(false);
+      expect(hidden).toEqual([note]);
+      const { rows } = await client.query<{ id: string }>(
+        `SELECT object_id AS id FROM brain_marks WHERE organisation_id = $1`,
+        [org.id],
+      );
+      expect(rows.map(({ id }) => id)).toEqual(
+        expect.arrayContaining([note, ...parts]),
+      );
+      // Locked once, not again with every call.
+      expect((await erase()).ok).toBe(false);
+      expect(hidden).toEqual([note]);
+    });
+
+    it("a note others saw a part of, with an unknown history: what follows it waits, and the note is not handed over before", async () => {
+      const note = await mine();
+      const follows = await mine({ noteId: note, inherits: true });
+      await mine({ noteId: note, entries: [[`user:${colleague}`, "see"]] });
+      await nobodyKnows(note);
+      expect((await erase()).ok).toBe(false);
+      for (const id of [note, follows]) expect(await ownerOf(id)).toBe(leaver);
+      expect(await nightOf(note)).toBeNull();
+      expect(await nightOf(follows)).toBeInstanceOf(Date);
+      await daysPass(follows);
+      expect((await erase()).failures).toEqual([]);
+      expect(await ownerOf(note)).toBe(successor);
+      expect(await ownerOf(follows)).toBeUndefined();
+    });
+
+    it("attack: in the transaction of the deletion the date would be lost, so it stops there and hands nothing over", async () => {
+      const unknown = await mine();
+      await nobodyKnows(unknown);
+      const whose = { organisationId: org.id, userId: leaver };
+      await expect(
+        withAccessTx((sql) => eraseNeverShared(sql, { ...whose, type: "note" })),
+      ).rejects.toMatchObject({ name: "WaitsForTheNightError" });
+      expect(await nightOf(unknown)).toBeNull();
+      const waits = await dateWhatWaits(
+        whose,
+        ["note_section", "note"],
+        undefined,
+      );
+      expect([...waits]).toEqual([
+        [`note/${unknown}`, await nightOf(unknown)],
+      ]);
+    });
+
+    it("what a capability uses: the other product is asked before the transaction, and what it does not know waits", async () => {
       const cap = (id: string) => `cap:${id}`;
       const [alone, others, silent] = [
         randomUUID(),
@@ -404,28 +566,41 @@ describe.skipIf(!url)("a person is erased", () => {
           };
         },
       });
-      expect((await erase()).failures).toEqual([]);
+      expect((await erase()).ok).toBe(false);
       expect(asked).toEqual([{ product: "horaizon", soleUserId: leaver }]);
+      expect(await Promise.all(notes.map(ownerOf))).toEqual([
+        leaver,
+        leaver,
+        leaver,
+      ]);
+      // Only the one that product does not know has a date.
+      expect(await Promise.all(notes.map(nightOf))).toEqual([
+        null,
+        null,
+        expect.any(Date),
+      ]);
+      await daysPass(...notes);
+      expect((await erase()).failures).toEqual([]);
       expect(await Promise.all(notes.map(ownerOf))).toEqual([
         undefined,
         successor,
-        successor,
+        undefined,
       ]);
     });
 
-    it("without anybody to ask, what a capability uses is never erased on a guess", async () => {
+    it("without anybody to ask, what a capability uses is never erased on a guess, and not handed over either", async () => {
       const id = await mine();
       await seedEntry(client, org, "note", id, `cap:${randomUUID()}`, "see");
-      expect((await erase()).failures).toEqual([]);
-      expect(await ownerOf(id)).toBe(successor);
+      expect((await erase()).ok).toBe(false);
+      expect(await ownerOf(id)).toBe(leaver);
+      expect(await nightOf(id)).toBeInstanceOf(Date);
     });
   });
 
   it("attack: handing over alone never moves what could be erased, and the question leaves no trace", async () => {
-    const [note, kept] = [await mine(), await mine()];
-    types.note.offboardingFacts = facts((id) => ({
-      holdsOutsiderData: id === kept,
-    }));
+    const [note, kept, unknown] = [await mine(), await mine(), await mine()];
+    await othersUse("note", kept);
+    await nobodyKnows(unknown);
     const moved = await withAccessTx((sql) =>
       handOver(sql, {
         organisationId: org.id,
@@ -437,12 +612,14 @@ describe.skipIf(!url)("a person is erased", () => {
     );
     expect(moved).toBe(1);
     expect(await ownerOf(kept)).toBe(successor);
-    expect(await ownerOf(note)).toBe(leaver);
-    expect(await actionsOf(note)).toEqual([]);
-    expect(await db.note.findUnique({ where: { id: note } })).toMatchObject({
-      deletedAt: null,
-      accessVersion: 1,
-    });
+    for (const id of [note, unknown]) {
+      expect(await ownerOf(id)).toBe(leaver);
+      expect(await actionsOf(id)).toEqual([]);
+      expect(await db.note.findUnique({ where: { id } })).toMatchObject({
+        deletedAt: null,
+        accessVersion: 1,
+      });
+    }
   });
 
   it("every thing it finds is erased or has to stay, over random trees", async () => {
@@ -453,10 +630,7 @@ describe.skipIf(!url)("a person is erased", () => {
       return state % sides;
     };
     const pick = <T>(...from: T[]): T => from[dice(from.length)] as T;
-    const outsiders = new Set<string>();
-    const about = facts((id) => ({ holdsOutsiderData: outsiders.has(id) }));
-    types.note.offboardingFacts = about;
-    types.note_section.offboardingFacts = about;
+    const used = { note: new Set<string>(), note_section: new Set<string>() };
     const all: { id: string; type: "note" | "note_section" }[] = [];
     const seed = async (type: "note" | "note_section", noteId?: string) => {
       const holder = pick<ThingSeed>(
@@ -481,13 +655,8 @@ describe.skipIf(!url)("a person is erased", () => {
           ? { deletedAt: new Date(), purgeAfter: new Date(Date.now() + DAY) }
           : {}),
       });
-      if (dice(6) === 0) outsiders.add(id);
+      if (dice(4) === 0) used[type].add(id);
       if (holder.ownerUserId === leaver && dice(4) === 0) await inCapitals(id);
-      if (dice(8) === 0)
-        await client.query(
-          `UPDATE ${type}s SET "privateHistory" = 'unknown' WHERE id = $1`,
-          [id],
-        );
       all.push({ id, type });
       return id;
     };
@@ -496,6 +665,8 @@ describe.skipIf(!url)("a person is erased", () => {
       for (let part = dice(4); part > 0; part -= 1)
         await seed("note_section", note);
     }
+    for (const type of ["note", "note_section"] as const)
+      await othersUse(type, ...used[type]);
     const whose = { organisationId: org.id, userId: leaver };
     const sql = (
       await import("@/lib/platform-client/core/access-list")
@@ -519,7 +690,7 @@ describe.skipIf(!url)("a person is erased", () => {
       const owner = await ownerOf(id);
       if (owner === undefined) {
         gone += 1;
-        expect(outsiders.has(id), id).toBe(false);
+        expect(used.note.has(id) || used.note_section.has(id), id).toBe(false);
       } else {
         kept += 1;
         expect(owner, id).toBe(successor);
@@ -539,41 +710,12 @@ describe.skipIf(!url)("a person is erased", () => {
   describe("a container that stays, and what follows its list", () => {
     const reasons: [string, (note: string) => Promise<void>][] = [
       [
-        "data of outsiders",
-        async (note) => {
-          types.note.offboardingFacts = facts((id) => ({
-            holdsOutsiderData: id === note,
-          }));
-        },
-      ],
-      [
-        "something planned",
-        async (note) => {
-          types.note.offboardingFacts = facts((id) => ({
-            hasScheduled: id === note,
-          }));
-        },
-      ],
-      [
         "the law",
         async () => {
           types.note.retention = "keep";
         },
       ],
-      [
-        "a capability that others may use",
-        (note) =>
-          seedEntry(client, org, "note", note, `cap:${randomUUID()}`, "see"),
-      ],
-      [
-        "a history nobody knows",
-        async (note) => {
-          await client.query(
-            `UPDATE notes SET "privateHistory" = 'unknown' WHERE id = $1`,
-            [note],
-          );
-        },
-      ],
+      ["something others work with", (note) => othersUse("note", note)],
     ];
     it.each(reasons)(
       "%s: the text stays in the note, also when another section in it was shared or is somebody else's",
@@ -622,9 +764,7 @@ describe.skipIf(!url)("a person is erased", () => {
         const ran = withOutside
           ? outside(types.note_section, () => "done")
           : null;
-        types.note.offboardingFacts = facts(() => ({
-          holdsOutsiderData: true,
-        }));
+        await othersUse("note", note);
         types.note_section.offboardingFacts = facts((id) => ({
           personal: id === account,
         }));
@@ -639,7 +779,7 @@ describe.skipIf(!url)("a person is erased", () => {
     it("attack: a Lab that hands over the note first is stopped while his account is still in it", async () => {
       const note = await mine();
       const account = await mine({ noteId: note, inherits: true });
-      types.note.offboardingFacts = facts(() => ({ holdsOutsiderData: true }));
+      await othersUse("note", note);
       types.note_section.offboardingFacts = facts(() => ({ personal: true }));
       await expect(
         withAccessTx((sql) =>
@@ -707,30 +847,28 @@ describe.skipIf(!url)("a person is erased", () => {
     };
 
     it("what has to stay is open for the successor and survives the night", async () => {
-      const [plain, unknown, outsiders, planned] = [
+      const [plain, used, outsiders, planned] = [
         await mine(),
         await mine(),
         await mine(),
         await mine(),
       ];
-      const part = await mine({ noteId: outsiders, inherits: true });
-      await client.query(
-        `UPDATE notes SET "privateHistory" = 'unknown' WHERE id = $1`,
-        [unknown],
-      );
-      await leave();
-      for (const id of [plain, unknown, outsiders, planned, part])
-        expect((await marksOf(id)).lockedAt).not.toBeNull();
-      // Both came up after the lock.
+      const part = await mine({ noteId: used, inherits: true });
       types.note.offboardingFacts = facts((id) => ({
         holdsOutsiderData: id === outsiders,
         hasScheduled: id === planned,
       }));
+      await leave();
+      for (const id of [plain, used, outsiders, planned, part])
+        expect((await marksOf(id)).lockedAt).not.toBeNull();
+      // It came up after the lock.
+      await othersUse("note", used);
       expect((await erase()).failures).toEqual([]);
       const { counts } = await accessPurgeJob(new Date(Date.now() + 31 * DAY));
       expect(counts).toEqual({ purged: 0, skipped: 0, waiting: 0 });
-      expect(await ownerOf(plain)).toBeUndefined();
-      for (const id of [unknown, outsiders, planned, part]) {
+      for (const id of [plain, outsiders, planned])
+        expect(await ownerOf(id)).toBeUndefined();
+      for (const id of [used, part]) {
         expect(await ownerOf(id)).toBe(successor);
         expect(await marksOf(id)).toEqual({
           lockedAt: null,
@@ -749,6 +887,20 @@ describe.skipIf(!url)("a person is erased", () => {
       expect(rows).toEqual([]);
     });
 
+    it("what nobody can prove private keeps the date of the lock, and the night erases it", async () => {
+      const unknown = await mine();
+      await nobodyKnows(unknown);
+      await leave();
+      const before = await marksOf(unknown);
+      expect(before.purgeAfter).toBeInstanceOf(Date);
+      expect((await erase()).ok).toBe(false);
+      expect(await marksOf(unknown)).toEqual(before);
+      expect(await ownerOf(unknown)).toBe(leaver);
+      await accessPurgeJob(new Date(Date.now() + 31 * DAY));
+      expect(await ownerOf(unknown)).toBeUndefined();
+      expect((await erase()).failures).toEqual([]);
+    });
+
     it("a date he set himself in his trash stays", async () => {
       const [deletedAt, purgeAfter, lockedAt] = [
         new Date(Date.now() - DAY),
@@ -756,7 +908,7 @@ describe.skipIf(!url)("a person is erased", () => {
         new Date(),
       ];
       const id = await mine({ deletedAt, purgeAfter, lockedAt });
-      types.note.offboardingFacts = facts(() => ({ holdsOutsiderData: true }));
+      await othersUse("note", id);
       expect((await erase()).failures).toEqual([]);
       expect(await ownerOf(id)).toBe(successor);
       expect(await marksOf(id)).toEqual({
@@ -808,9 +960,7 @@ describe.skipIf(!url)("a person is erased", () => {
       const ids = await many(230);
       const kept = ids.slice(0, 40);
       const parts = await many(30, "note_section", kept[0]);
-      types.note.offboardingFacts = facts((id) => ({
-        holdsOutsiderData: kept.some((one) => one === id),
-      }));
+      await othersUse("note", ...kept);
       const shared = await mine({ entries: [[`user:${colleague}`, "see"]] });
       vi.spyOn(PERSON_EXECUTORS, LAST_LINE).mockRejectedValueOnce(
         new Error("the last line fails"),
@@ -855,6 +1005,7 @@ describe.skipIf(!url)("a person is erased", () => {
       expect(await run()).toEqual({
         settled: [{ type: "note", erased: 25, handedOver: 0 }],
         open: "NOT_ASKED",
+        waits: new Map(),
       });
       expect(await ownerOf(shared)).toBe(leaver);
       for (const erased of [25, 10])
@@ -862,9 +1013,36 @@ describe.skipIf(!url)("a person is erased", () => {
       expect(await run()).toEqual({
         settled: [{ type: "note", erased: 0, handedOver: 1 }],
         open: null,
+        waits: new Map(),
       });
       expect(await left()).toBe(0);
     });
+
+    it.each([false, true])(
+      "some have to wait for the night (with a step outside: %s): the others go, nothing is handed over, and the end comes after it",
+      async (withOutside) => {
+        const [plain, unknown] = [await many(201), await many(30)];
+        await nobodyKnows(...unknown);
+        const shared = await mine({ entries: [[`user:${colleague}`, "see"]] });
+        const ran = withOutside ? outside(types.note, () => "done") : [];
+        const answer = await erase();
+        expect(answer.ok).toBe(false);
+        expect(answer.failures.join()).toContain(
+          "30 private things of the person wait for the nightly job until",
+        );
+        expect(answer.failures.join()).not.toContain("nothing was erased");
+        for (const id of plain) expect(await ownerOf(id)).toBeUndefined();
+        for (const id of [...unknown, shared])
+          expect(await ownerOf(id)).toBe(leaver);
+        expect(await nightOf(unknown[0]!)).toBeInstanceOf(Date);
+        for (const id of unknown) expect(ran).not.toContain(id);
+        await daysPass(...unknown);
+        expect((await erase()).failures).toEqual([]);
+        for (const id of unknown) expect(await ownerOf(id)).toBeUndefined();
+        expect(await ownerOf(shared)).toBe(successor);
+      },
+      60_000,
+    );
 
     const step = () =>
       settleInBatches({
@@ -878,17 +1056,18 @@ describe.skipIf(!url)("a person is erased", () => {
 
     it("only things that have to stay, and no time: every run hands some over", async () => {
       const ids = await many(60);
-      await client.query(
-        `UPDATE notes SET "privateHistory" = 'unknown' WHERE id = ANY($1)`,
-        [ids],
-      );
+      await othersUse("note", ...ids);
       for (const rest of [35, 10, 0]) {
         expect((await step()).settled).toEqual([
           { type: "note", erased: 0, handedOver: rest === 0 ? 10 : 25 },
         ]);
         expect(await left()).toBe(rest);
       }
-      expect(await step()).toEqual({ settled: [], open: null });
+      expect(await step()).toEqual({
+        settled: [],
+        open: null,
+        waits: new Map(),
+      });
       for (const id of ids) expect(await ownerOf(id)).toBe(successor);
     });
 
@@ -897,9 +1076,7 @@ describe.skipIf(!url)("a person is erased", () => {
       const parts = await many(60, "note_section", note);
       const accounts = await many(5, "note_section", note);
       const secret = await mine({ noteId: note });
-      types.note.offboardingFacts = facts((id) => ({
-        holdsOutsiderData: id === note,
-      }));
+      await othersUse("note", note);
       types.note_section.offboardingFacts = facts((id) => ({
         personal: accounts.some((one) => one === id),
       }));
@@ -946,7 +1123,7 @@ describe.skipIf(!url)("a person is erased", () => {
     it("with a step outside, only things that have to stay, and too little time: every run hands some over", async () => {
       const ids = await many(60);
       const ran = outside(types.note, () => "done");
-      types.note.offboardingFacts = facts(() => ({ hasScheduled: true }));
+      await othersUse("note", ...ids);
       for (let before = 60, runs = 0; before > 0; runs += 1) {
         expect(runs).toBeLessThan(60);
         await outsideFirst(30);
@@ -966,9 +1143,7 @@ describe.skipIf(!url)("a person is erased", () => {
       const ran = outside(types.note_section, (id) =>
         up || id !== accounts[0] ? "done" : { later: "PROVIDER_DOWN" },
       );
-      types.note.offboardingFacts = facts((id) => ({
-        holdsOutsiderData: id === note,
-      }));
+      await othersUse("note", note);
       types.note_section.offboardingFacts = facts((id) => ({
         personal: accounts.some((one) => one === id),
       }));
@@ -989,9 +1164,9 @@ describe.skipIf(!url)("a person is erased", () => {
     }, 60_000);
 
     it("the whole deletion with a step outside: a line says what was handed over", async () => {
-      await many(201);
+      const ids = await many(201);
       outside(types.note, () => "done");
-      types.note.offboardingFacts = facts(() => ({ hasScheduled: true }));
+      await othersUse("note", ...ids);
       const answer = await erase();
       expect(answer.failures).toEqual([]);
       expect(answer.items).toContainEqual(
@@ -1022,7 +1197,7 @@ describe.skipIf(!url)("a person is erased", () => {
     it("his own account of a kept type in a kept note: it is erased, the note goes to the successor, and no run is stopped by it", async () => {
       const note = await mine();
       const account = await mine({ noteId: note, inherits: true });
-      types.note.offboardingFacts = facts(() => ({ holdsOutsiderData: true }));
+      await othersUse("note", note);
       types.note_section.offboardingFacts = facts(() => ({ personal: true }));
       types.note_section.retention = "keep";
       const { open } = await settleInBatches({
@@ -1050,7 +1225,7 @@ describe.skipIf(!url)("a person is erased", () => {
           until: Date.now() + 60_000,
           log: () => undefined,
         }),
-      ).toEqual({ settled: [], open: "PAUSED" });
+      ).toEqual({ settled: [], open: "PAUSED", waits: new Map() });
       expect(await left()).toBe(201);
       await openWrites(org.id);
     });
@@ -1059,11 +1234,7 @@ describe.skipIf(!url)("a person is erased", () => {
   describe("attack: his own outside account that nobody else can use today", () => {
     const setUp = async (shape: string) => {
       const ofPerson = new Set<string>();
-      const about = facts((id) => ({
-        personal: ofPerson.has(id),
-        holdsOutsiderData: id === part,
-      }));
-      let part: string | null = null;
+      const about = facts((id) => ({ personal: ofPerson.has(id) }));
       types.note.offboardingFacts = about;
       types.note_section.offboardingFacts = about;
       const note = await mine();
@@ -1080,15 +1251,18 @@ describe.skipIf(!url)("a person is erased", () => {
           [note],
         );
       }
-      if (shape === "with a part that holds data of outsiders")
-        part = await seedThing(client, org, { noteId: note });
+      if (shape === "with a part others work with")
+        await othersUse(
+          "note_section",
+          await seedThing(client, org, { noteId: note }),
+        );
       if (shape === "shared by the old column")
         await client.query(
           `UPDATE notes SET visibility = 'ORGANISATION' WHERE id = $1`,
           [note],
         );
       ofPerson.add(account);
-      return { account, note, part };
+      return { account, note };
     };
     const lock = async (id: string) => {
       for (const table of ["notes", "note_sections"])
@@ -1118,7 +1292,7 @@ describe.skipIf(!url)("a person is erased", () => {
     // The package refuses to erase these. Until it does not, "not done" is the only right answer.
     const REFUSED = [
       ["shared once", "PRIVATE_ACCOUNT_WAS_SHARED"],
-      ["with a part that holds data of outsiders", "PRIVATE_ACCOUNT_MUST_KEEP"],
+      ["with a part others work with", "PRIVATE_ACCOUNT_MUST_KEEP"],
     ] as const;
     /** No hand-over takes these, whatever the deletion does with them. */
     const NEVER_HANDED_OVER = [
@@ -1278,12 +1452,10 @@ describe.skipIf(!url)("a person is erased", () => {
     const accountInside = async (shape: string) => {
       const note = await mine();
       const account = await mine({ noteId: note, inherits: true });
-      const about = facts((id) => ({
-        personal: id === account,
-        holdsOutsiderData: id === note && shape === "holds data of outsiders",
-      }));
+      const about = facts((id) => ({ personal: id === account }));
       types.note.offboardingFacts = about;
       types.note_section.offboardingFacts = about;
+      if (shape === "others work with") await othersUse("note", note);
       if (shape === "was shared once")
         await client.query(
           `UPDATE notes SET "firstSharedAt" = now() WHERE id = $1`,
@@ -1291,7 +1463,7 @@ describe.skipIf(!url)("a person is erased", () => {
         );
       return { note, account };
     };
-    const HANDED_ON = ["was shared once", "holds data of outsiders"] as const;
+    const HANDED_ON = ["was shared once", "others work with"] as const;
 
     it.each(
       HANDED_ON.flatMap((shape) =>
@@ -1390,12 +1562,10 @@ describe.skipIf(!url)("a person is erased", () => {
     it("a kept part he owns himself does not take the account along", async () => {
       const account = await mine();
       const part = await mine({ noteId: account, inherits: true });
-      const about = facts((id) => ({
-        personal: id === account,
-        holdsOutsiderData: id === part,
-      }));
+      const about = facts((id) => ({ personal: id === account }));
       types.note.offboardingFacts = about;
       types.note_section.offboardingFacts = about;
+      await othersUse("note_section", part);
       expect((await erase()).ok).toBe(false);
       await filler(201);
       expect((await erase()).ok).toBe(false);
@@ -1541,9 +1711,7 @@ describe.skipIf(!url)("a person is erased", () => {
       const follows = await mine({ noteId: kept, inherits: true });
       const gone = await mine({ noteId: plain, inherits: true });
       const ran = outside(types.note_section, () => "done");
-      types.note.offboardingFacts = facts((id) => ({
-        holdsOutsiderData: id === kept,
-      }));
+      await othersUse("note", kept);
       const answer = await erase();
       expect(answer.failures).toEqual([]);
       expect(ran).toEqual([gone]);

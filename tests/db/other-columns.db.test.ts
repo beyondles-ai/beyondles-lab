@@ -23,7 +23,13 @@ import {
 
 import { seedThing } from "./actors";
 import { testDatabaseUrl } from "./database-url";
-import { dropOrg, seedEntry, seedOrg, type SeededOrg } from "./seed";
+import {
+  dropOrg,
+  seedEntry,
+  seedOrg,
+  seedUse,
+  type SeededOrg,
+} from "./seed";
 
 /**
  * A Lab may call the columns of a type as it likes (Dev #453): the hand-over and
@@ -37,7 +43,6 @@ import { dropOrg, seedEntry, seedOrg, type SeededOrg } from "./seed";
  */
 const h = vi.hoisted(() => ({
   about: (() => ({})) as (id: string) => {
-    holdsOutsiderData?: boolean;
     personal?: boolean;
   },
   file: {
@@ -244,6 +249,12 @@ describe.skipIf(!url)("types whose columns have names of their own", () => {
         ...over,
       }),
     );
+  /** A colleague's file works with it: that has to stay (contract 24z.39). */
+  const othersUse = async (type: AccessType, id: string) =>
+    seedUse(client, org, type, [id], {
+      type: FILE,
+      id: await seed({ owner: colleague }),
+    });
   const shared = (): Pick<Seed, "entries"> => ({
     entries: [[`user:${colleague}`, "see"]],
   });
@@ -378,7 +389,7 @@ describe.skipIf(!url)("types whose columns have names of their own", () => {
 
     it("a locked file that has to stay is opened and goes to the successor", async () => {
       const id = await seed({ locked: true });
-      h.about = () => ({ holdsOutsiderData: true });
+      await othersUse(FILE, id);
       expect((await erase()).failures).toEqual([]);
       expect(await rowOf(id)).toMatchObject({
         owner: successor,
@@ -426,7 +437,7 @@ describe.skipIf(!url)("types whose columns have names of their own", () => {
         const file = await seed();
         const follows = await seed({ file, follows: true });
         const own = await seed({ file });
-        h.about = (id) => ({ holdsOutsiderData: id === file });
+        await othersUse(FILE, file);
         await client.query(
           `INSERT INTO fixture_files (file_key, suite_organisation_id, managed_by, list_keys)
            SELECT gen_random_uuid()::text, $1, $2, ARRAY['user:' || $2 || '=own'] FROM generate_series(1, $3::int)`,
@@ -454,7 +465,7 @@ describe.skipIf(!url)("types whose columns have names of their own", () => {
       const foreign = await seed({
         file: await seed({ owner: colleague, organisationId: other.id }),
       });
-      h.about = (id) => ({ holdsOutsiderData: id === stays });
+      await othersUse(PAGE, stays);
       expect((await erase()).failures).toEqual([]);
       expect(ran).toEqual([goes]);
       expect(await rowOf(goes)).toBeUndefined();
