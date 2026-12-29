@@ -268,7 +268,10 @@ swallowed. `due` is the job's own count, taken before the run.
    share in a neighbour product asks no owner of this Lab. A departure asked in
    the meantime gets the pause answer, is asked again and is never counted as
    done. From this row on a departure is a case with `/api/platform/offboarding`
-   and never the old hand-over call.
+   and never the old hand-over call. Before it, a departure still calls
+   `POST /api/platform/reassign-owner`, which hands over everything of the person,
+   private things too (contract 18.2): "a private thing is never handed over"
+   (owner's decision of 29 Dec 2026) holds only once the lists decide.
    A Lab whose things lie in slots of agents keeps a copy of the first slot
    files of Beyondles HorAIzon (contract 24z.38 e). After the restart and before
    `open-writes`, `run slot-circles` and `run compare-slots <this Lab's key>
@@ -403,15 +406,30 @@ is the one other reason: a type with `retention: "keep"` goes to the successor.
 Data of outsiders and something planned hand nothing over.
 
 - **What nobody can prove private waits.** Its history is not known, or nobody can
-  say who else can use what works with it. It is locked with a date in 30 days, and
-  the deletion answers "failed": how many wait and until which day. Nothing is
+  say who else can use what works with it. It goes into the trash with a date in 30
+  days, and nobody's name stands on that (`deletedBy` is empty). The deletion answers
+  "failed": how many wait and until which day. With up to 200 things nothing is
   handed over in the meantime. After that day the nightly job or the next deletion
   erases them. The date must be committed, so `dateWhatWaits` runs before the
   transaction of the deletion, which opens only when nothing waits. Inside it
   `eraseNeverShared` throws `WaitsForTheNightError` for one that came up since.
+- **The order of a deletion:** ask the other products, give the dates, let The Brain
+  forget, erase what lies outside, then the transaction. A failure in The Brain
+  never keeps the 30 days from starting.
+- **A date given in doubt is taken back** when it turns out that others use the
+  thing: the shared package clears it on the hand-over, when a departure hands the
+  thing over, and when the person comes back, and calls `onShown`. A date the person
+  set himself, in his own trash, stays. He can also take a waiting thing out of the
+  trash himself. Never clear such a date in the Lab.
+- **A question runs no hook.** To know what would happen, the template asks the
+  package to erase, in a savepoint that is taken back. What a hook did outside of
+  the database would not be taken back, so it asks with `forQuestions(registry)`,
+  which calls no `onPurge`, no `onHidden` and no `begin`. `onPurge` runs once, and
+  only for what is really erased. Whoever asks such a question himself does the
+  same. A hook touches the database alone, all else belongs into `outsideErase`.
 - **`onHidden` ends what is planned.** A schedule keeps nothing any more, so a
-  thing that waits is locked while its reminder, job or channel is still there.
-  The hook is called for the locked thing and not for its parts: end what the
+  thing that waits is in the trash while its reminder, job or channel is still there.
+  The hook is called for that thing and not for its parts: end what the
   parts have planned as well, also of a part that names nobody. The example notes
   plan nothing; that the hook is called is held by
   `tests/db/person-erased.db.test.ts`. A Lab that plans something adds a test
@@ -426,9 +444,14 @@ Data of outsiders and something planned hand nothing over.
   lets the thing go with the person at once, a plain `true` for one hands it over.
   A Capability that product does not know, or no platform door, is doubt: the thing
   waits 30 days. No usable answer decides nothing: the deletion is not done, and
-  the next one asks again. `askSoleUses` says all of that in one list. Hand it on
-  as it came, `unknown:cap:…` and `undefined` included: a filter, or `?? []`,
-  turns "nobody knows" into "others use it", and a private thing is handed over.
+  the next one asks again. The answer names the products that were silent.
+  `askSoleUses` says all of that in one list: `cap:…` only he can use it,
+  `others:cap:…` others can, `unknown:cap:…` the product does not know it. Only
+  `others:` proves that a thing is shared. What is not in the list was not asked
+  about, and that is doubt, so never read "not in the list" as "others use it".
+  Hand the list on as it came, `undefined` included. Ask about a thing together
+  with everything it is judged with: `askWhoUsesThem` also asks about the container
+  a part takes its list from (`containersOf`), with everything in that.
   There is no setting of its own, the address comes from the platform's registry
   and the token from the platform door (`tests/unit/access-products.test.ts`,
   `tests/db/person-erased-products.db.test.ts`). A departure asks the same way:
@@ -440,14 +463,19 @@ Data of outsiders and something planned hand nothing over.
   prove itself. A Lab whose things no Capability can use leaves `products` out in both
   places and does not copy `products.ts`; what is used all the same then waits 30
   days and is erased. A product that can work with a thing of the Lab and is not in
-  `USING_PRODUCTS` can never be asked: the deletion of that person is never done.
+  `USING_PRODUCTS` can never be asked: the deletion of that person is never done,
+  and the answer names the product and says that somebody has to add it. Which ones
+  can be asked stands in `askableProducts` (`src/server/access/sources.ts`); a Lab
+  without `products` writes `export const askableProducts: readonly string[] = [];`.
 - **Company keys the person made** are revoked before his id is cleared from
   them, also those of an administrator, which a departure leaves running
   (`tests/db/company-key-maker.db.test.ts`). A scheduled job that used one needs
   a new key.
-- **What The Brain holds** of what nobody else ever saw is forgotten before the
-  rows go, by address and by the starts of `prefixesOf`
-  (`tests/db/person-erased-night.db.test.ts`).
+- **What The Brain holds** of what goes now is forgotten before the rows go, by
+  address and by the starts of `prefixesOf`
+  (`tests/db/person-erased-night.db.test.ts`). `dateWhatWaits` says what that is
+  (`going`). What the successor gets keeps its entries until it has moved, and what
+  waits is forgotten through the mark of its `onHidden`.
 - **What has to stay, stays whole:** the sections that follow a note go with it to the
   successor. A lock that an offboarding set before is opened, or he would never
   see it and the night would erase it.
@@ -481,14 +509,20 @@ Data of outsiders and something planned hand nothing over.
   handed over in small transactions first, for about a minute together with the
   outside steps. What has to stay goes to the successor in the same step in which
   it is found, so every run comes further. What is left is "failed, ask again",
-  and the next run goes on from there. What has to wait gets its date in these
-  steps, the other private things go, and nothing shared is handed over before the
-  night was there.
+  and the next run goes on from there. Something that has to wait does not stop the
+  others: the private things that can go are erased, and what others are proven to
+  work with, or the law keeps, goes to the successor in the same run. Only what
+  others saw waits with it, and is handed over after the night.
+- **A refusal says why.** When the package refuses for a reason no retry changes
+  (`FACTS_MISSING`, `RETENTION_MISSING`), the answer names the type and the code
+  (`RefusedError`).
 - `src/server/services/platform-delete-member.ts` belongs to the Lab. Take
-  `askWhoUsesThem` with the `catch` around its call, `hasVeryMany`,
-  `eraseWhatLiesOutside`, `settleManyFirst`, `theyWait`, `waitingFor`,
-  `datesFirst` with both its calls, and the branch for `WaitsForTheNightError`
-  over from the template, and hand `soleUses` to `eraseNeverShared` and `handOver`.
+  `askWhoUsesThem` with the `catch` around its call, `whoIsSilent`, `hasVeryMany`,
+  `erasePersonalFiles` with `going`, `eraseWhatLiesOutside`, `settleManyFirst`,
+  `theyWait`, `andWhatWaits`, `waitingFor`, `takenBack`, `datesFirst` with both its
+  calls, and the branch for `WaitsForTheNightError` over from the template, in the
+  order they stand there, and hand `soleUses` to `eraseNeverShared`, `handOver` and
+  `eraseByNight`. `holdsWhatStays` asks with `forQuestions`.
   Without the call of `dateWhatWaits` a person with one thing in doubt can never
   be deleted: the transaction stops at it every time, and no date is ever set.
   Without the call before the transaction a type with `outsideErase` is refused with
@@ -826,10 +860,11 @@ names, and every frame file (`node scripts/support/frame-manifest.mjs --list
    `prefixesToForget`.
 6. `src/server/services/platform-delete-member.ts`: compare with the template's.
    It revokes the company keys of the person (`revokeCompanyKeysMadeBy`, before
-   the maker is cleared), asks `askWhoUsesThem` before the transaction and hands
-   `soleUses` to `eraseNeverShared` and `handOver`, gives what nobody can prove
-   private its date before the transaction (`dateWhatWaits`), gives a private
-   account that stays its night, and forgets the starts of addresses.
+   the maker is cleared), asks `askWhoUsesThem` first and hands `soleUses` to
+   `eraseNeverShared`, `handOver` and `eraseByNight`, gives what nobody can prove
+   private its date (`dateWhatWaits`) before The Brain is asked to forget, lets it
+   forget only what goes, starts of addresses included, and gives a private
+   account that stays its night.
 7. Keys: the action and the service of the key screen pass and store the maker
    (`madeBy`, `createdByUserId`, lower case, from the session). Own code that
    reads `kind === "worker"` also asks `beyondlesKeyId === null`. A Lab that
@@ -841,8 +876,9 @@ names, and every frame file (`node scripts/support/frame-manifest.mjs --list
    `AccessUnavailableError`, every other refusal is `null`).
 9. Products: copy `src/server/access/products.ts` and
    `tests/unit/access-products.test.ts`; in `sources.ts` import
-   `accessProducts` and make `get products() { return accessProducts(); },` the
-   first member of `pendingSources`. A test that assigns or deletes
+   `accessProducts` and `USING_PRODUCTS`, make
+   `get products() { return accessProducts(); },` the first member of
+   `pendingSources`, and export `askableProducts`. A test that assigns or deletes
    `pendingSources.products` uses `Object.defineProperty`
    (`tests/db/person-erased.db.test.ts`). Take
    `tests/db/person-erased-products.db.test.ts` and point it at a type of the
