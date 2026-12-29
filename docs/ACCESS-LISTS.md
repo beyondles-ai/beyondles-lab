@@ -523,8 +523,8 @@ Data of outsiders and something planned hand nothing over.
   Brain (`forgetFirst`) and is erased before the next one begins. When The Brain
   fails, nothing more is erased, and the rest of the minute gives dates
   (`dateWhatWaits` with `until`). What has to stay goes to the successor in the
-  same step in which it is found, so every run comes further. What is left is "failed, ask again",
-  and the next run goes on from there. Something that has to wait does not stop the
+  same step in which it is found, so every run comes further. What is left is
+  "failed, ask again", and the next run goes on from there. Something that has to wait does not stop the
   others: the private things that can go are erased, and what others are proven to
   work with, or the law keeps, goes to the successor in the same run. Only what
   others saw waits with it, and is handed over after the night.
@@ -536,8 +536,8 @@ Data of outsiders and something planned hand nothing over.
   `erasePersonalFiles` with `going`, `eraseWhatLiesOutside`, `settleManyFirst`,
   `theyWait`, `andWhatWaits`, `addedUp`, `forgetFirst`, `waitingFor`, `takenBack`,
   `datesFirst` with its three calls, and the branch for `WaitsForTheNightError`
-  over from the template, in the order they stand there, and hand `soleUses` to `eraseNeverShared`, `handOver` and
-  `eraseByNight`. `holdsWhatStays` asks with `forQuestions`.
+  over from the template, in the order they stand there, and hand `soleUses` to
+  `eraseNeverShared`, `handOver` and `eraseByNight`. `hasVeryMany` is asked first. `holdsWhatStays` asks with `forQuestions`.
   Without the call of `dateWhatWaits` a person with one thing in doubt can never
   be deleted: the transaction stops at it every time, and no date is ever set.
   Without the call before the transaction a type with `outsideErase` is refused with
