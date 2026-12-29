@@ -2004,14 +2004,20 @@ export interface PurgeDueResult {
   skipped: Array<{
     ref: ThingRef;
     code: "MUST_KEEP" | "CONTAINS_OTHER_OWNERS";
-    /** Of a person who left, and others need it: it waits for a new owner. Missing = kept by law. */
-    why?: "used_by_others" | "shared";
   }>;
+  /**
+   * Of a person who left, and it must stay: unlocked, without a date, and managed by the admins of the
+   * product (what takes its list from something with a new owner: by that owner). Nothing is left to do.
+   * Missing = none.
+   */
+  handedOn?: Array<{ ref: ThingRef; why: "used_by_others" | "shared" | "contains_others" | "kept_by_law" }>;
   /**
    * Addition: due, but what lies outside is not erased yet, or another product did not say who else uses
    * the thing. Asked again the next night. Missing = none.
    */
   later?: number;
+  /** The keys of the products that did not answer. Only with `later`, and only when it waits for one. */
+  waitsFor?: string[];
 }
 export interface OwnedSharedAnswer {
   items: Array<{ ref: Ref; title: string | null; people: number; morePeople?: true; version: number }>;

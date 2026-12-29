@@ -46,8 +46,18 @@ import {
   type ThingRef,
   type WriteAccessResult,
 } from "./types";
-import { NightQuestion, Users, namesOf, provesOthers, type OthersCanUse } from "./using";
-import { NOT_ANSWERED, consentSave, datedType, eraseByNight, giveBack, lockLonger, recordConsentChanges, writeAccess } from "./write";
+import { NightQuestion, Users, namesOf, provesOthers, type OtherProducts, type OthersCanUse } from "./using";
+import {
+  NOT_ANSWERED,
+  consentSave,
+  datedType,
+  eraseByNight,
+  giveBack,
+  handOnAtNight,
+  lockLonger,
+  recordConsentChanges,
+  writeAccess,
+} from "./write";
 
 /** 18.1: things per transaction. */
 const PAGE = 200;
@@ -1189,10 +1199,11 @@ export interface PurgeDueInput {
   organisationId?: string;
   /**
    * To ask who else can use the things that work with those of a person who left. Nothing of his is erased
-   * by its date alone. `null` = there is nobody to ask: what another product works with waits, and after
-   * three days that is an alarm every night.
+   * by its date alone. `null` = nobody can be asked: what another product works with waits, and after
+   * three days that is an alarm every night. `NO_OTHER_PRODUCTS` = no other product can use anything here,
+   * so nothing waits for one. Say that only when it is so, never because a client is missing.
    */
-  products: AccessProductClient | null;
+  products: OtherProducts | null;
   now?: Date;
   log: Log;
 }
@@ -1215,17 +1226,20 @@ const ASKED_TOGETHER = 25;
 /**
  * The nightly job of 14: erases what was in the trash or locked for 30 days. What a departure had dated is
  * asked about first, outside of every transaction (`NightQuestion`), and the write decides with the answer.
+ * What has to stay is handed on in the same night (`handOnAtNight`): no later call may be needed for it.
  */
 export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
   const { transaction, registry, log } = input;
   const now = input.now ?? new Date();
   const result: PurgeDueResult = { purged: 0, skipped: [] };
 
-  type Outcome = PurgeDueResult["skipped"][number] | "later" | "not-answered" | boolean;
+  type HandedOn = NonNullable<PurgeDueResult["handedOn"]>[number];
+  type Outcome = PurgeDueResult["skipped"][number] | { handedOn: HandedOn } | "later" | "not-answered" | boolean;
   /** `leaver`: whose departure perhaps set the date. The write looks again, under the lock. */
   type Due = { ref: ThingRef; since: Date; leaver: string | null };
   const failures = new Map<string, number>();
-  const newQuestion = (): NightQuestion => new NightQuestion(registry, input.products, failures, log);
+  const unheard = new Set<string>();
+  const newQuestion = (): NightQuestion => new NightQuestion(registry, input.products, failures, unheard, log);
   /** What to hand to the write for these things. Things of one person are asked about in one go. */
   const usesOf = async (question: NightQuestion, due: readonly Due[]): Promise<ReadonlyMap<Due, readonly string[]>> => {
     const uses = new Map<Due, readonly string[]>();
@@ -1258,9 +1272,7 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
     if (written.ok) return true;
     const { code } = written;
     const why = (written.details as { why?: unknown } | undefined)?.why;
-    if (code === "MUST_KEEP" || code === "CONTAINS_OTHER_OWNERS") {
-      return { ref, code, ...(why === "used_by_others" || why === "shared" ? { why } : {}) };
-    }
+    if (code === "MUST_KEEP" || code === "CONTAINS_OTHER_OWNERS") return { ref, code };
     if (code === "ERASE_LATER") return why === NOT_ANSWERED ? "not-answered" : "later";
     // Everything else means that it was restored, moved or erased a moment ago, or that the
     // product said no (24m.7). Then it comes up every night, and somebody has to know why.
@@ -1274,27 +1286,41 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
     }
     return false;
   };
+  /** What must stay gets its new owner now. In the trash of somebody who did not leave it just stays. */
+  const handOn = async (tx: SqlExecutor, ref: ThingRef, soleUses: readonly string[] | undefined): Promise<Outcome | null> => {
+    const why = await handOnAtNight(tx, registry, { ref, now, ...(soleUses === undefined ? {} : { soleUses }) });
+    if (why === null) return null;
+    // As with everything handed over: a return of the person does not take it back.
+    await setLocked(tx, ref, "kept");
+    return { handedOn: { ref, why } };
+  };
+  const mustStay = (written: WriteAccessResult): boolean =>
+    !written.ok && (written.code === "MUST_KEEP" || written.code === "CONTAINS_OTHER_OWNERS");
   const purgeOne = async (tx: SqlExecutor, ref: ThingRef, soleUses: readonly string[] | undefined): Promise<Outcome> => {
     const written = await writeAccess(tx, registry, {
       ref, caller: systemCaller("purge-job", ref.organisationId), now, op: "purge", ...(soleUses === undefined ? {} : { soleUses }),
     });
     if (written.ok) await closeItems(tx, ref);
-    return judged(ref, written);
+    return (mustStay(written) ? await handOn(tx, ref, soleUses) : null) ?? judged(ref, written);
   };
   /** With something outside: one thing at a time, in transactions of its own (24y.5). */
   const purgeOutside = async (ref: ThingRef, askedUses: readonly string[] | undefined, onLater: (why: string) => void): Promise<Outcome> => {
     const caller = systemCaller("purge-job", ref.organisationId);
     const alongside = (tx: SqlExecutor): Promise<void> => closeItems(tx, ref);
     const more = { alongside, onLater, ...(askedUses === undefined ? {} : { askedUses }) };
-    return judged(ref, await eraseWith({ transaction, registry, ref, caller, now, log }, more));
+    const written = await eraseWith({ transaction, registry, ref, caller, now, log }, more);
+    return (mustStay(written) ? await transaction((tx) => handOn(tx, ref, askedUses)) : null) ?? judged(ref, written);
+  };
+  const setLocked = async (tx: SqlExecutor, ref: ThingRef, state: "purged" | "kept"): Promise<void> => {
+    await tx.query(
+      `UPDATE access_offboarding_items SET state = $4
+        WHERE organisation_id = $1 AND object_type = $2 AND object_id = $3 AND state = 'locked' RETURNING 1`,
+      [ref.organisationId, ref.type, ref.id, state],
+    );
   };
   /** The case of an offboarding does not wait for what is gone. */
   const closeItems = async (tx: SqlExecutor, ref: ThingRef): Promise<void> => {
-    await tx.query(
-      `UPDATE access_offboarding_items SET state = 'purged'
-        WHERE organisation_id = $1 AND object_type = $2 AND object_id = $3 AND state = 'locked' RETURNING 1`,
-      [ref.organisationId, ref.type, ref.id],
-    );
+    await setLocked(tx, ref, "purged");
     // What lay in it was erased with it.
     for (const child of Object.values(registry.types)) {
       if (child.parent?.type !== ref.type) continue;
@@ -1314,7 +1340,9 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
     else if (outcome === "later" || outcome === "not-answered") {
       result.later = (result.later ?? 0) + 1;
       if (outcome === "not-answered") unanswered.set(ref.type, [...(unanswered.get(ref.type) ?? []), since]);
-    } else if (outcome !== false) result.skipped.push(outcome);
+    } else if (outcome === false) return;
+    else if ("handedOn" in outcome) (result.handedOn ??= []).push(outcome.handedOn);
+    else result.skipped.push(outcome);
   };
 
   /** The things of one type and one organisation, whose outside is asked no longer than the budget allows. */
@@ -1438,13 +1466,15 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
     }
     for (const due of waiting.values()) await outsideOf(type.name, due);
   }
+  const waitsFor = [...unheard].sort();
+  if (unanswered.size > 0 && waitsFor.length > 0) result.waitsFor = waitsFor;
   for (const [type, since] of unanswered) {
     const why = NOT_ANSWERED;
     log({
       level: "warn",
       code: "ACCESS_ERASE_LATER",
       message: "Another product did not say who else uses some things of a person who left. They stay, and it is asked again the next night.",
-      detail: { type, why, count: since.length },
+      detail: { type, why, count: since.length, waitsFor },
     });
     const overdue = since.filter((date) => now.getTime() - date.getTime() >= OVERDUE_MS).length;
     if (overdue > 0) {
@@ -1452,17 +1482,17 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
         level: "error",
         code: "ACCESS_ERASE_OVERDUE",
         message: "Things of a person who left should be gone for days, and another product still does not say who else uses them.",
-        detail: { type, why, count: overdue },
+        detail: { type, why, count: overdue, waitsFor },
       });
     }
   }
-  const needed = result.skipped.filter(({ why }) => why !== undefined);
-  if (needed.length > 0) {
+  const { handedOn = [] } = result;
+  if (handedOn.length > 0) {
     log({
-      level: "error",
-      code: "ACCESS_PURGE_IN_USE",
-      message: "Things of a person who left are needed by others and have no new owner yet. They stay until the deletion of the person is run again: it hands them over.",
-      detail: { count: needed.length, things: needed.slice(0, 50).map(({ ref }) => ({ type: ref.type, id: ref.id })) },
+      level: "warn",
+      code: "ACCESS_PURGE_HANDED_ON",
+      message: "Things of a person who left must stay, because others need them or the law keeps them. The admins of the product manage them now.",
+      detail: { count: handedOn.length, things: handedOn.slice(0, 50).map(({ ref, why }) => ({ type: ref.type, id: ref.id, why })) },
     });
   }
   if (result.skipped.length > 0) {

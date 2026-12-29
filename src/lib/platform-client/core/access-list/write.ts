@@ -2266,14 +2266,8 @@ async function offboard(at: Locked, input: Op<"offboard">): Promise<WriteAccessR
       // Its outside may be gone already, so it does not come back (24y.5). Any other code is a word about
       // a restore, and the lock was none.
       if (await erasingOutside(at)) return refuse(409, "ERASING");
-      const marks = marksBeforeLock(thing);
-      const inTrash = marks.deletedAt !== null;
-      const version = await store(at, { marks });
-      await insertEvents(at, ref, [
-        { action: "access.restored", before: null, after: inTrash ? { ...why, inTrash } : why },
-      ]);
-      const stopped = inTrash ? [] : await declared.hooks?.onShown?.(tx, ref);
-      return { ...done(at, version, true), stopped: [...(stopped ?? [])] };
+      const open = await takeOff(at, marksBeforeLock(thing), why.reason);
+      return { ...done(at, open.at.thing.accessVersion, true), stopped: open.stopped };
     }
   }
 }
@@ -2306,16 +2300,85 @@ async function datedByDeparture(tx: SqlExecutor, ref: ThingRef, thing: AccessThi
  * hears of it. What lay there before lies there again without a date, whoever had thrown it away.
  */
 async function undate(at: Locked, dated: Dated): Promise<{ at: Locked; stopped: string[] }> {
+  await forgetDeparture(at.tx, at.ref);
+  return takeOff(at, dated === "put-away" ? NO_MARKS : undatedMarks(at.thing), "person-erased");
+}
+
+/** No lock and no date. What lies in the trash stays there, waiting for its owner. */
+const undatedMarks = ({ deletedAt, deletedBy }: AccessThing): Marks =>
+  deletedAt === null ? NO_MARKS : { deletedAt, deletedBy, lockedAt: null, purgeAfter: null };
+
+/** Takes a lock or a date off. What is at work again is shown, and the product hears of it. */
+async function takeOff(at: Locked, marks: Marks, reason: string): Promise<{ at: Locked; stopped: string[] }> {
   const { thing, tx, ref, declared } = at;
-  const itself = dated === "put-away";
-  const marks: Marks = itself ? NO_MARKS : { deletedAt: thing.deletedAt, deletedBy: thing.deletedBy, lockedAt: null, purgeAfter: null };
+  const inTrash = marks.deletedAt !== null;
   const accessVersion = await store(at, { marks });
-  await forgetDeparture(tx, ref);
   await insertEvents(at, ref, [
-    { action: "access.restored", before: null, after: { reason: "person-erased", ...(itself ? {} : { inTrash: true }) } },
+    { action: "access.restored", before: null, after: inTrash ? { reason, inTrash } : { reason } },
   ]);
-  const stopped = itself ? await declared.hooks?.onShown?.(tx, ref) : [];
+  const stopped = inTrash ? [] : await declared.hooks?.onShown?.(tx, ref);
   return { at: { ...at, thing: { ...thing, ...marks, accessVersion } }, stopped: [...(stopped ?? [])] };
+}
+
+/**
+ * The night may not erase a thing of a person who left: others use it, something of others lies in it, or
+ * the law keeps it. Nobody comes back for it, because the platform closes the case of a departure after 30
+ * days without another call. So the night finishes it here, under the lock and with the same decision:
+ * lock and date go, and it belongs to the place that takes over without a successor, whose admins see it.
+ * What takes its list from something that has a new owner by now goes to that owner, who reads it already.
+ *
+ * `null`, and nothing written: no departure put it away, it is his own outside account, its erasing outside
+ * has begun, nobody decided about its type, or it is not settled (another product still has to answer).
+ * For the nightly job alone, in the transaction in which the purge was refused. Not in the barrel.
+ */
+export async function handOnAtNight(
+  tx: SqlExecutor,
+  registry: AccessRegistry,
+  input: { ref: ThingRef; now: Date; soleUses?: readonly string[] },
+): Promise<HandedOnWhy | null> {
+  const { organisationId } = input.ref;
+  const caller: SystemCaller = { system: true, service: "purge-job", organisationId };
+  const save = saveOf(tx, registry, { caller, ref: input.ref, now: input.now });
+  const locked = await lockThing(tx, registry, save.ref);
+  if (!locked.found || save.declared.retention === undefined) return null;
+  const { thing, parent } = locked.loaded;
+  const leaver = thing.managedBy === null ? thing.ownerUserId : null;
+  if (leaver === null) return null;
+  const dated = await datedByDeparture(tx, save.ref, thing, leaver);
+  if (thing.lockedAt === null && dated === null) return null;
+
+  const at: Locked = { ...save, loaded: locked.loaded, thing, parent, entries: await loadEntries(tx, save.ref) };
+  const children = await childrenOf(at);
+  const { personal } = await factsOf(at, children);
+  if (personal.has(`${save.ref.type}/${save.ref.id}`) || (await erasingOutside(at))) return null;
+  const why = await staysWhy(at, children, leaver, input.soleUses);
+  if (why === null) return null;
+
+  // Also a date he had set in the trash before the lock: with it the night would find the thing again tomorrow.
+  const open = dated === null ? await takeOff(at, undatedMarks(thing), "offboarding") : await undate(at, dated);
+  const above = thing.inherits && parent !== null && !isTheirs(parent.ownerUserId, leaver.toLowerCase()) ? parent : null;
+  const owner =
+    above === null
+      ? { ownerUserId: null, managedBy: placeOf(registry, organisationId) }
+      : { ownerUserId: above.ownerUserId, managedBy: above.managedBy };
+  const without = [P.user(leaver), ...(owner.ownerUserId === null ? [] : [P.user(owner.ownerUserId)])];
+  await replaceList(open.at, { without, owner, reason: "owner" });
+  return why;
+}
+export type HandedOnWhy = "used_by_others" | "shared" | "contains_others" | "kept_by_law";
+
+/** Why the night must not erase it, in the order of `mayPurge`. `null`: it may, or it has to wait. */
+async function staysWhy(
+  at: Locked,
+  children: readonly Child[],
+  leaver: string,
+  soleUses: readonly string[] | undefined,
+): Promise<HandedOnWhy | null> {
+  if ((await keptAmong(at.tx, at.registry, at.ref.type, [at.ref.id])).has(at.ref.id)) return "kept_by_law";
+  if (ofOthers(at.thing, children, leaver.toLowerCase()).length > 0) return "contains_others";
+  const refused = await neededAtNight(at, children, soleUses);
+  if (refused === null || refused.code !== "MUST_KEEP") return null;
+  return (refused.details as { why: "used_by_others" | "shared" }).why;
 }
 
 /**

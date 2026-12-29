@@ -130,7 +130,7 @@ export {
 } from "./audience";
 // Without `eraseWith`: the job of this folder alone writes something of its own into the last step (24y.5).
 export { eraseThing, type EraseThingInput } from "./erase";
-export { askSoleUses, type AskSoleUsesInput } from "./using";
+export { NO_OTHER_PRODUCTS, askSoleUses, type AskSoleUsesInput, type OtherProducts } from "./using";
 export { exportableAccessRows } from "./export";
 export { accessLinks, parseVia, type AccessLinks, type HmacSha256 } from "./links";
 export {

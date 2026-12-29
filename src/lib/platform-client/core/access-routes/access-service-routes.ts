@@ -341,6 +341,23 @@ const isVersion = (value: unknown): value is number => typeof value === "number"
 const plainRef = (value: unknown): value is { type: string; id: string } =>
   hasOnly(value, ["type", "id"]) && isText(value.type, 40) && isId(value.id);
 
+/** The members of a body that hold an id of the platform: a company, a person, a case. */
+const PLATFORM_IDS = ["caseId", "organisationId", "userId", "soleUserId", "actorUserId", "adminUserId", "successorUserId"];
+
+/**
+ * The platform compares these ids without regard to case, the lists compare them exactly and hold them in
+ * lower case. So they get that spelling here, where they come in, and a departure never stops at a capital.
+ */
+const inOneSpelling = (body: unknown): unknown =>
+  isRecord(body)
+    ? Object.fromEntries(
+        Object.entries(body).map(([name, value]) => [
+          name,
+          typeof value === "string" && PLATFORM_IDS.includes(name) ? value.toLowerCase() : value,
+        ]),
+      )
+    : body;
+
 const bearerOf = (request: Request): string | null =>
   /^Bearer ([^\s]{1,8192})$/i.exec(request.headers.get("authorization") ?? "")?.[1] ?? null;
 const unproven = (): Response => problem(401, "UNAUTHENTICATED");
@@ -356,7 +373,10 @@ export function serviceRoutes(input: ServiceRoutesInput): { service: Route[]; of
     const key = request.headers.get("x-api-key");
     return key !== null && key !== "" && (await check(key)) === true;
   };
-  const read = (request: Request) => readBody(request, MAX_SERVICE_BODY_BYTES);
+  const read = async (request: Request) => {
+    const sent = await readBody(request, MAX_SERVICE_BODY_BYTES);
+    return sent.ok ? { ...sent, body: inOneSpelling(sent.body) } : sent;
+  };
 
   /** A route for the token of a product without a person. */
   const forService =
@@ -522,7 +542,9 @@ export function serviceRoutes(input: ServiceRoutesInput): { service: Route[]; of
     if (!isRecord(sent.body)) return problem(400, "VALIDATION");
     // The ids of the body are a cross-check. What counts stands in the token.
     const { organisationId, userId } = sent.body;
-    if (organisationId !== person.organisationId || userId !== person.personUserId) return problem(403, "CALLER_NOT_ALLOWED");
+    if (organisationId !== person.organisationId.toLowerCase() || userId !== person.personUserId.toLowerCase()) {
+      return problem(403, "CALLER_NOT_ALLOWED");
+    }
     return { person, body: sent.body };
   };
 

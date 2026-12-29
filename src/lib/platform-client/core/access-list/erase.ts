@@ -12,9 +12,8 @@
  */
 import { loadThing } from "./executor";
 import { hasOutsideErase, typeOf } from "./registry";
-import { askSoleUses } from "./using";
+import { askSoleUses, type OtherProducts } from "./using";
 import type {
-  AccessProductClient,
   AccessRegistry,
   Caller,
   Log,
@@ -47,9 +46,10 @@ export interface EraseThingInput {
   /**
    * Only read with `person-erased`: to ask who else can use the things of other products that work with
    * this one. One that fails to answer throws `AccessUnavailableError`, and nothing is erased. Without
-   * `products` a thing another one works with waits 30 days for the nightly purge (`ERASE_LATER`).
+   * `products` a thing another one works with waits 30 days for the nightly purge (`ERASE_LATER`), and so
+   * does one with `NO_OTHER_PRODUCTS`.
    */
-  products?: AccessProductClient | null;
+  products?: OtherProducts | null;
   now?: Date;
   log: Log;
 }
