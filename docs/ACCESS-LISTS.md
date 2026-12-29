@@ -407,7 +407,8 @@ Data of outsiders and something planned hand nothing over.
 
 - **What nobody can prove private waits.** Its history is not known, or nobody can
   say who else can use what works with it. It goes into the trash with a date in 30
-  days, and nobody's name stands on that (`deletedBy` is empty). The deletion answers
+  days. The shared package writes a mark beside such a date (`dated-<type>` in
+  `access_offboarding_items`), and `deletedBy` stays as it was. The deletion answers
   "failed": how many wait and until which day. With up to 200 things nothing is
   handed over in the meantime. After that day the nightly job or the next deletion
   erases them. The date must be committed, so `dateWhatWaits` runs before the
@@ -415,12 +416,23 @@ Data of outsiders and something planned hand nothing over.
   `eraseNeverShared` throws `WaitsForTheNightError` for one that came up since.
 - **The order of a deletion:** ask the other products, give the dates, let The Brain
   forget, erase what lies outside, then the transaction. A failure in The Brain
-  never keeps the 30 days from starting.
+  never keeps the 30 days from starting. A type that says too little about itself
+  does not either: the types after it get their dates first.
+- **Ask again every day** while something waits, not only after the day the answer
+  names. The nightly job does not ask who works with a thing. A use that another
+  product learns of in the meantime is only seen by the next deletion, and then the
+  thing goes to the successor. No return of the person while his deletion runs:
+  what it dates after the return is not given back in that case.
 - **A date given in doubt is taken back** when it turns out that others use the
   thing: the shared package clears it on the hand-over, when a departure hands the
   thing over, and when the person comes back, and calls `onShown`. A date the person
-  set himself, in his own trash, stays. He can also take a waiting thing out of the
-  trash himself. Never clear such a date in the Lab.
+  set himself, in his own trash, stays, whoever stands in `deletedBy`. What an agent
+  or a colleague had thrown away before waits in the trash again without a date. He
+  can also take a waiting thing out of the trash himself. Never clear such a date in
+  the Lab, and never tell it by `deletedBy`.
+  The older door `reassign-owner` hands over everything on purpose and judges
+  nothing: a thing that waits in doubt goes to the successor with it, open and
+  without its date.
 - **A question runs no hook.** To know what would happen, the template asks the
   package to erase, in a savepoint that is taken back. What a hook did outside of
   the database would not be taken back, so it asks with `forQuestions(registry)`,
@@ -507,8 +519,11 @@ Data of outsiders and something planned hand nothing over.
   thing: see "Erasing something that also lies outside".
 - **Somebody with more than 200 things, shared or not:** they are erased and
   handed over in small transactions first, for about a minute together with the
-  outside steps. What has to stay goes to the successor in the same step in which
-  it is found, so every run comes further. What is left is "failed, ask again",
+  outside steps. Every batch of 25 is judged, gets its dates, is forgotten in The
+  Brain (`forgetFirst`) and is erased before the next one begins. When The Brain
+  fails, nothing more is erased, and the rest of the minute gives dates
+  (`dateWhatWaits` with `until`). What has to stay goes to the successor in the
+  same step in which it is found, so every run comes further. What is left is "failed, ask again",
   and the next run goes on from there. Something that has to wait does not stop the
   others: the private things that can go are erased, and what others are proven to
   work with, or the law keeps, goes to the successor in the same run. Only what
@@ -519,9 +534,9 @@ Data of outsiders and something planned hand nothing over.
 - `src/server/services/platform-delete-member.ts` belongs to the Lab. Take
   `askWhoUsesThem` with the `catch` around its call, `whoIsSilent`, `hasVeryMany`,
   `erasePersonalFiles` with `going`, `eraseWhatLiesOutside`, `settleManyFirst`,
-  `theyWait`, `andWhatWaits`, `waitingFor`, `takenBack`, `datesFirst` with both its
-  calls, and the branch for `WaitsForTheNightError` over from the template, in the
-  order they stand there, and hand `soleUses` to `eraseNeverShared`, `handOver` and
+  `theyWait`, `andWhatWaits`, `addedUp`, `forgetFirst`, `waitingFor`, `takenBack`,
+  `datesFirst` with its three calls, and the branch for `WaitsForTheNightError`
+  over from the template, in the order they stand there, and hand `soleUses` to `eraseNeverShared`, `handOver` and
   `eraseByNight`. `holdsWhatStays` asks with `forQuestions`.
   Without the call of `dateWhatWaits` a person with one thing in doubt can never
   be deleted: the transaction stops at it every time, and no date is ever set.
