@@ -206,7 +206,9 @@ How the example object uses it, and every Lab after it:
 
 - **People who are not asking right now** (`src/lib/access/people.ts`, frame
   file): `personsMay`, `principalMay`, `peopleBehind`, `whoHears`, and
-  `callerOfStored` for the starter of a stored job. Services and jobs only:
+  `callerOfStored` for the starter of a stored job (a person, a key of this
+  Lab, or a member who came by an outside program or a Beyondles key).
+  Services and jobs only:
   `tests/unit/parity.test.ts` refuses the import, and `ownJobCaller`, in a page,
   a route, an action or a browser file. The Lab writes `audienceSources`
   (`src/server/access/sources.ts`), and `CALLER_OPTIONS`, `ownJobCaller` and

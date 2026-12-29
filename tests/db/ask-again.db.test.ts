@@ -842,6 +842,16 @@ describe.skipIf(!url)("asked again", () => {
         (await people.callerOfStored(org.id, { kind: "person", userId: cleo }))
           ?.principals,
       ).toContain(admins);
+      // By an outside program or a Beyondles key she was a member too, and so is the job.
+      const program = await people.callerOfStored(org.id, {
+        kind: "member",
+        userId: cleo,
+        keyId: randomUUID(),
+        scopes: ["read"],
+      });
+      expect(program).toMatchObject({ actsAsMember: true, scopes: ["read"] });
+      expect(program?.principals).toContain(P.user(cleo));
+      expect(program?.principals).not.toContain(admins);
     });
 
     it("is null for a dead key, a key of another organisation, and a key without its person", async () => {

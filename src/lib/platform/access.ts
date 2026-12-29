@@ -385,7 +385,8 @@ export function companyKeyCaller(key: { id: string; organisationId: string; scop
  * A person as the lists see him NOW, asked by his id alone: for a message to
  * him, for an entry that waits on him, and for a service that asks in his name
  * (HOST-CONTRACT 9.4). Mode `token`: nobody is at a screen. With `key` it is
- * his personal key that asks, and he acts as a member.
+ * his personal key or a program of his that asks, and he acts as a member.
+ * `keyId: null`: nothing named the key. Then no call is passed on in his name.
  *
  * `null`: no active member, or no access to this Lab. Throws
  * `AccessUnavailableError` when nobody could tell.
@@ -395,7 +396,7 @@ export async function callerOfPerson(
   userId: string,
   /** When the proof that names him was issued; his token floor counts against it. */
   issuedAt: Date = new Date(),
-  key?: { keyId: string; scopes: readonly string[] },
+  key?: { keyId: string | null; scopes: readonly string[] | null },
 ): Promise<Caller | null> {
   const verdict = await getApiKeyAccessContext({
     keyId: "",
@@ -404,7 +405,10 @@ export async function callerOfPerson(
     createdByUserId: userId,
     mintedAt: issuedAt,
   });
-  if (verdict.ok) return personCaller(verdict.context, key ? { mode: "key", ...key } : { mode: "token" });
+  if (verdict.ok) {
+    const { keyId, scopes } = key ?? {};
+    return personCaller(verdict.context, key ? { mode: "key", keyId: keyId ?? undefined, scopes } : { mode: "token" });
+  }
   if (verdict.reason === "KEY_CHECK_UNAVAILABLE") throw new AccessUnavailableError();
   return null;
 }

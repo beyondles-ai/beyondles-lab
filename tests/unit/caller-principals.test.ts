@@ -64,9 +64,11 @@ vi.mock("@/lib/auth", () => ({
 vi.mock("@/lib/access/lab-principals", () => ({
   ADMIN_LIKE_GROUPS: ["heads"],
   labPrincipals: () => (h.groups ? h.groups() : []),
+  membersOf: async () => null,
 }));
 
 import { POST as mcpRoute } from "@/app/api/mcp/route";
+import { callerOfStored } from "@/lib/access/people";
 import { machineActor } from "@/lib/actor";
 import { requireApiKey, type ApiKeyContext } from "@/lib/api-auth";
 import { ApiError } from "@/lib/api-errors";
@@ -546,6 +548,41 @@ describe("tokens of the time before the lists", () => {
       keyId: KEY,
       scopes: ["brain:read"],
     });
+  });
+
+  it("a stored job of an outside program or of a Beyondles key wakes up as the member he was, never as the admin", async () => {
+    const stored = (keyId: string | null) =>
+      callerOfStored(ORG, {
+        kind: "member",
+        userId: ANNA,
+        keyId,
+        scopes: ["read"],
+      });
+    const caller = await stored(KEY);
+    expect(caller).toMatchObject({
+      callerKind: "human",
+      humanPresent: false,
+      personUserId: ANNA,
+      keyId: KEY,
+      scopes: ["read"],
+      actsAsMember: true,
+      context: { productRole: "user", orgRole: "member" },
+    });
+    expect(caller?.principals).toEqual(WITHOUT_ADMIN);
+    // The next product gets the same key, so it is a member there as well.
+    expect(originOf(caller!, ["brain:read"])).toEqual({
+      keyId: KEY,
+      scopes: ["brain:read"],
+    });
+    // Nobody named a key: still a member, and nothing is passed on in his full name.
+    const nameless = await stored(null);
+    expect(nameless?.principals).toEqual(WITHOUT_ADMIN);
+    expect(() => originOf(nameless!, ["brain:read"])).toThrow(
+      expect.objectContaining({ code: "NO_ORIGIN" }),
+    );
+    // "person" is the full person, which is why such a job may not be stored as one.
+    const person = await callerOfStored(ORG, { kind: "person", userId: ANNA });
+    expect(person?.principals).not.toEqual(WITHOUT_ADMIN);
   });
 
   it("from Beyondles HorAIzon the person comes without the admin groups and roles", async () => {

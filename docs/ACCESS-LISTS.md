@@ -718,7 +718,12 @@ they are (`tests/unit/company-key-maker.test.ts`).
 ## People who are not here
 
 `src/lib/access/people.ts` answers `personsMay`, `principalMay`, `peopleBehind`
-and `whoHears`, and `callerOfStored` gives the caller of a stored person or key.
+and `whoHears`, and `callerOfStored` gives the caller of whoever set up a stored job.
+A job says which of three it was (`StoredStarter`): `person` at the screen, `key` for a
+key of this Lab, and `member` for a person who came by an outside program or by a
+Beyondles key. Store `member` whenever `caller.actsAsMember` is set and the key is none
+of this Lab, with `keyId` and `scopes` as they stand in the caller. As `person` the job
+would wake up with the admin roles the call did not have.
 `null` or "no" means gone. "unknown", `complete: false` or a thrown
 `AccessUnavailableError` means that nobody could tell. **Unknown never sends and
 never deletes:** wait, and never treat it as a no. The answers say who has access,
@@ -1002,9 +1007,12 @@ await brain()?.recall(
   the call gives nobody a right, as in `src/server/access/products.ts`.
 - Without an origin nothing is sent: `BAD_REQUEST`, or `VALIDATION` from the client of
   The Brain. The type check names every place that has not decided.
-- **A job stores the origin** next to the person. Otherwise it wakes up as the full
-  person. Jobs for The Brain that were queued with a person before this copy have no
-  origin and are dropped: let that queue run empty before the release.
+- **A job stores the origin** next to the person: the kind `key` or `member` of
+  `StoredStarter` ("People who are not here"). `originOf` of the caller that
+  `callerOfStored` gives then names the key again. With `keyId: null` it refuses.
+  A job stored as `person` wakes up as the full person. Jobs for The Brain that were
+  queued with a person before this copy have no origin and are dropped: let that queue
+  run empty before the release.
 - A sign-in through a door of the Lab's own (OAuth) hands `personCaller` the id of the
   sign-in as `keyId`, not the id of the hourly token. The id must be a uuid; from any
   other id the Lab derives a stable one.

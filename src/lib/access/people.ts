@@ -54,9 +54,25 @@ export const peopleBehind = (question: Question<typeof peopleBehindOf>) =>
 export const whoHears = (ref: Question<typeof whoHearsOf>) =>
   whoHearsOf(audienceSources, ref);
 
-/** Who set up a stored job. There is no "company": such a job uses a named read (contract 24x.10). */
+/**
+ * Who set up a stored job. There is no "company": such a job uses a named read (contract 24x.10).
+ *
+ * - `person`: at the screen. The job runs with everything he may do, also as an admin.
+ * - `key`: a key of this Lab. It is looked up again at every run.
+ * - `member`: a person who came by an outside program or by a Beyondles key, so
+ *   whenever `caller.actsAsMember` is set and the key is none of this Lab. Store
+ *   `keyId` and `scopes` of that caller as they are. As `person` the job would
+ *   wake up with the admin roles the call did not have.
+ */
 export type StoredStarter =
-  { kind: "person"; userId: string } | { kind: "key"; keyId: string };
+  | { kind: "person"; userId: string }
+  | { kind: "key"; keyId: string }
+  | {
+      kind: "member";
+      userId: string;
+      keyId: string | null;
+      scopes: readonly string[] | null;
+    };
 
 async function hasProduct(organisationId: string): Promise<boolean> {
   const { organisationHasProduct } = audienceSources;
@@ -70,7 +86,9 @@ async function hasProduct(organisationId: string): Promise<boolean> {
 /**
  * The starter of a stored job as he is now, to run the job with his rights. A
  * key is one of this Lab and of this organisation; a personal key answers with
- * its person as a member, limited to the scopes of the key, as at the door.
+ * its person as a member, limited to the scopes of the key, as at the door. So does
+ * a `member`. This Lab cannot look up a key of somebody else: when only that key or
+ * sign-in ended, the job goes on until the person himself is gone.
  *
  * `null` = gone: the person left or lost this Lab, the key is revoked, frozen
  * or not there. Throws `AccessUnavailableError` when nobody can tell.
@@ -81,6 +99,13 @@ export async function callerOfStored(
 ): Promise<Caller | null> {
   if (starter.kind === "person")
     return callerOfPerson(organisationId, starter.userId);
+  if (starter.kind === "member") {
+    const { userId, keyId, scopes } = starter;
+    return callerOfPerson(organisationId, userId, new Date(), {
+      keyId,
+      scopes,
+    });
+  }
 
   const key = await db.apiKey.findFirst({
     where: {
