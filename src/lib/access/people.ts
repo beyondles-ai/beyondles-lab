@@ -70,7 +70,7 @@ async function hasProduct(organisationId: string): Promise<boolean> {
 /**
  * The starter of a stored job as he is now, to run the job with his rights. A
  * key is one of this Lab and of this organisation; a personal key answers with
- * its person, limited to the scopes of the key as it is at the door.
+ * its person as a member, limited to the scopes of the key, as at the door.
  *
  * `null` = gone: the person left or lost this Lab, the key is revoked, frozen
  * or not there. Throws `AccessUnavailableError` when nobody can tell.
@@ -104,12 +104,10 @@ export async function callerOfStored(
 
   if (key.createdByUserId === null) return null;
   // As of the day the key was made: a token floor of its person above that ends the key.
-  const his = await callerOfPerson(
-    organisationId,
-    key.createdByUserId,
-    key.createdAt,
-  );
-  return his === null ? null : { ...his, keyId: id, scopes: [...scopes] };
+  return callerOfPerson(organisationId, key.createdByUserId, key.createdAt, {
+    keyId: id,
+    scopes: [...scopes],
+  });
 }
 
 /* ------------------------------------------------- the same caller, asked again */

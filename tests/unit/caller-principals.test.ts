@@ -60,7 +60,7 @@ vi.mock("@/lib/auth", () => ({
   organisationDisplayName: () => "Acme",
 }));
 vi.mock("@/lib/access/lab-principals", () => ({
-  ADMIN_LIKE_GROUPS: [],
+  ADMIN_LIKE_GROUPS: ["heads"],
   labPrincipals: () => (h.groups ? h.groups() : []),
 }));
 
@@ -104,6 +104,10 @@ const EVERYTHING_OF_ANNA = [
   `user:${ANNA}`,
 ];
 const WITHOUT_ADMIN = EVERYTHING_OF_ANNA.filter((one) => !/admins/.test(one));
+/** Two groups of the Lab itself; behind `heads` stands an admin role. */
+const HEADS = `group:examplelab:heads:${ORG}`;
+const SALES = `group:examplelab:sales:${ORG}`;
+const GROUPS = [HEADS, SALES];
 
 let productRole: "user" | "product_admin" | null;
 let platform: "ok" | "down";
@@ -375,9 +379,10 @@ async function refusal(promise: Promise<unknown>): Promise<ApiError> {
 }
 
 describe("keys of this Lab", () => {
-  it("a personal key is its person, but nobody is present", async () => {
+  it("a personal key is its person as a member, and nobody is present", async () => {
+    h.groups = () => GROUPS;
     storedKey();
-    const { caller } = await withKey();
+    const { access, caller } = await withKey();
     expect(caller).toMatchObject({
       callerKind: "human",
       humanPresent: false,
@@ -385,7 +390,20 @@ describe("keys of this Lab", () => {
       keyId: KEY,
       scopes: ["read"],
     });
-    expect(caller.principals).toEqual(EVERYTHING_OF_ANNA);
+    expect(caller.principals).toEqual([SALES, ...WITHOUT_ADMIN]);
+    // Also for a service that reads the role.
+    expect(access).toBe(caller.context);
+    expect(access).toMatchObject({
+      userId: ANNA,
+      productRole: "user",
+      orgRole: "member",
+    });
+    // The remembered answer of the platform is untouched: at the screen she is the admin.
+    expect((await requireSessionCaller(screen("GET")))?.principals).toEqual([
+      HEADS,
+      SALES,
+      ...EVERYTHING_OF_ANNA,
+    ]);
   });
 
   it("a company key carries itself and the company, never what its creator sees", async () => {
@@ -480,20 +498,50 @@ const cap = (reach: string, owner?: string): Partial<TestClaims> => ({
 });
 
 describe("tokens of the time before the lists", () => {
-  it("a person of another product keeps his groups", async () => {
-    const { caller } = await withToken({ cp: "leadlab", sub: ANNA });
+  it("a person of another product keeps his groups and roles", async () => {
+    h.groups = () => GROUPS;
+    const { access, caller } = await withToken({ cp: "leadlab", sub: ANNA });
     expect(caller).toMatchObject({
       callerKind: "human",
       humanPresent: false,
       personUserId: ANNA,
     });
-    expect(caller.principals).toEqual(EVERYTHING_OF_ANNA);
+    expect(caller.principals).toEqual([HEADS, SALES, ...EVERYTHING_OF_ANNA]);
+    expect(access).toMatchObject({
+      productRole: "product_admin",
+      orgRole: "admin",
+    });
   });
 
-  it("from Beyondles HorAIzon the person comes without the admin groups", async () => {
-    expect((await withToken({ sub: ANNA })).caller.principals).toEqual(
-      WITHOUT_ADMIN,
-    );
+  it("a Beyondles key of an admin is a member, whatever role its token says", async () => {
+    h.groups = () => GROUPS;
+    const { access, caller, scopes } = await withToken({
+      typ: "beyondles-obo-key+jwt",
+      cp: "suite",
+      sub: ANNA,
+      role: "admin",
+      key: KEY,
+      scp: ["examplelab:read"],
+    });
+    expect(caller).toMatchObject({
+      callerKind: "human",
+      humanPresent: false,
+      personUserId: ANNA,
+      keyId: KEY,
+    });
+    expect(caller.principals).toEqual([SALES, ...WITHOUT_ADMIN]);
+    expect(access).toMatchObject({
+      userId: ANNA,
+      productRole: "user",
+      orgRole: "member",
+    });
+    expect(scopes).toEqual(["read"]);
+  });
+
+  it("from Beyondles HorAIzon the person comes without the admin groups and roles", async () => {
+    const { access, caller } = await withToken({ sub: ANNA });
+    expect(caller.principals).toEqual(WITHOUT_ADMIN);
+    expect(access).toMatchObject({ productRole: "user", orgRole: "member" });
   });
 
   it("a private agent carries its owner's principals without the admin groups, as a run", async () => {
@@ -507,7 +555,7 @@ describe("tokens of the time before the lists", () => {
       capabilityOwnerUserId: ANNA,
     });
     expect(caller.principals).toEqual(WITHOUT_ADMIN);
-    expect(access.userId).toBe(ANNA);
+    expect(access).toMatchObject({ userId: ANNA, productRole: "user" });
   });
 
   it("a collection agent carries its team and the company", async () => {

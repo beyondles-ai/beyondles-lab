@@ -115,6 +115,12 @@ describe("mayEraseSubjectData", () => {
     const caller = await personCaller(context, { mode: "key", keyId: "k-1", scopes: ["*"] });
     expect(mayEraseSubjectData(byKey({ access: context, caller }), ownPrivate)).toBe(true);
   });
+
+  it("refuses the key of a product admin on what is not his, who may do it at the screen", async () => {
+    const caller = await personCaller(access(ADMIN, "product_admin"), { mode: "key", keyId: "k-1", scopes: ["*"] });
+    expect(erasureRefusal(byKey({ access: access(ADMIN, "product_admin"), caller }), orgWide)).toBe("not_owner_or_admin");
+    expect(erasureRefusal(await inScreen(ADMIN, "product_admin"), orgWide)).toBeNull();
+  });
 });
 
 describe("erasureAuditDetails", () => {

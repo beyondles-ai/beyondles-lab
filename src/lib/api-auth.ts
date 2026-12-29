@@ -359,13 +359,21 @@ export async function requireApiKey(request: Request): Promise<ApiKeyContext> {
     // The maker of a company key is not the person of the call: no log line and no caller names him.
     createdByUserId: kind === "worker" ? null : row.createdByUserId,
     kind,
-    access: access.context,
+    access: contextOf(caller) ?? access.context,
     caller,
     via: "api-key",
     onBehalf: null,
     scopes: row.scopes,
     beyondlesKeyId: null,
   };
+}
+
+/**
+ * The person as this caller may act: a key of an admin is a member. A service
+ * that still reads `access` must not find more there than the lists allow.
+ */
+function contextOf(caller: Caller): AccessContext | null {
+  return caller.context as AccessContext | null;
 }
 
 const KEY_TOKEN_UNVERIFIED =
@@ -588,7 +596,9 @@ async function requireRegisteredBearer(
 
   const scopes = verifier.scopes.filter((s) => (ALL_SCOPES as readonly string[]).includes(s));
   const caller = await orUnavailable(
-    () => personCaller(access.context, { mode: "token", scopes }),
+    // A program the person signed in to is a key to his account, without an id this Lab could look up.
+    // The Suite's own token is the person himself.
+    () => personCaller(access.context, { mode: verifier.kind === "oauth-door" ? "key" : "token", scopes }),
     "token_check_unavailable",
     "The person of this token could not be checked right now; try again later.",
   );
@@ -605,7 +615,7 @@ async function requireRegisteredBearer(
     keyName: verifier.name,
     createdByUserId: userId,
     kind: "user",
-    access: access.context,
+    access: contextOf(caller) ?? access.context,
     caller,
     via: "bearer",
     onBehalf: null,

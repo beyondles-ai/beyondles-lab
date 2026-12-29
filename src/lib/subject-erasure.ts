@@ -23,7 +23,9 @@ import { isProductAdmin } from "@/lib/platform/access";
  * decides, `src/lib/access`) AND owns it or is a product admin of this Lab. An
  * edit right is NOT enough: an erasure cannot be undone and answers a request
  * the organisation is accountable for. Refused: company keys, jobs, and every
- * chat, agent and run: there is no human behind them who took the request. The SAME function hides the
+ * chat, agent and run: there is no human behind them who took the request. A
+ * personal key acts as a member: the owner's works, the one of a product admin
+ * does not. The SAME function hides the
  * button in the screen and refuses in the service, so nobody sees a button
  * that would be refused.
  *

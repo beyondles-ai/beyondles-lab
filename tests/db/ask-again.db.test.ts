@@ -824,6 +824,26 @@ describe.skipIf(!url)("asked again", () => {
       ).toMatchObject({ personUserId: ben, keyId: null, humanPresent: false });
     });
 
+    it("the stored key of an admin acts as a member, the admin named by his id does not", async () => {
+      const id = await key({ kind: "USER", createdByUserId: cleo });
+      const admins = P.productAdmins("examplelab", org.id);
+      const stored = await people.callerOfStored(org.id, {
+        kind: "key",
+        keyId: id,
+      });
+      expect(stored?.principals).toContain(P.user(cleo));
+      expect(stored?.principals).not.toContain(admins);
+      expect(stored).toMatchObject({
+        keyId: id,
+        scopes: ["read"],
+        context: { productRole: "user" },
+      });
+      expect(
+        (await people.callerOfStored(org.id, { kind: "person", userId: cleo }))
+          ?.principals,
+      ).toContain(admins);
+    });
+
     it("is null for a dead key, a key of another organisation, and a key without its person", async () => {
       const stored = (keyId: string) =>
         people.callerOfStored(org.id, { kind: "key", keyId });

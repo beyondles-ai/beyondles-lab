@@ -8,6 +8,7 @@ import {
   callerFromClaims,
   keyPrincipals,
   principalsOf,
+  reduceContext,
   servicePrincipals,
   withLabGroups,
   type Caller,
@@ -347,8 +348,13 @@ export const CALLER_OPTIONS: Pick<
 };
 
 /**
- * A person: `session` only for the Suite cookie, `key` for a personal key,
- * `token` for everything else that names a person.
+ * A person: `session` only for the Suite cookie, `key` for a personal key and
+ * for a program he signed in to, `token` for everything else that names a
+ * person.
+ *
+ * With `key` he acts as a member, like through an agent (owner, 29 December
+ * 2026). The shared package decides that, so hand on `caller.context` as the
+ * `access` of a machine, never the context that came in here.
  */
 export async function personCaller(
   context: AccessContext,
@@ -378,7 +384,8 @@ export function companyKeyCaller(key: { id: string; organisationId: string; scop
 /**
  * A person as the lists see him NOW, asked by his id alone: for a message to
  * him, for an entry that waits on him, and for a service that asks in his name
- * (HOST-CONTRACT 9.4). Mode `token`: nobody is at a screen.
+ * (HOST-CONTRACT 9.4). Mode `token`: nobody is at a screen. With `key` it is
+ * his personal key that asks, and he acts as a member.
  *
  * `null`: no active member, or no access to this Lab. Throws
  * `AccessUnavailableError` when nobody could tell.
@@ -388,6 +395,7 @@ export async function callerOfPerson(
   userId: string,
   /** When the proof that names him was issued; his token floor counts against it. */
   issuedAt: Date = new Date(),
+  key?: { keyId: string; scopes: readonly string[] },
 ): Promise<Caller | null> {
   const verdict = await getApiKeyAccessContext({
     keyId: "",
@@ -396,7 +404,7 @@ export async function callerOfPerson(
     createdByUserId: userId,
     mintedAt: issuedAt,
   });
-  if (verdict.ok) return personCaller(verdict.context, { mode: "token" });
+  if (verdict.ok) return personCaller(verdict.context, key ? { mode: "key", ...key } : { mode: "token" });
   if (verdict.reason === "KEY_CHECK_UNAVAILABLE") throw new AccessUnavailableError();
   return null;
 }
@@ -458,6 +466,9 @@ function containerContextOf(caller: Caller): AccessContext {
   return nobodyContext(organisationId);
 }
 
+const withoutAdminRoles = (context: AccessContext) =>
+  reduceContext(context as SharedAccessContext<ObjectType>) as AccessContext;
+
 export type TokenAccess =
   | { ok: true; context: AccessContext; caller: Caller; agent: OnBehalfAgent | null }
   | { ok: false; reason: MachineDenyReason };
@@ -475,8 +486,10 @@ function agentOf(claims: OnBehalfClaimsAny, caller: Caller): OnBehalfAgent | nul
 
 /**
  * Both views of ONE verified token of any type. The caller comes from the
- * shared `callerFromClaims`, so no door has a reading of its own. The two
- * types from before the lists keep the container context they always had.
+ * shared `callerFromClaims`, so no door has a reading of its own. Where the
+ * caller has a context, both views have that one: a key, a chat or an agent of
+ * an admin must not find his roles in the other half. The two types from before
+ * the lists keep the container context they always had for everybody else.
  */
 export async function getTokenAccess(
   claims: OnBehalfClaimsAny,
@@ -496,7 +509,9 @@ export async function getTokenAccess(
   }
   try {
     const caller = await callerFromClaims(claims, PERSON_AND_PRODUCT, { ...CALLER_OPTIONS, ...options });
-    return { ok: true, context: context ?? containerContextOf(caller), caller, agent: agentOf(claims, caller) };
+    // An old agent has none, and works in the view of its owner.
+    const old = caller.context === null && context !== null ? withoutAdminRoles(context) : null;
+    return { ok: true, context: old ?? containerContextOf(caller), caller, agent: agentOf(claims, caller) };
   } catch (error) {
     if (error instanceof AccessUnavailableError) return { ok: false, reason: "KEY_CHECK_UNAVAILABLE" };
     if (

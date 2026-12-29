@@ -26,14 +26,15 @@ import type {
  *
  * Rules: only groups of this Lab and of the context's organisation (anything
  * else is dropped and reported); throw when the answer is not known, never
- * return a shorter list; no role derived from `productRole` here for a chat or
- * a run, the context already comes without the admin roles then.
+ * return a shorter list; no role derived from `productRole` here for a chat, a
+ * run or a personal key, the context already comes without the admin roles then.
  */
 export const labPrincipals: LabPrincipals = () => [];
 
 /**
  * Names of own groups that work like an administrator, for example `["hr"]`.
- * An agent that acts for a person never carries them. Groups that machines carry
+ * An agent that acts for a person never carries them, and a personal key of that
+ * person or a program he signed in to neither. Groups that machines carry
  * stand in `machine-groups.ts`.
  */
 export const ADMIN_LIKE_GROUPS: readonly string[] = [];
