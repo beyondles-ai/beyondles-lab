@@ -81,7 +81,7 @@ import {
 } from "./patch";
 import { P, countingPrincipals, parsePrincipal } from "./principals";
 import { hasOutsideErase, isGroupWithoutPerson, placeOf, typeOf } from "./registry";
-import { aroundThing, meansOthers, namesOf, notKnownThere, reachHere, usersOf } from "./using";
+import { aroundThing, meansOthers, namesOf, provenOthers, reachHere, usersOf } from "./using";
 import {
   AccessUnavailableError,
   AccessUsageError,
@@ -1405,7 +1405,8 @@ async function trash(at: Locked, input: Op<"trash">, caller: Caller): Promise<Wr
   const version = await store(at, {
     marks: {
       deletedAt: thing.deletedAt ?? at.now,
-      deletedBy: again ? thing.deletedBy : caller.personUserId,
+      // A date with nobody beside it is one the package set (`datedInDoubt`), so his click names him.
+      deletedBy: again ? (thing.deletedBy ?? caller.personUserId) : caller.personUserId,
       lockedAt: null,
       purgeAfter,
     },
@@ -1706,10 +1707,11 @@ async function usedByOthers(
   ];
   const reach = await reachHere(tx, registry, { organisationId: ref.organisationId, userId }, await usersOf(tx, ref.organisationId, things));
   if (reach.others) return "yes";
-  // Another product was asked before this transaction, and `soleUses` names every user that is his alone.
-  const open = reach.elsewhere.filter((principal) => soleUses?.includes(principal) !== true);
-  if (soleUses !== undefined && open.some((principal) => !soleUses.includes(notKnownThere(principal)))) return "yes";
-  return open.length > 0 || reach.unclear ? "unclear" : "no";
+  // Another product was asked before this transaction. Only what `soleUses` marks as used by others is
+  // proof; a use it does not name began after the question, or nobody asked about it, and that is doubt.
+  if (soleUses !== undefined && reach.elsewhere.some((principal) => soleUses.includes(provenOthers(principal)))) return "yes";
+  const open = reach.elsewhere.some((principal) => soleUses?.includes(principal) !== true);
+  return open || reach.unclear ? "unclear" : "no";
 }
 
 /**
@@ -1832,12 +1834,15 @@ async function spellOwner(at: Locked, children: readonly Child[], userId: string
  * list, or at work reads it through its container, so it goes to the successor (18.1); or the nightly
  * purge would refuse it, or take a part along that others work with.
  *
+ * `soleUses`: from `askSoleUses`, asked before the transaction, unchanged. Without it a part that a thing
+ * of another product works with holds the date back, also when that thing is only his.
+ *
  * It asks for no caller and no level. Only for the server's own deletion of a person, never for a route.
  */
 export async function eraseByNight(
   tx: SqlExecutor,
   registry: AccessRegistry,
-  input: { ref: ThingRef; userId: string; now?: Date },
+  input: { ref: ThingRef; userId: string; now?: Date; soleUses?: readonly string[] },
 ): Promise<{ purgeAfter: Date } | null> {
   const { ref, now } = input;
   if (typeof input.userId !== "string" || !isUuid(input.userId.toLowerCase())) {
@@ -1860,7 +1865,7 @@ export async function eraseByNight(
   }
   const at: Locked = { ...save, loaded: locked.loaded, thing, parent, entries: await loadEntries(tx, save.ref) };
   const children = await childrenOf(at);
-  if ((await nightRefuses(at, children, userId)) || (await partsStay(at, children, userId))) return null;
+  if ((await nightRefuses(at, children, userId)) || (await partsStay(at, children, userId, input.soleUses))) return null;
   return dateForNight(at, children, userId);
 }
 
@@ -1901,9 +1906,15 @@ async function dateForNight(at: Locked, children: readonly Child[], userId: stri
  * (18.1), and the nightly purge does not ask for that: it takes along what lies in the thing. A part
  * without an owner is the account itself, so there only somebody on its list counts. A schedule or data of
  * outsiders hands no part over, so neither holds the date back (owner's decision of 29 Dec 2026). What
- * the product says nothing about stays. Doubt holds back here: `null` hands nothing over.
+ * the product says nothing about stays. Doubt holds back here: `null` hands nothing over. A part that only
+ * his own things work with, as `soleUses` says, goes along.
  */
-async function partsStay(at: Locked, children: readonly Child[], userId: string): Promise<boolean> {
+async function partsStay(
+  at: Locked,
+  children: readonly Child[],
+  userId: string,
+  soleUses: readonly string[] | undefined,
+): Promise<boolean> {
   const { tx, ref, loaded } = at;
   const noQuestion = new Set([`${ref.type}/${ref.id}`]);
   for (const type of new Set(children.map((child) => child.declared))) {
@@ -1922,7 +1933,7 @@ async function partsStay(at: Locked, children: readonly Child[], userId: string)
       if (everShared || (inherits && loaded.firstSharedAt !== null)) return true;
     }
   }
-  return (await usedByOthers(at, noQuestion, userId, [])) !== "no";
+  return (await usedByOthers(at, noQuestion, userId, soleUses)) !== "no";
 }
 
 /** Row, parts, entries, waiting entries, blocked marks and consents of one thing (14). */
@@ -2126,7 +2137,12 @@ async function offboard(at: Locked, input: Op<"offboard">): Promise<WriteAccessR
       // Somebody else owns it by now: not a thing of this case any more.
       if (thing.ownerUserId !== leaver) return CONFLICT();
       const without = [P.user(leaver), ...(input.toUserId === undefined ? [] : [P.user(input.toUserId)])];
-      return replaceList(at, { without, owner, reason: "owner" });
+      if (!datedInDoubt(thing)) return replaceList(at, { without, owner, reason: "owner" });
+      // Dated while nobody could prove it, and proven since: with that date the night would erase a shared thing.
+      if (await erasingOutside(at)) return refuse(409, "ERASING");
+      const open = await undate(at);
+      const written = await replaceList(open.at, { without, owner, reason: "owner" });
+      return written.ok ? { ...written, stopped: open.stopped } : written;
     }
     case "lock": {
       if (thing.ownerUserId !== leaver) return CONFLICT();
@@ -2169,6 +2185,51 @@ async function offboard(at: Locked, input: Op<"offboard">): Promise<WriteAccessR
 /** Has the step outside of an erasing begun (24y.5)? Any other code of `beforeRestore` is a word about a restore. */
 async function erasingOutside({ tx, registry, ref, declared }: Save): Promise<boolean> {
   return hasOutsideErase(registry, ref.type) && (await declared.beforeRestore?.(tx, ref))?.code === "ERASING";
+}
+
+/**
+ * Did the deletion of a person put this thing away with a date (`dateForNight`)? A person who throws
+ * something away stands in `deletedBy`, and a program without a person sets no date.
+ */
+const datedInDoubt = ({ deletedAt, deletedBy, lockedAt, purgeAfter }: AccessThing): boolean =>
+  deletedAt !== null && deletedBy === null && lockedAt === null && purgeAfter !== null;
+
+/**
+ * Takes back what `dateForNight` wrote. What it had put into the trash itself comes out, and the product
+ * hears of it. What a program had put there before stays there, without a date.
+ */
+async function undate(at: Locked): Promise<{ at: Locked; stopped: string[] }> {
+  const { thing, tx, ref, declared } = at;
+  // Both marks were set in one moment, or the trash was there before.
+  const itself = thing.deletedAt !== null && thing.purgeAfter?.getTime() === lockEnd(thing.deletedAt).getTime();
+  const marks: Marks = itself ? NO_MARKS : { deletedAt: thing.deletedAt, deletedBy: null, lockedAt: null, purgeAfter: null };
+  const accessVersion = await store(at, { marks });
+  await insertEvents(at, ref, [
+    { action: "access.restored", before: null, after: { reason: "person-erased", ...(itself ? {} : { inTrash: true }) } },
+  ]);
+  const stopped = itself ? await declared.hooks?.onShown?.(tx, ref) : [];
+  return { at: { ...at, thing: { ...thing, ...marks, accessVersion } }, stopped: [...(stopped ?? [])] };
+}
+
+/**
+ * The person is back: takes the date off a thing the deletion had dated for the night. Not in the
+ * barrel. `null`, and nothing written: it is not there, not this person's, not dated that way, or its
+ * erasing outside has begun. Otherwise what the inventory would have called it, and its version.
+ */
+export async function giveBack(
+  tx: SqlExecutor,
+  registry: AccessRegistry,
+  input: { ref: ThingRef; userId: string; now: Date },
+): Promise<{ group: "private" | "unknown"; version: number } | null> {
+  const caller: SystemCaller = { system: true, service: "offboarding", organisationId: input.ref.organisationId };
+  const save = saveOf(tx, registry, { caller, ref: input.ref, now: input.now });
+  const locked = await lockThing(tx, registry, save.ref);
+  if (!locked.found) return null;
+  const { thing, parent, privateHistory } = locked.loaded;
+  if (thing.managedBy !== null || !isTheirs(thing.ownerUserId, input.userId) || !datedInDoubt(thing)) return null;
+  if (await erasingOutside(save)) return null;
+  const { at } = await undate({ ...save, loaded: locked.loaded, thing, parent, entries: await loadEntries(tx, save.ref) });
+  return { group: privateHistory === "unknown" ? "unknown" : "private", version: at.thing.accessVersion };
 }
 
 /**

@@ -143,6 +143,16 @@ export class Users {
 
   readonly othersCanUse: OthersCanUse = (principal) => this.answers.get(principal) ?? false;
 
+  /** What was said so far about the using things of other products, in the marks of `soleUses`. */
+  soleUses(): string[] {
+    return [...this.answers.keys()].filter((principal) => ownUser(this.registry, principal) === null).map((principal) => this.marked(principal));
+  }
+
+  marked(principal: string): string {
+    if (this.othersCanUse(principal)) return provenOthers(principal);
+    return this.judged.has(principal) ? principal : notKnownThere(principal);
+  }
+
   /** Throws `AccessUnavailableError` when a product fails to answer: then nothing may be decided yet. */
   async ask(transaction: RunInTransaction, principals: Iterable<string>): Promise<void> {
     const asked = [...new Set(principals)].filter((principal) => !this.answers.has(principal));
@@ -160,13 +170,23 @@ export class Users {
     const elsewhere = new Map<string, string[]>();
     for (const principal of new Set(outside)) {
       if (this.answers.has(principal)) continue;
-      const parsed = parsePrincipal(principal);
-      const product = parsed?.kind === "cap" ? "horaizon" : parsed?.kind === "thing" ? parsed.productKey : null;
-      if (product === null || product === this.registry.productKey || !parsed?.id) continue;
-      if (parsed.kind === "thing" && !parsed.type) continue;
-      elsewhere.set(product, [...(elsewhere.get(product) ?? []), principal]);
+      const product = otherProduct(this.registry, principal);
+      if (product !== null) elsewhere.set(product, [...(elsewhere.get(product) ?? []), principal]);
     }
-    for (const [product, usedBy] of elsewhere) await this.askProduct(product, usedBy);
+    // Every one is asked, so that the failure names all that are silent and not only the first.
+    const silent = new Map<string, unknown>();
+    for (const [product, usedBy] of elsewhere) {
+      try {
+        await this.askProduct(product, usedBy);
+      } catch (error) {
+        silent.set(product, error);
+      }
+    }
+    if (silent.size > 0) {
+      const [first] = silent.values();
+      const message = first instanceof Error ? first.message : undefined;
+      throw new AccessUnavailableError(message, first instanceof AccessUnavailableError ? (first.reason ?? first) : first, [...silent.keys()]);
+    }
     for (const [principal, reach] of reached) {
       this.answers.set(principal, reach.others || reach.elsewhere.some(this.othersCanUse));
     }
@@ -211,6 +231,14 @@ export class Users {
     // Remembered, so that it is asked and told once in a run.
     for (const name of usedBy) this.answers.set(name, said.get(name) ?? false);
   }
+}
+
+/** The key of the other product this using thing belongs to. `null`: this product, or no whole name. */
+function otherProduct(registry: AccessRegistry, principal: string): string | null {
+  const parsed = parsePrincipal(principal);
+  const product = parsed?.kind === "cap" ? "horaizon" : parsed?.kind === "thing" ? parsed.productKey : null;
+  if (product === null || product === registry.productKey || !parsed?.id) return null;
+  return parsed.kind === "thing" && !parsed.type ? null : product;
 }
 
 /** What is erased or handed over as one with a thing, and what its list comes from, for `usersOf`. */
@@ -270,6 +298,9 @@ export function ownUser(registry: AccessRegistry, principal: string): { type: st
 /** In `soleUses`: the product was asked and does not know this one. A stale reference is doubt, not "only his". */
 export const notKnownThere = (principal: string): string => `unknown:${principal}`;
 
+/** In `soleUses`: the product was asked, and others can see or start this one. The only proof there is. */
+export const provenOthers = (principal: string): string => `others:${principal}`;
+
 export interface AskSoleUsesInput {
   transaction: RunInTransaction;
   registry: AccessRegistry;
@@ -287,10 +318,14 @@ export interface AskSoleUsesInput {
  * transaction. `eraseThing` with `products` does it by itself.
  *
  * Throws `AccessUnavailableError` when a product fails to answer or cannot be asked: what follows erases
- * at once, so an open question is no answer. The deletion is "not done", and it is asked again.
+ * at once, so an open question is no answer. The deletion is "not done", and it is asked again. `products`
+ * of the error names the keys of all that did not answer.
  *
- * One the other product does not know comes back marked (`unknown:cap:…`). Pass the list on as it is: the
- * thing is then neither handed over nor erased at once, it waits 30 days (`ERASE_LATER`).
+ * The answer names every one of them: as it is when only this person can use it, marked `others:cap:…`
+ * when others can, marked `unknown:cap:…` when the other product does not know it. Pass the list on as it
+ * is. What it does not name was not asked about, and that is doubt like an unknown one: the thing is
+ * neither handed over nor erased at once, it waits 30 days (`ERASE_LATER`). Ask for a thing together
+ * with everything that is judged with it.
  */
 export async function askSoleUses(input: AskSoleUsesInput): Promise<string[]> {
   const { transaction, registry, organisationId, userId, things } = input;
@@ -311,11 +346,10 @@ export async function askSoleUses(input: AskSoleUsesInput): Promise<string[]> {
   });
   if (using.length === 0) return [];
   if (!input.products) {
-    throw new AccessUnavailableError("Other products use these things, and there is no client to ask them who else can.");
+    const silent = new Set(using.map((principal) => otherProduct(registry, principal)).filter((product) => product !== null));
+    throw new AccessUnavailableError("Other products use these things, and there is no client to ask them who else can.", undefined, [...silent]);
   }
   const users = new Users(registry, { organisationId, userId }, userId, input.products, input.log);
   await users.ask(transaction, using);
-  return using
-    .filter((principal) => !users.othersCanUse(principal))
-    .map((principal) => (users.judged.has(principal) ? principal : notKnownThere(principal)));
+  return using.map((principal) => users.marked(principal));
 }

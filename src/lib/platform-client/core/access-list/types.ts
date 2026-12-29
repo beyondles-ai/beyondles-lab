@@ -78,11 +78,14 @@ export class AccessUnavailableError extends Error {
   readonly code = "ACCESS_UNAVAILABLE" as const;
   readonly status = 503 as const;
   readonly reason: unknown;
+  /** Who else can use a thing: the keys of the products that did not answer. Never an id. */
+  readonly products?: readonly string[];
 
-  constructor(message = "Access could not be checked right now.", reason?: unknown) {
+  constructor(message = "Access could not be checked right now.", reason?: unknown, products?: readonly string[]) {
     super(message);
     this.name = "AccessUnavailableError";
     this.reason = reason;
+    if (products !== undefined) this.products = products;
   }
 }
 
@@ -408,6 +411,12 @@ export interface ColumnMap {
   createdAt: string;
 }
 
+/**
+ * A hook runs in the transaction of the write, and that transaction can still be taken back: by an
+ * error, or by a product that only asks. So a hook touches this database and nothing else. A file, an
+ * entry in The Brain or a call to another system belongs into `outsideErase.run`, or into a queue row
+ * the hook writes in the same transaction.
+ */
 export interface ThingHooks {
   /**
    * Trash or lock: stop schedules, close the public door. Called for the thing itself, not for what
@@ -1028,10 +1037,10 @@ export type WriteAccessOperation =
       /** Only with `person-erased`: whose thing it has to be. */
       userId?: string;
       /**
-       * Only with `person-erased`: the using things of other products (`cap:…`, `thing:…`) that nobody
-       * but this person can see or start, from `askSoleUses`. One that is missing in the list counts as used
-       * by others. Without the list nobody was asked, and the thing waits for the night, as it does for
-       * one the list marks as unknown.
+       * Only with `person-erased`: what `askSoleUses` answered about the using things of other products,
+       * unchanged. `cap:…` or `thing:…` as it is: nobody but this person can see or start it. With
+       * `others:` before it others can, and only that keeps the thing (`MUST_KEEP`). Marked `unknown:`,
+       * missing in the list, or no list at all: nobody can say, so the thing waits for the night.
        */
       soleUses?: readonly string[];
     }

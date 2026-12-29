@@ -47,7 +47,7 @@ import {
   type WriteAccessResult,
 } from "./types";
 import { Users, namesOf, provesOthers, type OthersCanUse } from "./using";
-import { consentSave, eraseByNight, lockLonger, recordConsentChanges, writeAccess } from "./write";
+import { consentSave, eraseByNight, giveBack, lockLonger, recordConsentChanges, writeAccess } from "./write";
 
 /** 18.1: things per transaction. */
 const PAGE = 200;
@@ -346,6 +346,8 @@ async function ownedPage(
   type: RegisteredType,
   person: Pick<CaseBody, "organisationId" | "userId">,
   after: string | null,
+  /** `dated`: only what lies in the trash with a date and nobody's name beside it. */
+  only: { dated: boolean } = { dated: false },
 ): Promise<string[]> {
   const { columns } = type;
   const id = quoteIdentifier(columns.id);
@@ -353,6 +355,10 @@ async function ownedPage(
   const where = [`${quoteIdentifier(columns.ownerUserId)} = $1`];
   if (columns.organisationId !== null) {
     where.push(`${quoteIdentifier(columns.organisationId)} = $${params.push(person.organisationId)}`);
+  }
+  if (only.dated) {
+    where.push(`${quoteIdentifier(columns.deletedAt)} IS NOT NULL`, `${quoteIdentifier(columns.deletedBy)} IS NULL`);
+    where.push(`${quoteIdentifier(columns.lockedAt)} IS NULL`, `${quoteIdentifier(columns.purgeAfter)} IS NOT NULL`);
   }
   if (after !== null) where.push(`${id} > ${idParam(type, `$${params.push(after)}`)}`);
   const rows = await tx.query<{ id: string }>(
@@ -477,7 +483,7 @@ export async function offboardingInventory(
       // A second look: what stood against the date may have moved away since.
       if (account && thing.lockedAt !== null && thing.purgeAfter === null) {
         const ref = { type: type.name, id, organisationId };
-        if (one.holds || (await eraseByNight(tx, registry, { ref, userId, now: now() })) === null) withoutDate += 1;
+        if (one.holds || (await eraseByNight(tx, registry, { ref, userId, now: now(), soleUses: users.soleUses() })) === null) withoutDate += 1;
       }
       // Locked already, by this case or one before: decided, and nobody can have shared it since.
       const group =
@@ -493,15 +499,13 @@ export async function offboardingInventory(
       if (locks && thing.lockedAt === null && thing.deletedAt !== null && thing.purgeAfter !== null) continue;
       if (!locks) seen.add(`${type.name}/${id}`);
       if (!locks) sharedInside.add(`${type.name}/${id}`);
-      await tx.query(
-        `INSERT INTO access_offboarding_items
-           (case_id, organisation_id, user_id, object_type, object_id, item_group, access_version, state)
-         VALUES ($1::text::uuid, $2, $3, $4, $5, $6, $7::int, $8)
-         ON CONFLICT (case_id, object_type, object_id) DO UPDATE
-           SET item_group = EXCLUDED.item_group, access_version = EXCLUDED.access_version, state = EXCLUDED.state
-         RETURNING 1`,
-        [caseId, organisationId, userId, type.name, id, group, thing.accessVersion, locks ? "locked" : "listed"],
-      );
+      let version = thing.accessVersion;
+      if (!locks && thing.purgeAfter !== null) {
+        // Dated in doubt by a deletion before, and proven since: the night must not come before the successor.
+        const back = await giveBack(tx, registry, { ref: { type: type.name, id, organisationId }, userId, now: now() });
+        version = back?.version ?? version;
+      }
+      await writeItem(tx, body, { type: type.name, id, item_group: group, version }, locks ? "locked" : "listed");
       if (!locks) continue;
       if (thing.lockedAt !== null) {
         // By a case before: the return in between never came here, so this departure gets its full 30 days (24z.22 d).
@@ -634,6 +638,18 @@ async function marked(tx: SqlExecutor, body: CaseBody, name: string): Promise<nu
   return rows[0]?.n ?? 0;
 }
 
+/** The second row of `case-closed`: the return went through everything the deletion had dated. */
+const DATES = "dates";
+
+async function datesTakenBack(tx: SqlExecutor, body: CaseBody): Promise<boolean> {
+  const rows = await tx.query(
+    `SELECT 1 FROM access_offboarding_items
+      WHERE case_id = $1::text::uuid AND organisation_id = $2 AND object_type = $3 AND object_id = $4`,
+    [body.caseId, body.organisationId, MARK.closed, DATES],
+  );
+  return rows.length > 0;
+}
+
 function keysWhere(registry: AccessRegistry, body: CaseBody): { table: string; frozenAt: string; where: string; params: unknown[] } | null {
   const keys = registry.companyKeys;
   if (keys === null || keys === undefined) return null;
@@ -708,6 +724,18 @@ async function itemPage(tx: SqlExecutor, body: CaseBody, states: readonly string
         AND ($4::text IS NULL OR (object_type, object_id) > ($4::text, $5::text))
       ORDER BY object_type, object_id LIMIT ${PAGE}`,
     [body.caseId, body.organisationId, [...states], after?.type ?? null, after?.id ?? null],
+  );
+}
+
+async function writeItem(tx: SqlExecutor, body: CaseBody, item: Item, state: string): Promise<void> {
+  await tx.query(
+    `INSERT INTO access_offboarding_items
+       (case_id, organisation_id, user_id, object_type, object_id, item_group, access_version, state)
+     VALUES ($1::text::uuid, $2, $3, $4, $5, $6, $7::int, $8)
+     ON CONFLICT (case_id, object_type, object_id) DO UPDATE
+       SET item_group = EXCLUDED.item_group, access_version = EXCLUDED.access_version, state = EXCLUDED.state
+     RETURNING 1`,
+    [body.caseId, body.organisationId, body.userId, item.type, item.id, item.item_group, item.version, state],
   );
 }
 
@@ -1034,6 +1062,43 @@ export async function offboardingReinstate(input: OffboardingReinstateInput): Pr
     if (!Array.isArray(page)) return page;
     if (page.length < PAGE) break;
   }
+  const refusedDates = await undateAll();
+  if (refusedDates !== null) return refusedDates;
+
+  /**
+   * What the deletion itself had put away with a date stands on no list of the case (`giveBack`). It gets
+   * its row here, so that a repeat counts it as well. Containers first: what lies in them comes back to
+   * something that is there. Once per case: a late repeat must not touch what a new deletion dated.
+   */
+  async function undateAll(): Promise<OffboardingRefusal | null> {
+    for (const type of typesInOrder(registry).reverse()) {
+      let after: string | null = null;
+      for (;;) {
+        const page: string[] | OffboardingRefusal | "done" = await transaction(async (tx) => {
+          const refused = await openCase(tx, body, true);
+          if (refused !== null) return refused;
+          if (await datesTakenBack(tx, body)) return "done";
+          const ids = await ownedPage(tx, type, body, after, { dated: true });
+          for (const id of ids) {
+            const back = await giveBack(tx, registry, { ref: { type: type.name, id, organisationId }, userId, now: now() });
+            if (back === null) continue;
+            await writeItem(tx, body, { type: type.name, id, item_group: back.group, version: back.version }, "reinstated");
+          }
+          return ids;
+        });
+        if (page === "done") return null;
+        if (!Array.isArray(page)) return page;
+        if (page.length < PAGE) break;
+        after = page[page.length - 1] as string;
+      }
+    }
+    return transaction(async (tx) => {
+      const refused = await openCase(tx, body, true);
+      if (refused === null) await mark(tx, body, MARK.closed, DATES, 0);
+      return refused;
+    });
+  }
+
   return transaction(async (tx) => {
     const step = input.leaving?.reinstate?.bind(input.leaving);
     if (step !== undefined) {
