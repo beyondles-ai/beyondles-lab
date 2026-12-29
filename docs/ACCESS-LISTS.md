@@ -418,11 +418,30 @@ Data of outsiders and something planned hand nothing over.
   forget, erase what lies outside, then the transaction. A failure in The Brain
   never keeps the 30 days from starting. A type that says too little about itself
   does not either: the types after it get their dates first.
-- **Ask again every day** while something waits, not only after the day the answer
-  names. The nightly job does not ask who works with a thing. A use that another
-  product learns of in the meantime is only seen by the next deletion, and then the
-  thing goes to the successor. No return of the person while his deletion runs:
+- **Ask again every day until the answer is "done"**, also after the day the answer
+  names. The platform repeats the deletion at least once a day. Only a repeat hands
+  over what others turned out to need: the nightly job keeps it and cannot give it a
+  new owner. No return of the person while his deletion runs:
   what it dates after the return is not given back in that case.
+- **The night asks before it erases.** What a departure dated, by the lock of an
+  offboarding or by the deletion, is never erased by its date alone. `access-purge`
+  asks who else uses it, here and in the products of `pendingSources.products`, the
+  same question as the deletion. Others use it: it stays, `skipped` counts it, and
+  the log says `ACCESS_PURGE_IN_USE` every night until the deletion of the person has
+  run again. A product does not answer: it waits, `later` counts it, and from the
+  third day after the date the log says `ACCESS_ERASE_OVERDUE`. Nobody could prove a
+  use: it is erased. A Lab without the platform door can ask nobody, so what another
+  product works with stays there. The night does not ask about a date somebody set in
+  his own trash.
+  Cost: one question per person, product and type for each 200 things, and a few
+  small reads for each dated thing. Thousands in one night have not been measured.
+- **"Done" is checked, not assumed.** At the end of its transaction the deletion
+  counts what still belongs to the person, over every type of the registry. If
+  anything is left, all of it is taken back and the answer is "failed", with the
+  number: somebody has to look, because asking again does not help by itself.
+- **A type needs the organisation column** when its table holds rows of more than one
+  organisation. The shared package cannot tell them apart otherwise. The nightly job
+  refuses a type without one.
 - **A date given in doubt is taken back** when it turns out that others use the
   thing: the shared package clears it on the hand-over, when a departure hands the
   thing over, and when the person comes back, and calls `onShown`. A date the person
@@ -512,7 +531,7 @@ Data of outsiders and something planned hand nothing over.
   Somebody has to look: move that part away, then ask again. Data of outsiders in
   it keeps nothing: the account is erased with it.
 
-  The nightly job does not ask who works with a part. An account that got its date
+  The nightly job does not ask who works with a part of an account. One that got its date
   another way, from the lock of an offboarding or in the trash, is erased with that
   part when the date comes.
 - **A type with `outsideErase`** is erased before the transaction, thing by
@@ -863,8 +882,10 @@ names, and every frame file (`node scripts/support/frame-manifest.mjs --list
 
 1. `ci.yml`: the step of the shared check as in the template, with
    `with: { node: "22" }`.
-2. The migration `brain_mark_reason`, under the Lab's own next number, after the
-   one that makes `brain_marks`.
+2. The migrations `brain_mark_reason`, under the Lab's own next number, after the
+   one that makes `brain_marks`, and `organisation_id_lower` (see "One spelling of
+   the organisation": count first). A test that stores an organisation in capitals
+   is refused by the database from then on.
 3. `src/lib/platform/memory.ts`: the reasons of every forget and
    `brainAddressProblem`, which compares host and port. Every own call of a
    forget names its reason.
@@ -879,7 +900,8 @@ names, and every frame file (`node scripts/support/frame-manifest.mjs --list
    `eraseNeverShared`, `handOver` and `eraseByNight`, gives what nobody can prove
    private its date (`dateWhatWaits`) before The Brain is asked to forget, lets it
    forget only what goes, starts of addresses included, and gives a private
-   account that stays its night.
+   account that stays its night. At the end it counts what still belongs to the
+   person (`StillOwnedError`).
 7. Keys: the action and the service of the key screen pass and store the maker
    (`madeBy`, `createdByUserId`, lower case, from the session). Own code that
    reads `kind === "worker"` also asks `beyondlesKeyId === null`. A Lab that
@@ -923,6 +945,28 @@ names, and every frame file (`node scripts/support/frame-manifest.mjs --list
 14. `suiteBaseUrl` answers `null` without a Suite address. A page of the Lab that
     links into the Suite leaves the link out then, as
     `src/app/(app)/settings/page.tsx` of the template does.
+
+## One spelling of the organisation
+
+The lists compare the id of an organisation exactly, in lower case: tables, derived
+keys, filters, hand-over, deletion and export. `organisationIdOf`
+(`src/lib/organisation-id.ts`) brings it into this spelling where it comes in, with
+the Suite session and with a bearer token. An on-behalf token in capitals is refused.
+The rule `organisations_id_lower` of the migration `organisation_id_lower` keeps
+every other spelling out of the database. A Lab with a door of its own that takes an
+organisation from a token or a call uses `organisationIdOf` there.
+
+The migration stops when an organisation is stored in another spelling, and changes
+nothing. **Count before the release**, expected 0:
+`SELECT count(*) FROM organisations WHERE id <> lower(id)`. The platform only gives
+out lower case, so a row like that was written by hand or by a test.
+
+**Never rewrite such an id without looking.** It may stand in the path of a stored
+file or in a seal, and a changed row would no longer find its file or would count as
+forged. In a Lab where neither is the case, `UPDATE organisations SET id = lower(id)
+WHERE id <> lower(id)` changes every table with a foreign key along with it. Take a
+backup first, and look at the tables without a foreign key by hand. Otherwise ask the
+lead of the access lists.
 
 ## Mistakes the template already made for you
 

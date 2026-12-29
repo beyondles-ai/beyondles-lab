@@ -1415,7 +1415,9 @@ handled per Lab, and is not part of the profile deletion.
   own next number or date and keeps the words after it, for example
   `0018_brain_mark_reason`. A migration that has run anywhere is never renamed
   and never changed. `brain_mark_reason` always comes after the migration that
-  makes `brain_marks`.
+  makes `brain_marks`. `organisation_id_lower` stops at an organisation stored in
+  capitals: count before the release (`docs/ACCESS-LISTS.md`, "One spelling of the
+  organisation").
 - **Migrations** (block 24): one folder per migration under
   `prisma/migrations/`, named `<number>_<lower_case_name>`, and the leading
   number is unique. Two folders with the same number apply in an order
@@ -1534,7 +1536,8 @@ it true by construction; `npm run check:frame` and the unit tests keep it so.
   who sees each thing and repairs a difference (not while an organisation moves,
   until its writes are open again; in the pause it is complete and says
   `waiting`, which raises no alert); `access-purge` erases what lay
-  in the trash or was locked for 30 days; `brain-follow` works off the marks for
+  in the trash or was locked for 30 days, and first asks who else uses a thing
+  of somebody who left; `brain-follow` works off the marks for
   The Brain that a click could not finish, and fails with `marks_parked` or
   `marks_failed`. The host's cron runs all three through
   `ops/cron/access-nightly.sh`, one after the other; a failed one never
