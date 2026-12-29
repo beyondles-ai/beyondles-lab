@@ -18,14 +18,16 @@ import { assertMayTell } from "@/server/access/maintenance";
  * is erased (18.1). No setting of its own: the platform says where a product
  * lives (`GET /api/registry/products`) and signs the short on-behalf token.
  *
- * Whoever cannot be asked has not said no. Every failure here ends in
- * `AccessUnavailableError`, and what is used then stays and is handed over.
+ * Whoever cannot be asked has not said anything. Every failure here ends in
+ * `AccessUnavailableError`, and nothing is decided on it: a deletion answers "not
+ * done", an offboarding `503 ACCESS_UNAVAILABLE`, and the same call asks again.
  */
 
 /**
  * Whose things can use a thing of this Lab: a Capability (`cap:…`) belongs to
- * Beyondles HorAIzon. Any other product is not asked, and its use counts as use
- * by others.
+ * Beyondles HorAIzon. A use by any other product cannot be asked about, and then
+ * nothing is decided: name every product here that can work with a thing of this
+ * Lab, or a person with such a thing can neither leave nor be deleted.
  */
 export const USING_PRODUCTS: readonly string[] = ["horaizon"];
 

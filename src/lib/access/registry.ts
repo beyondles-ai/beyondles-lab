@@ -24,7 +24,11 @@ import {
  * shows no trash (tests/unit/no-types.test.ts).
  */
 
-/** Nothing of an outsider and nothing scheduled hangs on a note or a section. */
+/**
+ * Nothing of an outsider and nothing scheduled hangs on a note or a section. Neither word hands a thing
+ * over (contract 24z.39): `hasScheduled` is counted for the administrator, and `onHidden` of the type
+ * has to end what is planned with the thing and with its parts.
+ */
 async function plainFacts(
   _tx: SqlExecutor,
   ids: readonly string[],

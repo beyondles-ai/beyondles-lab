@@ -27,6 +27,7 @@ import {
 import {
   meansOthers,
   namesOf,
+  notKnownThere,
 } from "@/lib/platform-client/core/access-list/using";
 
 export interface HandOver {
@@ -35,18 +36,31 @@ export interface HandOver {
   fromUserId: string;
   toUserId: string;
   /**
-   * Only what was ever shared, and what has to stay although nobody else ever saw it (contract
-   * 24z.3). Everything else is erased with the person, not handed on.
+   * Only what was ever shared, what something others can use works with, and what the law keeps
+   * (contract 24z.39). Everything else is erased with the person, not handed on. What nobody can prove
+   * private is not handed on either: it stays with the person until its night.
    */
   everSharedOnly?: boolean;
   /** With `everSharedOnly`: the same as for `eraseNeverShared`. */
-  soleUses?: readonly string[];
+  soleUses?: SoleUses;
   /** Only these of them. For `settleInBatches`. */
   only?: readonly string[];
   now?: Date;
 }
 
 type Whose = { organisationId: string; type: AccessType; userId: string };
+
+/**
+ * The answer of `askSoleUses`, as it came. `undefined` = nobody was asked, which is doubt. An empty list
+ * is not the same: then somebody was asked, and others can use whatever works with the things.
+ */
+type SoleUses = readonly string[] | undefined;
+
+/**
+ * Private things of which nobody can prove that they were private (contract 24z.39): `<type>/<id>`, and
+ * the moment from which the nightly job erases each. Neither erased now nor handed over.
+ */
+export type Waiting = ReadonlyMap<string, Date>;
 
 const typesInside = (type: AccessType): AccessType[] =>
   (Object.keys(accessRegistry.types) as AccessType[]).filter(
@@ -242,20 +256,37 @@ const accountCode = (code: string): string =>
     ? `PRIVATE_ACCOUNT_${code}`
     : code;
 
-/** For the package: who else can use them was asked before the transaction, and this is what came back. */
-const answering = (soleUses: readonly string[]) =>
-  ({
-    thingsSummary: async (
-      _product: string,
-      _organisationId: string,
-      { usedBy = [] }: { usedBy?: string[] },
-    ) => ({
-      items: usedBy.map((one) => ({
-        usedBy: one,
-        othersCanUse: !soleUses.includes(one),
-      })),
-    }),
-  }) as unknown as AccessProductClient;
+/**
+ * Something of the person has to wait for its night, so the deletion is not done. The date the package
+ * wrote is lost with the transaction this ends: `dateWhatWaits` writes it in one that commits.
+ * `platform-delete-member.ts` knows it by its name.
+ */
+export class WaitsForTheNightError extends Error {
+  override readonly name = "WaitsForTheNightError";
+}
+
+/**
+ * For the package: who else can use them was asked before the transaction, and this is what came back.
+ * What the other product does not know is left out here as it was there, and nobody asked stays nobody
+ * asked. Both are doubt, never "others use it".
+ */
+const answering = (soleUses: SoleUses): AccessProductClient | null =>
+  soleUses === undefined
+    ? null
+    : ({
+        thingsSummary: async (
+          _product: string,
+          _organisationId: string,
+          { usedBy = [] }: { usedBy?: string[] },
+        ) => ({
+          items: usedBy
+            .filter((one) => !soleUses.includes(notKnownThere(one)))
+            .map((one) => ({
+              usedBy: one,
+              othersCanUse: !soleUses.includes(one),
+            })),
+        }),
+      } as unknown as AccessProductClient);
 
 const erasing = ({ organisationId, type, userId }: Whose, id: string) => {
   const org = organisationId.toLowerCase();
@@ -295,23 +326,39 @@ const NOBODY_MAY_GUESS = [
 
 /**
  * Does the package keep this thing, although nobody else ever saw it (contract
- * 18.1, 24z.3)? The law wants it, it holds data of outsiders, something is
- * planned with it, something others can use works with it, or nobody knows its
- * history. The rule stands in the package only, so it is asked to erase, in a
- * savepoint that is always taken back.
+ * 18.1, 24z.39)? Only for two reasons: the law wants it, or something others can
+ * use works with it. A schedule, data of outsiders and doubt keep nothing.
+ */
+const mustStay = async (
+  sql: SqlExecutor,
+  whose: Whose,
+  id: string,
+  soleUses: SoleUses,
+  options: { forItsParts?: boolean } = {},
+): Promise<boolean> =>
+  (await refusalOf(sql, whose, id, soleUses, options)) === "MUST_KEEP";
+
+/**
+ * What the package would say to erasing this thing now: its code, or `null` when
+ * nothing stands against it. The rule stands in the package only, so it is asked
+ * to erase, in a savepoint that is taken back.
  *
  * `forItsParts`: the question is about what follows the list of this thing. A
  * part beside them that others saw hands the thing to the successor before the
  * package looks at any of those reasons, so for the length of the question no
  * part was ever shared.
+ *
+ * `keepDate`: with `ERASE_LATER` the package gave the thing its date, and that
+ * alone stays.
  */
-async function mustStay(
+async function refusalOf(
   sql: SqlExecutor,
   whose: Whose,
   id: string,
-  soleUses: readonly string[],
-  { forItsParts = false } = {},
-): Promise<boolean> {
+  soleUses: SoleUses,
+  { forItsParts = false, keepDate = false } = {},
+): Promise<string | null> {
+  let dated = false;
   await sql.query("SAVEPOINT person_erased", []);
   try {
     if (forItsParts)
@@ -350,11 +397,64 @@ async function mustStay(
       throw new Error(
         `Erasing what lies in a ${whose.type} was refused: ${code}`,
       );
-    return code === "MUST_KEEP";
+    dated = keepDate && code === "ERASE_LATER";
+    return code;
   } finally {
-    await sql.query("ROLLBACK TO SAVEPOINT person_erased", []);
+    if (!dated) await sql.query("ROLLBACK TO SAVEPOINT person_erased", []);
     await sql.query("RELEASE SAVEPOINT person_erased", []);
   }
+}
+
+const waitingKey = (type: AccessType, id: string): string => `${type}/${id}`;
+
+/** The moment from which the nightly job erases this thing. */
+async function nightOf(
+  sql: SqlExecutor,
+  type: AccessType,
+  id: string,
+): Promise<Date | null> {
+  const { table, columns } = accessRegistry.types[type];
+  const [row] = await sql.query<{ night: Date | string | null }>(
+    `SELECT "${columns.purgeAfter}" AS night FROM "${table}" WHERE "${columns.id}"::text = $1`,
+    [id],
+  );
+  return row?.night ? new Date(row.night) : null;
+}
+
+/** For a thing the package just answered `ERASE_LATER` for because of doubt. */
+async function dateGiven(
+  sql: SqlExecutor,
+  type: AccessType,
+  id: string,
+): Promise<[string, Date]> {
+  const night = await nightOf(sql, type, id);
+  if (night === null)
+    throw new Error(`A ${type} has to wait and got no date.`);
+  return [waitingKey(type, id), night];
+}
+
+/**
+ * What an earlier run gave its date comes last. Otherwise a run for somebody with
+ * very many things would ask about the same ones again and never reach the others.
+ */
+async function datedLast(
+  sql: SqlExecutor,
+  type: AccessType,
+  ids: readonly string[],
+): Promise<string[]> {
+  const { table, columns } = accessRegistry.types[type];
+  const dated = new Set(
+    (
+      await sql.query<{ id: string }>(
+        `SELECT "${columns.id}"::text AS id FROM "${table}" WHERE "${columns.id}"::text = ANY($1::text[]) AND "${columns.purgeAfter}" > now()`,
+        [ids],
+      )
+    ).map(({ id }) => id),
+  );
+  return [
+    ...ids.filter((id) => !dated.has(id)),
+    ...ids.filter((id) => dated.has(id)),
+  ];
 }
 
 /** Which of these are the person's own outside account (a sign-in, a mailbox)? */
@@ -370,17 +470,17 @@ async function personalAmong(
 
 /**
  * Of these never shared things those that follow the list of a container which
- * has to stay: the text of a kept note is in its sections, also when the note
- * goes to the successor because of another section. Where nothing demands that
- * the container stays, what only the person saw in it goes with the person. So
- * does his own outside account in any case. A part with a list of its own is
+ * has to stay (`mustStay`): the text of a kept note is in its sections, also when
+ * the note goes to the successor because of another section. Where nothing demands
+ * that the container stays, what only the person saw in it goes with the person.
+ * So does his own outside account in any case. A part with a list of its own is
  * judged on its own.
  */
 async function stayInside(
   sql: SqlExecutor,
   whose: Whose,
   ids: readonly string[],
-  soleUses: readonly string[],
+  soleUses: SoleUses,
 ): Promise<ReadonlySet<string>> {
   const { table, columns, parent } = accessRegistry.types[whose.type];
   const staying = new Set<string>();
@@ -418,36 +518,90 @@ async function stayInside(
  * every refusal for his own outside account: the deletion of a person happens as
  * a whole, or not at all.
  *
- * `soleUses`: from `askSoleUses`, before the transaction. Without it whatever
- * another product works with stays.
+ * One that has to wait for its night throws `WaitsForTheNightError`: call
+ * `dateWhatWaits` before this transaction opens, and open it only when nothing waits.
+ *
+ * `soleUses`: from `askSoleUses`, before the transaction, unchanged. Without it
+ * whatever another product works with has to wait.
  */
 export async function eraseNeverShared(
   sql: SqlExecutor,
   whose: Whose,
-  soleUses: readonly string[] = [],
+  soleUses?: SoleUses,
 ): Promise<number> {
-  const { erased, refused } = await eraseAmong(sql, whose, soleUses);
+  const { erased, refused, waits } = await eraseAmong(sql, whose, soleUses);
+  if (waits.size > 0)
+    throw new WaitsForTheNightError(
+      `Erasing a ${whose.type} has to wait for the nightly job.`,
+    );
   if (refused.length > 0)
     throw new PrivateAccountError([...new Set(refused)].join(", "));
   return erased;
 }
 
 /**
+ * Before the transaction of the deletion: gives every private thing of which nobody can prove that it
+ * was private its date for the nightly job, 30 days from now, and answers all that wait. The package
+ * locks it away with that (`onHidden`). Every step commits, or the date would be lost and the deletion
+ * would never end (contract 24z.39). Nothing is erased and nothing is handed over here.
+ *
+ * While something waits, the deletion of the person is not done. A thing whose date has passed does not
+ * wait any more: the next deletion erases it, or the night did.
+ *
+ * `types`: all of them, what is contained first. Throws when the writes close.
+ */
+export async function dateWhatWaits(
+  { organisationId, userId }: Omit<Whose, "type">,
+  types: readonly AccessType[],
+  soleUses: SoleUses,
+): Promise<Waiting> {
+  const waits = new Map<string, Date>();
+  for (const type of types) {
+    const whose = { organisationId, type, userId };
+    for (const ids of inBatches(await neverShared(fromPrisma(db), whose))) {
+      const dated = await inOneStep(organisationId, async (sql) => {
+        const his = await neverShared(sql, whose, ids);
+        const inside = await stayInside(sql, whose, his, soleUses);
+        const found: [string, Date][] = [];
+        for (const id of his) {
+          if (inside.has(id)) continue;
+          const code = await refusalOf(sql, whose, id, soleUses, {
+            keepDate: true,
+          });
+          if (code === "ERASE_LATER")
+            found.push(await dateGiven(sql, type, id));
+        }
+        return found;
+      });
+      for (const [key, night] of dated) waits.set(key, night);
+    }
+  }
+  return waits;
+}
+
+/**
  * `only`: of these. `kept`: what has to stay of them. `refused`: a code for each private account that
- * could not be erased. It stays his, and whoever calls says "not done".
+ * could not be erased. It stays his, and whoever calls says "not done". `waits`: what got its date for
+ * the night in the caller's transaction, which has to commit.
  */
 async function eraseAmong(
   sql: SqlExecutor,
   whose: Whose,
-  soleUses: readonly string[],
+  soleUses: SoleUses,
   only?: readonly string[],
-): Promise<{ erased: number; kept: string[]; refused: string[] }> {
+): Promise<{
+  erased: number;
+  kept: string[];
+  refused: string[];
+  waits: Waiting;
+}> {
   const { type } = whose;
   const ids = await neverShared(sql, whose, only);
   const accounts = await hisAlone(sql, whose, ids);
   const inside = await stayInside(sql, whose, ids, soleUses);
   const kept: string[] = [];
   const refused: string[] = [];
+  const waits = new Map<string, Date>();
   let erased = 0;
   for (const id of ids) {
     if (inside.has(id)) {
@@ -455,8 +609,15 @@ async function eraseAmong(
       continue;
     }
     if (hasOutsideErase(accessRegistry, type)) {
-      // `eraseOutsideFirst` took everything else. This one came up since.
-      if (!accounts.has(id) && (await mustStay(sql, whose, id, soleUses))) {
+      // `eraseOutsideFirst` took everything else. Any other one came up since.
+      const code = await refusalOf(sql, whose, id, soleUses, {
+        keepDate: true,
+      });
+      if (code === "ERASE_LATER") {
+        waits.set(...(await dateGiven(sql, type, id)));
+        continue;
+      }
+      if (code === "MUST_KEEP" && !accounts.has(id)) {
         kept.push(id);
         continue;
       }
@@ -468,11 +629,13 @@ async function eraseAmong(
       soleUses,
     });
     if (result.ok) erased += 1;
+    else if (result.code === "ERASE_LATER")
+      waits.set(...(await dateGiven(sql, type, id)));
     else if (accounts.has(id)) refused.push(accountCode(result.code));
     else if (result.code === "MUST_KEEP") kept.push(id);
     else throw new Error(`Erasing a ${type} was refused: ${result.code}`);
   }
-  return { erased, kept, refused };
+  return { erased, kept, refused, waits };
 }
 
 /** As long as this one thing waits for what lies outside. */
@@ -533,8 +696,13 @@ export interface ErasedOutside {
   erased: number;
   /** Only with `toUserId`: what went along with it, for good too. */
   settled: Settled[];
-  /** Why the others are still there, one code each. Not empty = the deletion of the person is not done. */
+  /**
+   * Why the others are still there, one code each. Not empty = the deletion of the person is not done.
+   * What waits for its night is among them, with `ERASE_LATER`.
+   */
   open: string[];
+  /** Those that wait for their night. As many as in `open` = nothing else is in the way. */
+  waits: Waiting;
 }
 
 /**
@@ -553,12 +721,12 @@ export interface ErasedOutside {
 export async function eraseOutsideFirst(
   whose: Whose,
   {
-    soleUses = [],
+    soleUses,
     log,
     until = Date.now() + ALL_OUTSIDE_MS,
     toUserId,
   }: {
-    soleUses?: readonly string[];
+    soleUses?: SoleUses;
     log: Log;
     until?: number;
     toUserId?: string;
@@ -567,7 +735,13 @@ export async function eraseOutsideFirst(
   const tally = new Tally();
   let erased = 0;
   const open: string[] = [];
-  const answer = (): ErasedOutside => ({ erased, settled: tally.lines, open });
+  const waits = new Map<string, Date>();
+  const answer = (): ErasedOutside => ({
+    erased,
+    settled: tally.lines,
+    open,
+    waits,
+  });
   if (!hasOutsideErase(accessRegistry, whose.type)) return answer();
   // What has to stay and is still to be handed over.
   let waiting: string[] = [];
@@ -580,7 +754,11 @@ export async function eraseOutsideFirst(
     waiting = done.waiting;
   };
   const all = await withAccessTx(async (sql) =>
-    accountsFirst(sql, whose.type, await neverShared(sql, whose)),
+    accountsFirst(
+      sql,
+      whose.type,
+      await datedLast(sql, whose.type, await neverShared(sql, whose)),
+    ),
   );
   for (const batch of inBatches(all)) {
     let at: string | null = null;
@@ -623,7 +801,16 @@ export async function eraseOutsideFirst(
             log,
           });
           if (result.ok) erased += 1;
-          else if (asked.accounts.has(id)) open.push(accountCode(result.code));
+          else if (result.code === "ERASE_LATER") {
+            open.push(result.code);
+            // Two answers in one word. Doubt has a date to come. A step outside that is not done is due.
+            const night = await withAccessTx((sql) =>
+              nightOf(sql, whose.type, id),
+            );
+            if (night !== null && night.getTime() > Date.now())
+              waits.set(waitingKey(whose.type, id), night);
+          } else if (asked.accounts.has(id))
+            open.push(accountCode(result.code));
           else if (result.code === "MUST_KEEP") kept = true;
           else open.push(result.code);
         }
@@ -676,9 +863,9 @@ async function accountsFirst(
  * then on the other parts follow the successor.
  *
  * The person's private accounts in a container are erased before it moves. One
- * that needs its step outside first, or that the package refuses, cannot go here:
- * then the container and its parts come back as `waiting`. So do the parts of a
- * container that is such an account itself.
+ * that needs its step outside first, that the package refuses, or that has to wait
+ * for its night, cannot go here: then the container and its parts come back as
+ * `waiting`. So do the parts of a container that is such an account itself.
  */
 async function passOnKept(
   sql: SqlExecutor,
@@ -690,7 +877,7 @@ async function passOnKept(
   }: {
     toUserId: string;
     kept: readonly string[];
-    soleUses: readonly string[];
+    soleUses: SoleUses;
   },
 ): Promise<{ settled: Settled[]; waiting: string[] }> {
   const tally = new Tally();
@@ -719,13 +906,13 @@ async function passOnKept(
         blocked.add(container);
         continue;
       }
-      const { erased, refused } = await eraseAmong(
+      const { erased, refused, waits } = await eraseAmong(
         sql,
         { ...whose, type },
         soleUses,
         [id],
       );
-      if (refused.length > 0) blocked.add(container);
+      if (refused.length + waits.size > 0) blocked.add(container);
       tally.add([{ type, erased, handedOver: 0 }]);
     }
   };
@@ -765,12 +952,13 @@ async function passOnKept(
 
 /**
  * What `eraseNeverShared` leaves: nobody else ever saw it, and it has to stay all the same. His own
- * outside account is never among it: while one is there, nothing is handed over.
+ * outside account is never among it: while one is there, nothing is handed over. Nor is what waits for
+ * its night.
  */
 async function keptAlthoughPrivate(
   sql: SqlExecutor,
   whose: Whose,
-  soleUses: readonly string[],
+  soleUses: SoleUses,
   only?: readonly string[],
 ): Promise<string[]> {
   const ids = await neverShared(sql, whose, only);
@@ -832,7 +1020,7 @@ export async function handOver(
         await keptAlthoughPrivate(
           sql,
           { organisationId, type, userId: from },
-          input.soleUses ?? [],
+          input.soleUses,
           input.only,
         )
       ).map((id) => ({ id })),
@@ -1027,8 +1215,9 @@ async function noAccountInside(
  *
  * `open`: why something is still there. `null` = nothing is, and the
  * transaction of the deletion finds only what came up since. A private account
- * that the package does not erase stops nothing else that is his alone, and
- * nothing that others saw is handed over then.
+ * that the package does not erase, and what has to wait for its night (`waits`,
+ * with the code `ERASE_LATER`), stop nothing else that is his alone, and nothing
+ * that others saw is handed over then.
  */
 export async function settleInBatches(input: {
   organisationId: string;
@@ -1036,13 +1225,18 @@ export async function settleInBatches(input: {
   toUserId: string;
   /** What is contained before what contains it. */
   types: readonly AccessType[];
-  soleUses?: readonly string[];
+  soleUses?: SoleUses;
   until: number;
   log: Log;
-}): Promise<{ settled: Settled[]; open: string | null }> {
-  const { organisationId, userId, toUserId, types, soleUses = [] } = input;
+}): Promise<{ settled: Settled[]; open: string | null; waits: Waiting }> {
+  const { organisationId, userId, toUserId, types, soleUses } = input;
   const tally = new Tally();
-  const answer = (open: string | null) => ({ settled: tally.lines, open });
+  const waits = new Map<string, Date>();
+  const answer = (open: string | null) => ({
+    settled: tally.lines,
+    open,
+    waits,
+  });
   // One batch goes in any case, or a run that starts late would never come any further.
   let first = true;
   const late = () => !first && Date.now() >= input.until;
@@ -1050,28 +1244,36 @@ export async function settleInBatches(input: {
   try {
     for (const type of types) {
       const whose = { organisationId, type, userId };
-      for (const ids of inBatches(await neverShared(fromPrisma(db), whose))) {
+      const sql = fromPrisma(db);
+      const his = await datedLast(sql, type, await neverShared(sql, whose));
+      for (const ids of inBatches(his)) {
         if (late()) return answer("NOT_ASKED");
-        tally.add(
-          await inOneStep(organisationId, async (sql) => {
-            const { erased, kept, refused } = await eraseAmong(
-              sql,
-              whose,
-              soleUses,
-              ids,
-            );
-            for (const code of refused) stuck.add(code);
-            const { settled } = await passOnKept(sql, whose, {
-              toUserId,
-              kept,
-              soleUses,
-            });
-            return [{ type, erased, handedOver: 0 }, ...settled];
-          }),
-        );
+        const step = await inOneStep(organisationId, async (tx) => {
+          const { erased, kept, refused, waits } = await eraseAmong(
+            tx,
+            whose,
+            soleUses,
+            ids,
+          );
+          const { settled } = await passOnKept(tx, whose, {
+            toUserId,
+            kept,
+            soleUses,
+          });
+          return {
+            lines: [{ type, erased, handedOver: 0 }, ...settled],
+            refused,
+            waits,
+          };
+        });
+        // Only now it is committed, the dates as well.
+        tally.add(step.lines);
+        for (const code of step.refused) stuck.add(code);
+        for (const [key, night] of step.waits) waits.set(key, night);
         first = false;
       }
     }
+    if (waits.size > 0) stuck.add("ERASE_LATER");
     if (stuck.size > 0) return answer([...stuck].join(", "));
     for (const type of [...types].reverse()) {
       const his = await fromPrisma(db).query<{ id: string }>(

@@ -31,7 +31,7 @@ export function accessLog({ level, code, message, detail }: LogEntry): void {
  * with his private things (contract 18.1). Which ones: `products.ts` beside this.
  */
 export const pendingSources: PendingSources = {
-  // Read at every question. `undefined` without the platform door: nobody is asked, and what is used stays.
+  // Read at every question. `undefined` without the platform door: nobody is asked, and what is used waits 30 days.
   get products() {
     return accessProducts();
   },
