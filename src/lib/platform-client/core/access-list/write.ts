@@ -1712,7 +1712,7 @@ async function neededAtNight(
   const { personal } = await factsOf(at, children);
   if (personal.has(`${ref.type}/${ref.id}`) || (await erasingOutside(at))) return null;
   if (await seenByOthers(at, children, leaver.toLowerCase())) return refuse(409, "MUST_KEEP", { why: "shared" });
-  const used = await usedByOthers(at, personal, leaver, soleUses, true);
+  const used = await usedByOthers(at, personal, leaver, soleUses);
   if (used === "yes") return refuse(409, "MUST_KEEP", { why: "used_by_others" });
   return used === "unasked" ? refuse(409, "ERASE_LATER", { why: NOT_ANSWERED }) : null;
 }
@@ -1741,29 +1741,26 @@ async function factsOf(at: Locked, children: readonly Child[]): Promise<{ missin
  * 18.1 (c): does something that anybody else can see or start work with it, a part of it, or its container?
  * `"unasked"`: that depends on a product `soleUses` has no answer of. `"unclear"`: asked, and nobody knows.
  *
- * `night`: the hand-over judges a container with everything in it first, and what takes its list from there
- * goes along. The night comes to the part first, so it looks at the whole container itself.
+ * A part that takes its list from its container goes where the container goes, and that is judged with
+ * everything in it. Whoever erases comes to the part first, the night and the deletion alike, so the
+ * question is about the whole container. Something with an answer of its own (`personal`) follows nothing.
  */
 async function usedByOthers(
   at: Locked,
   personal: ReadonlySet<string>,
   userId: string,
   soleUses: readonly string[] | undefined,
-  night = false,
 ): Promise<"yes" | "no" | "unasked" | "unclear"> {
   const { tx, registry, ref } = at;
   const around = await aroundThing(tx, registry, ref);
   if (around === null) return "unclear";
-  const { itself, parts, container } = around;
+  const { itself, parts } = around;
   const own = !personal.has(`${itself.type}/${itself.id}`);
-  // His own outside account goes with everything in it, so at night it keeps no part back either.
-  const account = night && container !== null && (await personalAmong(tx, typeOf(registry, container.type), [container.id])).size > 0;
-  const things = [
-    ...(own ? [itself] : []),
-    ...parts.filter(({ type, id }) => !personal.has(`${type}/${id}`)),
-    ...(own && container !== null && !account ? [container] : []),
-  ];
-  if (night && container !== null && !account) {
+  const container = own ? around.container : null;
+  const things = [...(own ? [itself] : []), ...parts.filter(({ type, id }) => !personal.has(`${type}/${id}`))];
+  // His own outside account goes with everything in it, so it keeps no part back either.
+  if (container !== null && (await personalAmong(tx, typeOf(registry, container.type), [container.id])).size === 0) {
+    things.push(container);
     const whole = await aroundThing(tx, registry, { ...container, organisationId: ref.organisationId });
     if (whole === null) return "unclear";
     for (const declared of new Set(whole.parts.map(({ type }) => typeOf(registry, type)))) {
