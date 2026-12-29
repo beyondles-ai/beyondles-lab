@@ -41,7 +41,7 @@ import {
 } from "@/lib/platform-client/core/access-list";
 import { EDGE_FAILURES, forgetMemory, forgetMemoryMany, type ForgetManyOutcome, type ForgetWhy } from "@/lib/platform/memory";
 import { revokeCompanyKeysMadeBy } from "@/server/access/keys-without-maker";
-import { accessLog, askableProducts, pendingSources } from "@/server/access/sources";
+import { accessLog, askableProducts, otherProducts } from "@/server/access/sources";
 import { brainDeletionItem, type DeletionItem } from "@/server/services/platform-delete";
 
 /**
@@ -584,8 +584,8 @@ const goingWithThePerson = (sql: SqlExecutor, scope: PersonScope) =>
  * nothing: the deletion is not done, and the next one asks again.
  */
 async function askWhoUsesThem(scope: PersonScope): Promise<readonly string[] | undefined> {
-  const { products } = pendingSources;
-  if (!products) return undefined;
+  const products = otherProducts();
+  if (products === null) return undefined;
   const sql = fromPrisma(db);
   const his = await onlyHis(sql, scope, typesInsideFirst());
   if (his.length === 0) return undefined;
@@ -1150,7 +1150,7 @@ export async function deletePerson(
   // What went before the transaction is gone for good, so "nothing was erased" is said only when it is true.
   const before: DeletionItem[] = [];
   let files: DeletionItem[] = [];
-  const stopped = (why: string, night = ""): PersonDeletion => {
+  const stopped = (why: string, night = "", waitsFor: readonly string[] = []): PersonDeletion => {
     const wentWell = (items: DeletionItem[]) => items.filter((item) => item.outcome === "success" && item.itemCount !== 0);
     const [forgotten, gone] = [wentWell(files), wentWell(before)];
     const erased = [
@@ -1168,6 +1168,7 @@ export async function deletePerson(
         itemCount: null,
         outcome: "failed",
         detail: `${why}, ${erased.length === 0 ? "nothing was erased" : erased.join(", ")}${night}`,
+        ...(waitsFor.length === 0 ? {} : { waitsFor }),
       },
     ]);
   };
@@ -1178,7 +1179,7 @@ export async function deletePerson(
     scope.soleUses = await askWhoUsesThem(scope);
   } catch (error) {
     if (!(error instanceof AccessUnavailableError)) throw error;
-    return stopped(whoIsSilent(error));
+    return stopped(whoIsSilent(error), "", error.products);
   }
 
   /** Not done, and why. His accounts get their dates as well, or they would start their 30 days only after these. */

@@ -12,7 +12,9 @@ import {
   vi,
 } from "vitest";
 
-import { seedThing } from "./actors";
+import { LAB_KEY } from "@/lib/lab";
+
+import { actorOf, seedThing } from "./actors";
 import { testDatabaseUrl } from "./database-url";
 import { dropOrg, seedEntry, seedOrg, type SeededOrg } from "./seed";
 
@@ -35,8 +37,13 @@ if (url) process.env.DATABASE_URL = url;
 const { db } = await import("@/lib/db");
 const { forgetMaintenance } = await import("@/lib/access/maintenance");
 const { resetBrainClientForTests } = await import("@/lib/platform/memory");
+const { withAccessTx } = await import("@/lib/access/executor");
+const { accessRegistry } = await import("@/lib/access/registry");
+const { NO_OTHER_PRODUCTS, levelOf, loadThing } =
+  await import("@/lib/platform-client/core/access-list");
 const { resetAccessProductsForTests } =
   await import("@/server/access/products");
+const sources = await import("@/server/access/sources");
 const { accessPurgeJob } = await import("@/server/jobs/access-purge");
 const { deletePerson } =
   await import("@/server/services/platform-delete-member");
@@ -318,6 +325,9 @@ describe.skipIf(!url)("a private thing that a Capability works with", () => {
     // Waiting does not help here: somebody has to add it.
     expect(said).toContain("USING_PRODUCTS");
     expect(said).not.toContain("a few minutes");
+    expect((await erase()).items.map((one) => one.waitsFor)).toEqual([
+      ["leadlab"],
+    ]);
     expect(calls).toEqual([]);
     expect(await ownerOf(note)).toBe(leaver);
     expect(await nightOf(note)).toBeNull();
@@ -345,19 +355,74 @@ describe.skipIf(!url)("a private thing that a Capability works with", () => {
     const loud = () =>
       vi.mocked(console.error).mock.calls.map((call) => String(call[0]));
 
-    it("a team uses the Capability: it stays, every night, and the next deletion hands it over", async () => {
+    it("a team uses the Capability: the same night hands it to the admins of the Lab, open, and no later call is needed", async () => {
       const note = await lockedNote();
       summary = () => good({ items: [item(capability, true)] });
-      for (let run = 0; run < 2; run += 1)
-        expect(await night()).toEqual({ purged: 0, skipped: 1, waiting: 0 });
-      expect(await ownerOf(note)).toBe(leaver);
-      expect(loud()).toContainEqual(
-        expect.stringContaining("ACCESS_PURGE_IN_USE"),
+      expect(await night()).toEqual({
+        purged: 0,
+        skipped: 0,
+        waiting: 0,
+        handedOn: 1,
+      });
+      const { rows } = await client.query(
+        `SELECT "ownerUserId" AS owner, "managedBy" AS place, "lockedAt" AS locked, "deletedAt" AS deleted, "purgeAfter" AS due
+           FROM notes WHERE id = $1`,
+        [note],
       );
-      expect((await erase()).failures).toEqual([]);
-      expect(await ownerOf(note)).toBe(successor);
-      expect(await nightOf(note)).toBeNull();
+      const place = `group:product-admins:${LAB_KEY}:${org.id}`;
+      expect(rows).toEqual([
+        { owner: null, place, locked: null, deleted: null, due: null },
+      ]);
+      expect(
+        vi.mocked(console.warn).mock.calls.map((call) => String(call[0])),
+      ).toContainEqual(expect.stringContaining("ACCESS_PURGE_HANDED_ON"));
+      // Done is no alarm.
+      expect(loud()).not.toContainEqual(expect.stringContaining("ACCESS_"));
+      // An admin of the Lab finds it and may do everything with it. A member still sees nothing.
+      const levelFor = async (admin: boolean) => {
+        const { caller } = await actorOf(org.id, {
+          userId: randomUUID(),
+          admin,
+        });
+        const found = await withAccessTx((sql) =>
+          loadThing(sql, accessRegistry, {
+            type: "note",
+            id: note,
+            organisationId: org.id,
+          }),
+        );
+        return found && levelOf(found.thing, org.id, caller, found.parent);
+      };
+      expect(await levelFor(true)).toBe("owner");
+      expect(await levelFor(false)).toBeNull();
+
+      // The next night and a deletion of the person find nothing of him.
       expect(await night()).toEqual({ purged: 0, skipped: 0, waiting: 0 });
+      expect((await erase()).ok).toBe(true);
+      const after = await client.query(
+        `SELECT "managedBy" AS place FROM notes WHERE id = $1`,
+        [note],
+      );
+      expect(after.rows).toEqual([{ place }]);
+    });
+
+    it("nobody can be asked: it waits and the log names the product; the word that no other product can use it lets it go", async () => {
+      vi.stubEnv("PLATFORM_API_URL", "");
+      const note = await lockedNote();
+      const waits = { purged: 0, skipped: 0, waiting: 0, later: 1 };
+      expect(await night()).toEqual(waits);
+      expect(await ownerOf(note)).toBe(leaver);
+      expect(
+        JSON.stringify([
+          vi.mocked(console.warn).mock.calls,
+          vi.mocked(console.error).mock.calls,
+        ]),
+      ).toContain('"waitsFor":["horaizon"]');
+
+      vi.spyOn(sources, "otherProducts").mockReturnValue(NO_OTHER_PRODUCTS);
+      expect(await night()).toEqual({ purged: 1, skipped: 0, waiting: 0 });
+      expect(await ownerOf(note)).toBeUndefined();
+      expect(calls).toEqual([]);
     });
 
     it("the product does not answer: it waits, and goes in the first night somebody says that nobody else uses it", async () => {

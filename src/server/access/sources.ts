@@ -11,6 +11,7 @@ import {
   checkConsentLocally,
   type AudienceSources,
   type LogEntry,
+  type OtherProducts,
   type PendingSources,
 } from "@/lib/platform-client/core/access-list";
 import { callerOfPerson, organisationHasProduct } from "@/lib/platform/access";
@@ -51,6 +52,17 @@ export const pendingSources: PendingSources = {
     return checkConsentLocally(tx, accessRegistry, question);
   },
 };
+
+/**
+ * Who is asked who else uses a thing, before the deletion of a person or the
+ * nightly job erases it. `null`: nobody can be asked right now (no platform door),
+ * so what another product works with waits and is reported.
+ *
+ * A Lab whose things no other product can use says exactly that, and nothing waits
+ * for an answer that never comes: `export const otherProducts = () => NO_OTHER_PRODUCTS;`
+ */
+export const otherProducts = (): OtherProducts | null =>
+  pendingSources.products ?? null;
 
 /**
  * Which products `pendingSources.products` can ask at all, for the answer of a

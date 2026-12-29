@@ -62,7 +62,7 @@ const h = vi.hoisted(() => {
   const his = { outside: false, many: false, left: 0 };
   let inside = false;
   /** Who else uses his things, as another product says it. */
-  const asksProducts = vi.fn<(input: { things: { type: string; id: string }[] }) => Promise<string[]>>(async () => []);
+  const asksProducts = vi.fn<(input: { things: { type: string; id: string }[]; products: unknown }) => Promise<string[]>>(async () => []);
   // Counted before the transaction: is it very much? At its end: what still belongs to him (`left`).
   dbMock.$queryRawUnsafe = vi.fn(async (text: string) => {
     if (!/count\(\*\)/.test(text)) return [];
@@ -108,8 +108,9 @@ vi.mock("@/lib/platform-client/core/access-list", async (original) => ({
 
 import { DELETE } from "@/app/api/platform/member/route";
 import { forgetMaintenance } from "@/lib/access/maintenance";
-import { AccessUnavailableError } from "@/lib/platform-client/core/access-list";
+import { AccessUnavailableError, NO_OTHER_PRODUCTS } from "@/lib/platform-client/core/access-list";
 import { resetBrainClientForTests } from "@/lib/platform/memory";
+import * as sources from "@/server/access/sources";
 import {
   ADDRESS_EXECUTORS,
   ADDRESS_PLAN,
@@ -383,6 +384,8 @@ describe("deletePerson", () => {
       expect(out.items[0]?.detail).toContain("another product did not say who else can use what works with his things (horaizon)");
       expect(out.items[0]?.detail).toContain("ask again in a few minutes");
       expect(out.items[0]?.detail).toContain("nothing was erased");
+      // For the platform to read, so that nobody has to take the name out of a sentence.
+      expect(out.items[0]?.waitsFor).toEqual(["horaizon"]);
       expect(dateWhatWaits).not.toHaveBeenCalled();
       expect(transaction).not.toHaveBeenCalled();
     });
@@ -397,6 +400,24 @@ describe("deletePerson", () => {
       asksProducts.mockRejectedValueOnce(new AccessUnavailableError("silent", undefined, ["horaizon", "leadlab"]));
       const both = (await deletePerson(ORG, USER, TO, RUN)).items[0]?.detail;
       expect(both).toMatch(/\(horaizon\).*a few minutes.*leadlab.*USING_PRODUCTS/);
+    });
+
+    it("only a silent product is waited for: a date, a failure and an outage without a name have no `waitsFor`", async () => {
+      connected();
+      dateWhatWaits.mockResolvedValueOnce(waiting(two));
+      expect((await deletePerson(ORG, USER, TO, RUN)).items[0]).not.toHaveProperty("waitsFor");
+      dateWhatWaits.mockRejectedValueOnce(new Error("down"));
+      expect((await deletePerson(ORG, USER, TO, RUN)).items[0]).not.toHaveProperty("waitsFor");
+      asksProducts.mockRejectedValueOnce(new AccessUnavailableError("silent"));
+      expect((await deletePerson(ORG, USER, TO, RUN)).items[0]).not.toHaveProperty("waitsFor");
+    });
+
+    it("in a Lab whose things no other product can use, that word goes to the question, and nobody is silent", async () => {
+      connected();
+      const said = vi.spyOn(sources, "otherProducts").mockReturnValue(NO_OTHER_PRODUCTS);
+      await deletePerson(ORG, USER, TO, RUN);
+      expect(asksProducts.mock.calls[0]![0].products).toBe(NO_OTHER_PRODUCTS);
+      said.mockRestore();
     });
 
     it("at the door: 200, not done, and the silent product is named", async () => {

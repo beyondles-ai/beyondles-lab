@@ -132,6 +132,8 @@ export interface DeletionItem {
   itemCount: number | null;
   outcome: DeletionOutcome;
   detail: string | null;
+  /** Only with a failed item: the keys of the products whose answer is missing. Never an id. */
+  waitsFor?: readonly string[];
 }
 
 export interface TenantDeletion {

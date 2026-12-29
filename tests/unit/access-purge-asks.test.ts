@@ -6,9 +6,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * everything another product works with would wait for ever. On real rows:
  * tests/db/person-erased-products.db.test.ts.
  */
+type Night = {
+  purged: number;
+  skipped: object[];
+  handedOn?: object[];
+  later?: number;
+  waitsFor?: string[];
+};
 const h = vi.hoisted(() => ({
-  products: undefined as object | undefined,
+  products: null as unknown,
   given: [] as { products: unknown }[],
+  organisations: ["one"],
+  nights: [] as unknown[],
 }));
 
 vi.mock("server-only", () => ({}));
@@ -19,15 +28,11 @@ vi.mock("@/lib/access/maintenance", () => ({
 }));
 vi.mock("@/lib/access/executor", () => ({
   withAccessTx: async (work: (sql: object) => Promise<unknown>) =>
-    work({ query: async () => [{ id: "one" }] }),
+    work({ query: async () => h.organisations.map((id) => ({ id })) }),
 }));
 vi.mock("@/server/access/sources", () => ({
   accessLog: () => undefined,
-  pendingSources: {
-    get products() {
-      return h.products;
-    },
-  },
+  otherProducts: () => h.products,
 }));
 vi.mock("@/lib/platform-client/core/access-list", async (original) => ({
   ...(await original<
@@ -35,26 +40,54 @@ vi.mock("@/lib/platform-client/core/access-list", async (original) => ({
   >()),
   purgeDue: async (input: { products: unknown }) => {
     h.given.push(input);
-    return { purged: 0, skipped: [] };
+    return h.nights.shift() ?? { purged: 0, skipped: [] };
   },
 }));
 
+import { NO_OTHER_PRODUCTS } from "@/lib/platform-client/core/access-list";
 import { accessPurgeJob } from "@/server/jobs/access-purge";
 
 beforeEach(() => {
   h.given = [];
+  h.nights = [];
+  h.organisations = ["one"];
 });
 
 describe("access-purge", () => {
-  it("asks the products the deletion of a person asks", async () => {
-    h.products = { thingsSummary: vi.fn() };
+  it.each([
+    ["asks the products the deletion of a person asks", { thingsSummary: 1 }],
+    ["says so when it can ask nobody", null],
+    ["says that no other product can use a thing here", NO_OTHER_PRODUCTS],
+  ])("%s", async (_what, products) => {
+    h.products = products;
     await accessPurgeJob(new Date());
-    expect(h.given.map(({ products }) => products)).toEqual([h.products]);
+    expect(h.given.map((input) => input.products)).toEqual([products]);
   });
 
-  it("says so when it can ask nobody", async () => {
-    h.products = undefined;
-    await accessPurgeJob(new Date());
-    expect(h.given.map(({ products }) => products)).toEqual([null]);
+  it("counts what it handed on, over all organisations, and says nothing where there was nothing", async () => {
+    expect((await accessPurgeJob(new Date())).counts).toEqual({
+      purged: 0,
+      skipped: 0,
+      waiting: 0,
+    });
+    h.organisations = ["one", "two"];
+    const nights: Night[] = [
+      { purged: 1, skipped: [], handedOn: [{}, {}] },
+      {
+        purged: 0,
+        skipped: [{}],
+        handedOn: [{}],
+        later: 1,
+        waitsFor: ["horaizon"],
+      },
+    ];
+    h.nights = nights;
+    expect((await accessPurgeJob(new Date())).counts).toEqual({
+      purged: 1,
+      skipped: 1,
+      waiting: 0,
+      handedOn: 3,
+      later: 1,
+    });
   });
 });
