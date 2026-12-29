@@ -152,12 +152,12 @@ describe.skipIf(!url)("why The Brain is told to forget", () => {
 
   describe("the deletion of a person", () => {
     /**
-     * The proof for the team of The Brain: the references named before the
-     * transaction are those of everything nobody else ever saw, and some of
-     * those are handed over. So none of them is called `leaver_private` there;
-     * only what the transaction erased gets that word, after the commit.
+     * The proof for the team of The Brain: before the transaction only what is
+     * going is named, and not as `leaver_private`, because the rows are still
+     * there. What the transaction erased gets that word, after the commit. A
+     * thing that is handed over is marked there and written again.
      */
-    it("names a private thing that is handed over among its references, and never calls it leaver_private", async () => {
+    it("never calls a private thing that is handed over leaver_private", async () => {
       const [kept, plain] = [await mine(), await mine()];
       const shared = await mine({ entries: [[`user:${randomUUID()}`, "see"]] });
       // A colleague's note works with it, so it must not be erased (contract 24z.39).

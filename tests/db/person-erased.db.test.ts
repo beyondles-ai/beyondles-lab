@@ -22,13 +22,7 @@ import {
 
 import { actorOf, seedThing, type ThingSeed } from "./actors";
 import { testDatabaseUrl } from "./database-url";
-import {
-  dropOrg,
-  seedEntry,
-  seedOrg,
-  seedUse,
-  type SeededOrg,
-} from "./seed";
+import { dropOrg, seedEntry, seedOrg, seedUse, type SeededOrg } from "./seed";
 
 /**
  * What nobody but the person ever saw goes with him, through the shared package
@@ -524,17 +518,18 @@ describe.skipIf(!url)("a person is erased", () => {
       await nobodyKnows(unknown);
       const whose = { organisationId: org.id, userId: leaver };
       await expect(
-        withAccessTx((sql) => eraseNeverShared(sql, { ...whose, type: "note" })),
+        withAccessTx((sql) =>
+          eraseNeverShared(sql, { ...whose, type: "note" }),
+        ),
       ).rejects.toMatchObject({ name: "WaitsForTheNightError" });
       expect(await nightOf(unknown)).toBeNull();
-      const waits = await dateWhatWaits(
+      const { waits, going } = await dateWhatWaits(
         whose,
         ["note_section", "note"],
         undefined,
       );
-      expect([...waits]).toEqual([
-        [`note/${unknown}`, await nightOf(unknown)],
-      ]);
+      expect(going).toEqual([]);
+      expect([...waits]).toEqual([[`note/${unknown}`, await nightOf(unknown)]]);
     });
 
     it("what a capability uses: the other product is asked before the transaction, and what it does not know waits", async () => {
@@ -596,6 +591,220 @@ describe.skipIf(!url)("a person is erased", () => {
       expect(await nightOf(id)).toBeInstanceOf(Date);
     });
   });
+
+  /** What Beyondles HorAIzon says about one Capability. `undefined` = it does not know it. */
+  const capabilitySays = (
+    capability: string,
+    says: () => boolean | undefined,
+  ) =>
+    askInstead({
+      thingsSummary: async (
+        _product: string,
+        _org: string,
+        { usedBy }: { usedBy: string[] },
+      ) => {
+        const othersCanUse = says();
+        return {
+          items:
+            othersCanUse !== undefined && usedBy.includes(capability)
+              ? [{ usedBy: capability, othersCanUse }]
+              : [],
+        };
+      },
+    });
+
+  describe("a question is only a question", () => {
+    /** Every call of this hook, by id. The hook of the type itself runs as well. */
+    const callsOf = (name: "onPurge" | "onHidden" | "onShown") => {
+      const called: string[] = [];
+      for (const type of [types.note, types.note_section]) {
+        const { hooks } = type;
+        type.hooks = {
+          ...hooks,
+          [name]: async (sql: SqlExecutor, ref: { id: string }) => {
+            called.push(ref.id);
+            await hooks?.[name]?.(sql, ref as never);
+          },
+        };
+      }
+      return called;
+    };
+
+    it("a private thing beside one that waits: it is still there, and its onPurge never ran", async () => {
+      const purged = callsOf("onPurge");
+      const [plain, unknown] = [await mine(), await mine()];
+      await nobodyKnows(unknown);
+      expect((await erase()).ok).toBe(false);
+      expect(purged).toEqual([]);
+      expect(await ownerOf(plain)).toBe(leaver);
+      expect(await actionsOf(plain)).toEqual([]);
+      await daysPass(unknown);
+      expect((await erase()).failures).toEqual([]);
+      expect([...purged].sort()).toEqual([plain, unknown].sort());
+    });
+
+    it("asked about a note with a shared section and one of a colleague: onPurge never names those", async () => {
+      const purged = callsOf("onPurge");
+      const note = await mine();
+      const secret = await mine({ noteId: note, inherits: true });
+      const shared = await mine({
+        noteId: note,
+        entries: [[`user:${colleague}`, "see"]],
+      });
+      const foreign = await seedThing(client, org, {
+        noteId: note,
+        ownerUserId: colleague,
+      });
+      expect((await erase()).failures).toEqual([]);
+      expect(purged).toEqual([secret]);
+      for (const id of [note, shared])
+        expect(await ownerOf(id)).toBe(successor);
+      expect(await ownerOf(foreign)).toBe(colleague);
+    });
+
+    it("the question about an outside account of his that has to stay calls no hook", async () => {
+      const [purged, hidden] = [callsOf("onPurge"), callsOf("onHidden")];
+      const account = await mine();
+      const part = await seedThing(client, org, { noteId: account });
+      await othersUse("note_section", part);
+      types.note.offboardingFacts = facts((id) => ({
+        personal: id === account,
+      }));
+      expect((await erase()).ok).toBe(false);
+      expect([...purged, ...hidden]).toEqual([]);
+      expect(await ownerOf(account)).toBe(leaver);
+    });
+
+    it("dated in doubt and proven shared later: open at the successor's, its hook says so, and the night leaves it alone", async () => {
+      const capability = `cap:${randomUUID()}`;
+      let says: boolean | undefined;
+      capabilitySays(capability, () => says);
+      const note = await mine();
+      const follows = await mine({ noteId: note, inherits: true });
+      await seedEntry(client, org, "note", note, capability, "see");
+      expect((await erase()).ok).toBe(false);
+      for (const id of [note, follows])
+        expect(await nightOf(id)).toBeInstanceOf(Date);
+
+      const shown = callsOf("onShown");
+      says = true;
+      expect((await erase()).failures).toEqual([]);
+      expect(new Set(shown)).toEqual(new Set([note, follows]));
+      await accessPurgeJob(new Date(Date.now() + 31 * DAY));
+      for (const [table, id] of [
+        ["notes", note],
+        ["note_sections", follows],
+      ]) {
+        const { rows } = await client.query(
+          `SELECT "ownerUserId", "deletedAt", "deletedBy", "lockedAt", "purgeAfter" FROM ${table} WHERE id = $1`,
+          [id],
+        );
+        expect(rows).toEqual([
+          {
+            ownerUserId: successor,
+            deletedAt: null,
+            deletedBy: null,
+            lockedAt: null,
+            purgeAfter: null,
+          },
+        ]);
+      }
+    });
+
+    it("somebody whose thing waits takes it out of the trash himself: the date is gone", async () => {
+      const unknown = await mine();
+      await nobodyKnows(unknown);
+      expect((await erase()).ok).toBe(false);
+      expect(await nightOf(unknown)).toBeInstanceOf(Date);
+      const { caller } = await actorOf(org.id, { userId: leaver });
+      const { accessVersion } = await db.note.findUniqueOrThrow({
+        where: { id: unknown },
+      });
+      await withAccessTx((tx) =>
+        writeThing(tx, {
+          ref: { type: "note", id: unknown, organisationId: org.id },
+          caller,
+          op: "restore",
+          expectedVersion: accessVersion,
+        } as never),
+      );
+      expect(await nightOf(unknown)).toBeNull();
+      await accessPurgeJob(new Date(Date.now() + 31 * DAY));
+      expect(await ownerOf(unknown)).toBe(leaver);
+    });
+
+    it("two deletions at the same time give one date", async () => {
+      const hidden = callsOf("onHidden");
+      const unknown = await mine();
+      await nobodyKnows(unknown);
+      const answers = await Promise.all([erase(), erase()]);
+      const night = await nightOf(unknown);
+      expect(night).toBeInstanceOf(Date);
+      for (const { ok, failures } of answers) {
+        expect(ok).toBe(false);
+        expect(failures.join()).toContain(
+          `waits for the nightly job until ${night!.toISOString().slice(0, 10)}`,
+        );
+      }
+      expect(await actionsOf(unknown)).toEqual(["access.trashed"]);
+      expect(hidden).toEqual([unknown]);
+    });
+  });
+
+  /**
+   * A private section follows a note that others see a part of. In the same note lies a section that was
+   * shared once, and a Capability works with that one. The note decides about the private section, so the
+   * Capability has to be asked about as well.
+   */
+  it.each([
+    ["only his", false, "erased"],
+    ["not known there", undefined, "erased"],
+    ["used by others", true, "handed over"],
+  ] as const)(
+    "a private section beside one that a Capability works with, which is %s",
+    async (_name, says, end) => {
+      const capability = `cap:${randomUUID()}`;
+      let asked = 0;
+      capabilitySays(capability, () => {
+        asked += 1;
+        return says;
+      });
+      const note = await mine();
+      const secret = await mine({ noteId: note, inherits: true });
+      const beside = await mine({ noteId: note });
+      await client.query(
+        `UPDATE note_sections SET "firstSharedAt" = now() WHERE id = $1`,
+        [beside],
+      );
+      await seedEntry(client, org, "note_section", beside, capability, "see");
+      expect((await erase()).failures).toEqual([]);
+      expect(asked).toBeGreaterThan(0);
+      for (const id of [note, beside])
+        expect(await ownerOf(id)).toBe(successor);
+      // Nobody else ever saw it. It is the text of a kept note only when others really work with the note.
+      expect(await ownerOf(secret)).toBe(
+        end === "erased" ? undefined : successor,
+      );
+    },
+  );
+
+  it.each([true, false])(
+    "a section the law keeps, in a private note (with an owner of its own: %s): the note goes with it to the successor",
+    async (owned) => {
+      types.note_section.retention = "keep";
+      const note = await mine();
+      const kept = await seedThing(client, org, {
+        noteId: note,
+        inherits: true,
+        ...(owned ? { ownerUserId: leaver } : {}),
+      });
+      const plain = await mine();
+      expect((await erase()).failures).toEqual([]);
+      expect(await ownerOf(note)).toBe(successor);
+      expect(await ownerOf(kept)).toBe(owned ? successor : null);
+      expect(await ownerOf(plain)).toBeUndefined();
+    },
+  );
 
   it("attack: handing over alone never moves what could be erased, and the question leaves no trace", async () => {
     const [note, kept, unknown] = [await mine(), await mine(), await mine()];
@@ -802,7 +1011,12 @@ describe.skipIf(!url)("a person is erased", () => {
         const part = await mine({ noteId: note, inherits: true });
         const ran = outside(types.note_section, () => "done");
         types.note[missing] = undefined;
-        expect((await erase()).ok).toBe(false);
+        const answer = await erase();
+        expect(answer.ok).toBe(false);
+        // Somebody has to add it, so the answer says what is missing.
+        expect(answer.failures.join()).toContain(
+          missing === "retention" ? "RETENTION_MISSING" : "FACTS_MISSING",
+        );
         expect(ran).toEqual([]);
         for (const id of [note, part]) expect(await ownerOf(id)).toBe(leaver);
       },
@@ -907,7 +1121,13 @@ describe.skipIf(!url)("a person is erased", () => {
         new Date(Date.now() + 5 * DAY),
         new Date(),
       ];
-      const id = await mine({ deletedAt, purgeAfter, lockedAt });
+      // His name on it is what tells his date from one the system gave it.
+      const id = await mine({
+        deletedAt,
+        deletedBy: leaver,
+        purgeAfter,
+        lockedAt,
+      });
       await othersUse("note", id);
       expect((await erase()).failures).toEqual([]);
       expect(await ownerOf(id)).toBe(successor);
@@ -1040,6 +1260,41 @@ describe.skipIf(!url)("a person is erased", () => {
         expect((await erase()).failures).toEqual([]);
         for (const id of unknown) expect(await ownerOf(id)).toBeUndefined();
         expect(await ownerOf(shared)).toBe(successor);
+      },
+      60_000,
+    );
+
+    it("some wait and others are proven to be used: those go to the successor in the same run, what others only saw does not yet", async () => {
+      await many(201);
+      const [unknown, used] = [await many(5), await many(5)];
+      await nobodyKnows(...unknown);
+      await othersUse("note", ...used);
+      const shared = await mine({ entries: [[`user:${colleague}`, "see"]] });
+      const answer = await erase();
+      expect(answer.failures.join()).toContain(
+        "5 private things of the person wait for the nightly job until",
+      );
+      for (const id of used) expect(await ownerOf(id)).toBe(successor);
+      for (const id of [...unknown, shared])
+        expect(await ownerOf(id)).toBe(leaver);
+      expect(await left()).toBe(6);
+    }, 60_000);
+
+    it.each([true, false])(
+      "a section the law keeps, in a private note (with an owner of its own: %s): the note goes with it to the successor",
+      async (owned) => {
+        types.note_section.retention = "keep";
+        const plain = await many(201);
+        const note = await mine();
+        const kept = await seedThing(client, org, {
+          noteId: note,
+          inherits: true,
+          ...(owned ? { ownerUserId: leaver } : {}),
+        });
+        expect((await erase()).failures).toEqual([]);
+        expect(await ownerOf(note)).toBe(successor);
+        expect(await ownerOf(kept)).toBe(owned ? successor : null);
+        for (const id of plain) expect(await ownerOf(id)).toBeUndefined();
       },
       60_000,
     );

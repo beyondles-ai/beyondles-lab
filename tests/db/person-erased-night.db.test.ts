@@ -670,6 +670,37 @@ describe.skipIf(!url)("a person is erased, and something has to wait", () => {
       expect(await stateOf(watched)).toBeUndefined();
     });
 
+    it("what goes to the successor keeps what The Brain knows of it until it has moved", async () => {
+      watched = await mine();
+      const kept = await mine();
+      await othersUse("note", kept);
+      expect((await erase()).failures).toEqual([]);
+      expect((await stateOf(kept))?.owner).toBe(successor);
+      const before = forgets.filter(({ there }) => there);
+      expect(before.map(({ sourceRef }) => sourceRef)).toEqual([
+        `note:${watched}`,
+      ]);
+    });
+
+    it("The Brain is down, and something cannot be proven private: its 30 days start all the same", async () => {
+      watched = await mine();
+      const unknown = await mine();
+      await client.query(
+        `UPDATE notes SET "privateHistory" = 'unknown' WHERE id = $1`,
+        [unknown],
+      );
+      says = () => 503;
+      const answer = await erase();
+      expect(answer.ok).toBe(false);
+      expect(answer.failures.join()).toContain(
+        "1 private thing of the person waits",
+      );
+      expect((await stateOf(unknown))?.due).toBeInstanceOf(Date);
+      // What is not erased yet is not forgotten yet either.
+      expect(JSON.stringify(forgets)).not.toContain(watched);
+      expect((await stateOf(watched))?.owner).toBe(leaver);
+    });
+
     it("attack: a prefix that reaches a neighbour: nothing is sent, nothing is erased, and it is failed", async () => {
       watched = await mine();
       underPrefix(() => ["note:"]);

@@ -265,7 +265,7 @@ describe.skipIf(!url)("a private thing that a Capability works with", () => {
       const answer = await erase();
       expect(answer.ok).toBe(false);
       expect(answer.failures.join()).toContain(
-        "another product did not say who else can use",
+        "another product did not say who else can use what works with his things (horaizon)",
       );
       expect(answer.failures.join()).toContain("nothing was erased");
       expect(calls[0]?.url).toBe(REGISTRY);
@@ -310,9 +310,13 @@ describe.skipIf(!url)("a private thing that a Capability works with", () => {
 
   it("a thing of a product that is not named here cannot be asked about, and nothing is decided", async () => {
     const note = await usedNote("thing:leadlab/lead/1");
-    expect((await erase()).failures.join()).toContain(
-      "another product did not say who else can use",
+    const said = (await erase()).failures.join();
+    expect(said).toContain(
+      "another product did not say who else can use what works with his things (leadlab)",
     );
+    // Waiting does not help here: somebody has to add it.
+    expect(said).toContain("USING_PRODUCTS");
+    expect(said).not.toContain("a few minutes");
     expect(calls).toEqual([]);
     expect(await ownerOf(note)).toBe(leaver);
     expect(await nightOf(note)).toBeNull();
