@@ -917,7 +917,8 @@ token can carry is `401 unauthorized` (`tests/unit/key-refusals.test.ts`).
   - `x-api-key`: a Beyondles key (see above) or a key of this Lab. A Lab
     creates WORKER keys only (section 5.4, block 34); they see organisation
     rows only. Older USER keys, made before card #495, keep working and act
-    as their creator (asked at the platform per request).
+    as their creator without the admin roles (asked at the platform per
+    request).
   - `Authorization: Bearer <on-behalf token>`: another Beyondles product
     (Beyondles HorAIzon, another Lab) calling for an organisation, a person
     or an agent. The platform signed it for audience = `LAB_KEY`; the Lab
@@ -927,6 +928,15 @@ token can carry is `401 unauthorized` (`tests/unit/key-refusals.test.ts`).
     (`source: "agent"`), private agent = its owner, no agent = the person
     (`sub`), neither = worker view. Every named person is checked at the
     platform (floor, membership, product access).
+  - **No administrator behind a key** (owner, 29 December 2026, #453): a USER
+    key, a Beyondles key, a program signed in through the Lab's OAuth door, a
+    chat and an agent act as the person without the admin roles and without the
+    groups in `ADMIN_LIKE_GROUPS`. Own things, shares, teams and being manager
+    of a team stay. The shared package decides it once. A service reads roles
+    from `actor.caller` or `actor.access`, which say the same, and never asks
+    the platform for the role again. The refusal is the one an agent gets
+    (`403 forbidden`). A session, a WORKER key and a plain token of another
+    product do not change (`tests/unit/caller-principals.test.ts`).
   - Both together: `400 ambiguous_credential`. Without `ON_BEHALF_ISSUER` a
     token answers `503`; keys keep working.
   - A route reserved for WORKER keys also requires `via === "api-key"`: an
