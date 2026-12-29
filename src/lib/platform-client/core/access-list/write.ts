@@ -1973,6 +1973,12 @@ async function dateForNight(at: Locked, children: readonly Child[], userId: stri
 export const datedType = (type: string): string => `dated-${type}`;
 
 /**
+ * The mark of the successor a case named, in the same table: `object_id` is the successor, `user_id` who
+ * leaves. At most one for each person and organisation (`offboardingExecute`). The night reads it.
+ */
+export const SUCCESSOR_MARK = "case-successor";
+
+/**
  * Only for a date the deletion set new. An old mark is replaced: it told of a date that is gone. What a
  * lock put away needs no mark: `unlock` tells by the lock itself.
  */
@@ -2324,8 +2330,10 @@ async function takeOff(at: Locked, marks: Marks, reason: string): Promise<{ at: 
  * The night may not erase a thing of a person who left: others use it, something of others lies in it, or
  * the law keeps it. Nobody comes back for it, because the platform closes the case of a departure after 30
  * days without another call. So the night finishes it here, under the lock and with the same decision:
- * lock and date go, and it belongs to the place that takes over without a successor, whose admins see it.
- * What takes its list from something that has a new owner by now goes to that owner, who reads it already.
+ * lock and date go, and it gets a new owner. What takes its list from something that has a new owner by now
+ * goes to that owner, who reads it already. Everything else goes to the successor the case named, and
+ * without one to the place that takes over then, whose admins see it. Nobody is asked again whether the
+ * successor may still have it: his own departure takes his name off.
  *
  * `null`, and nothing written: no departure put it away, it is his own outside account, its erasing outside
  * has begun, nobody decided about its type, or it is not settled (another product still has to answer).
@@ -2357,15 +2365,27 @@ export async function handOnAtNight(
   // Also a date he had set in the trash before the lock: with it the night would find the thing again tomorrow.
   const open = dated === null ? await takeOff(at, undatedMarks(thing), "offboarding") : await undate(at, dated);
   const above = thing.inherits && parent !== null && !isTheirs(parent.ownerUserId, leaver.toLowerCase()) ? parent : null;
+  const successor = above === null ? await successorOf(tx, organisationId, leaver) : null;
   const owner =
-    above === null
-      ? { ownerUserId: null, managedBy: placeOf(registry, organisationId) }
-      : { ownerUserId: above.ownerUserId, managedBy: above.managedBy };
+    above !== null
+      ? { ownerUserId: above.ownerUserId, managedBy: above.managedBy }
+      : // Without a successor: open, the owner of Beyondles has not decided yet whether all admins may see it.
+        { ownerUserId: successor, managedBy: successor === null ? placeOf(registry, organisationId) : null };
   const without = [P.user(leaver), ...(owner.ownerUserId === null ? [] : [P.user(owner.ownerUserId)])];
   await replaceList(open.at, { without, owner, reason: "owner" });
   return why;
 }
 export type HandedOnWhy = "used_by_others" | "shared" | "contains_others" | "kept_by_law";
+
+/** Whom the case of this person named. `null`: nobody, he came back, or the successor left as well. */
+async function successorOf(tx: SqlExecutor, organisationId: string, leaver: string): Promise<string | null> {
+  const rows = await tx.query<{ id: string }>(
+    `SELECT object_id AS id FROM access_offboarding_items
+      WHERE organisation_id = $1 AND user_id = $2 AND object_type = $3 ORDER BY created_at DESC, object_id LIMIT 1`,
+    [organisationId, leaver.toLowerCase(), SUCCESSOR_MARK],
+  );
+  return rows[0]?.id ?? null;
+}
 
 /** Why the night must not erase it, in the order of `mayPurge`. `null`: it may, or it has to wait. */
 async function staysWhy(

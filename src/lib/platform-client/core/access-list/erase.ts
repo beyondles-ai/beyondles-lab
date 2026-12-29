@@ -29,7 +29,7 @@ import { purgeStep, writeAccess, type PurgeStepResult } from "./write";
 const RUN_MS = 60_000;
 /** For all parts together, while a person waits at the screen. */
 const SCREEN_MS = 25_000;
-/** From then on every night is an alarm. For the nightly job as well. */
+/** From then on it is late: the log says so every night, and `overdue` of `purgeDue` counts it. */
 export const OVERDUE_MS = 3 * 86_400_000;
 
 export interface EraseThingInput {

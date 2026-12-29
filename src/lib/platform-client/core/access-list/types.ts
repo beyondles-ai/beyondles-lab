@@ -1505,7 +1505,12 @@ export interface ThingsSummaryAnswer {
     people: number;
     /** Addition: a list was cut. `people` is surely reached. */
     morePeople?: true;
-    othersCanUse?: boolean;
+    /**
+     * Only with `soleUserId`, and then always there. `true` = proven, `false` = nobody else and nothing open,
+     * `null` = the thing is known here and nobody can say. A thing that is not known here has no row at all:
+     * that is another answer, and who asks treats it differently.
+     */
+    othersCanUse?: boolean | null;
   }>;
 }
 export interface ThingsTitlesBody {
@@ -2006,9 +2011,9 @@ export interface PurgeDueResult {
     code: "MUST_KEEP" | "CONTAINS_OTHER_OWNERS";
   }>;
   /**
-   * Of a person who left, and it must stay: unlocked, without a date, and managed by the admins of the
-   * product (what takes its list from something with a new owner: by that owner). Nothing is left to do.
-   * Missing = none.
+   * Of a person who left, and it must stay: unlocked, without a date, and with a new owner. That is whoever
+   * has by now what it takes its list from, else the successor the case named, else the admins of the
+   * product. Nothing is left to do. Missing = none.
    */
   handedOn?: Array<{ ref: ThingRef; why: "used_by_others" | "shared" | "contains_others" | "kept_by_law" }>;
   /**
@@ -2018,6 +2023,12 @@ export interface PurgeDueResult {
   later?: number;
   /** The keys of the products that did not answer. Only with `later`, and only when it waits for one. */
   waitsFor?: string[];
+  /**
+   * Due for three days or more and still there, whatever the reason: another product is silent, the step
+   * outside is not done, an error, a refusal. Of `skipped` only what a departure dated. **The job has to
+   * report a failure when this is there**, or nobody ever hears of it. Missing = none.
+   */
+  overdue?: number;
 }
 export interface OwnedSharedAnswer {
   items: Array<{ ref: Ref; title: string | null; people: number; morePeople?: true; version: number }>;

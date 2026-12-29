@@ -556,7 +556,7 @@ function summaryItem(row: unknown): ThingsSummaryAnswer["items"][number] | null 
   if (!isRecord(row) || !isText(row.usedBy) || !isTextOrNull(row.label) || !isTextOrNull(row.ownerName)) return null;
   if (typeof row.people !== "number") return null;
   if (row.morePeople !== undefined && typeof row.morePeople !== "boolean") return null;
-  if (row.othersCanUse !== undefined && typeof row.othersCanUse !== "boolean") return null;
+  if (row.othersCanUse !== undefined && row.othersCanUse !== null && typeof row.othersCanUse !== "boolean") return null;
   return {
     usedBy: row.usedBy,
     label: row.label,

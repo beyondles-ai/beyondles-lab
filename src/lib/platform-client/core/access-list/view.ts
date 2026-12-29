@@ -369,8 +369,8 @@ async function loadUsing(
  * `things/summary` for things of this product (13.7). A thing it does not know is left out: nobody can
  * use what is not there. `othersCanUse` is `true` only when that is proven, because whoever asks hands a
  * private thing over with it (owner's decision of 29 Dec 2026), and `false` only when nothing is open,
- * because whoever asks erases at once with that. What nobody here can say for sure is left out as well:
- * whoever asks takes a missing one for doubt.
+ * because whoever asks erases at once with that. `null`: it is here, and nobody here can say for sure. Then
+ * the night of whoever asks waits, while a thing that is left out is let go once its days are over.
  */
 export async function summarizeThings(
   sources: AccessViewSources,
@@ -378,16 +378,17 @@ export async function summarizeThings(
 ): Promise<ThingsSummaryAnswer> {
   const { organisationId, body } = input;
   const { soleUserId } = body;
-  const others = new Map<string, boolean>();
+  const others = new Map<string, boolean | null>();
   const using = await sources.transaction(async (tx) => {
     const found = await loadUsing(tx, sources.registry, organisationId, input.reader, unique(body.usedBy));
     if (soleUserId === undefined) return found;
     // The stored entries, also of a thing at rest or in the trash: they come back (18.1).
     for (const name of found.keys()) {
       const reach = await reachHere(tx, sources.registry, { organisationId, userId: soleUserId }, [name]);
-      if (reach.others || (!reach.unclear && reach.elsewhere.length === 0)) others.set(name, reach.others);
+      const open = !reach.others && (reach.unclear || reach.elsewhere.length > 0);
+      others.set(name, open ? null : reach.others);
     }
-    return new Map([...found].filter(([name]) => others.has(name)));
+    return found;
   });
   const names = await loadNames(sources, {
     organisationId,
@@ -404,7 +405,7 @@ export async function summarizeThings(
     label: one.title,
     ownerName: names.ownerOf(one.owner),
     ...(await countPeople(members, one.reached)),
-    ...(soleUserId === undefined ? {} : { othersCanUse: others.get(usedBy) === true }),
+    ...(soleUserId === undefined ? {} : { othersCanUse: others.get(usedBy) ?? null }),
   }));
   return { items };
 }

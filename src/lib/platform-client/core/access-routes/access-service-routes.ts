@@ -542,10 +542,10 @@ export function serviceRoutes(input: ServiceRoutesInput): { service: Route[]; of
     if (!isRecord(sent.body)) return problem(400, "VALIDATION");
     // The ids of the body are a cross-check. What counts stands in the token.
     const { organisationId, userId } = sent.body;
-    if (organisationId !== person.organisationId.toLowerCase() || userId !== person.personUserId.toLowerCase()) {
-      return problem(403, "CALLER_NOT_ALLOWED");
-    }
-    return { person, body: sent.body };
+    // One spelling from here on: the rows hold the small one, and in a text column capitals find nothing.
+    const proven = { ...person, organisationId: person.organisationId.toLowerCase(), personUserId: person.personUserId.toLowerCase() };
+    if (organisationId !== proven.organisationId || userId !== proven.personUserId) return problem(403, "CALLER_NOT_ALLOWED");
+    return { person: proven, body: sent.body };
   };
 
   const ownedShared: Route["run"] = async ({ request }) => {
