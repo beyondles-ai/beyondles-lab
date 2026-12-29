@@ -1032,7 +1032,11 @@ organisation from a token or a call uses `organisationIdOf` there.
 The migration stops when an organisation is stored in another spelling, and changes
 nothing. **Count before the release**, expected 0:
 `SELECT count(*) FROM organisations WHERE id <> lower(id)`. The platform only gives
-out lower case, so a row like that was written by hand or by a test.
+out lower case, so a row like that was written by hand or by a test. When it did stop,
+repairing the row is not enough: Prisma has noted the migration as failed and refuses
+every later one until somebody runs
+`npx prisma migrate resolve --rolled-back 0009_organisation_id_lower` once (a Lab uses
+its own name of the migration).
 
 **Never rewrite such an id without looking.** It may stand in the path of a stored
 file or in a seal, and a changed row would no longer find its file or would count as
