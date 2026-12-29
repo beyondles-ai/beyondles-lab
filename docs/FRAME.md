@@ -1266,7 +1266,8 @@ every item `skipped`. Echoes the requested id and the `runId`.
 The answer is `{ source, organisationId, runId, ok, items, failures }`. Each
 item is `{ store, target, action, itemCount, outcome, detail }` with `outcome`
 one of `success | skipped | failed`; the platform copies the items into its
-deletion log unchanged.
+deletion log unchanged. In 6b a failed item may also carry `waitsFor`, the keys of
+the products that did not say who else uses a thing of the person.
 
 `DELETION_PLAN` in `src/server/services/platform-delete.ts` is the one place
 that decides, table by table: `delete`, `anonymise` or `retain` (the last two
@@ -1539,7 +1540,8 @@ it true by construction; `npm run check:frame` and the unit tests keep it so.
   until its writes are open again; in the pause it is complete and says
   `waiting`, which raises no alert); `access-purge` erases what lay
   in the trash or was locked for 30 days, and first asks who else uses a thing
-  of somebody who left; `brain-follow` works off the marks for
+  of somebody who left and hands what others need to the admins of the Lab;
+  `brain-follow` works off the marks for
   The Brain that a click could not finish, and fails with `marks_parked` or
   `marks_failed`. The host's cron runs all three through
   `ops/cron/access-nightly.sh`, one after the other; a failed one never
@@ -1840,7 +1842,7 @@ dynamic segment needs no pattern: `/unsubscribe` already opens every
 **Tenant export with files (check 35b).** A Lab that stores files sets
 `EXPORT_FILES` in the Lab-owned `src/server/services/platform-export-files.ts`
 to an async generator of `{ organisationId, path, read }` for ONE organisation (default
-`null`). It is called with the organisation and the exported rows, and yields a
+`null`). It is called with the organisation's id in lower case and the exported rows, and yields a
 file only when its row is among them (section 6), asked with
 `scopeOfExported`. Then `/api/platform/export` answers with a streamed ZIP unless the
 caller asks for JSON only (`application/json` named and no `application/zip`,

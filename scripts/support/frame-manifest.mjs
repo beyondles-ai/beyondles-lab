@@ -30,7 +30,7 @@
  *   src/lib/access/labels.ts                   how far each thing of a list reaches, typed on the Lab's own model
  *   src/server/access-exclusions.ts            the Lab's functions without a level, each with its reason
  *   src/server/access/sources.ts               whom this Lab asks about people who are not here (audienceSources)
- *                                              and about who uses a thing (pendingSources.products)
+ *                                              and about who uses a thing (pendingSources.products, otherProducts)
  *   src/server/access/products.ts              USING_PRODUCTS: which products can use a thing of this Lab;
  *                                              tests/unit/access-products.test.ts goes with it
  *   src/server/access/service.ts               the Lab's wiring of the access service

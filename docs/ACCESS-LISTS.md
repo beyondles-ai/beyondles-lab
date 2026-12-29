@@ -419,20 +419,28 @@ Data of outsiders and something planned hand nothing over.
   never keeps the 30 days from starting. A type that says too little about itself
   does not either: the types after it get their dates first.
 - **Ask again every day until the answer is "done"**, also after the day the answer
-  names. The platform repeats the deletion at least once a day. Only a repeat hands
-  over what others turned out to need: the nightly job keeps it and cannot give it a
-  new owner. No return of the person while his deletion runs:
+  names. The platform repeats the deletion at least once a day. A repeat before the
+  date hands what others turned out to need to the successor; on the date the nightly
+  job hands it to the admins of the Lab. No return of the person while his deletion runs:
   what it dates after the return is not given back in that case.
 - **The night asks before it erases.** What a departure dated, by the lock of an
   offboarding or by the deletion, is never erased by its date alone. `access-purge`
-  asks who else uses it, here and in the products of `pendingSources.products`, the
-  same question as the deletion. Others use it: it stays, `skipped` counts it, and
-  the log says `ACCESS_PURGE_IN_USE` every night until the deletion of the person has
-  run again. A product does not answer: it waits, `later` counts it, and from the
-  third day after the date the log says `ACCESS_ERASE_OVERDUE`. Nobody could prove a
-  use: it is erased. A Lab without the platform door can ask nobody, so what another
-  product works with stays there. The night does not ask about a date somebody set in
-  his own trash.
+  asks who else uses it, here and in the products `otherProducts` names
+  (`src/server/access/sources.ts`), the same question as the deletion.
+  - Others use it, it holds a part of somebody else's, or the law keeps it: the same
+    night hands it to the admins of the Lab (`group:product-admins:<lab>:<organisation>`),
+    open and without lock or date. `handedOn` counts it, and the log says
+    `ACCESS_PURGE_HANDED_ON` once. After a departure the platform closes the case after
+    30 days and never asks again, so nothing may wait for a later call.
+  - A product does not answer, or nobody can be asked: it waits, `later` counts it,
+    the log names the silent products in `waitsFor`, and from the third day after the
+    date it says `ACCESS_ERASE_OVERDUE`. The next night asks again.
+  - Nobody could prove a use after a real answer: it is erased.
+  - The night does not ask about a date somebody set in his own trash.
+- **"Nobody can be asked" is not "nobody can use it".** `otherProducts` returns the
+  client, `null` when there is none right now (everything another product works with
+  waits), or `NO_OTHER_PRODUCTS` in a Lab whose things no other product can use. Only
+  that word lets a thing go without a question. A forgotten client is never read as it.
   Cost: one question per person, product and type for each 200 things, and a few
   small reads for each dated thing. Thousands in one night have not been measured.
 - **"Done" is checked, not assumed.** At the end of its transaction the deletion
@@ -492,8 +500,11 @@ Data of outsiders and something planned hand nothing over.
   `503 ACCESS_UNAVAILABLE`. With it the dialog asks
   Beyondles HorAIzon about its Capabilities as well, and a link from there can
   prove itself. A Lab whose things no Capability can use leaves `products` out in both
-  places and does not copy `products.ts`; what is used all the same then waits 30
-  days and is erased. A product that can work with a thing of the Lab and is not in
+  places, does not copy `products.ts`, and writes
+  `export const otherProducts = () => NO_OTHER_PRODUCTS;` (from
+  `@/lib/platform-client/core/access-list`) in `sources.ts`. What is used all the same
+  then waits 30 days and is erased. Without that line it would wait for ever, with an
+  alarm every night. A product that can work with a thing of the Lab and is not in
   `USING_PRODUCTS` can never be asked: the deletion of that person is never done,
   and the answer names the product and says that somebody has to add it. Which ones
   can be asked stands in `askableProducts` (`src/server/access/sources.ts`); a Lab
@@ -925,8 +936,10 @@ names, and every frame file (`node scripts/support/frame-manifest.mjs --list
    asks too: in `src/server/access/routes.ts` import `accessProducts` and hand
    `products: accessProducts(),` to `createAccessRoutes`, and take along the test "a departure asks the product
    whose Capability works with a private note" of
-   `tests/db/access-routes.db.test.ts`, pointed at a type of the Lab. Skip this
-   step where no Capability can use a thing.
+   `tests/db/access-routes.db.test.ts`, pointed at a type of the Lab. In every Lab
+   `sources.ts` also exports `otherProducts`, as in the template. Where no
+   Capability can use a thing, skip this step but for two lines in `sources.ts`:
+   `otherProducts` returns `NO_OTHER_PRODUCTS`, and `askableProducts` is empty.
 10. `tests/access-migration/`: from `open-writes.ts` of the template the fifth
     parameter `start`, `startFollower`, `firstRun` and the two imports; in
     `run.ts` the arguments `undefined, undefined, startFollower`.
