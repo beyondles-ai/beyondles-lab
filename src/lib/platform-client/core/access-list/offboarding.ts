@@ -47,7 +47,7 @@ import {
   type WriteAccessResult,
 } from "./types";
 import { Users, namesOf, provesOthers, type OthersCanUse } from "./using";
-import { consentSave, eraseByNight, giveBack, lockLonger, recordConsentChanges, writeAccess } from "./write";
+import { consentSave, datedType, eraseByNight, giveBack, lockLonger, recordConsentChanges, writeAccess } from "./write";
 
 /** 18.1: things per transaction. */
 const PAGE = 200;
@@ -346,8 +346,6 @@ async function ownedPage(
   type: RegisteredType,
   person: Pick<CaseBody, "organisationId" | "userId">,
   after: string | null,
-  /** `dated`: only what lies in the trash with a date and nobody's name beside it. */
-  only: { dated: boolean } = { dated: false },
 ): Promise<string[]> {
   const { columns } = type;
   const id = quoteIdentifier(columns.id);
@@ -356,13 +354,21 @@ async function ownedPage(
   if (columns.organisationId !== null) {
     where.push(`${quoteIdentifier(columns.organisationId)} = $${params.push(person.organisationId)}`);
   }
-  if (only.dated) {
-    where.push(`${quoteIdentifier(columns.deletedAt)} IS NOT NULL`, `${quoteIdentifier(columns.deletedBy)} IS NULL`);
-    where.push(`${quoteIdentifier(columns.lockedAt)} IS NULL`, `${quoteIdentifier(columns.purgeAfter)} IS NOT NULL`);
-  }
   if (after !== null) where.push(`${id} > ${idParam(type, `$${params.push(after)}`)}`);
   const rows = await tx.query<{ id: string }>(
     `SELECT ${id}::text AS id FROM ${quoteIdentifier(type.table)} WHERE ${where.join(" AND ")} ORDER BY ${id} LIMIT ${PAGE}`,
+    params,
+  );
+  return rows.map((row) => row.id);
+}
+
+/** What the deletion of the person dated, by its marks (`datedType`), whoever had thrown it away. */
+async function datedPage(tx: SqlExecutor, type: RegisteredType, body: CaseBody, after: string | null): Promise<string[]> {
+  const params: unknown[] = [body.organisationId, body.userId, datedType(type.name)];
+  const more = after === null ? "" : ` AND object_id > $${params.push(after)}`;
+  const rows = await tx.query<{ id: string }>(
+    `SELECT object_id AS id FROM access_offboarding_items
+      WHERE organisation_id = $1 AND user_id = $2 AND object_type = $3${more} ORDER BY object_id LIMIT ${PAGE}`,
     params,
   );
   return rows.map((row) => row.id);
@@ -1078,7 +1084,7 @@ export async function offboardingReinstate(input: OffboardingReinstateInput): Pr
           const refused = await openCase(tx, body, true);
           if (refused !== null) return refused;
           if (await datesTakenBack(tx, body)) return "done";
-          const ids = await ownedPage(tx, type, body, after, { dated: true });
+          const ids = await datedPage(tx, type, body, after);
           for (const id of ids) {
             const back = await giveBack(tx, registry, { ref: { type: type.name, id, organisationId }, userId, now: now() });
             if (back === null) continue;
@@ -1508,7 +1514,13 @@ export async function personDeletion(input: {
     );
     const waitsForPurge = locked.length > 0;
     if (!waitsForPurge) {
-      await tx.query(`DELETE FROM access_offboarding_items WHERE user_id = $1${only} RETURNING 1`, params);
+      // The mark beside a date of the deletion stays as long as the thing may still be given back or handed over.
+      const marks = known.map(({ name }) => datedType(name));
+      await tx.query(
+        `DELETE FROM access_offboarding_items WHERE user_id = $1${only}
+            AND NOT (object_type = ANY($${params.length + 1}::text[])) RETURNING 1`,
+        [...params, stillOwned === 0 ? [] : marks],
+      );
     }
     return { entriesRemoved, waitsForPurge, stillOwned };
   });

@@ -10,6 +10,8 @@ import type { FunctionEntry, RestDoor } from "./manifest";
  * `$schema` is removed from every result.
  *
  * Each operation carries `x-required-scopes` and, for worker routes, `x-worker-only: true`.
+ * `x-effects` and `x-human-only` stand there exactly as the manifest states them; a missing one means
+ * that the manifest says nothing, so nobody may read it as "only reads" or "anybody may call it".
  * Security schemes: `apiKey` (header `x-api-key`: the product's own key or a Beyondles key) and
  * `onBehalf` (`Authorization: Bearer <on-behalf token>`).
  *
@@ -130,6 +132,8 @@ export function buildOpenApi<TSchema>(input: BuildOpenApiInput<TSchema>): Json {
       summary: rest.summary,
       "x-required-scopes": [...entry.scopes],
       ...(entry.trigger === "worker" ? { "x-worker-only": true } : {}),
+      ...(entry.effects !== undefined ? { "x-effects": [...entry.effects] } : {}),
+      ...(entry.humanOnly !== undefined ? { "x-human-only": entry.humanOnly } : {}),
       parameters: [...pathParameters(rest.path), ...(rest.query !== undefined ? queryParameters(rest.query) : [])],
       ...(rest.body !== undefined
         ? {

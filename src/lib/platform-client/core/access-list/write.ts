@@ -1405,8 +1405,7 @@ async function trash(at: Locked, input: Op<"trash">, caller: Caller): Promise<Wr
   const version = await store(at, {
     marks: {
       deletedAt: thing.deletedAt ?? at.now,
-      // A date with nobody beside it is one the package set (`datedInDoubt`), so his click names him.
-      deletedBy: again ? (thing.deletedBy ?? caller.personUserId) : caller.personUserId,
+      deletedBy: again ? thing.deletedBy : caller.personUserId,
       lockedAt: null,
       purgeAfter,
     },
@@ -1462,6 +1461,7 @@ async function restore(at: Locked, caller: Caller): Promise<WriteAccessResult> {
   if (against) return refuse(409, against.code);
 
   const version = await store(at, { marks: NO_MARKS });
+  await forgetDeparture(at.tx, ref);
   await insertEvents(at, ref, [{ action: "access.restored", before: null, after: {} }]);
   const stopped = await declared.hooks?.onShown?.(at.tx, ref);
   return { ...done(at, version, true), stopped: [...(stopped ?? [])] };
@@ -1800,6 +1800,8 @@ async function markDue(at: Locked, input: Op<"purge">, caller: Caller | SystemCa
     marks: { deletedAt: thing.deletedAt ?? now, deletedBy: thing.deletedBy, lockedAt: thing.lockedAt, purgeAfter },
     ...(respelled ? { owner: { ownerUserId: erased, managedBy: null } } : {}),
   });
+  // A date it had is its owner's, or has its mark already: here it only comes sooner.
+  if (erased !== null && (thing.deletedAt === null || thing.purgeAfter === null)) await noteDeparture(at, erased);
   if (thing.deletedAt === null) {
     await insertEvents(at, ref, [{ action: "access.trashed", before: null, after: { byOwner: false, reason: "person-erased" } }]);
     if (thing.lockedAt === null) await declared.hooks?.onHidden?.(tx, ref, null);
@@ -1894,11 +1896,44 @@ async function dateForNight(at: Locked, children: readonly Child[], userId: stri
     },
     ...(respelled ? { owner: { ownerUserId: userId, managedBy: null } } : {}),
   });
+  if (present === null) await noteDeparture(at, userId);
   if (!putAway(thing)) {
     await insertEvents(at, at.ref, [{ action: "access.trashed", before: null, after: { byOwner: false, reason: "person-erased" } }]);
     await declared.hooks?.onHidden?.(tx, at.ref, null);
   }
   return { purgeAfter };
+}
+
+/**
+ * The mark beside a date that the deletion of a person set, in `access_offboarding_items`: one row of the
+ * type `dated-<type>`. The columns of the thing cannot say it: who threw it away may be named or not, and
+ * that name goes when its person is erased. `state` says what taking the date back means: `locked` = the
+ * deletion itself put it away, `listed` = it lay in the trash before. The person stands where the case
+ * stands, because a deletion needs none. The hyphen keeps the row out of the lists of things.
+ */
+export const datedType = (type: string): string => `dated-${type}`;
+
+/**
+ * Only for a date the deletion set new. An old mark is replaced: it told of a date that is gone. What a
+ * lock put away needs no mark: `unlock` tells by the lock itself.
+ */
+async function noteDeparture({ tx, ref, thing }: Locked, userId: string): Promise<void> {
+  if (thing.lockedAt !== null) return;
+  await forgetDeparture(tx, ref);
+  await tx.query(
+    `INSERT INTO access_offboarding_items
+       (case_id, organisation_id, user_id, object_type, object_id, item_group, access_version, state)
+     VALUES ($1::text::uuid, $2, $3, $4, $5, $6, $7::int, $8) RETURNING 1`,
+    [userId, ref.organisationId, userId, datedType(ref.type), ref.id, "private", thing.accessVersion, thing.deletedAt === null ? "locked" : "listed"],
+  );
+}
+
+/** The date is gone, or the thing itself. */
+async function forgetDeparture(tx: SqlExecutor, ref: ThingRef): Promise<void> {
+  await tx.query(
+    "DELETE FROM access_offboarding_items WHERE organisation_id = $1 AND object_type = $2 AND object_id = $3 RETURNING 1",
+    [ref.organisationId, datedType(ref.type), ref.id],
+  );
 }
 
 /**
@@ -1966,6 +2001,7 @@ async function erase(
       WHERE ${quoteIdentifier(declared.columns.id)} = ${idParam(declared, "$1")} RETURNING 1`,
     [ref.id],
   );
+  await forgetDeparture(at.tx, ref);
   // What was asked for only because this thing was made from it (24k.7).
   if (declared.sources !== undefined) await endAllFormerSources(at.tx, at.registry, ref.organisationId, at.now);
 }
@@ -2137,10 +2173,11 @@ async function offboard(at: Locked, input: Op<"offboard">): Promise<WriteAccessR
       // Somebody else owns it by now: not a thing of this case any more.
       if (thing.ownerUserId !== leaver) return CONFLICT();
       const without = [P.user(leaver), ...(input.toUserId === undefined ? [] : [P.user(input.toUserId)])];
-      if (!datedInDoubt(thing)) return replaceList(at, { without, owner, reason: "owner" });
+      const dated = await datedByDeparture(tx, ref, thing, leaver);
+      if (dated === null) return replaceList(at, { without, owner, reason: "owner" });
       // Dated while nobody could prove it, and proven since: with that date the night would erase a shared thing.
       if (await erasingOutside(at)) return refuse(409, "ERASING");
-      const open = await undate(at);
+      const open = await undate(at, dated);
       const written = await replaceList(open.at, { without, owner, reason: "owner" });
       return written.ok ? { ...written, stopped: open.stopped } : written;
     }
@@ -2187,23 +2224,34 @@ async function erasingOutside({ tx, registry, ref, declared }: Save): Promise<bo
   return hasOutsideErase(registry, ref.type) && (await declared.beforeRestore?.(tx, ref))?.code === "ERASING";
 }
 
-/**
- * Did the deletion of a person put this thing away with a date (`dateForNight`)? A person who throws
- * something away stands in `deletedBy`, and a program without a person sets no date.
- */
-const datedInDoubt = ({ deletedAt, deletedBy, lockedAt, purgeAfter }: AccessThing): boolean =>
-  deletedAt !== null && deletedBy === null && lockedAt === null && purgeAfter !== null;
+/** What the deletion of a person did to a thing: put it away, or only dated what lay in the trash before. */
+type Dated = "put-away" | "only-dated";
 
 /**
- * Takes back what `dateForNight` wrote. What it had put into the trash itself comes out, and the product
- * hears of it. What a program had put there before stays there, without a date.
+ * Did the deletion of this person set the date of the thing (`noteDeparture`)? Never told by who stands in
+ * `deletedBy`. `null`: no, so the date is its owner's. What a lock holds is `unlock`'s.
  */
-async function undate(at: Locked): Promise<{ at: Locked; stopped: string[] }> {
+async function datedByDeparture(tx: SqlExecutor, ref: ThingRef, thing: AccessThing, userId: string): Promise<Dated | null> {
+  if (thing.deletedAt === null || thing.purgeAfter === null || thing.lockedAt !== null) return null;
+  const rows = await tx.query<{ state: string }>(
+    `SELECT state FROM access_offboarding_items
+      WHERE organisation_id = $1 AND user_id = $2 AND object_type = $3 AND object_id = $4`,
+    [ref.organisationId, userId, datedType(ref.type), ref.id],
+  );
+  if (rows[0] === undefined) return null;
+  return rows[0].state === "locked" ? "put-away" : "only-dated";
+}
+
+/**
+ * Takes back what the deletion wrote. What it had put into the trash itself comes out, and the product
+ * hears of it. What lay there before lies there again without a date, whoever had thrown it away.
+ */
+async function undate(at: Locked, dated: Dated): Promise<{ at: Locked; stopped: string[] }> {
   const { thing, tx, ref, declared } = at;
-  // Both marks were set in one moment, or the trash was there before.
-  const itself = thing.deletedAt !== null && thing.purgeAfter?.getTime() === lockEnd(thing.deletedAt).getTime();
-  const marks: Marks = itself ? NO_MARKS : { deletedAt: thing.deletedAt, deletedBy: null, lockedAt: null, purgeAfter: null };
+  const itself = dated === "put-away";
+  const marks: Marks = itself ? NO_MARKS : { deletedAt: thing.deletedAt, deletedBy: thing.deletedBy, lockedAt: null, purgeAfter: null };
   const accessVersion = await store(at, { marks });
+  await forgetDeparture(tx, ref);
   await insertEvents(at, ref, [
     { action: "access.restored", before: null, after: { reason: "person-erased", ...(itself ? {} : { inTrash: true }) } },
   ]);
@@ -2226,9 +2274,10 @@ export async function giveBack(
   const locked = await lockThing(tx, registry, save.ref);
   if (!locked.found) return null;
   const { thing, parent, privateHistory } = locked.loaded;
-  if (thing.managedBy !== null || !isTheirs(thing.ownerUserId, input.userId) || !datedInDoubt(thing)) return null;
-  if (await erasingOutside(save)) return null;
-  const { at } = await undate({ ...save, loaded: locked.loaded, thing, parent, entries: await loadEntries(tx, save.ref) });
+  if (thing.managedBy !== null || !isTheirs(thing.ownerUserId, input.userId)) return null;
+  const dated = await datedByDeparture(tx, save.ref, thing, input.userId);
+  if (dated === null || (await erasingOutside(save))) return null;
+  const { at } = await undate({ ...save, loaded: locked.loaded, thing, parent, entries: await loadEntries(tx, save.ref) }, dated);
   return { group: privateHistory === "unknown" ? "unknown" : "private", version: at.thing.accessVersion };
 }
 

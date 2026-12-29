@@ -39,6 +39,8 @@ whether only a person in a signed-in session may call it (`humanOnly`). Section 
 **Generated, never hand-written.** `docs/EXCLUSIONS.md` (`renderExclusions`, staleness test with
 `staleExclusions`), the OpenAPI document of the REST door (`buildOpenApi`, served next to the
 REST door as `openapi.json`) and the function catalogue (`buildFunctionCatalogue`, section 7).
+An operation of the OpenAPI document carries `x-effects` and `x-human-only` exactly as the manifest
+states them. A missing one says nothing: never read it as "only reads".
 
 **Areas (card #495).** Each product declares an ordered list of 1 to 15 AREAS in customer words
 (`defineAreas` in `areas.ts`: `{ id, title: { en, de }, description? }`, id `^[a-z][a-z0-9_]{1,30}$`,
