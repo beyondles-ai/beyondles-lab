@@ -6,7 +6,7 @@ import {
   purgeDue,
   type AccessRegistry,
 } from "@/lib/platform-client/core/access-list";
-import { accessLog } from "@/server/access/sources";
+import { accessLog, pendingSources } from "@/server/access/sources";
 import type { JobOutcome } from "@/server/jobs/run-job";
 
 /** Names come from the registry in the code of the Lab, never from a request. */
@@ -41,9 +41,15 @@ async function organisationsWithDue(
  * (`purgeAfter`), and people were told it when they deleted, so there is no
  * share guard here: nothing is due that nobody put there.
  *
- * What must be kept or holds a part of somebody else's stays and is counted.
- * `later` stands in the counts only when something is due and what lies outside
- * of the Lab is not gone yet (`outsideErase`): it is asked again the next night.
+ * What a departure dated, its lock or the deletion of the person, is never erased
+ * by the date alone: the shared package first asks who else uses it, here and in
+ * the other products (docs/ACCESS-LISTS.md, "When a person is erased").
+ *
+ * What must be kept, what others use and what holds a part of somebody else's
+ * stays and is counted (`skipped`). `later` stands in the counts only when
+ * something is due and what lies outside of the Lab is not gone yet
+ * (`outsideErase`), or another product did not answer: it is asked again the next
+ * night. The log names both, the second as an error from the third day on.
  * An organisation whose writes are closed waits for the next night, also when
  * they close while this job is at work: every transaction and every step outside
  * asks again.
@@ -85,6 +91,8 @@ export async function accessPurgeJob(
         registry: asksBeforeOutside(registry),
         organisationId,
         now,
+        // The ones the deletion of a person asks. Without them the job erases nothing that another product works with.
+        products: pendingSources.products ?? null,
         log: (entry) => {
           // The package tries each thing of a batch alone and reports every refusal as an error, up to
           // 200 lines. What waits is no failure: it is counted, and the next run erases it.

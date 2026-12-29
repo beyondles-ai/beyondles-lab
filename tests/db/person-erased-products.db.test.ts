@@ -37,6 +37,7 @@ const { forgetMaintenance } = await import("@/lib/access/maintenance");
 const { resetBrainClientForTests } = await import("@/lib/platform/memory");
 const { resetAccessProductsForTests } =
   await import("@/server/access/products");
+const { accessPurgeJob } = await import("@/server/jobs/access-purge");
 const { deletePerson } =
   await import("@/server/services/platform-delete-member");
 
@@ -327,6 +328,60 @@ describe.skipIf(!url)("a private thing that a Capability works with", () => {
     expect((await erase()).failures).toEqual([]);
     expect(calls).toEqual([]);
     expect(await ownerOf(note)).toBeUndefined();
+  });
+
+  describe("at night, locked by an offboarding 31 days ago", () => {
+    const DAY = 86_400_000;
+    const lockedNote = async () => {
+      const id = await usedNote();
+      const lockedAt = new Date(Date.now() - 31 * DAY);
+      await client.query(
+        `UPDATE notes SET "lockedAt" = $2, "purgeAfter" = $3 WHERE id = $1`,
+        [id, lockedAt, new Date(lockedAt.getTime() + 30 * DAY)],
+      );
+      return id;
+    };
+    const night = async () => (await accessPurgeJob(new Date())).counts;
+    const loud = () =>
+      vi.mocked(console.error).mock.calls.map((call) => String(call[0]));
+
+    it("a team uses the Capability: it stays, every night, and the next deletion hands it over", async () => {
+      const note = await lockedNote();
+      summary = () => good({ items: [item(capability, true)] });
+      for (let run = 0; run < 2; run += 1)
+        expect(await night()).toEqual({ purged: 0, skipped: 1, waiting: 0 });
+      expect(await ownerOf(note)).toBe(leaver);
+      expect(loud()).toContainEqual(
+        expect.stringContaining("ACCESS_PURGE_IN_USE"),
+      );
+      expect((await erase()).failures).toEqual([]);
+      expect(await ownerOf(note)).toBe(successor);
+      expect(await nightOf(note)).toBeNull();
+      expect(await night()).toEqual({ purged: 0, skipped: 0, waiting: 0 });
+    });
+
+    it("the product does not answer: it waits, and goes in the first night somebody says that nobody else uses it", async () => {
+      const note = await lockedNote();
+      const answers = summary;
+      summary = never;
+      expect(await night()).toEqual({
+        purged: 0,
+        skipped: 0,
+        waiting: 0,
+        later: 1,
+      });
+      expect(await ownerOf(note)).toBe(leaver);
+      summary = answers;
+      expect(await night()).toEqual({ purged: 1, skipped: 0, waiting: 0 });
+      expect(await ownerOf(note)).toBeUndefined();
+    });
+
+    it("the product does not know the Capability: asked and not proven, so it is erased", async () => {
+      const note = await lockedNote();
+      summary = () => good({ items: [] });
+      expect(await night()).toEqual({ purged: 1, skipped: 0, waiting: 0 });
+      expect(await ownerOf(note)).toBeUndefined();
+    });
   });
 
   it("the question goes out before the transaction, never inside one", async () => {

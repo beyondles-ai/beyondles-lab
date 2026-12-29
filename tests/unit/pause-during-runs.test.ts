@@ -116,11 +116,24 @@ describe("access-purge", () => {
   const twoDue = (then: () => void, rest: () => unknown[]) => {
     h.onStatement = (text) => {
       if (text.includes("SELECT DISTINCT")) return [{ id: ORG }];
-      if (!text.includes("AS since FROM")) return rest();
+      // The marks of a departure are read with the page.
+      if (
+        text.startsWith("SELECT object_id AS id FROM access_offboarding_items")
+      )
+        return [];
+      if (!text.includes(" AS since,")) return rest();
       if (!text.includes(`FROM "${accessRegistry.types.note.table}"`))
         return [];
       then();
-      return ["n1", "n2"].map((id) => ({ id, org: ORG, since: now }));
+      // Locked by an offboarding, so the job asks who uses them, in a transaction of its own.
+      const locked = new Date(now.getTime() - 30 * 86_400_000);
+      return ["n1", "n2"].map((id) => ({
+        id,
+        org: ORG,
+        since: now,
+        owner: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        locked,
+      }));
     };
   };
   const errors = () =>
@@ -154,10 +167,10 @@ describe("access-purge", () => {
       },
     );
     expect((await accessPurgeJob(now)).counts).toMatchObject({ waiting: 0 });
-    expect(errors()).toEqual([
-      expect.stringContaining("ACCESS_PURGE_FAILED"),
-      expect.stringContaining("ACCESS_PURGE_FAILED"),
-    ]);
+    // The question about both, and then each of them.
+    expect(errors()).toEqual(
+      Array(3).fill(expect.stringContaining("ACCESS_PURGE_FAILED")),
+    );
   });
 });
 
