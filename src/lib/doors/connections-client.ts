@@ -489,7 +489,8 @@ export function createConnectionsClient(config: ConnectionsClientConfig): Connec
       const asked = input.ids.map((id) => [id, uuidOf(id)] as const);
       if (asked.length === 0) return new Map();
       const rows = readList(
-        await ask({ token: { audience: AUDIENCE, organisationId, userId }, path: `${LIST_PATH}?status=all`, timeoutMs: READ_TIMEOUT_MS }),
+        // A question about the person, whoever asks it: nothing is done in the person's name.
+        await ask({ token: { audience: AUDIENCE, organisationId, userId, origin: "person" }, path: `${LIST_PATH}?status=all`, timeoutMs: READ_TIMEOUT_MS }),
       );
       return new Map(
         asked.map(([spelled, id]) => {

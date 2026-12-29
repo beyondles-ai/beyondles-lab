@@ -134,6 +134,18 @@ request. Two types every door takes, told apart by the header `typ`, and four a 
   `onw: true` marks an onward token, one a called product asked for with its own caller's token; it
   cannot be passed on again.
 
+**Passing a call on.** What a door took away from its caller must not come back at the next product.
+
+- A chat or a run: `type: "onward"` with the token that came in.
+- A person: the request of `createOnBehalfClient` names the person AND the origin of the call.
+  `origin: "person"` for a signed-in session or a classic token; `origin: { keyId, scopes }` for a key
+  token, a stored personal key or an OAuth sign-in. The client then asks for a key token, and the next
+  product sees a member as well. `keyId` is a uuid; for an OAuth sign-in it belongs to the grant and not
+  to the hourly token. `scopes` are words of the target.
+- A request with a person and no origin is refused before it is sent (`BAD_REQUEST`), and a platform
+  that does not know key requests yet answers `400`. Never ask for a classic token instead.
+- Fill `origin` with `originOf(caller, scopes)` of platform-client. A job stores it.
+
 **Which types a door takes** is the product's decision: `createOboDoor(host)` and
 `verifyOnBehalfToken` take the two old types and answer the four with `401` (log reason
 `unsupported`); `createOboDoor(host, { accept: "all" })` and `verifyOnBehalfTokenAny` take all six,

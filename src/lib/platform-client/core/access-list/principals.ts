@@ -415,6 +415,7 @@ export async function principalsOf(
     keyId: mode === "session" ? null : (options.keyId ?? null),
     scopes: mode === "session" ? null : (options.scopes ?? null),
     context: acting,
+    ...(mode === "key" ? { actsAsMember: true } : {}),
   });
 }
 
@@ -898,6 +899,7 @@ async function classicCaller(
   return makeCaller("human", org, await reducedPrincipals(reduced, "via", options), {
     personUserId: lower(context.userId),
     context: reduced,
+    actsAsMember: true,
   });
 }
 

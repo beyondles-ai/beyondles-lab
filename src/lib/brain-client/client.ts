@@ -30,6 +30,7 @@ import { narrowCircle } from "./narrow";
 import {
   BRAIN_KINDS,
   checkContext,
+  requireOrigin,
   checkForget,
   checkOutcome,
   checkRemember,
@@ -348,7 +349,7 @@ export function createBrainClient(options: BrainClientOptions): BrainClient {
   const recallTimeoutMs = positiveTimeout(options.recallTimeoutMs, RECALL_TIMEOUT_MS);
   const now = () => Date.now();
 
-  function call(
+  async function call(
     ctx: BrainCallContext,
     method: "GET" | "POST",
     path: string,
@@ -356,6 +357,7 @@ export function createBrainClient(options: BrainClientOptions): BrainClient {
     limitMs = timeoutMs,
     mayBeNothing = false,
   ): Promise<Record<string, unknown>> {
+    requireOrigin(ctx, credentials.mode);
     return brainRequest({
       baseUrl,
       method,

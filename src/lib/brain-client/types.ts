@@ -55,15 +55,33 @@ export interface BrainAgent {
  * Who a call is made for. In service-key mode this becomes the headers of spec section 3B; in
  * on-behalf mode the token carries it and the product's `getToken` builds the token from it.
  */
-export interface BrainCallContext {
+export type BrainCallContext = BrainCallContextBase &
+  (
+    | { userId?: null; origin?: undefined }
+    | {
+        /** The person behind the call (uuid). Absent for a Lab job or an agent without a person. */
+        userId: string;
+        /** How that person came in. On-behalf mode refuses a call without it. */
+        origin: BrainOrigin;
+      }
+  );
+
+interface BrainCallContextBase {
   /** Organisation id (uuid). Required. */
   organisationId: string;
-  /** The person behind the call (uuid). Absent for a Lab job or an agent without a person. */
-  userId?: string | null;
   /** The person's organisation role (`owner`, `admin`, `member`). Service-key mode only. */
   role?: string | null;
+  /** Not together with an `origin` that is a key. */
   agent?: BrainAgent | null;
 }
+
+/**
+ * `"person"`: a signed-in session, or the plain token of another product. The other form: a personal
+ * key, or a program the person signed in to the account; it acts as a member. `keyId` is a uuid,
+ * `scopes` are the words this call needs at The Brain (`brain:read`, `brain:write`). A product with
+ * access lists takes it from `originOf(caller, scopes)`.
+ */
+export type BrainOrigin = "person" | { readonly keyId: string; readonly scopes: readonly string[] };
 
 /** An explicit target of a write. Without one the default is `own-level`. */
 export type RememberTarget =

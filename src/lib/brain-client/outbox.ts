@@ -19,7 +19,7 @@
  * Imports `./types` and `./validate` only.
  */
 
-import { checkContext, checkRemember, checkRememberCaller } from "./validate";
+import { checkContext, checkRemember, checkRememberCaller, requireOrigin } from "./validate";
 import type { BrainCallContext, BrainCredentials, BrainSource, RememberInput } from "./types";
 
 /** Bumped when the payload shape changes, so a worker can refuse jobs it cannot read. */
@@ -56,6 +56,7 @@ export function enqueueRemember(
   const checkedInput = checkRemember(input, options?.productKey);
   // "service-key" allows the most: what it refuses, every mode refuses.
   checkRememberCaller(checkedCtx, checkedInput, options.mode ?? "service-key");
+  requireOrigin(checkedCtx, options.mode ?? "service-key");
   const source = typeof checkedInput.source === "string" ? checkedInput.source : options.productKey;
   const now = options.now ?? Date.now;
   // JSON round trip: what is queued is exactly what a worker will read back.

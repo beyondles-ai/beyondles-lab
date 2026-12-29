@@ -4,6 +4,7 @@
  */
 export * from "./types";
 export * from "./principals";
+export * from "./origin";
 // Without `levelJudge`: what it remembers must not outlive one evaluation (24j).
 export {
   OWNING_KINDS,

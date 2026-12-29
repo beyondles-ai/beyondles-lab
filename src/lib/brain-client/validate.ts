@@ -18,6 +18,7 @@ import type {
   BrainAgent,
   BrainAudience,
   BrainCallContext,
+  BrainOrigin,
   BrainCredentials,
   BrainKind,
   BrainLevel,
@@ -193,11 +194,40 @@ function checkAgent(value: unknown): BrainAgent {
   return agent;
 }
 
+function checkOrigin(value: unknown): BrainOrigin | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (value === "person") return value;
+  if (!isRecord(value)) throw invalid('ctx.origin must be "person" or { keyId, scopes }.');
+  const { scopes } = value;
+  if (!Array.isArray(scopes) || scopes.length === 0 || !scopes.every(present)) {
+    throw invalid("ctx.origin.scopes must name the words the call needs at The Brain.");
+  }
+  return { keyId: uuid(value.keyId, "ctx.origin.keyId"), scopes: [...scopes] };
+}
+
+/** On-behalf mode: a token for a person needs the origin of the call, and there is no default. */
+export function requireOrigin(ctx: BrainCallContext, mode: BrainCredentials["mode"]): void {
+  if (mode === "on-behalf" && ctx.userId && !ctx.origin) {
+    throw invalid("ctx.origin is missing: say whether the person or a key stands behind the call.");
+  }
+}
+
 /** The context, normalised. A blank `userId` or `role` is no `userId` or `role`. */
 export function checkContext(ctx: unknown): BrainCallContext {
   if (!isRecord(ctx)) throw invalid("ctx must be an object.");
-  const out: BrainCallContext = { organisationId: uuid(ctx.organisationId, "ctx.organisationId") };
-  if (present(ctx.userId)) out.userId = uuid(ctx.userId, "ctx.userId");
+  const organisationId = uuid(ctx.organisationId, "ctx.organisationId");
+  const origin = checkOrigin(ctx.origin);
+  // Without the person the call would speak for the whole organisation.
+  if (origin !== undefined && !present(ctx.userId)) throw invalid("ctx.origin is given, and there is no ctx.userId.");
+  if (origin !== undefined && origin !== "person" && ctx.agent !== undefined && ctx.agent !== null) {
+    throw invalid("ctx.agent: a key speaks for no agent.");
+  }
+  // Without an origin only the keys of a core product go on (`requireOrigin`).
+  const out = (
+    present(ctx.userId)
+      ? { organisationId, userId: uuid(ctx.userId, "ctx.userId"), ...(origin === undefined ? {} : { origin }) }
+      : { organisationId }
+  ) as BrainCallContext;
   if (present(ctx.role)) {
     const role = ctx.role.trim().toLowerCase();
     if (!ROLE.test(role)) throw invalid("ctx.role must be a role name such as owner, admin or member.");
@@ -214,7 +244,8 @@ export function checkContext(ctx: unknown): BrainCallContext {
 export function contextHeaders(ctx: BrainCallContext): Record<string, string> {
   const headers: Record<string, string> = { "x-organisation-id": ctx.organisationId };
   if (ctx.userId) headers["x-user-id"] = ctx.userId;
-  if (ctx.role) headers["x-user-role"] = ctx.role;
+  // A key acts as a member, whatever role its person has.
+  if (ctx.role) headers["x-user-role"] = ctx.origin && ctx.origin !== "person" ? "member" : ctx.role;
   if (ctx.agent) {
     headers["x-agent-id"] = ctx.agent.id;
     headers["x-agent-level"] = ctx.agent.level;

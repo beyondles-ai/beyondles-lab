@@ -54,6 +54,8 @@ export type AccessUsageCode =
   | "CONSENT_MISSING"
   /** An operation of `writeAccess` that this caller kind can never ask for (10.5). */
   | "OPERATION_NOT_ALLOWED"
+  /** A call that cannot be passed on in the name of a person (`originOf`). */
+  | "NO_ORIGIN"
   /** `writeAccess` with `op: "purge"` for a type with `outsideErase`, or one that contains such a type: `eraseThing`. */
   | "OUTSIDE_STEP_MISSING"
   /** The executor is a pool: each statement ran in a transaction of its own (10.5). */
@@ -194,6 +196,11 @@ export interface Caller {
    * type with `noteCallingProduct`.
    */
   readonly callingProduct?: string;
+  /**
+   * Addition: only on a person who lost the admin roles on the way in: a key, a program, the plain token
+   * of Beyondles HorAIzon. It gives no right. Read only by `originOf`.
+   */
+  readonly actsAsMember?: true;
 }
 
 /**

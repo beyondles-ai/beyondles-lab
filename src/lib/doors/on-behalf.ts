@@ -488,13 +488,36 @@ export function createOnBehalfVerifier(config: OnBehalfVerifierConfig): OnBehalf
 
 /* ------------------------------------------------------------------ client */
 
-export interface OnBehalfTokenRequest {
+/**
+ * How the person of a request came in. `"person"`: a signed-in session, the plain token of another
+ * product, or a question ABOUT a person. The other form: a personal key, or a program the person
+ * signed in to the account. Such a caller acts as a member (owner, 29 December 2026), and the target
+ * cannot see that in a plain token.
+ */
+export type OnBehalfOrigin =
+  | "person"
+  | {
+      /** A uuid: the key's own id, or the id of the sign-in. */
+      keyId: string;
+      /** Words of the TARGET, never the scopes of the key at the calling product. At least one. */
+      scopes: readonly string[];
+    };
+
+/**
+ * A request that names a person says where the call came from (`origin`). There is no default: a
+ * forgotten one would give a key the full rights of its person at the next product. Fill it with
+ * `originOf(caller, scopes)` of platform-client `core/access-list`.
+ */
+export type OnBehalfTokenRequest = OnBehalfTokenRequestBase &
+  ({ userId?: null; origin?: undefined } | { userId: string; origin: OnBehalfOrigin });
+
+interface OnBehalfTokenRequestBase {
   /** The classic request has no `type`; the four below are told apart by it. */
   type?: undefined;
   /** Product key of the target. */
   audience: string;
   organisationId: string;
-  userId?: string | null;
+  /** Not together with an `origin` that is a key. */
   agent?: {
     id: string;
     level: OnBehalfAgentLevel;
@@ -598,12 +621,53 @@ export interface OnBehalfClient {
   clear(): void;
 }
 
+function badRequest(message: string): OnBehalfError {
+  return new OnBehalfError("BAD_REQUEST", 0, message);
+}
+
+/**
+ * The person of a classic request and what stands behind the call. Read as unknown: an untyped caller
+ * that says nothing, or something else, is refused and never becomes the person.
+ */
+function personOf(request: { userId?: unknown; origin?: unknown; agent?: unknown }): {
+  userId: string;
+  key: { keyId: string; scopes: string[] } | null;
+} | null {
+  const { userId, origin } = request;
+  if (userId === undefined || userId === null) {
+    if (origin === undefined) return null;
+    throw badRequest("An origin without a person.");
+  }
+  // An empty id must not turn into a request without a person: that one speaks for the organisation.
+  if (typeof userId !== "string" || userId === "") throw badRequest("The person of this request has no id.");
+  if (origin === "person") return { userId, key: null };
+  if (!isRecord(origin)) throw badRequest("A request for a person must say its origin.");
+  const { keyId, scopes } = origin;
+  if (typeof keyId !== "string" || !UUID.test(keyId)) throw badRequest("The key behind this request has no usable id.");
+  if (!Array.isArray(scopes) || scopes.length === 0 || !scopes.every((word) => typeof word === "string" && word !== "")) {
+    throw badRequest("A request for a key names the scopes it needs at the target.");
+  }
+  if (request.agent) throw badRequest("A key speaks for no agent.");
+  return { userId, key: { keyId, scopes: [...(scopes as string[])] } };
+}
+
 /** The request as the platform reads it: only members it knows (it answers an unknown one with 400). */
 function requestBody(request: OnBehalfTokenRequestAny): Record<string, unknown> {
   switch (request.type) {
     case undefined: {
+      const person = personOf(request);
+      if (person?.key) {
+        return {
+          type: "key",
+          audience: request.audience,
+          organisationId: request.organisationId,
+          userId: person.userId,
+          keyId: person.key.keyId,
+          scopes: person.key.scopes,
+        };
+      }
       const body: Record<string, unknown> = { audience: request.audience, organisationId: request.organisationId };
-      if (request.userId) body["userId"] = request.userId;
+      if (person) body["userId"] = person.userId;
       if (request.agent) {
         const agent: Record<string, unknown> = { id: request.agent.id, level: request.agent.level };
         if (request.agent.ownerUserId) agent["ownerUserId"] = request.agent.ownerUserId;
@@ -650,7 +714,7 @@ function requestBody(request: OnBehalfTokenRequestAny): Record<string, unknown> 
       };
     default:
       // Untyped callers only. Never fall back to the classic body: that would ask for more rights.
-      throw new OnBehalfError("BAD_REQUEST", 0, `Unknown token request type ${JSON.stringify((request as { type: unknown }).type)}.`);
+      throw badRequest(`Unknown token request type ${JSON.stringify((request as { type: unknown }).type)}.`);
   }
 }
 
