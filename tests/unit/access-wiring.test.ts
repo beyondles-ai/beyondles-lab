@@ -132,7 +132,14 @@ describe("what a Lab wires itself", () => {
     expect(containerEntryProblems(types)).toEqual([]);
     const box = { name: "box" };
     const usedThings = async () => [];
-    const page = { name: "page", parent: "box", containerEntry: "use" };
+    // In the form of the registry: `parent` says which type, and over which column.
+    const parent = {
+      type: "box",
+      column: "boxId",
+      relation: "box",
+      required: true,
+    };
+    const page = { name: "page", parent, containerEntry: "use" };
     expect(containerEntryProblems({ box, page })).toEqual([
       expect.stringMatching(/^page .*containerEntry.* box has no usedThings/),
     ]);
@@ -144,8 +151,12 @@ describe("what a Lab wires itself", () => {
       containerEntryProblems({ box, page: { ...page, usedThings } }),
     ).toHaveLength(1);
     expect(
-      containerEntryProblems({ box, page: { name: "page", parent: "box" } }),
+      containerEntryProblems({ box, page: { name: "page", parent } }),
     ).toEqual([]);
+    // containerEntry on a thing that lies in nothing has nobody to ask.
+    expect(
+      containerEntryProblems({ page: { name: "page", containerEntry: "use" } }),
+    ).toEqual([expect.stringContaining("its container has no usedThings")]);
   });
 
   it("a Lab that offers its groups in the search also guards them, and machines carry one list of names", () => {

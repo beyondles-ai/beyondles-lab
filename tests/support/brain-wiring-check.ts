@@ -1,4 +1,5 @@
 import type { Followers } from "@/lib/access/brain-marks";
+import type { ThingParent } from "@/lib/platform-client/core/access-list";
 
 import { withoutComments } from "./people-check";
 
@@ -45,7 +46,8 @@ const writes = (one: FunctionSays): boolean => {
 
 interface TypeInContainer {
   readonly name: string;
-  readonly parent?: string;
+  /** As the registry has it (`ThingParent`); `type` is the name of the container. */
+  readonly parent?: Pick<ThingParent, "type">;
   readonly containerEntry?: unknown;
   readonly usedThings?: unknown;
 }
@@ -64,11 +66,11 @@ export function containerEntryProblems(
       ({ containerEntry, parent }) =>
         containerEntry !== undefined &&
         (parent === undefined ||
-          typeof types[parent]?.usedThings !== "function"),
+          typeof types[parent.type]?.usedThings !== "function"),
     )
     .map(
       ({ name, parent }) =>
-        `${name} has containerEntry, but ${parent ?? "its container"} has no usedThings: nobody is asked when it opens to more people`,
+        `${name} has containerEntry, but ${parent?.type ?? "its container"} has no usedThings: nobody is asked when it opens to more people`,
     );
 }
 
