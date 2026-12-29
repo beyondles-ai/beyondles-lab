@@ -50,7 +50,7 @@ const { labWorld, cookie } = await import("./world");
 h.cookie = () => cookie.getStore() ?? null;
 
 const kit = await import("../access-kit");
-const { ORG1, ORG2, callerOf, leakActors, leakCast } =
+const { ORG1, ORG2, PEOPLE, callerOf, leakActors, leakCast } =
   await import("../access-kit/actors");
 const rule = await import("@/lib/platform-client/core/access-list");
 const { accessRegistry } = await import("@/lib/access/registry");
@@ -184,8 +184,20 @@ describe.skipIf(!url)("nobody learns of a thing he may not see", () => {
       const full = keys.filter(({ scopes: held }) =>
         words.every((scope) => held.includes(scope)),
       );
-      // One of a person and one of the company. The read-only ones stay read-only.
-      expect(full.map(({ kind }) => kind).sort()).toEqual(["USER", "WORKER"]);
+      // An ordinary member, an admin of the organisation, an admin of the product, and the company.
+      // The read-only ones stay read-only.
+      expect(
+        full
+          .map(({ kind, createdByUserId }) => `${kind} ${createdByUserId}`)
+          .sort(),
+      ).toEqual(
+        [
+          `USER ${PEOPLE.anna}`,
+          `USER ${PEOPLE.olga}`,
+          `USER ${PEOPLE.hanna}`,
+          "WORKER null",
+        ].sort(),
+      );
       expect(keys.some(({ scopes: held }) => held.length === 1)).toBe(true);
       expect(world.tokenScopes.size).toBeGreaterThan(0);
       for (const held of world.tokenScopes)
