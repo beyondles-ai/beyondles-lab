@@ -44,11 +44,13 @@ const h = vi.hoisted(() => {
         whose: { organisationId: string },
         types: readonly string[],
         soleUses?: readonly string[],
+        until?: number,
       ) => Promise<{ waits: ReadonlyMap<string, Date>; going: Ref[] }>
     >();
   type WentBefore = { settled: object[]; waits: ReadonlyMap<string, Date> };
   const eraseOutsideFirst = vi.fn<() => Promise<WentBefore & { erased: number; open: string[] }>>();
-  const settleInBatches = vi.fn<() => Promise<WentBefore & { open: string | null }>>();
+  type Forget = (going: readonly Ref[]) => Promise<string | null>;
+  const settleInBatches = vi.fn<(input: { forgetFirst: Forget }) => Promise<WentBefore & { open: string | null }>>();
   /** Which parts follow the list of what they lie in. */
   const containersOf = vi.fn<(sql: unknown, type: string, ids: readonly string[]) => Promise<{ id: string; container: string }[]>>();
   /** A type with a step outside, and a person with more than 200 things. */
@@ -521,17 +523,40 @@ describe("deletePerson and the memory door", () => {
     expect(forgets).toEqual([]);
   });
 
-  it("The Brain fails, and with more than 200 things others wait: they have their dates, and it is said", async () => {
-    network(() => err(503, "DOWN"));
-    h.his.many = true;
-    dateWhatWaits.mockResolvedValueOnce({
-      waits: new Map([["note/n1", new Date("2027-01-28T10:00:00Z")]]),
-      going: [{ type: "note", id: "n2", organisationId: STORED_ORG }],
+  describe("with more than 200 things", () => {
+    const goes = (id: string) => [{ type: "note", id, organisationId: STORED_ORG }];
+    beforeEach(() => {
+      h.his.many = true;
     });
-    const said = (await deletePerson(ORG, USER, TO, RUN)).failures.join();
-    expect(said).toContain("The Brain did not forget (UNREACHABLE)");
-    expect(said).toContain("1 private thing of the person waits for the nightly job until 2027-01-28");
-    expect(h.settleInBatches).not.toHaveBeenCalled();
+
+    it("The Brain forgets batch by batch, nothing is judged all at once, and the answer has one line", async () => {
+      const forgets = network(() => ok({ deleted: 1 }));
+      h.settleInBatches.mockImplementationOnce(async ({ forgetFirst }) => {
+        expect(forgets).toEqual([]);
+        expect(await forgetFirst(goes("n1"))).toBeNull();
+        expect(forgets.map((f) => f.body.sourceRef)).toEqual(["note:n1"]);
+        expect(await forgetFirst(goes("n2"))).toBeNull();
+        return { ...NOTHING, open: null };
+      });
+      const out = await deletePerson(ORG, USER, TO, RUN);
+      expect(out.ok).toBe(true);
+      expect(dateWhatWaits).not.toHaveBeenCalled();
+      expect(out.items.filter(({ store }) => store === "brain")).toEqual([
+        expect.objectContaining({ target: "memory note:* (private notes)", itemCount: 2, outcome: "success" }),
+      ]);
+    });
+
+    it("The Brain fails: the others get their dates all the same, within the time of the run, and it is said", async () => {
+      network(() => err(503, "DOWN"));
+      h.settleInBatches.mockImplementationOnce(async ({ forgetFirst }) => ({ ...NOTHING, open: await forgetFirst(goes("n2")) }));
+      dateWhatWaits.mockResolvedValueOnce({ waits: new Map([["note/n1", new Date("2027-01-28T10:00:00Z")]]), going: goes("n2") });
+      const said = (await deletePerson(ORG, USER, TO, RUN)).failures.join();
+      expect(said).toContain("The Brain did not forget (UNREACHABLE)");
+      expect(said).toContain("NOT_FORGOTTEN");
+      expect(said).toContain("1 private thing of the person waits for the nightly job until 2027-01-28");
+      expect(dateWhatWaits.mock.calls[0]?.[3]).toBeLessThanOrEqual(Date.now() + 60_000);
+      expect(transaction).not.toHaveBeenCalled();
+    });
   });
 
   it("leaves the database untouched when The Brain cannot forget, so the next run still finds every id", async () => {

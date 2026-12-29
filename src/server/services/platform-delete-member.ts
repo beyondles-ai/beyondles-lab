@@ -15,6 +15,7 @@ import {
   neverShared,
   privateAccountsOf,
   settleInBatches,
+  type ForgetFirst,
   type Judged,
   type Settled,
   type Waiting,
@@ -88,7 +89,8 @@ import { brainDeletionItem, type DeletionItem } from "@/server/services/platform
  * commits, so `dateWhatWaits` runs before the one of the deletion, which is only
  * opened when nothing waits. It also comes before the memory in The Brain is
  * forgotten: a failure there must not keep the 30 days from starting, and only
- * what `dateWhatWaits` says goes for certain is forgotten.
+ * what `dateWhatWaits` says goes for certain is forgotten. With more things than
+ * AT_ONCE the same happens batch by batch, inside the time a run has.
  *
  * The person's own outside account that nobody else can use today is never handed
  * over either (18.1, 24z.16): when the package does not erase it, the deletion is
@@ -682,13 +684,14 @@ const inSteps = (settled: readonly Settled[]): DeletionItem[] => {
  * Types with a step outside, before the transaction (contract 24y.5). A failed
  * item stops the run: nothing that others saw is handed over while something of
  * the person that nobody else ever saw is still there. The types that went
- * before stay erased. `veryMany`: what has to stay goes to the successor on the
- * way, or a run would never get past it.
+ * before stay erased. `forgetFirst` stands for very many things: The Brain forgets
+ * batch by batch, and what has to stay goes to the successor on the way, or a run
+ * would never get past it.
  *
  * What waits for its night is no failed item and stops nothing here: the other
  * types would get their dates only weeks later. It comes back as `waits`.
  */
-async function eraseWhatLiesOutside(scope: PersonScope, until: number, veryMany: boolean): Promise<WentBefore> {
+async function eraseWhatLiesOutside(scope: PersonScope, until: number, forgetFirst: ForgetFirst | null): Promise<WentBefore> {
   const items: DeletionItem[] = [];
   const waiting = new Map<string, Date>();
   const { organisationId, userId, toUserId, soleUses } = scope;
@@ -696,7 +699,7 @@ async function eraseWhatLiesOutside(scope: PersonScope, until: number, veryMany:
     if (!hasOutsideErase(accessRegistry, type)) continue;
     const { erased, settled, open, waits } = await eraseOutsideFirst(
       { organisationId, type, userId },
-      { soleUses, log: accessLog, until, ...(veryMany ? { toUserId } : {}) },
+      { soleUses, log: accessLog, until, ...(forgetFirst === null ? {} : { toUserId, forgetFirst }) },
     );
     for (const [key, night] of waits) waiting.set(key, night);
     const why = open.length === waits.size ? null : [...new Set(open)].join(", ");
@@ -708,9 +711,9 @@ async function eraseWhatLiesOutside(scope: PersonScope, until: number, veryMany:
 }
 
 /** Somebody with very many things: they go before the transaction, and a run that ends early is not lost. */
-async function settleManyFirst(scope: PersonScope, until: number, veryMany: boolean): Promise<WentBefore> {
-  if (!veryMany) return { items: [], waits: new Map() };
-  const { settled, open, waits } = await settleInBatches({ ...scope, types: typesInsideFirst(), until, log: accessLog });
+async function settleManyFirst(scope: PersonScope, until: number, forgetFirst: ForgetFirst | null): Promise<WentBefore> {
+  if (forgetFirst === null) return { items: [], waits: new Map() };
+  const { settled, open, waits } = await settleInBatches({ ...scope, types: typesInsideFirst(), until, log: accessLog, forgetFirst });
   return {
     waits,
     items: [
@@ -866,6 +869,20 @@ async function erasePersonalFiles(
     else items.push(brainDeletionItem(target, { status: "forgotten", deleted: outcome.deleted }));
   }
   return { items, paused: false };
+}
+
+/** One line for each store and what happened there, however many batches it took. */
+function addedUp(items: readonly DeletionItem[]): DeletionItem[] {
+  const lines: DeletionItem[] = [];
+  for (const item of items) {
+    const at = lines.findIndex(
+      (line) => line.target === item.target && line.outcome === item.outcome && line.detail === item.detail,
+    );
+    const line = lines[at];
+    if (line === undefined) lines.push(item);
+    else if (line.itemCount !== null && item.itemCount !== null) lines[at] = { ...line, itemCount: line.itemCount + item.itemCount };
+  }
+  return lines;
 }
 
 /** Which of these things have a row, by `keyOf`. */
@@ -1165,9 +1182,9 @@ export async function deletePerson(
     return stopped(`${why}transaction rolled back`);
   };
   /** Gives what has to wait its date, and says what goes. `stop` = that failed, and this is the answer. */
-  const datesFirst = async (): Promise<Judged | { stop: PersonDeletion }> => {
+  const datesFirst = async (until?: number): Promise<Judged | { stop: PersonDeletion }> => {
     try {
-      return await dateWhatWaits(scope, typesInsideFirst(), scope.soleUses);
+      return await dateWhatWaits(scope, typesInsideFirst(), scope.soleUses, until);
     } catch (error) {
       if (endedByPause(error)) return { stop: stopped(PAUSED) };
       console.error("[platform/delete-member] the dates of what waits failed:", error);
@@ -1175,30 +1192,45 @@ export async function deletePerson(
     }
   };
 
-  // Before anything outside of this database: when The Brain is down the 30 days start all the same, and
-  // only what goes for certain is forgotten there.
-  const judged = await datesFirst();
-  if ("stop" in judged) return judged.stop;
-  const waits = new Map(judged.waits);
-  // With very many things the others go on in small steps, or one that waits would hold up thousands.
+  // It asks every type, so one that is declared wrong stops the run by its name before anything is touched.
   const veryMany = await hasVeryMany(scope);
-  if (waits.size > 0 && !veryMany) return waitingFor(waits);
+  const waits = new Map<string, Date>();
+  if (!veryMany) {
+    // Before anything outside of this database: when The Brain is down the 30 days start all the same, and
+    // only what goes for certain is forgotten there.
+    const judged = await datesFirst();
+    if ("stop" in judged) return judged.stop;
+    if (judged.waits.size > 0) return waitingFor(judged.waits);
 
-  const personal = await erasePersonalFiles(scope, judged.going);
-  files = personal.items;
-  if (personal.paused) return stopped(PAUSED);
-  if (files.some((item) => item.outcome === "failed")) return result(andWhatWaits(files, waits));
-  // That step can take long, so the question is asked again.
-  if (await writesClosed(scope.organisationId)) return stopped(PAUSED);
+    const personal = await erasePersonalFiles(scope, judged.going);
+    files = personal.items;
+    if (personal.paused) return stopped(PAUSED);
+    if (files.some((item) => item.outcome === "failed")) return result(files);
+    // That step can take long, so the question is asked again.
+    if (await writesClosed(scope.organisationId)) return stopped(PAUSED);
+  }
 
-  // Only now: with very many things what comes before takes long, and no run may end before its first step.
+  /**
+   * With very many things all of this happens batch by batch: dates, The Brain, the rows. Judged all at
+   * once they would take longer than the platform waits, in every run anew.
+   */
+  const forgetFirst: ForgetFirst = async (going) => {
+    const { items, paused } = await erasePersonalFiles(scope, going);
+    files = addedUp([...files, ...items]);
+    if (paused) return "PAUSED";
+    return items.some((item) => item.outcome === "failed") ? "NOT_FORGOTTEN" : null;
+  };
   const until = Date.now() + BEFORE_THE_DELETION_MS;
   for (const step of [eraseWhatLiesOutside, settleManyFirst]) {
-    const went = await step(scope, until, veryMany);
+    const went = await step(scope, until, veryMany ? forgetFirst : null);
     before.push(...went.items);
     for (const [key, night] of went.waits) waits.set(key, night);
-    if (before.some((item) => item.outcome === "failed"))
+    if (before.some((item) => item.outcome === "failed")) {
+      // Whatever stopped it, the 30 days of the others start all the same, as far as the time goes.
+      const rest = veryMany ? await datesFirst(until) : null;
+      if (rest !== null && !("stop" in rest)) for (const [key, night] of rest.waits) waits.set(key, night);
       return result([...files, ...(await withTheNight(andWhatWaits(before, waits), scope))]);
+    }
   }
   if (waits.size > 0) return waitingFor(waits);
   if (await writesClosed(scope.organisationId)) return stopped(PAUSED);
@@ -1251,7 +1283,7 @@ export async function deletePerson(
     if (endedByPause(error)) return stopped(PAUSED);
     // Something came up since the dates were given. Its date rolled back with the rest, so it gets it now.
     if (error instanceof Error && error.name === "WaitsForTheNightError") {
-      const again = await datesFirst();
+      const again = await datesFirst(veryMany ? until : undefined);
       if ("stop" in again) return again.stop;
       return again.waits.size > 0 ? waitingFor(again.waits) : takenBack(error);
     }

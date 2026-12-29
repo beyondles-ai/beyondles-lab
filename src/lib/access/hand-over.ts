@@ -410,6 +410,8 @@ async function refusalOf(
   { forItsParts = false, keepDate = false } = {},
 ): Promise<string | null> {
   let dated = false;
+  // One moment for both questions: a date that passes between them would make the second one erase.
+  const now = new Date();
   await sql.query("SAVEPOINT person_erased", []);
   try {
     if (forItsParts)
@@ -430,14 +432,22 @@ async function refusalOf(
       whose,
       id,
       soleUses,
+      now,
     );
     if (forItsParts && code !== null && NOBODY_MAY_GUESS.includes(code))
       throw new RefusedError(`Erasing what lies in a ${whose.type}`, code);
     if (!keepDate || code !== "ERASE_LATER") return code;
     await sql.query("ROLLBACK TO SAVEPOINT person_erased", []);
-    const now = await answerWith(accessRegistry, sql, whose, id, soleUses);
-    dated = now === "ERASE_LATER";
-    return now;
+    const kept = await answerWith(
+      accessRegistry,
+      sql,
+      whose,
+      id,
+      soleUses,
+      now,
+    );
+    dated = kept === "ERASE_LATER";
+    return kept;
   } finally {
     if (!dated) await sql.query("ROLLBACK TO SAVEPOINT person_erased", []);
     await sql.query("RELEASE SAVEPOINT person_erased", []);
@@ -451,10 +461,12 @@ async function answerWith(
   whose: Whose,
   id: string,
   soleUses: SoleUses,
+  now: Date,
 ): Promise<string | null> {
   try {
     await eraseThing({
       ...erasing(whose, id),
+      now,
       registry,
       products: answering(soleUses),
       transaction: async (work) => {
@@ -630,6 +642,29 @@ export interface Judged {
   going: ThingRef[];
 }
 
+/** One batch of `dateWhatWaits`, in a transaction of its own that commits. */
+const judge = (
+  whose: Whose,
+  ids: readonly string[],
+  soleUses: SoleUses,
+): Promise<{ dated: [string, Date][]; goes: ThingRef[] }> =>
+  inOneStep(whose.organisationId, async (sql) => {
+    const { organisationId, type } = whose;
+    const his = await neverShared(sql, whose, ids);
+    const inside = await stayInside(sql, whose, his, soleUses);
+    const dated: [string, Date][] = [];
+    const goes: ThingRef[] = [];
+    for (const id of his) {
+      if (inside.has(id)) continue;
+      const code = await refusalOf(sql, whose, id, soleUses, {
+        keepDate: true,
+      });
+      if (code === "ERASE_LATER") dated.push(await dateGiven(sql, type, id));
+      else if (code === null) goes.push({ type, id, organisationId });
+    }
+    return { dated, goes };
+  });
+
 /**
  * Before the transaction of the deletion: gives every private thing of which nobody can prove that it
  * was private its date for the nightly job, 30 days from now, and answers all that wait. The package puts
@@ -642,41 +677,53 @@ export interface Judged {
  * While something waits, the deletion of the person is not done. A thing whose date has passed does not
  * wait any more: the next deletion erases it, or the night did.
  *
- * `types`: all of them, what is contained first. Throws when the writes close, and `RefusedError` when a
- * type says too little about itself.
+ * `types`: all of them, what is contained first. Throws when the writes close. When a type says too little
+ * about itself, the others get their dates first, and then it throws `RefusedError`.
+ *
+ * `until`: for a person with very many things, in milliseconds since 1970. When it has passed no further
+ * batch begins, so the answer may be incomplete and the deletion must not go on from it. What has its date
+ * comes last, so the next run reaches others.
  */
 export async function dateWhatWaits(
   { organisationId, userId }: Omit<Whose, "type">,
   types: readonly AccessType[],
   soleUses: SoleUses,
+  until = Number.POSITIVE_INFINITY,
 ): Promise<Judged> {
   const waits = new Map<string, Date>();
   const going: ThingRef[] = [];
+  let refused: RefusedError | null = null;
+  let first = true;
   for (const type of types) {
     const whose = { organisationId, type, userId };
-    for (const ids of inBatches(await neverShared(fromPrisma(db), whose))) {
-      const step = await inOneStep(organisationId, async (sql) => {
-        const his = await neverShared(sql, whose, ids);
-        const inside = await stayInside(sql, whose, his, soleUses);
-        const dated: [string, Date][] = [];
-        const goes: ThingRef[] = [];
-        for (const id of his) {
-          if (inside.has(id)) continue;
-          const code = await refusalOf(sql, whose, id, soleUses, {
-            keepDate: true,
-          });
-          if (code === "ERASE_LATER")
-            dated.push(await dateGiven(sql, type, id));
-          else if (code === null) goes.push({ type, id, organisationId });
-        }
-        return { dated, goes };
-      });
-      for (const [key, night] of step.dated) waits.set(key, night);
-      going.push(...step.goes);
+    const sql = fromPrisma(db);
+    const his = await datedLast(sql, type, await neverShared(sql, whose));
+    for (const ids of inBatches(his)) {
+      if (!first && Date.now() >= until) break;
+      first = false;
+      try {
+        const { dated, goes } = await judge(whose, ids, soleUses);
+        for (const [key, night] of dated) waits.set(key, night);
+        going.push(...goes);
+      } catch (error) {
+        if (!(error instanceof RefusedError)) throw error;
+        refused ??= error;
+      }
     }
   }
+  if (refused !== null) throw refused;
   return { waits, going };
 }
+
+/**
+ * For a person with very many things, before a batch of them is erased and outside of every transaction:
+ * erases what lies elsewhere of exactly those that go, such as the memory in The Brain. Asked for all of
+ * them at once it would forget things that are erased only runs later, and that may be proven shared by
+ * then. `null` = go on. A code = nothing of this batch is erased, and the run ends with it.
+ */
+export type ForgetFirst = (
+  going: readonly ThingRef[],
+) => Promise<string | null>;
 
 /**
  * `only`: of these. `kept`: what has to stay of them. `refused`: a code for each private account that
@@ -824,11 +871,13 @@ export async function eraseOutsideFirst(
     log,
     until = Date.now() + ALL_OUTSIDE_MS,
     toUserId,
+    forgetFirst,
   }: {
     soleUses?: SoleUses;
     log: Log;
     until?: number;
     toUserId?: string;
+    forgetFirst?: ForgetFirst;
   },
 ): Promise<ErasedOutside> {
   const tally = new Tally();
@@ -863,6 +912,14 @@ export async function eraseOutsideFirst(
     let at: string | null = null;
     let late = false;
     try {
+      if (forgetFirst !== undefined && Date.now() < until) {
+        const { goes } = await judge(whose, batch, soleUses);
+        const why = goes.length === 0 ? null : await forgetFirst(goes);
+        if (why !== null) {
+          open.push(why);
+          return answer();
+        }
+      }
       // Which of them stay is asked in portions: a person may have thousands.
       let asked: {
         his: string[];
@@ -1189,8 +1246,10 @@ async function transfer(
       op: "offboard" as const,
       caseId,
     };
-    // Opened before it moves. The package takes back a date the system had set in doubt, and calls
-    // `onShown`: now it is proven shared. A date its owner had set himself, in his trash, stays.
+    // Opened before it moves. The package takes back a date the departure had set in doubt, and calls
+    // `onShown`. With `everSharedOnly` it is proven shared by now. Without it nobody judged anything: that
+    // door hands over everything on purpose, so what waited in doubt goes to the successor as well.
+    // A date its owner had set himself, in his trash, stays.
     if (locked.has(id)) {
       const opened = await writeAccess(sql, accessRegistry, {
         ...of,
@@ -1327,8 +1386,10 @@ export async function settleInBatches(input: {
   soleUses?: SoleUses;
   until: number;
   log: Log;
+  forgetFirst?: ForgetFirst;
 }): Promise<{ settled: Settled[]; open: string | null; waits: Waiting }> {
-  const { organisationId, userId, toUserId, types, soleUses } = input;
+  const { organisationId, userId, toUserId, types, soleUses, forgetFirst } =
+    input;
   const tally = new Tally();
   const waits = new Map<string, Date>();
   const answer = (open: string | null) => ({
@@ -1347,6 +1408,12 @@ export async function settleInBatches(input: {
       const his = await datedLast(sql, type, await neverShared(sql, whose));
       for (const ids of inBatches(his)) {
         if (late()) return answer("NOT_ASKED");
+        if (forgetFirst !== undefined) {
+          const { dated, goes } = await judge(whose, ids, soleUses);
+          for (const [key, night] of dated) waits.set(key, night);
+          const why = goes.length === 0 ? null : await forgetFirst(goes);
+          if (why !== null) return answer(why);
+        }
         const step = await inOneStep(organisationId, async (tx) => {
           const { erased, kept, refused, waits } = await eraseAmong(
             tx,

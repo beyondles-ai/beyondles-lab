@@ -210,6 +210,29 @@ describe.skipIf(!url)("a person is erased", () => {
           { holdsOutsiderData: false, hasScheduled: false, ...about(id) },
         ]),
       );
+  /** Every call of this hook, by id. The hook of the type itself runs as well. */
+  const callsOf = (name: "onPurge" | "onHidden" | "onShown") => {
+    const called: string[] = [];
+    for (const type of [types.note, types.note_section]) {
+      const { hooks } = type;
+      type.hooks = {
+        ...hooks,
+        [name]: async (sql: SqlExecutor, ref: { id: string }) => {
+          called.push(ref.id);
+          await hooks?.[name]?.(sql, ref as never);
+        },
+      };
+    }
+    return called;
+  };
+  /** What the package wrote down about dates the departure set. */
+  const dateMarks = async () =>
+    (
+      await client.query<{ id: string }>(
+        `SELECT object_id AS id FROM access_offboarding_items WHERE user_id = $1 AND object_type LIKE 'dated-%'`,
+        [leaver],
+      )
+    ).rows.map(({ id }) => id);
   /** A step outside for a type. `says` is asked for each thing. */
   const outside = (
     type: Declared,
@@ -614,22 +637,6 @@ describe.skipIf(!url)("a person is erased", () => {
     });
 
   describe("a question is only a question", () => {
-    /** Every call of this hook, by id. The hook of the type itself runs as well. */
-    const callsOf = (name: "onPurge" | "onHidden" | "onShown") => {
-      const called: string[] = [];
-      for (const type of [types.note, types.note_section]) {
-        const { hooks } = type;
-        type.hooks = {
-          ...hooks,
-          [name]: async (sql: SqlExecutor, ref: { id: string }) => {
-            called.push(ref.id);
-            await hooks?.[name]?.(sql, ref as never);
-          },
-        };
-      }
-      return called;
-    };
-
     it("a private thing beside one that waits: it is still there, and its onPurge never ran", async () => {
       const purged = callsOf("onPurge");
       const [plain, unknown] = [await mine(), await mine()];
@@ -677,7 +684,7 @@ describe.skipIf(!url)("a person is erased", () => {
 
     it("dated in doubt and proven shared later: open at the successor's, its hook says so, and the night leaves it alone", async () => {
       const capability = `cap:${randomUUID()}`;
-      let says: boolean | undefined;
+      let says: boolean | undefined = undefined;
       capabilitySays(capability, () => says);
       const note = await mine();
       const follows = await mine({ noteId: note, inherits: true });
@@ -711,11 +718,44 @@ describe.skipIf(!url)("a person is erased", () => {
       }
     });
 
-    it("somebody whose thing waits takes it out of the trash himself: the date is gone", async () => {
+    it.each(["his own agent", "a colleague"])(
+      "%s had thrown it away, then it is dated in doubt and proven shared: it waits in the successor's trash without a date",
+      async (who) => {
+        const capability = `cap:${randomUUID()}`;
+        let says: boolean | undefined = undefined;
+        capabilitySays(capability, () => says);
+        const deletedAt = new Date(Date.now() - DAY);
+        const note = await mine({
+          deletedAt,
+          deletedBy: who === "a colleague" ? colleague : leaver,
+        });
+        await seedEntry(client, org, "note", note, capability, "see");
+        expect((await erase()).ok).toBe(false);
+        expect(await nightOf(note)).toBeInstanceOf(Date);
+        expect(await dateMarks()).toEqual([note]);
+
+        says = true;
+        expect((await erase()).failures).toEqual([]);
+        await accessPurgeJob(new Date(Date.now() + 31 * DAY));
+        expect(await ownerOf(note)).toBe(successor);
+        expect(
+          await db.note.findUniqueOrThrow({ where: { id: note } }),
+        ).toMatchObject({
+          deletedAt,
+          deletedBy: who === "a colleague" ? colleague : null,
+          lockedAt: null,
+          purgeAfter: null,
+        });
+        expect(await dateMarks()).toEqual([]);
+      },
+    );
+
+    it("somebody whose thing waits takes it out of the trash himself: the date is gone, and so is its mark", async () => {
       const unknown = await mine();
       await nobodyKnows(unknown);
       expect((await erase()).ok).toBe(false);
       expect(await nightOf(unknown)).toBeInstanceOf(Date);
+      expect(await dateMarks()).toEqual([unknown]);
       const { caller } = await actorOf(org.id, { userId: leaver });
       const { accessVersion } = await db.note.findUniqueOrThrow({
         where: { id: unknown },
@@ -729,6 +769,8 @@ describe.skipIf(!url)("a person is erased", () => {
         } as never),
       );
       expect(await nightOf(unknown)).toBeNull();
+      // Left behind, it would make a date he sets himself later look like one of the departure.
+      expect(await dateMarks()).toEqual([]);
       await accessPurgeJob(new Date(Date.now() + 31 * DAY));
       expect(await ownerOf(unknown)).toBe(leaver);
     });
@@ -792,6 +834,7 @@ describe.skipIf(!url)("a person is erased", () => {
     "a section the law keeps, in a private note (with an owner of its own: %s): the note goes with it to the successor",
     async (owned) => {
       types.note_section.retention = "keep";
+      const purged = callsOf("onPurge");
       const note = await mine();
       const kept = await seedThing(client, org, {
         noteId: note,
@@ -803,6 +846,8 @@ describe.skipIf(!url)("a person is erased", () => {
       expect(await ownerOf(note)).toBe(successor);
       expect(await ownerOf(kept)).toBe(owned ? successor : null);
       expect(await ownerOf(plain)).toBeUndefined();
+      // Once: the questions before the transaction ran no hook.
+      expect(purged).toEqual([plain]);
     },
   );
 
@@ -1115,28 +1160,32 @@ describe.skipIf(!url)("a person is erased", () => {
       expect((await erase()).failures).toEqual([]);
     });
 
-    it("a date he set himself in his trash stays", async () => {
-      const [deletedAt, purgeAfter, lockedAt] = [
-        new Date(Date.now() - DAY),
-        new Date(Date.now() + 5 * DAY),
-        new Date(),
-      ];
-      // His name on it is what tells his date from one the system gave it.
-      const id = await mine({
-        deletedAt,
-        deletedBy: leaver,
-        purgeAfter,
-        lockedAt,
-      });
-      await othersUse("note", id);
-      expect((await erase()).failures).toEqual([]);
-      expect(await ownerOf(id)).toBe(successor);
-      expect(await marksOf(id)).toEqual({
-        lockedAt: null,
-        deletedAt,
-        purgeAfter,
-      });
-    });
+    it.each([
+      ["his own name", true, true],
+      ["nobody's name, because whoever threw it away was erased", false, true],
+      ["nobody's name, and never locked", false, false],
+    ])(
+      "a date he set himself in his trash stays: with %s on it",
+      async (_name, named, locked) => {
+        const deletedAt = new Date(Date.now() - DAY);
+        // As far away as a date of the system would be.
+        const purgeAfter = new Date(deletedAt.getTime() + 30 * DAY);
+        const id = await mine({
+          deletedAt,
+          purgeAfter,
+          ...(named ? { deletedBy: leaver } : {}),
+          ...(locked ? { lockedAt: new Date() } : {}),
+        });
+        await othersUse("note", id);
+        expect((await erase()).failures).toEqual([]);
+        expect(await ownerOf(id)).toBe(successor);
+        expect(await marksOf(id)).toEqual({
+          lockedAt: null,
+          deletedAt,
+          purgeAfter,
+        });
+      },
+    );
 
     it("attack: the hand-over of everything, which judges nothing, opens nothing", async () => {
       const id = await mine({ lockedAt: new Date() });
@@ -1149,6 +1198,29 @@ describe.skipIf(!url)("a person is erased", () => {
         }),
       );
       expect(await levelOfSuccessor("note", id)).toBeNull();
+    });
+
+    it("the hand-over of everything takes along what waited in doubt, open and without a date: it judges nothing on purpose", async () => {
+      const unknown = await mine();
+      await nobodyKnows(unknown);
+      expect((await erase()).ok).toBe(false);
+      expect((await marksOf(unknown)).purgeAfter).toBeInstanceOf(Date);
+      await withAccessTx((sql) =>
+        handOver(sql, {
+          organisationId: org.id,
+          type: "note",
+          fromUserId: leaver,
+          toUserId: successor,
+        }),
+      );
+      expect(await levelOfSuccessor("note", unknown)).toBe("owner");
+      expect(await marksOf(unknown)).toEqual({
+        lockedAt: null,
+        deletedAt: null,
+        purgeAfter: null,
+      });
+      await accessPurgeJob(new Date(Date.now() + 31 * DAY));
+      expect(await ownerOf(unknown)).toBe(successor);
     });
   });
 
@@ -1284,6 +1356,7 @@ describe.skipIf(!url)("a person is erased", () => {
       "a section the law keeps, in a private note (with an owner of its own: %s): the note goes with it to the successor",
       async (owned) => {
         types.note_section.retention = "keep";
+        const purged = callsOf("onPurge");
         const plain = await many(201);
         const note = await mine();
         const kept = await seedThing(client, org, {
@@ -1295,9 +1368,31 @@ describe.skipIf(!url)("a person is erased", () => {
         expect(await ownerOf(note)).toBe(successor);
         expect(await ownerOf(kept)).toBe(owned ? successor : null);
         for (const id of plain) expect(await ownerOf(id)).toBeUndefined();
+        // Each once, although every batch is asked about before it goes.
+        expect([...purged].sort()).toEqual([...plain].sort());
       },
       60_000,
     );
+
+    it("two runs side by side: every date is given once, nothing is handed over early, and the next run finds the rest", async () => {
+      const [plain, unknown] = [await many(201), await many(30)];
+      await nobodyKnows(...unknown);
+      const shared = await mine({ entries: [[`user:${colleague}`, "see"]] });
+      const hidden = callsOf("onHidden");
+      for (const { ok } of await Promise.all([erase(), erase()]))
+        expect(ok).toBe(false);
+      expect((await erase()).failures.join()).toContain(
+        "30 private things of the person wait for the nightly job until",
+      );
+      expect([...hidden].sort()).toEqual([...unknown].sort());
+      for (const id of plain) expect(await ownerOf(id)).toBeUndefined();
+      for (const id of [...unknown, shared])
+        expect(await ownerOf(id)).toBe(leaver);
+      await daysPass(...unknown);
+      expect((await erase()).failures).toEqual([]);
+      expect(await ownerOf(shared)).toBe(successor);
+      expect(await left()).toBe(0);
+    }, 90_000);
 
     const step = () =>
       settleInBatches({

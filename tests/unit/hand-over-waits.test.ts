@@ -24,6 +24,7 @@ type Asked = {
   /** Of the registry it was asked with, over all types: the hooks, and which types count as having a step outside. */
   hooks?: string[];
   outside?: string[];
+  now?: Date;
 };
 /** The part of a registered type this file looks at. */
 type Type = {
@@ -40,6 +41,8 @@ const h = vi.hoisted(() => ({
   gone: [] as string[],
   moved: [] as string[],
   ids: [] as string[],
+  /** His sections, all in the note `around`, whose list they follow. */
+  sections: [] as string[],
   asked: [] as Asked[],
   outside: false,
   statements: [] as string[],
@@ -60,6 +63,10 @@ vi.mock("@/lib/db", () => {
       return left
         .filter((id) => params.length < 3 || of(2).includes(id))
         .map((id) => ({ id, seen: false }));
+    if (/ AS seen FROM "note_sections"/.test(text))
+      return h.sections.map((id) => ({ id, seen: false }));
+    if (/ AS container FROM "note_sections"/.test(text))
+      return h.sections.map((id) => ({ id, container: "around" }));
     if (/"purgeAfter" > now\(\)/.test(text))
       return of(0)
         .filter((id) => h.nights.has(id))
@@ -143,6 +150,7 @@ vi.mock(
         h.asked.push({
           id: input.ref.id,
           products: input.products,
+          now: input.now,
           hooks: [
             ...new Set(
               types.flatMap(([, { hooks = {} }]) =>
@@ -180,8 +188,14 @@ const PERSON = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const TO = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 const whose = { organisationId: ORG, type: "note" as const, userId: PERSON };
 const log = () => undefined;
-const settle = (soleUses?: readonly string[]) =>
+const settle = (
+  soleUses?: readonly string[],
+  forgetFirst?: (
+    going: readonly { type: string; id: string }[],
+  ) => Promise<string | null>,
+) =>
   settleInBatches({
+    forgetFirst,
     organisationId: ORG,
     userId: PERSON,
     toUserId: TO,
@@ -197,6 +211,7 @@ beforeEach(() => {
   h.gone.length = 0;
   h.moved.length = 0;
   h.ids = [];
+  h.sections = [];
   h.asked.length = 0;
   h.outside = false;
   h.statements.length = 0;
@@ -305,6 +320,91 @@ describe("what waits for its night", () => {
     expect(answer.erased).toBe(1);
     expect(answer.open).toEqual(["ERASE_LATER", "ERASE_LATER"]);
     expect([...answer.waits.keys()]).toEqual(["note/doubt"]);
+  });
+});
+
+describe("somebody with very many things", () => {
+  const many = (count: number, name: string) =>
+    Array.from({ length: count }, (_, at) => `${name}-${at}`);
+
+  it.each([false, true])(
+    "what goes is forgotten batch by batch, each just before it is erased (step outside: %s)",
+    async (outside) => {
+      h.outside = outside;
+      h.ids = [...many(24, "a"), "doubt", ...many(10, "b")];
+      h.says.set("doubt", "ERASE_LATER");
+      const seen: { going: string[]; gone: number }[] = [];
+      const forgetFirst = async (going: readonly { id: string }[]) => {
+        seen.push({ going: going.map(({ id }) => id), gone: h.gone.length });
+        return null;
+      };
+      if (outside)
+        await eraseOutsideFirst(whose, {
+          soleUses: [],
+          log,
+          toUserId: TO,
+          forgetFirst,
+        });
+      else await settle([], forgetFirst);
+      expect(seen).toEqual([
+        { going: many(24, "a"), gone: 0 },
+        { going: many(10, "b"), gone: 24 },
+      ]);
+      expect(h.gone).toEqual([...many(24, "a"), ...many(10, "b")]);
+    },
+  );
+
+  it.each([false, true])(
+    "one batch cannot be forgotten: nothing of it is erased, the run ends with the reason, and its date stays (step outside: %s)",
+    async (outside) => {
+      h.outside = outside;
+      h.ids = [...many(25, "a"), "doubt", ...many(10, "b")];
+      h.says.set("doubt", "ERASE_LATER");
+      const forgetFirst = async () =>
+        h.gone.length === 0 ? null : "NOT_FORGOTTEN";
+      const { open } = outside
+        ? await eraseOutsideFirst(whose, { soleUses: [], log, forgetFirst })
+        : await settle([], forgetFirst);
+      expect([open].flat()).toEqual(["NOT_FORGOTTEN"]);
+      expect(h.gone).toEqual(many(25, "a"));
+      expect(h.nights.get("doubt")).toBeInstanceOf(Date);
+    },
+  );
+
+  it("the dates alone, and the time is up: one batch, and the next run begins with those that have none", async () => {
+    h.ids = many(60, "n");
+    for (const id of h.ids) h.says.set(id, "ERASE_LATER");
+    const run = () => dateWhatWaits(whose, ["note"], [], Date.now() - 1);
+    expect([...(await run()).waits.keys()]).toEqual(
+      many(25, "n").map((id) => `note/${id}`),
+    );
+    expect(h.commits).toBe(1);
+    await run();
+    await run();
+    expect(h.nights.size).toBe(60);
+  });
+});
+
+describe("a question that goes wrong", () => {
+  it("a type that says too little: the types after it get their dates, and then the reason is thrown", async () => {
+    h.sections = ["s1"];
+    h.ids = ["doubt"];
+    h.says.set("around", "FACTS_MISSING");
+    h.says.set("doubt", "ERASE_LATER");
+    await expect(
+      dateWhatWaits(whose, ["note_section", "note"], []),
+    ).rejects.toMatchObject({ name: "RefusedError", code: "FACTS_MISSING" });
+    expect(h.nights.get("doubt")).toBeInstanceOf(Date);
+  });
+
+  it("both questions about one thing hold the same moment, or a date that passes between them would erase it", async () => {
+    h.ids = ["doubt"];
+    h.says.set("doubt", "ERASE_LATER");
+    await dateWhatWaits(whose, ["note"], []);
+    const moments = h.asked.map(({ now }) => now);
+    expect(moments).toHaveLength(2);
+    expect(moments[0]).toBeInstanceOf(Date);
+    expect(moments[1]).toBe(moments[0]);
   });
 });
 
