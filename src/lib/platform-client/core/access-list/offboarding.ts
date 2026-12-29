@@ -1372,7 +1372,7 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
   const unanswered = new Map<string, Date[]>();
   const isOverdue = (since: Date): boolean => now.getTime() - since.getTime() >= OVERDUE_MS;
   /** Still there after its turn, whatever the reason. The job tells a person when the number is not 0. */
-  const stays = ({ since }: Due): void => {
+  const stays = ({ since }: Pick<Due, "since">): void => {
     if (isOverdue(since)) result.overdue = (result.overdue ?? 0) + 1;
   };
   const note = (outcome: Outcome, one: Due): void => {
@@ -1466,7 +1466,7 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
     const question = newQuestion();
     let after: string | null = null;
     for (;;) {
-      const page: Due[] = await transaction(async (tx) => {
+      const { page, last } = await transaction(async (tx): Promise<{ page: Due[]; last: string | null }> => {
         const params: unknown[] = [now];
         let where = `${quoteIdentifier(columns.purgeAfter)} < $1`;
         if (columns.organisationId !== null && input.organisationId !== undefined) {
@@ -1478,6 +1478,8 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
           `SELECT ${id}::text AS id, ${org} AS org, ${quoteIdentifier(columns.purgeAfter)} AS since, ${quoteIdentifier(columns.ownerUserId)}::text AS owner, ${quoteIdentifier(columns.lockedAt)} AS locked FROM ${quoteIdentifier(type.table)} WHERE ${where} ORDER BY ${id} LIMIT ${PAGE}`,
           params,
         );
+        // No call can name such a row, so nobody can erase it. It must not end the page for what lies behind it.
+        for (const row of rows) if (!isThingId(type, row.id)) stays({ since: new Date(row.since) });
         const due = rows
           .filter((row) => isThingId(type, row.id))
           .map((row) => ({
@@ -1488,7 +1490,8 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
           }));
         const dated = await datedAmong(tx, type.name, due.map(({ ref }) => ref));
         // Only what a departure dated is asked about. His own date in the trash is nobody's question.
-        return due.map(({ ref, since, leaver, locked }) => ({ ref, since, leaver: locked || dated(ref) ? leaver : null }));
+        const page = due.map(({ ref, since, leaver, locked }) => ({ ref, since, leaver: locked || dated(ref) ? leaver : null }));
+        return { page, last: rows.length < PAGE ? null : (rows[rows.length - 1]?.id ?? null) };
       });
       if (outside) {
         for (const one of page) {
@@ -1510,8 +1513,8 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
           for (const one of page) await attempt(one, () => transaction((tx) => purgeOne(tx, one.ref, uses.get(one))));
         }
       }
-      if (page.length < PAGE) break;
-      after = (page[page.length - 1] as Due).ref.id;
+      if (last === null) break;
+      after = last;
     }
     for (const due of waiting.values()) await outsideOf(type.name, due);
   }

@@ -1051,9 +1051,10 @@ export type WriteAccessOperation =
        * With `person-erased`, and from the nightly job, which asks by itself (`purgeDue`): what
        * `askSoleUses` answered about the using things of other products, unchanged. `cap:…` or `thing:…`
        * as it is: nobody but this person can see or start it. With `others:` before it others can, and
-       * only that keeps the thing (`MUST_KEEP`). Marked `unknown:`: nobody can say, so the thing waits for
-       * its date, and then it goes. Missing in the list, or no list at all: nobody was asked, and then the
-       * nightly job erases it neither (`ERASE_LATER`, `details.why` `NOT_ANSWERED`).
+       * only that keeps the thing (`MUST_KEEP`). Marked `unknown:`: asked, and not known there, so the
+       * thing waits for its date, and then it goes. Missing in the list, or no list at all: nobody was asked
+       * or the product cannot say, and then neither the nightly job nor a repeated deletion erases it, also
+       * after its date (`ERASE_LATER`, `details.why` `NOT_ANSWERED`).
        */
       soleUses?: readonly string[];
     }

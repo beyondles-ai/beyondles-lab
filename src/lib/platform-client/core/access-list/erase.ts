@@ -46,8 +46,8 @@ export interface EraseThingInput {
   /**
    * Only read with `person-erased`: to ask who else can use the things of other products that work with
    * this one. One that fails to answer throws `AccessUnavailableError`, and nothing is erased. Without
-   * `products` a thing another one works with waits 30 days for the nightly purge (`ERASE_LATER`), and so
-   * does one with `NO_OTHER_PRODUCTS`.
+   * `products` a thing another one works with waits for the nightly purge (`ERASE_LATER`), and so does one
+   * with `NO_OTHER_PRODUCTS`: 30 days, and longer until somebody has asked.
    */
   products?: OtherProducts | null;
   now?: Date;

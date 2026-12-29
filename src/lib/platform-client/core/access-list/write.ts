@@ -1591,7 +1591,7 @@ async function mayPurge(
   const others = ofOthers(thing, children, erased);
   if (others.length > 0) return refuse(409, "CONTAINS_OTHER_OWNERS", { count: others.length });
   const needed = erased === null ? null : await neededByOthers(at, children, erased, input.soleUses);
-  if (needed !== null && needed !== "doubt") return needed;
+  if (needed !== null && typeof needed !== "string") return needed;
   if (!byPerson && !expired && erased === null) {
     const stays = await neededAtNight(at, children, input.soleUses);
     if (stays !== null) return stays;
@@ -1604,11 +1604,17 @@ async function mayPurge(
   const no = await refusedByProduct(at, { operation: "purge", wider: false }, { narrower: true, caller });
   if (no !== null) return no;
 
-  // It had its 30 days when it lies here with a date that has passed: the night would erase it as well.
+  // It had its 30 days when it lies here with a date that has passed. From then on the night decides, and a
+  // deletion that is repeated asks the same function: what the night waits for goes here neither.
   const waited = putAway(thing) && thing.purgeAfter !== null && thing.purgeAfter.getTime() <= at.now.getTime();
-  if (needed === "doubt" && !waited) {
+  if (needed !== null && !waited) {
     await dateForNight(at, children, erased as string);
-    return refuse(409, "ERASE_LATER");
+    return needed === "unasked" ? refuse(409, "ERASE_LATER", { why: NOT_ANSWERED }) : refuse(409, "ERASE_LATER");
+  }
+  // What lies outside is gone after its step, so the thing goes too (24y.5).
+  if (needed !== null && !last) {
+    const stays = await neededAtNight(at, children, input.soleUses);
+    if (stays !== null) return stays;
   }
 
   const { reason } = input;
@@ -1668,18 +1674,20 @@ async function seenByOthers(at: Locked, children: readonly Child[], userId: stri
  * on (18.1), so nothing keeps it.
  *
  * `"doubt"`: nobody can prove that it was private. That hands nothing over either, but this erasing has
- * no 30 days, so the thing gets them (`dateForNight`).
+ * no 30 days, so the thing gets them (`dateForNight`). `"unasked"`: doubt as well, and a product still has
+ * to answer, so not even the end of the 30 days erases it.
  */
 async function neededByOthers(
   at: Locked,
   children: readonly Child[],
   userId: string,
   soleUses: readonly string[] | undefined,
-): Promise<Refusal | "doubt" | null> {
+): Promise<Refusal | "doubt" | "unasked" | null> {
   const { missing, personal } = await factsOf(at, children);
   const used = await usedByOthers(at, personal, userId, soleUses);
   if (used === "yes") return refuse(409, "MUST_KEEP", { why: "used_by_others" });
   if (missing) return refuse(409, "FACTS_MISSING");
+  if (used === "unasked") return used;
   return used !== "no" || (await unknownHistory(at, children, personal)) ? "doubt" : null;
 }
 
@@ -1687,7 +1695,8 @@ async function neededByOthers(
  * The night does not erase by the date alone. When a departure set it, by a lock or by the deletion of the
  * person, the rule of the hand-over is asked once more: a lot can happen in 30 days, and a run that found
  * the proof may have ended before it could hand over. Proven: the thing stays for its new owner. A product
- * that was not asked or did not answer: it waits. Asked and not proven: its 30 days are over, it goes.
+ * that was not asked or did not answer: it waits. Asked and not proven: its 30 days are over, it goes. A
+ * deletion of the person that is repeated after the date asks here too (`mayPurge`).
  *
  * Not asked for a date its owner set himself, for his own outside account, which nobody is ever handed
  * (18.1), and for what is on its way out already (24y.5).
@@ -2456,9 +2465,12 @@ export async function lockLonger(
 
 const lockEnd = (lockedAt: Date): Date => new Date(lockedAt.getTime() + PURGE_AFTER_MS);
 
-/** Did a lock set the date of this thing? Only then it stands exactly 30 days after `lockedAt`. */
-const datedByLock = ({ lockedAt, purgeAfter }: AccessThing): boolean =>
-  lockedAt !== null && purgeAfter !== null && purgeAfter.getTime() === lockEnd(lockedAt).getTime();
+/**
+ * Did a lock set the date of this thing? In the trash only when it stands exactly 30 days after `lockedAt`,
+ * or it is the owner's. Outside of the trash an owner has no date, so any date there is the lock's.
+ */
+const datedByLock = ({ deletedAt, lockedAt, purgeAfter }: AccessThing): boolean =>
+  lockedAt !== null && purgeAfter !== null && (deletedAt === null || purgeAfter.getTime() === lockEnd(lockedAt).getTime());
 
 /**
  * The marks without what the lock set. The four columns are enough to tell: the lock leaves

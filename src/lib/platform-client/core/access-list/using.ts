@@ -164,17 +164,27 @@ export class Users {
 
   /** What was said so far about the using things of other products, in the marks of `soleUses`. */
   soleUses(): string[] {
-    return [...this.answers.keys()].filter((principal) => ownUser(this.registry, principal) === null).map((principal) => this.marked(principal));
+    return this.said([...this.answers.keys()].filter((principal) => ownUser(this.registry, principal) === null));
   }
 
-  /** Was this one asked about and answered, if only with "not known there"? "I cannot say" is no answer. */
+  /**
+   * What an answer means, in the marks of `soleUses`: the one place for the night and for the deletion of a
+   * person. What is not `settled` is left out, so the write reads it as "nobody was asked" and waits.
+   */
+  said(principals: readonly string[]): string[] {
+    return principals.filter((principal) => this.settled(principal)).map((principal) => {
+      if (this.othersCanUse(principal)) return provenOthers(principal);
+      return this.judged.has(principal) ? principal : notKnownThere(principal);
+    });
+  }
+
+  /**
+   * Was this one asked about and answered, if only with "not known there"? "I cannot say" is no answer, and
+   * without a client nobody was asked. About a name that belongs to no product nobody can ever be asked.
+   */
   settled(principal: string): boolean {
-    return this.answers.has(principal) && !this.open.has(principal);
-  }
-
-  marked(principal: string): string {
-    if (this.othersCanUse(principal)) return provenOthers(principal);
-    return this.judged.has(principal) ? principal : notKnownThere(principal);
+    if (otherProduct(this.registry, principal) === null) return true;
+    return this.products !== null && this.answers.has(principal) && !this.open.has(principal);
   }
 
   /** Throws `AccessUnavailableError` when a product fails to answer: then nothing may be decided yet. */
@@ -329,7 +339,7 @@ export function ownUser(registry: AccessRegistry, principal: string): { type: st
 
 /**
  * In `soleUses`: the product was asked and does not know this one. A stale reference is doubt, not "only his".
- * Outside of the night also one it knows and cannot judge: there both get the 30 days.
+ * One it knows and cannot judge is not in the list: nobody has answered yet.
  */
 export const notKnownThere = (principal: string): string => `unknown:${principal}`;
 
@@ -338,14 +348,13 @@ export const provenOthers = (principal: string): string => `others:${principal}`
 
 /**
  * The using things of other products that have to be asked about before these things are judged.
- * `wholeContainer`: also about everything else in what a thing takes its list from, as the night judges it.
+ * Also about everything else in what a thing takes its list from: once its date has passed it is judged by that.
  */
 async function usesElsewhere(
   tx: SqlExecutor,
   registry: AccessRegistry,
   person: LeavingPerson,
   things: ReadonlyArray<ThingName>,
-  wholeContainer = false,
 ): Promise<string[]> {
   const { organisationId } = person;
   const all: ThingName[] = [];
@@ -356,10 +365,8 @@ async function usesElsewhere(
     all.push(around.itself, ...around.parts, ...(around.container === null ? [] : [around.container]));
     if (around.container !== null) containers.set(`${around.container.type}/${around.container.id}`, around.container);
   }
-  if (wholeContainer) {
-    for (const container of containers.values()) {
-      all.push(...((await aroundThing(tx, registry, { ...container, organisationId }))?.parts ?? []));
-    }
+  for (const container of containers.values()) {
+    all.push(...((await aroundThing(tx, registry, { ...container, organisationId }))?.parts ?? []));
   }
   // Also what works with them through his own things. Each by itself: a yes for one of the things says
   // nothing about the others. Proven here, it is left out: the purge sees it in the same tables.
@@ -371,8 +378,14 @@ async function usesElsewhere(
   return [...elsewhere];
 }
 
-/** `Users` without a client knows nothing about another product, and says so in the log. */
-const clientOf = (products: OtherProducts): AccessProductClient | null => (products === NO_OTHER_PRODUCTS ? null : products);
+/** The word in the code is wrong: a row names another product. Somebody has to correct one of the two. */
+const saidToBeNone = (log: Log, product: string): void =>
+  log({
+    level: "error",
+    code: "ACCESS_OFFBOARDING_USERS_UNKNOWN",
+    message: "The code says that no other product can use anything here, and a row names one. What it uses waits. Pass a client instead of NO_OTHER_PRODUCTS.",
+    detail: { product, why: "SAID_TO_BE_NONE" },
+  });
 
 /** So many failures of one product in a row, and it is not asked again before the next night. */
 const FAILURES_MAX = 3;
@@ -399,36 +412,21 @@ export class NightQuestion {
 
   async ask(transaction: RunInTransaction, person: LeavingPerson, things: ReadonlyArray<ThingName>): Promise<string[]> {
     const { registry, products, failures, unheard } = this;
-    const using = await transaction((tx) => usesElsewhere(tx, registry, person, things, true));
+    const using = await transaction((tx) => usesElsewhere(tx, registry, person, things));
     const productOf = new Map(using.map((principal) => [principal, otherProduct(registry, principal)]));
-    // No product can ever be asked about these.
-    const nobodys = using.filter((principal) => productOf.get(principal) === null).map(notKnownThere);
     // Forgotten in plain JavaScript is `undefined`, and that must not read as "nobody uses it". And a row that
     // names another product is stronger than the word that there is none: nobody was asked, so it waits.
-    if (!products || products === NO_OTHER_PRODUCTS) {
-      for (const product of new Set(productOf.values())) {
-        if (product === null) continue;
-        if (products === NO_OTHER_PRODUCTS && !unheard.has(product)) {
-          this.log({
-            level: "error",
-            code: "ACCESS_OFFBOARDING_USERS_UNKNOWN",
-            message: "The code says that no other product can use anything here, and a row names one. What it uses waits. Pass a client instead of NO_OTHER_PRODUCTS.",
-            detail: { product, why: "SAID_TO_BE_NONE" },
-          });
-        }
-        unheard.add(product);
-      }
-      return nobodys;
-    }
+    const client = !products || products === NO_OTHER_PRODUCTS ? null : products;
 
     const key = `${person.organisationId}/${person.userId}`;
-    const its = this.people.get(key) ?? { users: new Users(registry, person, person.userId, products, this.log), silent: new Set<string>() };
+    const its = this.people.get(key) ?? { users: new Users(registry, person, person.userId, client, this.log), silent: new Set<string>() };
     this.people.set(key, its);
-    const said: string[] = [];
     for (const product of new Set(productOf.values())) {
       if (product === null) continue;
       const about = using.filter((principal) => productOf.get(principal) === product);
-      if (!its.silent.has(product) && (failures.get(product) ?? 0) < FAILURES_MAX) {
+      if (client === null) {
+        if (products === NO_OTHER_PRODUCTS && !unheard.has(product)) saidToBeNone(this.log, product);
+      } else if (!its.silent.has(product) && (failures.get(product) ?? 0) < FAILURES_MAX) {
         try {
           await its.users.ask(transaction, about);
           failures.delete(product);
@@ -439,10 +437,9 @@ export class NightQuestion {
         }
       }
       if (about.some((principal) => !its.users.settled(principal))) unheard.add(product);
-      // What it said before it fell silent still counts.
-      said.push(...about.filter((principal) => its.users.settled(principal)).map((principal) => its.users.marked(principal)));
     }
-    return [...nobodys, ...said];
+    // What a product said before it fell silent still counts.
+    return its.users.said(using);
   }
 }
 
@@ -454,8 +451,8 @@ export interface AskSoleUsesInput {
   things: ReadonlyArray<{ type: string; id: string }>;
   /**
    * `null`: nobody can be asked. As soon as another product uses one of the things, that throws.
-   * `NO_OTHER_PRODUCTS`: no other product can use them. A row that names one all the same is doubt here
-   * (`unknown:`), and the night waits for it.
+   * `NO_OTHER_PRODUCTS`: no other product can use them. A row that names one all the same is stronger: it is
+   * left out of the answer, so its thing waits, and the log says as an error that the word is wrong.
    */
   products: OtherProducts | null;
   log: Log;
@@ -470,21 +467,23 @@ export interface AskSoleUsesInput {
  * at once, so an open question is no answer. The deletion is "not done", and it is asked again. `products`
  * of the error names the keys of all that did not answer.
  *
- * The answer names every one of them: as it is when only this person can use it, marked `others:cap:…`
- * when others can, marked `unknown:cap:…` when the other product does not know it. Pass the list on as it
- * is. What it does not name was not asked about, and that is doubt like an unknown one: the thing is
- * neither handed over nor erased at once, it waits 30 days (`ERASE_LATER`). Ask for a thing together
- * with everything that is judged with it.
+ * The answer names what was settled: as it is when only this person can use it, marked `others:cap:…` when
+ * others can, marked `unknown:cap:…` when the other product does not know it. Pass the list on as it is.
+ * What it does not name was not asked about, or the product cannot say. Its thing is neither handed over
+ * nor erased, also when its 30 days are over (`ERASE_LATER`, `why: NOT_ANSWERED`), until there is an
+ * answer. Ask for a thing together with everything that is judged with it.
  */
 export async function askSoleUses(input: AskSoleUsesInput): Promise<string[]> {
   const { transaction, registry, organisationId, userId, things } = input;
   const using = await transaction((tx) => usesElsewhere(tx, registry, { organisationId, userId }, things));
   if (using.length === 0) return [];
+  const named = new Set(using.map((principal) => otherProduct(registry, principal)).filter((product) => product !== null));
   if (!input.products) {
-    const silent = new Set(using.map((principal) => otherProduct(registry, principal)).filter((product) => product !== null));
-    throw new AccessUnavailableError("Other products use these things, and there is no client to ask them who else can.", undefined, [...silent]);
+    throw new AccessUnavailableError("Other products use these things, and there is no client to ask them who else can.", undefined, [...named]);
   }
-  const users = new Users(registry, { organisationId, userId }, userId, clientOf(input.products), input.log);
-  await users.ask(transaction, using);
-  return using.map((principal) => users.marked(principal));
+  const client = input.products === NO_OTHER_PRODUCTS ? null : input.products;
+  const users = new Users(registry, { organisationId, userId }, userId, client, input.log);
+  if (client === null) for (const product of named) saidToBeNone(input.log, product);
+  else await users.ask(transaction, using);
+  return users.said(using);
 }
