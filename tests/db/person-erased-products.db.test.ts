@@ -342,8 +342,8 @@ describe.skipIf(!url)("a private thing that a Capability works with", () => {
 
   describe("at night, locked by an offboarding 31 days ago", () => {
     const DAY = 86_400_000;
-    const lockedNote = async () => {
-      const id = await usedNote();
+    const lockedNote = async (known?: string) => {
+      const id = known ?? (await usedNote());
       const lockedAt = new Date(Date.now() - 31 * DAY);
       await client.query(
         `UPDATE notes SET "lockedAt" = $2, "purgeAfter" = $3 WHERE id = $1`,
@@ -406,7 +406,7 @@ describe.skipIf(!url)("a private thing that a Capability works with", () => {
       expect(after.rows).toEqual([{ place }]);
     });
 
-    it("nobody can be asked: it waits and the log names the product; the word that no other product can use it lets it go", async () => {
+    it("nobody can be asked: it waits and the log names the product; the word that no other product can use it does not outweigh its row", async () => {
       vi.stubEnv("PLATFORM_API_URL", "");
       const note = await lockedNote();
       const waits = { purged: 0, skipped: 0, waiting: 0, later: 1 };
@@ -419,10 +419,39 @@ describe.skipIf(!url)("a private thing that a Capability works with", () => {
         ]),
       ).toContain('"waitsFor":["horaizon"]');
 
+      // The row names a Capability, so the word in the code is wrong. It waits, and an error says so.
       vi.spyOn(sources, "otherProducts").mockReturnValue(NO_OTHER_PRODUCTS);
-      expect(await night()).toEqual({ purged: 1, skipped: 0, waiting: 0 });
-      expect(await ownerOf(note)).toBeUndefined();
+      expect(await night()).toEqual(waits);
+      expect(await ownerOf(note)).toBe(leaver);
+      expect(loud()).toContainEqual(
+        expect.stringContaining("ACCESS_OFFBOARDING_USERS_UNKNOWN"),
+      );
+      // Where no row contradicts it the word is right, and nothing waits.
+      const plain = await lockedNote(
+        await seedThing(client, org, { ownerUserId: leaver }),
+      );
+      expect(await night()).toEqual({ ...waits, purged: 1 });
+      expect(await ownerOf(plain)).toBeUndefined();
+      expect(await ownerOf(note)).toBe(leaver);
       expect(calls).toEqual([]);
+    });
+
+    it("the product knows the Capability and cannot say: it waits, and after three days the run is incomplete", async () => {
+      const note = await lockedNote();
+      summary = () =>
+        good({ items: [{ ...item(capability, true), othersCanUse: null }] });
+      const waits = { purged: 0, skipped: 0, waiting: 0, later: 1 };
+      expect(await accessPurgeJob(new Date())).toEqual({ counts: waits });
+      await client.query(
+        `UPDATE notes SET "purgeAfter" = "purgeAfter" - interval '3 days' WHERE id = $1`,
+        [note],
+      );
+      expect(await accessPurgeJob(new Date())).toEqual({
+        counts: { ...waits, overdue: 1 },
+        complete: false,
+        reason: "overdue",
+      });
+      expect(await ownerOf(note)).toBe(leaver);
     });
 
     it("the product does not answer: it waits, and goes in the first night somebody says that nobody else uses it", async () => {

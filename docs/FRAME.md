@@ -1540,7 +1540,11 @@ it true by construction; `npm run check:frame` and the unit tests keep it so.
   until its writes are open again; in the pause it is complete and says
   `waiting`, which raises no alert); `access-purge` erases what lay
   in the trash or was locked for 30 days, and first asks who else uses a thing
-  of somebody who left and hands what others need to the admins of the Lab;
+  of somebody who left and hands what others need to the successor, else to the
+  admins of the Lab. It fails with `overdue` when something is due for three days
+  and still there, and with `failed` when the night of an organisation broke off;
+  a product with a nightly job of its own around `purgeDue` has to end as failed
+  the same way when the answer says `overdue`, because the package only counts;
   `brain-follow` works off the marks for
   The Brain that a click could not finish, and fails with `marks_parked` or
   `marks_failed`. The host's cron runs all three through

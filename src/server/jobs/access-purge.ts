@@ -7,7 +7,7 @@ import {
   type AccessRegistry,
 } from "@/lib/platform-client/core/access-list";
 import { accessLog, otherProducts } from "@/server/access/sources";
-import type { JobOutcome } from "@/server/jobs/run-job";
+import { errorCode, type JobOutcome } from "@/server/jobs/run-job";
 
 /** Names come from the registry in the code of the Lab, never from a request. */
 const quoted = (name: string): string => `"${name.replaceAll('"', '""')}"`;
@@ -46,16 +46,21 @@ async function organisationsWithDue(
  * the other products (docs/ACCESS-LISTS.md, "When a person is erased").
  *
  * What others use, what the law keeps and what holds a part of somebody else's is
- * not erased then. The same night hands it to the admins of this Lab, open and
- * without a date (`handedOn`), because after a departure nobody may ever ask again.
+ * not erased then. The same night hands it to the successor the departure named,
+ * else to the admins of this Lab, open and without a date (`handedOn`), because
+ * after a departure nobody may ever ask again.
  * The same in a trash of somebody who is still here stays there and is counted
  * (`skipped`).
  *
  * `handedOn` and `later` stand in the counts only when there is one. `later`:
  * something is due and what lies outside of the Lab is not gone yet
  * (`outsideErase`), or another product did not answer: it is asked again the next
- * night. The log names both, the second with the silent products and as an error
- * from the third day on.
+ * night. The log names both, the second with the silent products.
+ *
+ * A log line reaches nobody by itself. So the run ends `incomplete`, and the desk
+ * writes to a person, in two cases: `overdue` (something is due for three days or
+ * more and still there, whatever the reason) and `failed` (the night of an
+ * organisation broke off; the others had theirs). Never in the first nights.
  * An organisation whose writes are closed waits for the next night, also when
  * they close while this job is at work: every transaction and every step outside
  * asks again.
@@ -69,9 +74,12 @@ export async function accessPurgeJob(
   const counts: Record<"purged" | "skipped" | "waiting", number> & {
     handedOn?: number;
     later?: number;
+    overdue?: number;
+    failed?: number;
   } = { purged: 0, skipped: 0, waiting: 0 };
   for (const organisationId of await organisationsWithDue(registry, now)) {
     let paused = false;
+    let late = 0;
     /** Was the transaction asked for last refused because the writes are closed? */
     let refused = false;
     const mayWrite = async () => {
@@ -91,6 +99,7 @@ export async function accessPurgeJob(
         skipped,
         handedOn = [],
         later = 0,
+        overdue = 0,
       } = await purgeDue({
         transaction: async (work) => {
           await mayWrite();
@@ -113,12 +122,25 @@ export async function accessPurgeJob(
       if (handedOn.length > 0)
         counts.handedOn = (counts.handedOn ?? 0) + handedOn.length;
       if (later > 0) counts.later = (counts.later ?? 0) + later;
+      late = overdue;
     } catch (error) {
-      if (!endedByPause(error)) throw error;
+      if (!endedByPause(error)) {
+        // One organisation, not the night of all that come after it.
+        counts.failed = (counts.failed ?? 0) + 1;
+        accessLog({
+          level: "error",
+          code: "ACCESS_PURGE_FAILED",
+          message:
+            "The night of an organisation broke off. The others go on, and it is tried again tomorrow.",
+          detail: { organisationId, error: errorCode(error) },
+        });
+      }
     }
     // The switch is asked as well: a step outside that was put off throws nothing. What was erased
     // before the writes closed may be missing in `purged` then.
     if (paused || (await writesClosed(organisationId))) counts.waiting += 1;
+    else if (late > 0) counts.overdue = (counts.overdue ?? 0) + late;
   }
-  return { counts };
+  const reason = counts.failed ? "failed" : counts.overdue ? "overdue" : null;
+  return reason === null ? { counts } : { counts, complete: false, reason };
 }

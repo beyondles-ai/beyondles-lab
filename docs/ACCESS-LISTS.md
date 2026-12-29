@@ -420,27 +420,37 @@ Data of outsiders and something planned hand nothing over.
   does not either: the types after it get their dates first.
 - **Ask again every day until the answer is "done"**, also after the day the answer
   names. The platform repeats the deletion at least once a day. A repeat before the
-  date hands what others turned out to need to the successor; on the date the nightly
-  job hands it to the admins of the Lab. No return of the person while his deletion runs:
-  what it dates after the return is not given back in that case.
+  date hands what others turned out to need to the successor of that call; on the date
+  the nightly job hands it on (next point). No return of the person while his deletion
+  runs: what it dates after the return is not given back in that case.
 - **The night asks before it erases.** What a departure dated, by the lock of an
   offboarding or by the deletion, is never erased by its date alone. `access-purge`
   asks who else uses it, here and in the products `otherProducts` names
   (`src/server/access/sources.ts`), the same question as the deletion.
   - Others use it, it holds a part of somebody else's, or the law keeps it: the same
-    night hands it to the admins of the Lab (`group:product-admins:<lab>:<organisation>`),
-    open and without lock or date. `handedOn` counts it, and the log says
-    `ACCESS_PURGE_HANDED_ON` once. After a departure the platform closes the case after
-    30 days and never asks again, so nothing may wait for a later call.
-  - A product does not answer, or nobody can be asked: it waits, `later` counts it,
-    the log names the silent products in `waitsFor`, and from the third day after the
-    date it says `ACCESS_ERASE_OVERDUE`. The next night asks again.
+    night hands it to the successor the departure named, open and without lock or date.
+    `handedOn` counts it, and the log says `ACCESS_PURGE_HANDED_ON` once. After a
+    departure the platform closes the case after 30 days and never asks again, so
+    nothing may wait for a later call. Without a successor it goes to the admins of the
+    Lab (`group:product-admins:<lab>:<organisation>`). **That last part is open and
+    waits for the owner's word**, because the admins gain sight of something they could
+    not read before.
+  - A product does not answer, says that it cannot tell, or nobody can be asked: it
+    waits, `later` counts it, and the log names the silent products in `waitsFor`. The
+    next night asks again.
+  - What is due for three days or more and still there, for whatever reason (a silent
+    product, a step outside, an error, a refusal), stands in `overdue`. Then the run
+    ends `incomplete` with the reason `overdue`, and the desk writes to a person. In the
+    first nights nobody hears of it. When the night of one organisation breaks off, the
+    others still get theirs, and the run ends with `failed`.
   - Nobody could prove a use after a real answer: it is erased.
   - The night does not ask about a date somebody set in his own trash.
 - **"Nobody can be asked" is not "nobody can use it".** `otherProducts` returns the
   client, `null` when there is none right now (everything another product works with
-  waits), or `NO_OTHER_PRODUCTS` in a Lab whose things no other product can use. Only
-  that word lets a thing go without a question. A forgotten client is never read as it.
+  waits), or `NO_OTHER_PRODUCTS` in a Lab whose things no other product can use. A
+  forgotten client is never read as that word. The word only says that no row will name
+  another product. When one does all the same, the word is wrong: the thing waits like
+  for a silent product, it is never erased, and an error of the night names the product.
   Cost: one question per person, product and type for each 200 things, and a few
   small reads for each dated thing. Thousands in one night have not been measured.
 - **"Done" is checked, not assumed.** At the end of its transaction the deletion
@@ -481,9 +491,9 @@ Data of outsiders and something planned hand nothing over.
   `products` in `pendingSources`) with `things/summary` and `soleUserId`, before
   the deletion's transaction. A plain `othersCanUse: false` for every Capability
   lets the thing go with the person at once, a plain `true` for one hands it over.
-  A Capability that product does not know, or no platform door, is doubt: the thing
-  waits 30 days. No usable answer decides nothing: the deletion is not done, and
-  the next one asks again. The answer names the products that were silent.
+  A Capability that product does not know or cannot judge (`null`), or no platform door,
+  is doubt: the thing waits 30 days. No usable answer decides nothing: the deletion is
+  not done, and the next one asks again. The answer names the products that were silent.
   `askSoleUses` says all of that in one list: `cap:…` only he can use it,
   `others:cap:…` others can, `unknown:cap:…` the product does not know it. Only
   `others:` proves that a thing is shared. What is not in the list was not asked
@@ -502,13 +512,14 @@ Data of outsiders and something planned hand nothing over.
   prove itself. A Lab whose things no Capability can use leaves `products` out in both
   places, does not copy `products.ts`, and writes
   `export const otherProducts = () => NO_OTHER_PRODUCTS;` (from
-  `@/lib/platform-client/core/access-list`) in `sources.ts`. What is used all the same
-  then waits 30 days and is erased. Without that line it would wait for ever, with an
-  alarm every night. A product that can work with a thing of the Lab and is not in
-  `USING_PRODUCTS` can never be asked: the deletion of that person is never done,
-  and the answer names the product and says that somebody has to add it. Which ones
-  can be asked stands in `askableProducts` (`src/server/access/sources.ts`); a Lab
-  without `products` writes `export const askableProducts: readonly string[] = [];`.
+  `@/lib/platform-client/core/access-list`) in `sources.ts`. A row that names a
+  Capability all the same makes its thing wait, and after three days the run of
+  `access-purge` ends `incomplete` until somebody corrects the word or the row.
+  A product that can work with a thing of the Lab and is not in `USING_PRODUCTS`
+  can never be asked: the deletion of that person is never done, and the answer names
+  the product and says that somebody has to add it. Which ones can be asked stands in
+  `askableProducts` (`src/server/access/sources.ts`); a Lab without `products` writes
+  `export const askableProducts: readonly string[] = [];`.
 - **Company keys the person made** are revoked before his id is cleared from
   them, also those of an administrator, which a departure leaves running
   (`tests/db/company-key-maker.db.test.ts`). A scheduled job that used one needs
