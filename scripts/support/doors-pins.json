@@ -445,8 +445,8 @@
     {
       "from": "1.19.0",
       "to": null,
-      "commit": "055e51f2ab95427200ad71c38ce4f90fa72c740f",
-      "source": "beyondles-shared commit 055e51f, not yet the release tag v1.19.0: generate again from the tag",
+      "commit": "dbe675b0dbe763711e5dfb1e172c15b7896a24d5",
+      "source": "beyondles-shared commit dbe675b, not yet the release tag v1.19.0: generate again from the tag",
       "ts": {
         "access-checks.ts": "2946ed1a4c4f80a59e8d317a4e402d1c8d71bc82686f18292b7c5c3716b631b4",
         "areas.ts": "f139ec2d239d29377f2cac17604bdb7653ceabd539b038dde52a17911773ba18",
