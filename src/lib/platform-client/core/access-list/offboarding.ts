@@ -14,7 +14,7 @@
  */
 import { ENTRY_CONSENT, endConsents, endNobodyAsked, listedPrincipals, loadConsents } from "./consents";
 import { OVERDUE_MS, eraseWith } from "./erase";
-import { idParam, isThingId, isUuid, loadThing, loadThings, lockThing, type LoadedThing } from "./executor";
+import { idParam, isThingId, isUuid, keptAtDeparture, loadThing, loadThings, lockThing, type LoadedThing } from "./executor";
 import { quoteIdentifier } from "./filters";
 import { atRest, levelOf } from "./levels";
 import { countPeople, membersReader, type MembersSource } from "./members";
@@ -46,7 +46,7 @@ import {
   type ThingRef,
   type WriteAccessResult,
 } from "./types";
-import { NightQuestion, Users, namesOf, provesOthers, type OtherProducts, type OthersCanUse } from "./using";
+import { FAILURES_MAX, NightQuestion, Users, namesOf, provesOthers, type OtherProducts, type OthersCanUse } from "./using";
 import {
   NOT_ANSWERED,
   SUCCESSOR_MARK,
@@ -311,7 +311,7 @@ async function look(
     // Without an owner of its own it is a part of the parent, and what is true of it is true of the parent.
     const partIds = rows.filter((row) => !row.owner && !row.managed).map((row) => row.id);
     const partNames = await namesOf(tx, organisationId, child.name, partIds);
-    const partFacts = await factsOf(tx, child, child.retention === "keep" ? rows.map((row) => row.id) : partIds);
+    const partFacts = await factsOf(tx, child, keptAtDeparture(child) ? rows.map((row) => row.id) : partIds);
     for (const row of rows) {
       const parent = found.get(row.parent);
       if (parent === undefined) continue;
@@ -322,7 +322,7 @@ async function look(
       }
       const its = partFacts?.get(row.id) ?? null;
       // His own outside account is not kept by its type, so it holds nothing back either (24z.16).
-      if (child.retention === "keep" && its?.personal !== true) {
+      if (keptAtDeparture(child) && its?.personal !== true) {
         parent.shared = true;
         parent.holds = true;
       }
@@ -348,7 +348,7 @@ function groupOf(type: RegisteredType, looked: Looked, othersCanUse: OthersCanUs
   // Never handed over: his own mailbox or calendar, unless he shared it himself. Asked before what the
   // type says about keeping (24z.16).
   const personal = looked.facts?.personal === true;
-  if (type.retention === "keep" && !personal) return "keep";
+  if (keptAtDeparture(type) && !personal) return "keep";
   const shared = personal ? looked.listed : looked.shared || [...looked.using].some(othersCanUse);
   if (shared) return "shared";
   return looked.loaded.privateHistory === "unknown" ? "unknown" : "private";
@@ -498,7 +498,7 @@ export async function offboardingInventory(
     for (const [id, one] of looked) {
       const { thing, privateHistory } = one.loaded;
       const erasable = one.erasable;
-      if (!erasable && type.retention !== "keep") notDeclared.add(type.name);
+      if (!erasable && !keptAtDeparture(type)) notDeclared.add(type.name);
       if (one.facts?.hasScheduled === true) stops.set(type.name, (stops.get(type.name) ?? 0) + 1);
       const account = one.facts?.personal === true && erasable;
       // A second look: what stood against the date may have moved away since.
@@ -1275,8 +1275,16 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
   const failures = new Map<string, number>();
   const unheard = new Set<string>();
   const newQuestion = (): NightQuestion => new NightQuestion(registry, input.products, failures, unheard, log);
+  /** Each night begins somewhere else, so that a few that always hang or fail do not hide the rest for ever. */
+  const inTurn = <T>(all: readonly T[], step: number): T[] => {
+    const first = all.length <= step ? 0 : (Math.floor(now.getTime() / DAY_MS) * step) % all.length;
+    return [...all.slice(first), ...all.slice(0, first)];
+  };
   /** What to hand to the write for these things. Things of one person are asked about in one go. */
   const usesOf = async (question: NightQuestion, due: readonly Due[]): Promise<ReadonlyMap<Due, readonly string[]>> => {
+    // A few people a product always fails for must not hide the others: not those behind them on this page,
+    // so each night begins with somebody else, and not those on the next pages, so each page counts anew.
+    failures.clear();
     const uses = new Map<Due, readonly string[]>();
     const people = new Map<string, { organisationId: string; userId: string; its: Due[] }>();
     for (const one of due) {
@@ -1287,7 +1295,7 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
       person.its.push(one);
       people.set(key, person);
     }
-    for (const { its, ...person } of people.values()) {
+    for (const { its, ...person } of inTurn([...people.values()], FAILURES_MAX)) {
       try {
         const said = await question.ask(transaction, person, its.map(({ ref }) => ref));
         for (const one of its) uses.set(one, said);
@@ -1394,9 +1402,7 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
 
   /** The things of one type and one organisation, whose outside is asked no longer than the budget allows. */
   const outsideOf = async (type: string, due: readonly Due[]): Promise<void> => {
-    // The next night begins somewhere else, so that a few that always hang do not hide the rest for ever.
-    const first = due.length <= TIMEOUTS_MAX ? 0 : (Math.floor(now.getTime() / DAY_MS) * TIMEOUTS_MAX) % due.length;
-    const inTurn = [...due.slice(first), ...due.slice(0, first)];
+    const turns = inTurn(due, TIMEOUTS_MAX);
     let spent = false;
     const budget = setTimeout(() => void (spent = true), OUTSIDE_MS);
     let timeouts = 0;
@@ -1404,9 +1410,9 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
     const question = newQuestion();
     let uses: ReadonlyMap<Due, readonly string[]> = new Map();
     try {
-      for (const one of inTurn) {
+      for (const one of turns) {
         if (spent || timeouts >= TIMEOUTS_MAX) break;
-        if (done % ASKED_TOGETHER === 0) uses = await usesOf(question, inTurn.slice(done, done + ASKED_TOGETHER));
+        if (done % ASKED_TOGETHER === 0) uses = await usesOf(question, turns.slice(done, done + ASKED_TOGETHER));
         done += 1;
         let hung = false;
         await attempt(one, () => purgeOutside(one.ref, uses.get(one), (why) => void (hung = why === "TIMEOUT")));
@@ -1415,7 +1421,7 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
     } finally {
       clearTimeout(budget);
     }
-    const left = inTurn.slice(done);
+    const left = turns.slice(done);
     if (left.length === 0) return;
     result.later = (result.later ?? 0) + left.length;
     left.forEach(stays);

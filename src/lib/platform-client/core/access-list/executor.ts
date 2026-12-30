@@ -322,7 +322,31 @@ export async function personalAmong(
  * `purge` refuses exactly those with `MUST_KEEP`, so a part in the trash counts too. A person's own
  * outside account is not kept by its type: it goes with the person (24z.16).
  */
-export async function keptAmong(
+export function keptAmong(
+  tx: SqlExecutor,
+  registry: AccessRegistry,
+  type: string,
+  ids: readonly string[],
+): Promise<ReadonlySet<string>> {
+  return keptBy(({ retention }) => retention === "keep", tx, registry, type, ids);
+}
+
+/** Does this type stay when its owner leaves or is deleted? */
+export const keptAtDeparture = ({ retention }: RegisteredType): boolean =>
+  retention === "keep" || retention === "keep-at-departure";
+
+/** As `keptAmong`, for an erasing no person asked for: `keep-at-departure` counts as well. */
+export function keptAtDepartureAmong(
+  tx: SqlExecutor,
+  registry: AccessRegistry,
+  type: string,
+  ids: readonly string[],
+): Promise<ReadonlySet<string>> {
+  return keptBy(keptAtDeparture, tx, registry, type, ids);
+}
+
+async function keptBy(
+  keeps: (type: RegisteredType) => boolean,
   tx: SqlExecutor,
   registry: AccessRegistry,
   type: string,
@@ -331,14 +355,14 @@ export async function keptAmong(
   const declared = typeOf(registry, type);
   const kept = new Set<string>();
   if (ids.length === 0) return kept;
-  if (declared.retention === "keep") {
+  if (keeps(declared)) {
     const accounts = await personalAmong(tx, declared, ids);
     for (const id of ids) if (!accounts.has(id)) kept.add(id);
     if (accounts.size === 0) return kept;
   }
   const cast = declared.idType === "uuid" ? "$1::text[]::uuid[]" : "$1::text[]";
   for (const inside of Object.values(registry.types)) {
-    if (inside.parent?.type !== type || inside.retention !== "keep") continue;
+    if (inside.parent?.type !== type || !keeps(inside)) continue;
     const above = quoteIdentifier(inside.parent.column);
     const rows = await tx.query<{ part: string; id: string }>(
       `SELECT ${quoteIdentifier(inside.columns.id)}::text AS part, ${above}::text AS id

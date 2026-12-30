@@ -109,7 +109,7 @@ function columnsOf(name: string, type: ThingType): Readonly<ColumnMap> {
 
 /** `{ expires: true }` and nothing beside it: a type erases by itself only when it says so (24b.6). */
 function isRetention(value: unknown): boolean {
-  if (value === undefined || value === "keep" || value === "deletable") return true;
+  if (value === undefined || value === "keep" || value === "keep-at-departure" || value === "deletable") return true;
   if (typeof value !== "object" || value === null) return false;
   return Object.keys(value).length === 1 && (value as { expires?: unknown }).expires === true;
 }
@@ -350,7 +350,7 @@ export function defineAccessRegistry(input: AccessRegistryInput): AccessRegistry
     if (!isText(type.table)) throw wrong(`Type ${name}: the table is missing.`);
     if (typeof type.usable !== "boolean") throw wrong(`Type ${name}: say whether it is usable.`);
     if (!isRetention(type.retention)) {
-      throw wrong(`Type ${name}: retention is "keep", "deletable" or { expires: true }.`);
+      throw wrong(`Type ${name}: retention is "keep", "keep-at-departure", "deletable" or { expires: true }.`);
     }
     checkAllowed(name, type);
     checkChanges(name, type);

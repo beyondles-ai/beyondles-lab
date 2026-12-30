@@ -597,8 +597,12 @@ export interface ThingType {
    * Missing = nothing is ever purged by offboarding. `{ expires: true }` is `deletable` plus the
    * system purge with the reason `expired` (24b.6). `keep` does not hold for a thing that
    * `offboardingFacts` calls `personal`: it is erased with its person (24z.16).
+   *
+   * `keep-at-departure`: a departure, the nights after it and the deletion of a person treat the thing
+   * like `keep`. When a person asks for it, it goes like `deletable`: "delete for good", and the 30 days
+   * its owner started in the trash.
    */
-  retention?: "keep" | "deletable" | { readonly expires: true };
+  retention?: "keep" | "keep-at-departure" | "deletable" | { readonly expires: true };
   hooks?: ThingHooks;
   /** 24b.2: what this thing works with. Without it the thing uses nothing. */
   usedThings?(tx: SqlExecutor, ref: ThingRef): Promise<readonly UsedThing[]>;

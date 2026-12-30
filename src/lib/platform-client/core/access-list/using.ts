@@ -387,8 +387,8 @@ const saidToBeNone = (log: Log, product: string): void =>
     detail: { product, why: "SAID_TO_BE_NONE" },
   });
 
-/** So many failures of one product in a row, and it is not asked again before the next night. */
-const FAILURES_MAX = 3;
+/** So many failures of one product in a row, and it is not asked again on this page of the night. */
+export const FAILURES_MAX = 3;
 
 /**
  * The question of `askSoleUses` for the nightly job, which goes on when a product is silent: what it did
@@ -399,8 +399,8 @@ export class NightQuestion {
   private readonly people = new Map<string, { users: Users; silent: Set<string> }>();
 
   /**
-   * Shared by the questions of one night. `failures`: of each product, in a row. `unheard`: every product
-   * that left a question open.
+   * Shared by the questions of one night. `failures`: of each product, in a row; the job empties it for
+   * each page. `unheard`: every product that left a question open.
    */
   constructor(
     private readonly registry: AccessRegistry,

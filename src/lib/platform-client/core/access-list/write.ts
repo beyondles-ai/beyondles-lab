@@ -47,6 +47,7 @@ import {
   isPersonId,
   isUuid,
   keptAmong,
+  keptAtDepartureAmong,
   loadEntries,
   loadThing,
   loadThings,
@@ -1587,7 +1588,7 @@ async function mayPurge(
       return refuse(409, "RETENTION_MISSING");
     }
   }
-  if ((await keptAmong(at.tx, at.registry, ref.type, [ref.id])).has(ref.id)) return refuse(409, "MUST_KEEP");
+  if (await isKept(at, byPerson ? "person" : input.reason === undefined ? "night" : "nobody")) return refuse(409, "MUST_KEEP");
   const others = ofOthers(thing, children, erased);
   if (others.length > 0) return refuse(409, "CONTAINS_OTHER_OWNERS", { count: others.length });
   const needed = erased === null ? null : await neededByOthers(at, children, erased, input.soleUses);
@@ -1622,6 +1623,20 @@ async function mayPurge(
 }
 
 /**
+ * Does its own type, or that of a part, keep the thing? `keep` does against every erasing.
+ * `keep-at-departure` gives way when a person asked for it: `person` is his "delete for good", and at
+ * `night` his own date in the trash counts as well. A date of a departure is nobody's request, and
+ * neither is the deletion of a person or a thing that expires (`nobody`). What is on its way out already
+ * goes on (24y.5).
+ */
+async function isKept(at: Locked, asks: "person" | "night" | "nobody"): Promise<boolean> {
+  const { tx, registry, ref } = at;
+  if ((await keptAmong(tx, registry, ref.type, [ref.id])).has(ref.id)) return true;
+  if (asks === "person" || !(await keptAtDepartureAmong(tx, registry, ref.type, [ref.id])).has(ref.id)) return false;
+  return asks === "nobody" || ((await leaverWhoseDate(at)) !== null && !(await erasingOutside(at)));
+}
+
+/**
  * The parts that belong to somebody else. `userId`: the person who is erased, in any spelling; without
  * him the owner column is compared as it stands.
  *
@@ -1644,7 +1659,7 @@ function ofOthers(thing: AccessThing, children: readonly Child[], userId: string
 async function nightRefuses(at: Locked, children: readonly Child[], userId: string | null): Promise<boolean> {
   if ([at.declared, ...children.map((child) => child.declared)].some((type) => type.retention === undefined)) return true;
   if (ofOthers(at.thing, children, userId).length > 0) return true;
-  return (await keptAmong(at.tx, at.registry, at.ref.type, [at.ref.id])).has(at.ref.id);
+  return (await keptAtDepartureAmong(at.tx, at.registry, at.ref.type, [at.ref.id])).has(at.ref.id);
 }
 
 /** Locked or in the trash, the thing itself: nobody works with it, and nobody can have shared it since. */
@@ -1706,15 +1721,22 @@ async function neededAtNight(
   children: readonly Child[],
   soleUses: readonly string[] | undefined,
 ): Promise<Refusal | null> {
-  const { tx, ref, thing } = at;
-  const leaver = thing.managedBy === null ? thing.ownerUserId : null;
-  if (leaver === null || !(datedByLock(thing) || (await datedByDeparture(tx, ref, thing, leaver)) !== null)) return null;
+  const { ref } = at;
+  const leaver = await leaverWhoseDate(at);
+  if (leaver === null) return null;
   const { personal } = await factsOf(at, children);
   if (personal.has(`${ref.type}/${ref.id}`) || (await erasingOutside(at))) return null;
   if (await seenByOthers(at, children, leaver.toLowerCase())) return refuse(409, "MUST_KEEP", { why: "shared" });
   const used = await usedByOthers(at, personal, leaver, soleUses);
   if (used === "yes") return refuse(409, "MUST_KEEP", { why: "used_by_others" });
   return used === "unasked" ? refuse(409, "ERASE_LATER", { why: NOT_ANSWERED }) : null;
+}
+
+/** Whose departure set the date, by a lock or by the deletion of the person. `null`: its owner did, or there is none. */
+async function leaverWhoseDate({ tx, ref, thing }: Locked): Promise<string | null> {
+  const leaver = thing.managedBy === null ? thing.ownerUserId : null;
+  if (leaver === null) return null;
+  return datedByLock(thing) || (await datedByDeparture(tx, ref, thing, leaver)) !== null ? leaver : null;
 }
 
 /** In `details.why` of `ERASE_LATER`: a product still has to say who else can use the thing. */
@@ -2375,8 +2397,7 @@ export async function handOnAtNight(
   const owner =
     above !== null
       ? { ownerUserId: above.ownerUserId, managedBy: above.managedBy }
-      : // Without a successor: open, the owner of Beyondles has not decided yet whether all admins may see it.
-        { ownerUserId: successor, managedBy: successor === null ? placeOf(registry, organisationId) : null };
+      : { ownerUserId: successor, managedBy: successor === null ? placeOf(registry, organisationId) : null };
   const without = [P.user(leaver), ...(owner.ownerUserId === null ? [] : [P.user(owner.ownerUserId)])];
   await replaceList(open.at, { without, owner, reason: "owner" });
   return why;
@@ -2400,7 +2421,7 @@ async function staysWhy(
   leaver: string,
   soleUses: readonly string[] | undefined,
 ): Promise<HandedOnWhy | null> {
-  if ((await keptAmong(at.tx, at.registry, at.ref.type, [at.ref.id])).has(at.ref.id)) return "kept_by_law";
+  if (await isKept(at, "night")) return "kept_by_law";
   if (ofOthers(at.thing, children, leaver.toLowerCase()).length > 0) return "contains_others";
   const refused = await neededAtNight(at, children, soleUses);
   if (refused === null || refused.code !== "MUST_KEEP") return null;
