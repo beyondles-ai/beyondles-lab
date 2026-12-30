@@ -1626,8 +1626,8 @@ async function mayPurge(
  * Does its own type, or that of a part, keep the thing? `keep` does against every erasing.
  * `keep-at-departure` gives way when a person asked for it: `person` is his "delete for good", and at
  * `night` his own date in the trash counts as well. A date of a departure is nobody's request, and
- * neither is the deletion of a person or a thing that expires (`nobody`). What is on its way out already
- * goes on (24y.5).
+ * neither is the deletion of a person or a thing that expires (`nobody`). At night, what is on its way
+ * out already goes on (24y.5).
  */
 async function isKept(at: Locked, asks: "person" | "night" | "nobody"): Promise<boolean> {
   const { tx, registry, ref } = at;

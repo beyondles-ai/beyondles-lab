@@ -1280,8 +1280,11 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
     const first = all.length <= step ? 0 : (Math.floor(now.getTime() / DAY_MS) * step) % all.length;
     return [...all.slice(first), ...all.slice(0, first)];
   };
-  /** What to hand to the write for these things. Things of one person are asked about in one go. */
-  const usesOf = async (question: NightQuestion, due: readonly Due[]): Promise<ReadonlyMap<Due, readonly string[]>> => {
+  /**
+   * What to hand to the write for these things. Things of one person are asked about in one go. `turned`:
+   * their order went through `inTurn` already. A second turn on the same day can take the first one back.
+   */
+  const usesOf = async (question: NightQuestion, due: readonly Due[], turned = false): Promise<ReadonlyMap<Due, readonly string[]>> => {
     // A few people a product always fails for must not hide the others: not those behind them on this page,
     // so each night begins with somebody else, and not those on the next pages, so each page counts anew.
     failures.clear();
@@ -1295,7 +1298,8 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
       person.its.push(one);
       people.set(key, person);
     }
-    for (const { its, ...person } of inTurn([...people.values()], FAILURES_MAX)) {
+    const each = [...people.values()];
+    for (const { its, ...person } of turned ? each : inTurn(each, FAILURES_MAX)) {
       try {
         const said = await question.ask(transaction, person, its.map(({ ref }) => ref));
         for (const one of its) uses.set(one, said);
@@ -1412,7 +1416,7 @@ export async function purgeDue(input: PurgeDueInput): Promise<PurgeDueResult> {
     try {
       for (const one of turns) {
         if (spent || timeouts >= TIMEOUTS_MAX) break;
-        if (done % ASKED_TOGETHER === 0) uses = await usesOf(question, turns.slice(done, done + ASKED_TOGETHER));
+        if (done % ASKED_TOGETHER === 0) uses = await usesOf(question, turns.slice(done, done + ASKED_TOGETHER), true);
         done += 1;
         let hung = false;
         await attempt(one, () => purgeOutside(one.ref, uses.get(one), (why) => void (hung = why === "TIMEOUT")));
