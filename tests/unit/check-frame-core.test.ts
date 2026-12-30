@@ -813,5 +813,7 @@ describe("the command line", () => {
     // The template skips the real-Lab blocks (8, 10b) and names them.
     // In a Lab block 8 runs, so only 10b is skipped there.
     expect(run.stdout).toMatch(/Frame check passed \(skipped: (8, )?10b\)\./);
-  });
+    // The whole frame check runs here. In a large Lab it takes four to five
+    // seconds, which is the default limit of a test.
+  }, 30_000);
 });
