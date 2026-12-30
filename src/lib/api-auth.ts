@@ -441,6 +441,10 @@ async function requireOnBehalf(
     console.error("[api-auth] the platform exchanged a Beyondles key for a token without a key claim.");
     throw new ApiError(503, "key_check_unavailable", KEY_TOKEN_UNVERIFIED);
   }
+  // No credential at any machine door, and the answer of a token that did not verify.
+  if (isTokenForNobody(claims)) {
+    throw new ApiError(401, "unauthorized", REFUSED_TOKEN_MESSAGE, undefined, INVALID_TOKEN_CHALLENGE);
+  }
 
   // A key token is a key: through the release gate like every key, then counted per key
   // (door contract, section 2: release gate before rate limit).
@@ -520,6 +524,21 @@ async function requireOnBehalf(
 /** The one type of token that may come without `scp` (17.5): only there the fallback rule applies. */
 function isClassic(typ: string | undefined): boolean {
   return typ === undefined || typ === "beyondles-obo+jwt";
+}
+
+/**
+ * The classic token of the connection service that names no person, no agent and no key. The platform
+ * issues it for one question only (`things/summary`, a shared service route); taken here it would get
+ * the sight of an old organisation-wide agent.
+ */
+function isTokenForNobody(claims: { typ?: string; cp: string; sub?: string; agt?: unknown; key?: string }): boolean {
+  return (
+    isClassic(claims.typ) &&
+    claims.cp === "connections" &&
+    claims.sub === undefined &&
+    claims.agt === undefined &&
+    claims.key === undefined
+  );
 }
 
 /**
