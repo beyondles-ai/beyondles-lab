@@ -402,8 +402,12 @@ What nobody else ever saw is erased through the shared package, with `onPurge`
 for the thing and what lies inside it. Only shared things go to the successor
 (decided by the company owner, 29 Dec 2026, contract 24z.39). Shared is also what
 something others can use works with, although nobody else is on its list. The law
-is the one other reason: a type with `retention: "keep"` goes to the successor.
-Data of outsiders and something planned hand nothing over.
+is the one other reason: a type with `retention: "keep"` or `"keep-at-departure"`
+goes to the successor. Data of outsiders and something planned hand nothing over.
+
+**Open, waits for the owner's word:** the deletion of a person's ACCOUNT does not
+count as an explicit request to erase what is `"keep-at-departure"`. Law before wish:
+until the owner says otherwise it stays, and the successor gets it.
 
 - **What nobody can prove private waits.** Its history is not known, or nobody can
   say who else can use what works with it. It goes into the trash with a date in 30
@@ -433,9 +437,8 @@ Data of outsiders and something planned hand nothing over.
     `handedOn` counts it, and the log says `ACCESS_PURGE_HANDED_ON` once. After a
     departure the platform closes the case after 30 days and never asks again, so
     nothing may wait for a later call. Without a successor it goes to the admins of the
-    Lab (`group:product-admins:<lab>:<organisation>`). **That last part is open and
-    waits for the owner's word**, because the admins gain sight of something they could
-    not read before.
+    Lab (`group:product-admins:<lab>:<organisation>`), who can read it from then on. The
+    company owner said yes to that.
   - A product does not answer, says that it cannot tell, or nobody can be asked: it
     waits, `later` counts it, and the log names the silent products in `waitsFor`. The
     next night asks again.
@@ -545,8 +548,8 @@ Data of outsiders and something planned hand nothing over.
   handed over only while somebody else can use it today: an entry on it, on what
   it lies in, or on a part nobody owns. That it was shared once, was shared by the
   old column, or holds data of outsiders does not count. `personal` is asked before
-  `retention: "keep"`, so such an account is erased with the person as well. If the
-  shared package refuses that (`PRIVATE_ACCOUNT_WAS_SHARED`,
+  `retention: "keep"` and `"keep-at-departure"`, so such an account is erased with
+  the person as well. If the shared package refuses that (`PRIVATE_ACCOUNT_WAS_SHARED`,
   `PRIVATE_ACCOUNT_MUST_KEEP`), the answer is "failed, ask again": the account
   stays his, and stays locked.
   Usually the person leaves first and is erased later. The offboarding then has
@@ -623,19 +626,23 @@ still arrive, so the mark waits out its lease and the next run forgets first;
 it never counts as done (`tests/db/brain-marks.db.test.ts`). The reasons and the
 answers stand in docs/FRAME.md, section 4a.
 
-## Deletable, expires, keep
+## Deletable, expires, keep at departure, keep
 
 `retention` of a type says what may happen to it for good.
 
-| Value               | Owner deletes for good | Night, after 30 days in the trash | Product erases it as expired | A person is erased, never shared | The organisation is erased |
-| ------------------- | ---------------------- | --------------------------------- | ---------------------------- | -------------------------------- | -------------------------- |
-| `"deletable"`       | yes                    | yes                               | no                           | erased                           | erased                     |
-| `{ expires: true }` | yes                    | yes                               | yes                          | erased                           | erased                     |
-| `"keep"`            | no, 409 `MUST_KEEP`    | no, counted as skipped            | no                           | goes to the successor            | erased                     |
+| Value                 | Owner deletes for good | Night, after 30 days in the trash | Product erases it as expired | Its owner leaves or is erased, never shared | The organisation is erased |
+| --------------------- | ---------------------- | --------------------------------- | ---------------------------- | ------------------------------------------- | -------------------------- |
+| `"deletable"`         | yes                    | yes                               | no                           | erased                                      | erased                     |
+| `{ expires: true }`   | yes                    | yes                               | yes                          | erased                                      | erased                     |
+| `"keep-at-departure"` | yes                    | yes                               | no                           | goes to the successor, else the admins      | erased                     |
+| `"keep"`              | no, 409 `MUST_KEEP`    | no, counted as skipped            | no                           | goes to the successor, else the admins      | erased                     |
 
 **Choose keep only if the law asks for it, because the owner cannot erase it
-either.** `trashable: false` is a separate choice: nobody can delete the thing at
-all (409 `NOT_TRASHABLE`), and the trash does not list the type.
+either.** What may not get lost because somebody leaves, and may go when a person
+deletes it, is `"keep-at-departure"`: signed documents and recordings. Its trash
+shows the day like that of any other thing. `trashable: false` is a separate choice:
+nobody can delete the thing at all (409 `NOT_TRASHABLE`), and the trash does not list
+the type.
 
 The trash says of a kept thing that it is kept, and shows no day. A thing that
 contains a part of a kept type is kept as well. A Lab whose own words promise 30

@@ -431,6 +431,20 @@ describe.skipIf(!url)("a person is erased", () => {
       expect((await erase()).failures).toEqual([]);
       expect(await ownerOf(document)).toBe(successor);
     });
+
+    it("a recording that is kept at a departure, also as a part: nobody asked to erase it", async () => {
+      types.note.retention = "keep-at-departure";
+      const recording = await mine();
+      expect((await erase()).failures).toEqual([]);
+      expect(await ownerOf(recording)).toBe(successor);
+      types.note.retention = "deletable";
+      types.note_section.retention = "keep-at-departure";
+      const [note, plain] = [await mine(), await mine()];
+      const part = await mine({ noteId: note, inherits: true });
+      expect((await erase()).failures).toEqual([]);
+      for (const id of [note, part]) expect(await ownerOf(id)).toBe(successor);
+      expect(await ownerOf(plain)).toBeUndefined();
+    });
   });
 
   describe("what nobody can prove private waits for the night", () => {
