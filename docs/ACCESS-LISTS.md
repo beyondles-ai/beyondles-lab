@@ -642,7 +642,17 @@ either.** What may not get lost because somebody leaves, and may go when a perso
 deletes it, is `"keep-at-departure"`: signed documents and recordings. Its trash
 shows the day like that of any other thing. `trashable: false` is a separate choice:
 nobody can delete the thing at all (409 `NOT_TRASHABLE`), and the trash does not list
-the type.
+the type. It does not go with `"keep-at-departure"`: without a trash no person can ask.
+
+Three things to know about `"keep-at-departure"`:
+
+- **A container takes it along.** Who deletes a project or a folder for good, or lets
+  its 30 days in the trash end, erases the recordings in it too.
+- **Thrown away by its owner before he left, also the day before:** his date goes on.
+  The successor or the admins get it in the trash, and it is erased on that day unless
+  they take it out. Nothing tells them. **Open, waits for the owner's word.**
+- **Before a type takes the word**, look for its rows that are locked without a date.
+  The night does not find them, so nobody hands them on.
 
 The trash says of a kept thing that it is kept, and shows no day. A thing that
 contains a part of a kept type is kept as well. A Lab whose own words promise 30
