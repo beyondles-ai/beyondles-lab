@@ -26,6 +26,8 @@ const h = vi.hoisted(() => {
       narrow: unknown;
     },
     finished: false,
+    /** The owner started or confirmed the 30 days (`purgeAfter`). */
+    confirmed: false,
   };
   const query = async (text: string, params: readonly unknown[] = []): Promise<unknown[]> => {
     if (text.includes("WITH picked")) {
@@ -100,6 +102,7 @@ vi.mock("@/lib/platform-client/core/access-list", async (original) => ({
       thing: {
         ownerUserId: h.state.owner,
         deletedAt: h.state.row === "trash" ? new Date() : null,
+        purgeAfter: h.state.confirmed ? new Date() : null,
         deletedBy: h.state.row === "trash" ? "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" : null,
       },
       parent: null,
@@ -176,7 +179,7 @@ function marked(
 }
 
 beforeEach(() => {
-  Object.assign(h.state, { row: "trash", failRead: 0, reads: 0, mark: null, taken: false, owner: OWNER, noted: null, finished: false });
+  Object.assign(h.state, { row: "trash", failRead: 0, reads: 0, mark: null, taken: false, owner: OWNER, noted: null, finished: false, confirmed: false });
   follower.entries = [];
   calls = [];
   answers = () => null;
@@ -473,6 +476,25 @@ describe("released or kept is not done", () => {
       expect(h.state.noted).toMatchObject({ stuck: false, code: "OWNER_NEXT", delayMs: HOUR });
     },
   );
+
+  it("after the owner confirmed a member's trash, every later run asks in the owner's name", async () => {
+    // The night, or the next try: who clicked is not known any more, the row names the member.
+    marked("owner_deleted", { attempts: 1 });
+    h.state.confirmed = true;
+    answers = (call) => (call.body.decidedByUserId === OWNER ? null : said({ deleted: 0, kept: 1, warnings: ["NOT_ALLOWED_TO_DELETE"] }));
+    await followMarks();
+    expect(forgets().map((body) => body.decidedByUserId)).toEqual([OWNER]);
+    expect(h.state.finished).toBe(true);
+  });
+
+  it("a confirmed thing of a place, with no owner, is never turned into source_forbids", async () => {
+    marked("owner_deleted", { attempts: 1 });
+    Object.assign(h.state, { confirmed: true, owner: null });
+    await followMarks();
+    expect(forgets()).toEqual([
+      expect.objectContaining({ reason: "owner_deleted", decidedByUserId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" }),
+    ]);
+  });
 
   it("nothing there at all is done", async () => {
     marked("owner_deleted");

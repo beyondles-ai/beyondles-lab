@@ -653,7 +653,15 @@ async function whyForget(mark: Mark, deciders?: Deciders): Promise<Why> {
       };
     }
   }
-  const by = deciders?.get(keyOf(mark.ref)) ?? loaded?.thing.deletedBy;
+  // With a date the owner decided: they started the 30 days, or confirmed what somebody else put
+  // there. `deletedBy` still names who did that, and The Brain may have refused them.
+  const thing = loaded?.thing;
+  // A thing of a place has no owner person: then the name in the row stays.
+  const stored =
+    thing?.deletedBy && thing.purgeAfter
+      ? (thing.ownerUserId ?? thing.deletedBy)
+      : thing?.deletedBy;
+  const by = deciders?.get(keyOf(mark.ref)) ?? stored;
   return {
     why: by && UUID.test(by) ? { reason: word, decidedByUserId: by } : PLAIN,
     // A row that could not be read may still lie in the trash.
