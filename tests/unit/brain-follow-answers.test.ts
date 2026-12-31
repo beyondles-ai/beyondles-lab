@@ -23,7 +23,7 @@ const h = vi.hoisted(() => {
       return [state.mark];
     }
     if (text.includes("SET attempts = attempts + 1")) {
-      const next = /next_try_at = (.*?), parked_reason/s.exec(text)![1];
+      const next = /next_try_at = ([\s\S]*?), parked_reason/.exec(text)![1];
       const intervals = [...next.matchAll(/interval '(-?\d+) milliseconds'/g)];
       const never = next.includes("'9999-01-01'");
       state.noted = {
@@ -115,6 +115,22 @@ const said = (data: Record<string, unknown> = {}): Answer => ({
   body: { success: true, data: { deleted: 1, ...data } },
 });
 
+/** A write that is done, as the client accepts it. */
+const stored = (more: Record<string, unknown> = {}): Answer => ({
+  status: 200,
+  body: {
+    success: true,
+    data: {
+      id: "1",
+      brainId: "b",
+      brainKind: "personal",
+      status: "created",
+      reviewState: "confirmed",
+      ...more,
+    },
+  },
+});
+
 type Call = { path: string; body: Record<string, unknown> };
 let calls: Call[] = [];
 let answers: (call: Call) => Answer | null = () => null;
@@ -157,9 +173,7 @@ beforeEach(() => {
         body: JSON.parse(String(init?.body)) as Record<string, unknown>,
       };
       calls.push(call);
-      const answer =
-        answers(call) ??
-        (call.path === "forget" ? said() : said({ status: "created", nodeId: "n-1" }));
+      const answer = answers(call) ?? (call.path === "forget" ? said() : stored());
       return Response.json(answer.body, { status: answer.status });
     }),
   );
@@ -289,5 +303,77 @@ describe("kept is an answer to a person who deletes, never a finished deletion",
       ["2", "parked", "KEPT"],
       ["3", "waiting", null],
     ]);
+  });
+});
+
+/** Exactly like a reader who is not confirmed: nothing irreversible, asked again later. */
+describe.each(["STORE_MIGRATING", "STORE_MODE_UNKNOWN"])("%s is waited for", (word) => {
+  const QUARTER = 900_000;
+  const waits = { never: false, code: null, delayMs: QUARTER };
+  const quiet = { done: 0, waiting: 1, parked: 0, failed: 0 };
+  const refused = (status: number): Answer => ({
+    status,
+    body: { success: false, error: { code: word, message: word } },
+  });
+  /** A thing that stays and whose text is written again: one forget, then the write. */
+  const writing = (more: { attempts?: number } = {}) => {
+    h.state.row = "live";
+    follower.entries = [{ sourceRef: ADDRESS, kind: "fact", content: "text" }];
+    marked("source_forbids", more);
+  };
+  const remembers = (answer: Answer) => (call: Call) => (call.path === "remember" ? answer : null);
+  const warned = () => stored({ warnings: [word] });
+
+  it.each([
+    ["the first time", 0, QUARTER],
+    ["later", 1, 3_600_000],
+  ])("said with a write, %s", async (_name, attempts, delayMs) => {
+    writing({ attempts });
+    answers = remembers(warned());
+    const outcome = await followMarks();
+    expect(vi.mocked(console.error).mock.calls.join()).toContain(`code=${word}`);
+    expect(outcome).toEqual(quiet);
+    expect(h.state.noted).toMatchObject({ ...waits, delayMs });
+  });
+
+  it("said with a write for seven days, somebody has to look", async () => {
+    writing({ attempts: 7 * 24 });
+    answers = remembers(warned());
+    expect(await followMarks()).toMatchObject({ parked: 1, failed: 1 });
+    expect(h.state.noted).toMatchObject({ code: word });
+  });
+
+  it.each(["owner_deleted", "source_forbids"])(
+    "said with a forget (%s): nothing is parked and nothing is written",
+    async (reason) => {
+      writing();
+      marked(reason, { sourceRefs: [ADDRESS, `${ADDRESS}#old`] });
+      h.state.row = reason === "owner_deleted" ? "trash" : "live";
+      if (reason === "owner_deleted") follower.entries = [];
+      answers = (call) =>
+        call.body.sourceRef === `${ADDRESS}#old`
+          ? said({ deleted: 0, kept: 1, warnings: [word] })
+          : null;
+      expect(await clicked()).toEqual(quiet);
+      expect(h.state.noted).toMatchObject(waits);
+      expect(calls.map((call) => call.path)).not.toContain("remember");
+      expect(h.state.finished).toBe(false);
+    },
+  );
+
+  it.each(["forget", "remember"])("as a 503 on %s", async (path) => {
+    writing();
+    answers = (call) => (call.path === path ? refused(503) : null);
+    expect(await followMarks()).toEqual(quiet);
+    expect(h.state.noted).toMatchObject(waits);
+  });
+
+  it.each([400, 409])("as a %i on a write it takes nothing away", async (status) => {
+    writing();
+    answers = remembers(refused(status));
+    expect(await followMarks()).toEqual(quiet);
+    expect(h.state.noted).toMatchObject(waits);
+    // The narrowing alone: its forget and its write, and no deletion after it.
+    expect(calls.map((call) => call.path)).toEqual(["forget", "remember"]);
   });
 });

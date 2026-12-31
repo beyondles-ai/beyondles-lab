@@ -301,6 +301,35 @@ class Moved extends Error {}
 /** The writes of the organisation were closed while this mark was worked on. */
 class Paused extends Error {}
 
+/** States of The Brain that end by themselves: the store of the company is moving, or nobody can tell which one it is. */
+const STORE_STATES: readonly string[] = [
+  "STORE_MIGRATING",
+  "STORE_MODE_UNKNOWN",
+];
+/** Waited for in the same way: nothing is wrong, and nothing irreversible may follow from it. */
+const WAITED_FOR: readonly string[] = ["READER_NOT_CONFIRMED", ...STORE_STATES];
+
+/** Asked again after 15 minutes, then hourly. After seven days somebody looks. */
+function waitedFor(
+  step: "forget" | "write" | "read",
+  code: string,
+  mark: Mark,
+  address: string | null,
+  mayArrive = false,
+): Failure {
+  const failure = new Failure(
+    step,
+    code,
+    mark.attempts > 0 ? HOUR_MS : HOUR_MS / 4,
+    mark.attempts >= PENDING_TRIES,
+    address,
+    mayArrive,
+  );
+  failure.oneThing = true;
+  failure.quiet = !failure.parked;
+  return failure;
+}
+
 function failureOf(
   step: "forget" | "write" | "read",
   error: unknown,
@@ -309,6 +338,9 @@ function failureOf(
   mayArrive = false,
 ): Failure {
   if (error instanceof Failure) return error;
+  const word = isBrainClientError(error) ? error.serverCode : null;
+  if (word !== null && STORE_STATES.includes(word))
+    return waitedFor(step, word, mark, address, mayArrive);
   const advice = retryAdvice(error, mark.attempts);
   const code = isBrainClientError(error)
     ? error.code
@@ -453,28 +485,22 @@ function notDone(
     .map((warning) => warning.split(":")[0])
     .filter((code) => !DONE_WARNINGS.includes(code));
   if (codes.length === 0) return null;
-  const unknown = codes.find((code) => code !== "READER_NOT_CONFIRMED");
-  const failure =
-    unknown === undefined
-      ? new Failure(
-          "write",
-          "READER_NOT_CONFIRMED",
-          mark.attempts > 0 ? HOUR_MS : HOUR_MS / 4,
-          mark.attempts >= PENDING_TRIES,
-          address,
-        )
-      : new Failure(
-          "write",
-          /^\w{1,60}$/.test(unknown) ? unknown : "UNKNOWN_WARNING",
-          HOUR_MS,
-          false,
-          address,
-        );
-  failure.oneThing = true;
+  const unknown = codes.find((code) => !WAITED_FOR.includes(code));
   if (unknown === undefined) {
-    failure.narrowState = "readers_pending";
-    failure.quiet = !failure.parked;
+    const state = codes.find((code) => STORE_STATES.includes(code));
+    const failure = waitedFor("write", state ?? codes[0], mark, address);
+    // Only the word about a reader says that the circle already got smaller.
+    if (state === undefined) failure.narrowState = "readers_pending";
+    return failure;
   }
+  const failure = new Failure(
+    "write",
+    /^\w{1,60}$/.test(unknown) ? unknown : "UNKNOWN_WARNING",
+    HOUR_MS,
+    false,
+    address,
+  );
+  failure.oneThing = true;
   return failure;
 }
 
@@ -579,8 +605,11 @@ async function whyForget(mark: Mark, deciders?: Deciders): Promise<Why> {
 function notErased(
   result: ForgetResult,
   why: ForgetWhy,
+  mark: Mark,
   address: string,
 ): Failure | null {
+  const state = result.warnings?.find((code) => STORE_STATES.includes(code));
+  if (state !== undefined) return waitedFor("forget", state, mark, address);
   if (result.warnings?.includes("WAITING_FOR_PLATFORM")) {
     const waiting = new Failure(
       "forget",
@@ -633,7 +662,7 @@ async function erase(
         { ...what, ...why },
       ),
     );
-    return notErased(result, why, address);
+    return notErased(result, why, mark, address);
   } catch (error) {
     throw failureOf("forget", error, mark, address, forgetMayArrive(error));
   }

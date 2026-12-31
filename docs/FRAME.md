@@ -672,6 +672,12 @@ contact lists, drafts or e-mail addresses.
   after a clean first answer (what already lies in the trash of The Brain is not
   reported), and only that answer ends the mark
   (`tests/unit/brain-follow-answers.test.ts`).
+- **A store that moves.** `STORE_MIGRATING` and `STORE_MODE_UNKNOWN`, as a
+  warning or as a refusal, are waited for exactly like a reader who is not
+  confirmed: nothing is parked or taken away, the same call goes out again after
+  15 minutes, then hourly, and after seven days somebody looks. Unlike that
+  answer they say nothing about the circle
+  (`tests/unit/brain-follow-answers.test.ts`).
 - **What an answer ends.** A reader who is not active (`READER_NOT_ACTIVE`) is
   done without him. A reader who is not confirmed (`READER_NOT_CONFIRMED`) leaves
   the mark "narrowed, readers pending": the same call goes out again, and after
