@@ -5,6 +5,8 @@ import { randomUUID } from "node:crypto";
 import {
   MARKS_OF_THINGS,
   NEVER_AGAIN,
+  NOT_BY_ITSELF,
+  OWNER_NEXT,
   followSoon,
   keyOf,
   markForBrain,
@@ -111,6 +113,8 @@ interface Mark {
   generation: string;
   attempts: number;
   reason: string;
+  /** This deletion is tried in the name of the thing's owner (`OWNER_NEXT`). */
+  ownerTurn: boolean;
 }
 
 interface Row {
@@ -121,10 +125,11 @@ interface Row {
   generation: string;
   attempts: number;
   forget_reason: string;
+  parked_reason: string | null;
 }
 
 const COLUMNS =
-  "m.organisation_id, m.object_type, m.object_id, m.source_refs, m.generation::text AS generation, m.attempts, m.forget_reason";
+  "m.organisation_id, m.object_type, m.object_id, m.source_refs, m.generation::text AS generation, m.attempts, m.forget_reason, m.parked_reason";
 const IS_MINE =
   "organisation_id = $1 AND object_type = $2 AND object_id = $3 AND lease_token = $4::uuid";
 
@@ -138,6 +143,7 @@ const markOf = (row: Row): Mark => ({
   generation: row.generation,
   attempts: row.attempts,
   reason: row.forget_reason,
+  ownerTurn: row.parked_reason === OWNER_NEXT,
 });
 
 /** Every statement stands alone. The clock is the one of the database, moved by `now` in a test. */
@@ -231,18 +237,24 @@ class Marks {
     const lease = failure.mayArrive
       ? ""
       : ", lease_token = NULL, leased_until = NULL";
-    const next = failure.kept ? NEVER_AGAIN : this.in(failure.delayMs);
+    const next = failure.kept
+      ? NEVER_AGAIN
+      : failure.stuck
+        ? NOT_BY_ITSELF
+        : this.in(failure.delayMs);
+    const word =
+      failure.parked || failure.kept
+        ? failure.code
+        : // A try that went wrong on the owner's turn stays the owner's turn.
+          failure.code === OWNER_NEXT || mark.ownerTurn
+          ? OWNER_NEXT
+          : null;
     const rows = await this.sql.query(
       `UPDATE brain_marks
           SET attempts = attempts + 1, next_try_at = ${next}, parked_reason = $6,
               narrow_state = COALESCE($7, narrow_state)${lease}
         WHERE ${IS_MINE} AND generation = $5::bigint RETURNING 1`,
-      [
-        ...this.mine(mark),
-        mark.generation,
-        failure.parked || failure.kept ? failure.code : null,
-        failure.narrowState,
-      ],
+      [...this.mine(mark), mark.generation, word, failure.narrowState],
     );
     return rows.length > 0;
   }
@@ -254,21 +266,30 @@ class Marks {
     );
   }
 
-  async left(
-    organisationId: string | null,
-  ): Promise<{ waiting: number; parked: number; kept?: number }> {
-    const [{ kept, ...open }] = await this.sql.query<{
+  async left(organisationId: string | null): Promise<{
+    waiting: number;
+    parked: number;
+    kept?: number;
+    unsettled?: number;
+  }> {
+    const [{ kept, unsettled, ...open }] = await this.sql.query<{
       waiting: number;
       parked: number;
       kept: number;
+      unsettled: number;
     }>(
-      `SELECT count(*) FILTER (WHERE parked_reason IS NULL)::int AS waiting,
-              count(*) FILTER (WHERE parked_reason IS NOT NULL AND next_try_at < ${NEVER_AGAIN})::int AS parked,
-              count(*) FILTER (WHERE next_try_at = ${NEVER_AGAIN})::int AS kept
+      `SELECT count(*) FILTER (WHERE parked_reason IS NULL OR parked_reason = '${OWNER_NEXT}')::int AS waiting,
+              count(*) FILTER (WHERE parked_reason <> '${OWNER_NEXT}' AND next_try_at < ${NEVER_AGAIN})::int AS parked,
+              count(*) FILTER (WHERE next_try_at = ${NEVER_AGAIN})::int AS kept,
+              count(*) FILTER (WHERE next_try_at = ${NOT_BY_ITSELF})::int AS unsettled
          FROM brain_marks WHERE ($1::text IS NULL OR organisation_id = $1) AND ${MARKS_OF_THINGS}`,
       [organisationId],
     );
-    return kept > 0 ? { ...open, kept } : open;
+    return {
+      ...open,
+      ...(kept > 0 ? { kept } : {}),
+      ...(unsettled > 0 ? { unsettled } : {}),
+    };
   }
 }
 
@@ -284,6 +305,8 @@ class Failure extends Error {
   kept = false;
   /** Waits for the store of the company: quiet, but the night is not complete. */
   held = false;
+  /** Parked, and nothing the runner can do by itself is left: not sent again. */
+  stuck = false;
 
   constructor(
     readonly step: "forget" | "write" | "read",
@@ -296,6 +319,14 @@ class Failure extends Error {
     super(code);
   }
 }
+
+/**
+ * One mark, several addresses: what has to be tried again goes before what the
+ * owner's name could not end, that before the owner's turn, that before "kept".
+ */
+const rankOf = (open: { kept: boolean; stuck: boolean; code: string }) =>
+  open.kept ? 0 : open.code === OWNER_NEXT ? 1 : open.stuck ? 2 : 3;
+const STUCK = { kept: false, stuck: true, code: "" };
 
 /** The mark is not of this run any more, or not in the state it read. */
 class Moved extends Error {}
@@ -552,8 +583,17 @@ async function write(
 const PLAIN: ForgetWhy = { reason: "source_forbids" };
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
+/** A parked mark that only a person, or the next change of the thing, moves on. */
+function leftOpen(code: string, address: string | null): Failure {
+  const failure = new Failure("forget", code, 0, true, address);
+  failure.stuck = failure.quiet = failure.oneThing = true;
+  return failure;
+}
+
 interface Why {
   why: ForgetWhy;
+  /** `why` names the thing's owner, after the person who deleted got no full answer. */
+  ownerTurn?: boolean;
   /** No row of the thing was found: nothing can bring it back, so nothing may be kept of it. */
   rowGone: boolean;
   /** The row could not be read. The mark stays open until somebody can tell whether it is gone. */
@@ -599,6 +639,20 @@ async function whyForget(mark: Mark, deciders?: Deciders): Promise<Why> {
       unread,
     };
   if (loaded && !loaded.thing.deletedAt) return { why: PLAIN, rowGone: false };
+  if (mark.ownerTurn) {
+    // Only in the trash: `source_forbids` would erase it for good, so nothing falls back to it.
+    if (unread !== undefined) throw failureOf("read", unread, mark, null);
+    if (loaded) {
+      // Who owns it now: a hand-over has put the successor here.
+      const owner = loaded.thing.ownerUserId;
+      if (!owner || !UUID.test(owner)) throw leftOpen("NO_OWNER", null);
+      return {
+        why: { reason: word, decidedByUserId: owner },
+        rowGone: false,
+        ownerTurn: true,
+      };
+    }
+  }
   const by = deciders?.get(keyOf(mark.ref)) ?? loaded?.thing.deletedBy;
   return {
     why: by && UUID.test(by) ? { reason: word, decidedByUserId: by } : PLAIN,
@@ -608,10 +662,15 @@ async function whyForget(mark: Mark, deciders?: Deciders): Promise<Why> {
   };
 }
 
-/** What the answer to a deletion says is still there. Only a 200 gets here. */
+/**
+ * What the answer to a deletion says is still there. Only a 200 gets here.
+ * THE RULE: done only when The Brain serves the knowledge of this address to
+ * nobody the rules of the Lab exclude. `released` means that this one person no
+ * longer reads it, not that the others do not.
+ */
 function notErased(
   result: ForgetResult,
-  why: ForgetWhy,
+  { why, ownerTurn = false }: Why,
   mark: Mark,
   address: string,
 ): Failure | null {
@@ -628,27 +687,39 @@ function notErased(
     waiting.oneThing = true;
     return waiting;
   }
-  if (isForgotten(result)) return null;
+  const released = result.released ?? 0;
+  // With the decider's word any `released` leaves others reading. The owner's
+  // own deletion, and every other word, ends what it says it deleted.
+  const stillRead =
+    released > 0 &&
+    (result.deleted === 0 || (why.reason === "owner_deleted" && !ownerTurn));
+  if (isForgotten(result) && !stillRead) return null;
   const codes = (result.warnings ?? []).filter(
     (warning) => warning !== "finished_after_switch",
   );
-  // A person who may not delete there, or only his access ends: The Brain
-  // decided. Never a finished deletion, and asking again changes nothing.
   if (
-    why.reason === "owner_deleted" &&
-    codes.every((code) => code === "NOT_ALLOWED_TO_DELETE")
-  ) {
-    const answer = new Failure(
-      "forget",
-      codes[0] ?? "KEPT",
-      0,
-      false,
+    why.reason !== "owner_deleted" ||
+    !codes.every((code) => code === "NOT_ALLOWED_TO_DELETE")
+  )
+    return new Failure("forget", "KEPT", PARKED_FOR_MS, true, address);
+  // The owner was the last one to ask.
+  if (ownerTurn)
+    return leftOpen(
+      codes[0] ?? ((result.kept ?? 0) > 0 ? "KEPT" : "RELEASED"),
       address,
     );
+  // This person may not delete there: The Brain decided, and asking again as him
+  // changes nothing. Never a finished deletion.
+  if (codes.length > 0) {
+    const answer = new Failure("forget", codes[0], 0, false, address);
     answer.kept = answer.quiet = answer.oneThing = true;
     return answer;
   }
-  return new Failure("forget", "KEPT", PARKED_FOR_MS, true, address);
+  // Nobody decided that it may stay: he is no member any more, the text was
+  // written anew, or only his own access ended. The owner's name tries next.
+  const next = new Failure("forget", OWNER_NEXT, HOUR_MS, false, address);
+  next.quiet = next.oneThing = true;
+  return next;
 }
 
 /** One address, or everything under a start of addresses. */
@@ -659,14 +730,14 @@ async function erase(
   client: BrainClient,
   mark: Mark,
   what: Gone,
-  why: ForgetWhy,
+  why: Why,
 ): Promise<Failure | null> {
   const address = "sourceRef" in what ? what.sourceRef : what.sourceRefPrefix;
   try {
     const result = await inTime(
       client.forget(
         { organisationId: mark.ref.organisationId },
-        { ...what, ...why },
+        { ...what, ...why.why },
       ),
     );
     return notErased(result, why, mark, address);
@@ -686,15 +757,17 @@ async function remove(
   client: BrainClient,
   mark: Mark,
   what: Gone,
-  { why, rowGone }: Why,
+  why: Why,
   holds: () => Promise<void>,
 ): Promise<Failure | null> {
   await holds();
   const open = await erase(client, mark, what, why);
-  if ((open !== null && !open.kept) || !rowGone || why.reason !== "owner_deleted")
+  // Kept or released is an answer about this person only; anything else failed.
+  const answered = open === null || open.kept || open.code === OWNER_NEXT;
+  if (!answered || !why.rowGone || why.why.reason !== "owner_deleted")
     return open;
   await holds();
-  return erase(client, mark, what, PLAIN);
+  return erase(client, mark, what, { why: PLAIN, rowGone: true });
 }
 
 /**
@@ -884,12 +957,11 @@ async function workOn(
   let kept: Failure | null = null;
   for (const what of gone) {
     const open = await remove(client, mark, what, why, holds);
-    // What has to be tried again goes before what was only answered "kept".
-    if (kept === null || (kept.kept && open !== null && !open.kept))
+    if (open !== null && (kept === null || rankOf(open) > rankOf(kept)))
       kept = open;
   }
   // A kept entry holds every later write of this thing, also the narrowing one.
-  if (kept !== null && !kept.kept) throw kept;
+  if (kept !== null && rankOf(kept) >= rankOf(STUCK)) throw kept;
   if (unread !== null) throw unread;
   if (kept !== null) throw kept;
   if (now === null) return;
@@ -961,6 +1033,8 @@ export interface FollowOutcome {
   parked: number;
   /** Deleted by a person and kept by The Brain: neither done nor open. Left out when 0. */
   kept?: number;
+  /** Of `parked`: the owner's name did not end it, or there is no owner. Left out when 0. */
+  unsettled?: number;
   /** How many tries of this run went wrong. After several in a row it stops: more than 0 = not complete. */
   failed: number;
   /** Marks this run found waiting for the store of their company: more than 0 = not complete. Left out when 0. */
@@ -1129,11 +1203,13 @@ export async function forgetErased(
  */
 export async function brainFollowJob(now: Date): Promise<JobOutcome> {
   const counts = { ...(await followMarks({ now })) };
-  if (counts.parked > 0)
+  // What the owner's name could not end either waits for a person, like a held store.
+  const unsettled = counts.unsettled ?? 0;
+  if (counts.parked > unsettled)
     return { counts, complete: false, reason: "marks_parked" };
   if (counts.failed > 0)
     return { counts, complete: false, reason: "marks_failed" };
-  if ((counts.held ?? 0) > 0)
+  if ((counts.held ?? 0) + unsettled > 0)
     return { counts, complete: false, reason: "marks_waiting" };
   return { counts };
 }

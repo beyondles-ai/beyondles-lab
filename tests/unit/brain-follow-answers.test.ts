@@ -16,7 +16,15 @@ const h = vi.hoisted(() => {
     reads: 0,
     mark: null as null | Record<string, unknown>,
     taken: false,
-    noted: null as null | { never: boolean; delayMs: number; code: unknown; narrow: unknown },
+    /** Whose the thing is now; `null` = nobody's. */
+    owner: "" as string | null,
+    noted: null as null | {
+      never: boolean;
+      stuck: boolean;
+      delayMs: number;
+      code: unknown;
+      narrow: unknown;
+    },
     finished: false,
   };
   const query = async (text: string, params: readonly unknown[] = []): Promise<unknown[]> => {
@@ -29,12 +37,16 @@ const h = vi.hoisted(() => {
       const next = /next_try_at = ([\s\S]*?), parked_reason/.exec(text)![1];
       const intervals = [...next.matchAll(/interval '(-?\d+) milliseconds'/g)];
       const never = next.includes("'9999-01-01'");
+      // Never by itself: the mark is parked and no run takes it up again.
+      const stuck = next.includes("'9998-01-01'");
       state.noted = {
         never,
-        delayMs: never ? Number.POSITIVE_INFINITY : Number(intervals.at(-1)![1]),
+        stuck,
+        delayMs: never || stuck ? Number.POSITIVE_INFINITY : Number(intervals.at(-1)![1]),
         code: params[5],
         narrow: params[6],
       };
+      state.mark!.parked_reason = params[5];
       return [{}];
     }
     if (text.startsWith("DELETE FROM brain_marks")) {
@@ -44,12 +56,16 @@ const h = vi.hoisted(() => {
     if (text.startsWith("SELECT count(*)")) {
       const stays = !state.finished;
       const never = state.noted?.never === true;
-      const parked = !never && state.noted !== null && state.noted.code !== null;
+      const code = state.noted?.code ?? null;
+      const parked = !never && code !== null && code !== "OWNER_NEXT";
       return [
         {
           waiting: Number(stays && !never && !parked),
           parked: Number(stays && parked),
           kept: Number(stays && never),
+          ...(text.includes("AS unsettled")
+            ? { unsettled: Number(stays && state.noted?.stuck === true) }
+            : {}),
         },
       ];
     }
@@ -82,6 +98,7 @@ vi.mock("@/lib/platform-client/core/access-list", async (original) => ({
     if (h.state.row === "gone") return null;
     return {
       thing: {
+        ownerUserId: h.state.owner,
         deletedAt: h.state.row === "trash" ? new Date() : null,
         deletedBy: h.state.row === "trash" ? "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" : null,
       },
@@ -111,6 +128,7 @@ const { resetBrainClientForTests } = await import("@/lib/platform/memory");
 const ORG = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const NOTE = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const PERSON = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const OWNER = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
 const ADDRESS = `note:${NOTE}`;
 
 type Answer = { status: number; body: unknown };
@@ -141,8 +159,12 @@ let answers: (call: Call) => Answer | null = () => null;
 const forgets = () => calls.filter((call) => call.path === "forget").map((call) => call.body);
 const reasons = () => forgets().map((body) => body.reason);
 
-function marked(reason: string, more: { attempts?: number; sourceRefs?: string[] } = {}) {
+function marked(
+  reason: string,
+  more: { attempts?: number; sourceRefs?: string[]; parked?: string } = {},
+) {
   h.state.mark = {
+    parked_reason: more.parked ?? null,
     organisation_id: ORG,
     object_type: "note",
     object_id: NOTE,
@@ -154,7 +176,7 @@ function marked(reason: string, more: { attempts?: number; sourceRefs?: string[]
 }
 
 beforeEach(() => {
-  Object.assign(h.state, { row: "trash", failRead: 0, reads: 0, mark: null, taken: false, noted: null, finished: false });
+  Object.assign(h.state, { row: "trash", failRead: 0, reads: 0, mark: null, taken: false, owner: OWNER, noted: null, finished: false });
   follower.entries = [];
   calls = [];
   answers = () => null;
@@ -262,7 +284,6 @@ describe("kept is an answer to a person who deletes, never a finished deletion",
   it.each([
     ["NOT_ALLOWED_TO_DELETE", notAllowed],
     ["NOT_ALLOWED_TO_DELETE", { deleted: 0, warnings: ["NOT_ALLOWED_TO_DELETE"] }],
-    ["KEPT", { deleted: 0, kept: 1 }],
   ])("the mark stays with %s and is never sent again", async (code, data) => {
     marked("owner_deleted");
     answers = () => said(data);
@@ -332,6 +353,137 @@ describe("kept is an answer to a person who deletes, never a finished deletion",
       ["2", "parked", "KEPT"],
       ["3", "waiting", null],
     ]);
+  });
+});
+
+/**
+ * A mark is done only when The Brain serves the knowledge of an address to
+ * nobody the rules of the Lab exclude. `released` alone and `kept` without a
+ * warning are not that: the owner's name tries next, then somebody has to look.
+ */
+describe("released or kept is not done", () => {
+  const HOUR = 3_600_000;
+  const released = { deleted: 0, kept: 0, released: 1 };
+  const bare = { deleted: 0, kept: 1, released: 0 };
+  const mixed = { deleted: 1, kept: 0, released: 1 };
+  const open = { done: 0, waiting: 1, parked: 0, failed: 0 };
+  const next = { never: false, stuck: false, code: "OWNER_NEXT", delayMs: HOUR };
+  const deciders = () => forgets().map((body) => body.decidedByUserId);
+  /** The mark as the run before left it, in the trash of the Lab. */
+  const ownerTurn = () => marked("owner_deleted", { parked: "OWNER_NEXT" });
+
+  it.each([
+    ["released only", released],
+    ["kept without a warning", bare],
+    ["deleted and released", mixed],
+  ])("%s: the mark stays open for the owner's name", async (_name, data) => {
+    marked("owner_deleted");
+    answers = () => said(data);
+    expect(await clicked()).toEqual(open);
+    expect(h.state.finished).toBe(false);
+    expect(h.state.noted).toMatchObject(next);
+    // Only in the trash: nothing erases it for good by itself.
+    expect(reasons()).toEqual(["owner_deleted"]);
+  });
+
+  it("the next try is made in the owner's name, and ends it when the owner can", async () => {
+    marked("owner_deleted");
+    answers = () => said(released);
+    await clicked();
+    h.state.taken = false;
+    calls = [];
+    answers = () => null;
+    // The night: nobody knows who clicked.
+    expect(await followMarks()).toMatchObject({ done: 1 });
+    expect(reasons()).toEqual(["owner_deleted"]);
+    expect(deciders()).toEqual([OWNER]);
+  });
+
+  it.each([
+    ["RELEASED", released],
+    ["KEPT", bare],
+    ["KEPT", { deleted: 1, kept: 1 }],
+    ["NOT_ALLOWED_TO_DELETE", { deleted: 0, kept: 1, warnings: ["NOT_ALLOWED_TO_DELETE"] }],
+  ])("the owner answered %s: parked, counted and not sent again by itself", async (code, data) => {
+    ownerTurn();
+    answers = () => said(data);
+    expect(await brainFollowJob(new Date())).toEqual({
+      counts: { done: 0, waiting: 0, parked: 1, failed: 0, unsettled: 1 },
+      complete: false,
+      reason: "marks_waiting",
+    });
+    expect(h.state.noted).toMatchObject({ stuck: true, never: false, code });
+    expect(reasons()).toEqual(["owner_deleted"]);
+  });
+
+  it("without an owner nothing more is sent by itself", async () => {
+    h.state.owner = null;
+    ownerTurn();
+    expect(await followMarks()).toMatchObject({ done: 0, parked: 1, unsettled: 1 });
+    expect(h.state.noted).toMatchObject({ stuck: true, code: "NO_OWNER" });
+    expect(calls).toEqual([]);
+  });
+
+  it("an owner's try nobody answered is tried again in the owner's name", async () => {
+    ownerTurn();
+    answers = () => ({ status: 500, body: { success: false, error: { code: "X", message: "X" } } });
+    await followMarks();
+    expect(h.state.noted).toMatchObject({ stuck: false, code: "OWNER_NEXT" });
+  });
+
+  it("an owner's turn with a row nobody could read sends nothing", async () => {
+    h.state.row = "unread";
+    ownerTurn();
+    expect(await followMarks()).toMatchObject({ done: 0, waiting: 1, failed: 1 });
+    expect(calls).toEqual([]);
+    expect(h.state.noted).toMatchObject({ code: "OWNER_NEXT" });
+  });
+
+  it("released with no person's word stays a finding for the night", async () => {
+    marked("source_forbids");
+    answers = () => said(released);
+    expect(await followMarks()).toMatchObject({ done: 0, parked: 1, failed: 1 });
+    expect(h.state.noted).toMatchObject({ code: "KEPT", delayMs: 20 * HOUR });
+  });
+
+  it("erased for good, the second word goes out at once and ends it", async () => {
+    h.state.row = "gone";
+    marked("owner_deleted");
+    answers = (call) => (call.body.reason === "owner_deleted" ? said(released) : null);
+    await clicked();
+    expect(reasons()).toEqual(["owner_deleted", "source_forbids"]);
+    expect(h.state.finished).toBe(true);
+  });
+
+  it.each([0, 1])("an erasure that is not complete (kept %i) is not done", async (kept) => {
+    marked("owner_deleted");
+    answers = () => said({ deleted: 1, kept, warnings: ["ERASURE_INCOMPLETE"] });
+    await clicked();
+    expect(h.state.finished).toBe(false);
+    expect(h.state.noted).toMatchObject({ never: false, stuck: false });
+  });
+
+  it.each([ADDRESS, `${ADDRESS}#old`])(
+    "an address that only waits is not buried under one the owner could not end (%s)",
+    async (keptAt) => {
+      marked("owner_deleted", { parked: "OWNER_NEXT", sourceRefs: [ADDRESS, `${ADDRESS}#old`] });
+      answers = (call) =>
+        said(call.body.sourceRef === keptAt ? bare : { deleted: 0, warnings: ["WAITING_FOR_PLATFORM"] });
+      await followMarks();
+      expect(h.state.noted).toMatchObject({ stuck: false, code: "OWNER_NEXT", delayMs: HOUR });
+    },
+  );
+
+  it("nothing there at all is done", async () => {
+    marked("owner_deleted");
+    answers = () => said({ deleted: 0, kept: 0, released: 0 });
+    expect(await clicked()).toMatchObject({ done: 1 });
+  });
+
+  it("a page shows the open turn as waiting", async () => {
+    const rows = [{ id: "1", code: "OWNER_NEXT", narrow: null, kept: false }];
+    const states = await brainMarkStates({ query: async <R>() => rows as R[] }, ORG, "note", ["1"]);
+    expect(states.get("1")).toMatchObject({ state: "waiting" });
   });
 });
 

@@ -31,7 +31,10 @@ const h = vi.hoisted(() => {
       (sum, one) => sum + Number(one[1]),
       Date.now(),
     );
-  const query = async (text: string): Promise<unknown[]> => {
+  const query = async (
+    text: string,
+    ...params: unknown[]
+  ): Promise<unknown[]> => {
     const mark = state.mark;
     if (text.includes("WITH picked")) {
       const now = fromNow(/next_try_at <= (.*)/.exec(text)![1]);
@@ -42,7 +45,8 @@ const h = vi.hoisted(() => {
     if (text.includes("SET attempts = attempts + 1")) {
       const next = /next_try_at = ([\s\S]*?), parked_reason/.exec(text)![1];
       mark!.attempts += 1;
-      mark!.nextAt = next.includes("'9999-01-01'")
+      mark!.row.parked_reason = params[5];
+      mark!.nextAt = /'999[89]-01-01'/.test(next)
         ? Number.POSITIVE_INFINITY
         : fromNow(next);
       return [{}];
@@ -84,6 +88,7 @@ vi.mock("@/lib/platform-client/core/access-list", async (original) => ({
   >()),
   loadThing: async () => ({
     thing: {
+      ownerUserId: h.state.anna,
       deletedAt: h.state.deleted ? new Date() : null,
       deletedBy: h.state.deleted ? h.state.anna : null,
     },

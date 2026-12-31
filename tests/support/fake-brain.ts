@@ -53,7 +53,14 @@ interface Refusal {
 /** An answer of the table: a refusal, or what a 200 of one door says. */
 type Row =
   | { refusal: Refusal; onToday?: Refusal }
-  | { on: Path; because?: string; warning?: string; status?: string };
+  | {
+      on: Path;
+      because?: string;
+      warning?: string;
+      status?: string;
+      /** A forget that only takes the person off: the others go on reading. */
+      released?: boolean;
+    };
 
 const refusal = (
   status: number,
@@ -79,6 +86,10 @@ const ANSWERS = {
   decider_not_confirmed: { on: "remember", warning: "DECIDER_NOT_CONFIRMED" },
   // 1.5 "Answer": `kept`, so nothing counts as erased (24z.28 h).
   forget_kept: { on: "forget", warning: "" },
+  // 1.5 "Answer": `released`, the person was only one reader of several.
+  forget_released: { on: "forget", released: true },
+  // 1.5 "Warnings": not everything of it is gone yet.
+  erasure_incomplete: { on: "forget", warning: "ERASURE_INCOMPLETE" },
   // 1.5 "Warnings".
   not_allowed_to_delete: { on: "forget", warning: "NOT_ALLOWED_TO_DELETE" },
   forget_waiting: { on: "forget", warning: "WAITING_FOR_PLATFORM" },
@@ -536,6 +547,7 @@ export function fakeBrain(
     };
     const n = found.length;
 
+    if (row?.released) return { deleted: 0, kept: 0, released: Math.max(n, 1) };
     if (row !== null && row.warning !== "finished_after_switch") {
       return {
         deleted: 0,

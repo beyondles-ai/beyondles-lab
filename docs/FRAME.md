@@ -663,12 +663,19 @@ contact lists, drafts or e-mail addresses.
   | `retention` | a deadline of the product ran out; never on a mark, and the new store erases nothing for it |
 
   (`tests/db/brain-mark-reason.db.test.ts`, `tests/unit/forget-reason.test.ts`).
-  **`deleted` alone never means all gone:** ask `isForgotten`. To
-  `owner_deleted`, `kept` and `NOT_ALLOWED_TO_DELETE` are answers, neither done
-  nor a failure: the mark stays, is never sent again, does not turn the night
-  red, and `brainMarkStates` says `kept` with that code, so the page can tell the
-  person. The next change of the thing sets it due again. Once the row is gone
-  for good, the address is ALWAYS asked for again as `source_forbids`, also
+  **`deleted` alone never means all gone.** A mark is done only when The Brain
+  serves the knowledge of the address to nobody the Lab's rules exclude, so
+  `released` alone (this person no longer reads it, others do) is not done. To
+  `owner_deleted`, `NOT_ALLOWED_TO_DELETE` is an answer, neither done nor a
+  failure: the mark stays, is never sent again, does not turn the night red, and
+  `brainMarkStates` says `kept` with that code, so the page can tell the person.
+  A `kept` without a warning, and `released`, stay open (`waiting`): after an
+  hour or later the next try is made in the name of the thing's owner (after a
+  hand-over: the successor), never as `source_forbids`, which would erase what
+  only lies in the trash. If that try does not end it either, or the thing has no
+  owner, the mark is parked and not sent again by itself: it counts as `parked`
+  and `unsettled`, and the night is `marks_waiting`. The next change of the thing
+  sets it due again. Once the row is gone for good, the address is ALWAYS asked for again as `source_forbids`, also
   after a clean first answer (what already lies in the trash of The Brain is not
   reported), and only that answer ends the mark
   (`tests/unit/brain-follow-answers.test.ts`).

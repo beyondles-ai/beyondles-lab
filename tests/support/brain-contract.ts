@@ -132,7 +132,10 @@ const AFTER = {
   reader_not_confirmed: { write: "again" },
   decider_not_confirmed: { write: "done" },
   forget_kept: { forget: "again" },
-  // Both are done for `owner_deleted`, where "kept" is what was asked (see below).
+  // With `owner_deleted`, `forget_kept` and `forget_released` are asked again in
+  // the owner's name; `not_allowed_to_delete` is an answer (see below).
+  forget_released: { forget: "again" },
+  erasure_incomplete: { forget: "again" },
   not_allowed_to_delete: { forget: "again" },
   forget_waiting: { forget: "again" },
   finished_after_switch: { forget: "done" },
@@ -397,10 +400,19 @@ export function defineBrainContract(options: BrainContractOptions): void {
         before: readonly SentToBrain[],
         after: readonly SentToBrain[],
         path: SentToBrain["path"],
+        /** The one word that may differ: the owner asks in place of the decider. */
+        except?: "decidedByUserId",
       ) => {
         const again = perAddress(after, path);
-        for (const [address, body] of perAddress(before, path))
-          expect(again.get(address), address).toEqual(body);
+        for (const [address, body] of perAddress(before, path)) {
+          const sent = again.get(address);
+          if (except === undefined) expect(sent, address).toEqual(body);
+          else
+            expect(sent, address).toEqual({
+              ...body,
+              [except]: expect.any(String),
+            });
+        }
       };
 
       /** The whole run of every case, as the request file holds it. */
@@ -529,10 +541,11 @@ export function defineBrainContract(options: BrainContractOptions): void {
           const erasedAgain = async (
             made: Readonly<Record<string, string>>,
             before: readonly SentToBrain[],
+            except?: "decidedByUserId",
           ) => {
             const after = await drained(later(NEXT_DAY_MS));
             expect(addressProblems(after, "forget", refsOf(made))).toEqual([]);
-            sameAgain(before, after, "forget");
+            sameAgain(before, after, "forget", except);
             gone(made);
           };
           /** Arranged, triggered and worked through. */
@@ -642,10 +655,12 @@ export function defineBrainContract(options: BrainContractOptions): void {
               const { body } = asked(sent, "forget");
               expect(await drained(new Date())).toEqual([]);
               // To the trash of the person who deleted, or only his access ends.
-              const keptAsAsked =
-                (answer === "forget_kept" ||
-                  answer === "not_allowed_to_delete") &&
-                body.reason === "owner_deleted";
+              const decided = body.reason === "owner_deleted";
+              const keptAsAsked = answer === "not_allowed_to_delete" && decided;
+              // Only this person's share of the answer: the owner asks next.
+              const ownerAsks =
+                (answer === "forget_kept" || answer === "forget_released") &&
+                decided;
               if (after.forget === "done" || keptAsAsked) {
                 // Nothing is sent again, so every address has had its call by now.
                 expect(addressProblems(sent, "forget", refsOf(made))).toEqual(
@@ -654,7 +669,11 @@ export function defineBrainContract(options: BrainContractOptions): void {
                 expect(await drained(later(A_WEEK_ON_MS))).toEqual([]);
                 return;
               }
-              await erasedAgain(made, sent);
+              await erasedAgain(
+                made,
+                sent,
+                ownerAsks ? "decidedByUserId" : undefined,
+              );
             },
           );
 

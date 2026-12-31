@@ -122,6 +122,19 @@ export const MARKS_OF_THINGS = `object_type <> '${ERASED}'`;
 export const NEVER_AGAIN = "'9999-01-01'::timestamptz";
 
 /**
+ * The next try of a parked mark nothing can do by itself any more: the owner's
+ * name was tried, or there is no owner. It stays counted as parked.
+ */
+export const NOT_BY_ITSELF = "'9998-01-01'::timestamptz";
+
+/**
+ * In `parked_reason`, although the mark is not parked: a deletion got `released`
+ * or a `kept` without a warning, and the next try is made in the name of the
+ * thing's owner. A new mark clears it.
+ */
+export const OWNER_NEXT = "OWNER_NEXT";
+
+/**
  * Why a deletion happens, as a mark can carry it (contract 24z.23). `retention`
  * cannot stand on a mark: it erases nothing. `owner_deleted` needs the person
  * who decided, who is never kept in a mark, so it is no word a caller chooses:
@@ -373,7 +386,11 @@ export async function brainMarkStates(
     rows.map(({ id, code, narrow, kept }) => [
       id,
       {
-        state: kept ? "kept" : code === null ? "waiting" : "parked",
+        state: kept
+          ? "kept"
+          : code === null || code === OWNER_NEXT
+            ? "waiting"
+            : "parked",
         code,
         narrow,
       },

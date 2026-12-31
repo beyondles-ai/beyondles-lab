@@ -532,6 +532,22 @@ describe("the answers of the table", () => {
     },
   );
 
+  it.each<[ContractAnswer, object]>([
+    ["forget_released", { deleted: 0, kept: 0, released: 1 }],
+    ["forget_kept", { deleted: 0, kept: 1, released: 0 }],
+    [
+      "erasure_incomplete",
+      { deleted: 0, kept: 1, released: 0, warnings: ["ERASURE_INCOMPLETE"] },
+    ],
+  ])("%s answers in the shape of The Brain", async (name, shape) => {
+    const fake = later();
+    await client().remember(JOB, entry());
+    fake.answerNext(name);
+    const answer = await client().forget(JOB, { sourceRef: REF, ...WHY });
+    expect(answer).toEqual(shape);
+    expect(fake.readersOf(REF)).toEqual(["company"]);
+  });
+
   it("finished_after_switch erases and says so", async () => {
     const fake = later();
     await client().remember(JOB, entry());

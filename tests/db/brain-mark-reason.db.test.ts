@@ -463,6 +463,39 @@ describe.skipIf(!url)("what a mark says to The Brain", () => {
       expect(sent("forget")).toEqual([]);
     });
 
+    it.each([
+      ["released", { deleted: 0, kept: 0, released: 1 }, "RELEASED"],
+      ["kept without a warning", { deleted: 0, kept: 1 }, "KEPT"],
+    ])(
+      "%s is not done: the owner's name tries next, then the mark is parked for good",
+      async (_name, data, code) => {
+        const id = await mine();
+        onRequest = on("forget", () => answer(data));
+        await trash(id);
+        expect(await markRow(id)).toMatchObject({
+          parked_reason: "OWNER_NEXT",
+        });
+        requests = [];
+        expect(await run({ now: inHours(2) })).toMatchObject({
+          waiting: 0,
+          parked: 1,
+          unsettled: 1,
+        });
+        expect(sent("forget")).toEqual([
+          expect.objectContaining({
+            reason: "owner_deleted",
+            decidedByUserId: anna,
+          }),
+        ]);
+        expect(await markRow(id)).toMatchObject({ parked_reason: code });
+        requests = [];
+        expect(await run({ now: inHours(24 * 30) })).toMatchObject({
+          parked: 1,
+        });
+        expect(sent("forget")).toEqual([]);
+      },
+    );
+
     it("no click, no person: the lock or trash of a job sends source_forbids", async () => {
       const id = await mine();
       const { memoryHooks } = await import("@/lib/access/hooks");
