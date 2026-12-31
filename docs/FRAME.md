@@ -665,8 +665,10 @@ contact lists, drafts or e-mail addresses.
   (`tests/db/brain-mark-reason.db.test.ts`, `tests/unit/forget-reason.test.ts`).
   **`deleted` alone never means all gone:** ask `isForgotten`. `kept` is a
   normal answer of `owner_deleted` while the row lies in the trash, and it never
-  counts as forgotten. Once the row is gone for good, an entry The Brain kept is
-  asked for again as `source_forbids`, and only that answer ends the mark.
+  counts as forgotten. Once the row is gone for good, the address is ALWAYS
+  asked for again as `source_forbids`, also after a clean first answer (what
+  already lies in the trash of The Brain is not reported), and only that answer
+  ends the mark (`tests/unit/brain-follow-answers.test.ts`).
 - **What an answer ends.** A reader who is not active (`READER_NOT_ACTIVE`) is
   done without him. A reader who is not confirmed (`READER_NOT_CONFIRMED`) leaves
   the mark "narrowed, readers pending": the same call goes out again, and after

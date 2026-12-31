@@ -539,12 +539,14 @@ async function whyForget(mark: Mark, deciders?: Deciders): Promise<Why> {
     };
   // `undefined` = nobody can tell whether the thing is still there.
   let loaded;
+  let unread = false;
   if (Object.hasOwn(accessRegistry.types, mark.ref.type))
     try {
       loaded = await withAccessTx((sql) =>
         loadThing(sql, accessRegistry, mark.ref),
       );
     } catch (error) {
+      unread = true;
       // The deletion goes out all the same, with the word that fits every case.
       console.error(
         `[memory] reason=unread source=${LAB_KEY} organisation=${mark.ref.organisationId} ref=${mark.ref.type}:${mark.ref.id} code=${error instanceof Error ? error.name : "unknown"}`,
@@ -559,7 +561,8 @@ async function whyForget(mark: Mark, deciders?: Deciders): Promise<Why> {
   const by = deciders?.get(keyOf(mark.ref)) ?? loaded?.thing.deletedBy;
   return {
     why: by && UUID.test(by) ? { reason: word, decidedByUserId: by } : PLAIN,
-    rowGone: !loaded,
+    // A row that could not be read may still lie in the trash.
+    rowGone: !loaded && !unread,
   };
 }
 
@@ -603,7 +606,7 @@ async function erase(
   mark: Mark,
   what: Gone,
   why: ForgetWhy,
-): Promise<{ open: Failure | null; kept: boolean }> {
+): Promise<Failure | null> {
   const address = "sourceRef" in what ? what.sourceRef : what.sourceRefPrefix;
   try {
     const result = await inTime(
@@ -612,10 +615,7 @@ async function erase(
         { ...what, ...why },
       ),
     );
-    return {
-      open: notErased(result, why, address),
-      kept: !isForgotten(result),
-    };
+    return notErased(result, why, address);
   } catch (error) {
     throw failureOf("forget", error, mark, address, forgetMayArrive(error));
   }
@@ -623,9 +623,10 @@ async function erase(
 
 /**
  * One deletion, from the renewed lease on. The Brain may keep an entry for a
- * person who deletes (his trash there, or only his access ends). Where the row is
- * gone for good that is no end: nothing here could ever ask for it again, so it
- * is asked at once as what it then is, a source that is not there any more.
+ * person who deletes (his trash there, or only his access ends), and what already
+ * lies in that trash it does not report at all. So where the row is gone for good
+ * the first answer proves nothing: nothing here could ever ask again, so it is
+ * ALWAYS asked at once as what it then is, a source that is not there any more.
  */
 async function remove(
   client: BrainClient,
@@ -635,11 +636,10 @@ async function remove(
   holds: () => Promise<void>,
 ): Promise<Failure | null> {
   await holds();
-  const { open, kept } = await erase(client, mark, what, why);
-  if (open !== null || !rowGone || !kept || why.reason !== "owner_deleted")
-    return open;
+  const open = await erase(client, mark, what, why);
+  if (open !== null || !rowGone || why.reason !== "owner_deleted") return open;
   await holds();
-  return (await erase(client, mark, what, PLAIN)).open;
+  return erase(client, mark, what, PLAIN);
 }
 
 /**

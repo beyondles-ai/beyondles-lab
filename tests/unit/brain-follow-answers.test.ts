@@ -1,0 +1,213 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+/**
+ * What the answers of The Brain mean to the runner behind the marks (Dev #453).
+ * The runner, the client and the token helper are the real ones; the network is
+ * a fake `fetch`, and the database is one mark in memory that understands the
+ * statements of the runner. The same on real rows:
+ * tests/db/brain-mark-reason.db.test.ts.
+ */
+const h = vi.hoisted(() => {
+  const state = {
+    /** `undefined` = the row is gone, "unread" = the database did not answer. */
+    row: "trash" as "trash" | "live" | "gone" | "unread",
+    mark: null as null | Record<string, unknown>,
+    taken: false,
+    noted: null as null | { never: boolean; delayMs: number; code: unknown; narrow: unknown },
+    finished: false,
+  };
+  const query = async (text: string, params: readonly unknown[] = []): Promise<unknown[]> => {
+    if (text.includes("WITH picked")) {
+      if (state.taken || state.mark === null) return [];
+      state.taken = true;
+      return [state.mark];
+    }
+    if (text.includes("SET attempts = attempts + 1")) {
+      const next = /next_try_at = (.*?), parked_reason/s.exec(text)![1];
+      const intervals = [...next.matchAll(/interval '(-?\d+) milliseconds'/g)];
+      const never = next.includes("'infinity'");
+      state.noted = {
+        never,
+        delayMs: never ? Number.POSITIVE_INFINITY : Number(intervals.at(-1)![1]),
+        code: params[5],
+        narrow: params[6],
+      };
+      return [{}];
+    }
+    if (text.startsWith("DELETE FROM brain_marks")) {
+      state.finished = true;
+      return [{}];
+    }
+    if (text.startsWith("SELECT count(*)")) {
+      const stays = !state.finished;
+      const never = state.noted?.never === true;
+      const parked = !never && state.noted !== null && state.noted.code !== null;
+      return [
+        {
+          waiting: Number(stays && !never && !parked),
+          parked: Number(stays && parked),
+          kept: Number(stays && never),
+        },
+      ];
+    }
+    if (text.includes("SET leased_until")) return text.includes("RETURNING 1") ? [{}] : [state.mark];
+    return [];
+  };
+  return { state, query };
+});
+
+vi.mock("server-only", () => ({}));
+vi.mock("@/lib/db", () => ({
+  db: { $queryRawUnsafe: (text: string, ...params: unknown[]) => h.query(text, params) },
+}));
+vi.mock("@/lib/access/executor", () => ({
+  withAccessTx: async (work: (sql: unknown) => Promise<unknown>) => work({ query: h.query }),
+}));
+vi.mock("@/lib/access/jobs-wait", () => ({
+  jobMayRun: async () => true,
+  closedOrganisationIds: async () => [],
+}));
+vi.mock("@/lib/access/brain-target", () => ({
+  brainTargetOf: () => ({ visibility: "private", ownerUserId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" }),
+  brainTargetOfAll: () => null,
+}));
+vi.mock("@/lib/platform-client/core/access-list", async (original) => ({
+  ...(await original<typeof import("@/lib/platform-client/core/access-list")>()),
+  loadThing: async () => {
+    if (h.state.row === "unread") throw new Error("no database");
+    if (h.state.row === "gone") return null;
+    return {
+      thing: {
+        deletedAt: h.state.row === "trash" ? new Date() : null,
+        deletedBy: h.state.row === "trash" ? "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" : null,
+      },
+      parent: null,
+    };
+  },
+}));
+const follower = vi.hoisted(() => ({
+  entries: [] as { sourceRef: string; kind: "fact"; content: string }[],
+}));
+vi.mock("@/lib/access/hooks", async () => {
+  const { brainHooks } = await import("@/lib/access/brain-marks");
+  const brainFollowers = {
+    note: {
+      addressesOf: async (_sql: unknown, { id }: { id: string }) => [`note:${id}`],
+      entriesOf: async () => follower.entries,
+    },
+    note_section: { addressesOf: async () => [] },
+  };
+  return { brainFollowers, memoryHooks: brainHooks(brainFollowers) };
+});
+
+const { followMarks, brainFollowJob } = await import("@/lib/access/brain-follow");
+const { resetBrainClientForTests } = await import("@/lib/platform/memory");
+
+const ORG = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const NOTE = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const PERSON = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const ADDRESS = `note:${NOTE}`;
+
+type Answer = { status: number; body: unknown };
+const said = (data: Record<string, unknown> = {}): Answer => ({
+  status: 200,
+  body: { success: true, data: { deleted: 1, ...data } },
+});
+
+type Call = { path: string; body: Record<string, unknown> };
+let calls: Call[] = [];
+let answers: (call: Call) => Answer | null = () => null;
+const forgets = () => calls.filter((call) => call.path === "forget").map((call) => call.body);
+const reasons = () => forgets().map((body) => body.reason);
+
+function marked(reason: string, more: { attempts?: number; sourceRefs?: string[] } = {}) {
+  h.state.mark = {
+    organisation_id: ORG,
+    object_type: "note",
+    object_id: NOTE,
+    source_refs: more.sourceRefs ?? [ADDRESS],
+    generation: "1",
+    attempts: more.attempts ?? 0,
+    forget_reason: reason,
+  };
+}
+
+beforeEach(() => {
+  Object.assign(h.state, { row: "trash", mark: null, taken: false, noted: null, finished: false });
+  follower.entries = [];
+  calls = [];
+  answers = () => null;
+  resetBrainClientForTests();
+  vi.stubEnv("BRAIN_API_URL", "https://brain-api.test");
+  vi.stubEnv("PLATFORM_API_URL", "https://platform.test");
+  vi.stubEnv("PLATFORM_API_KEY", "lab-service-key");
+  vi.stubEnv("ON_BEHALF_ISSUER", "beyondles-platform:staging");
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).endsWith("/api/on-behalf/token"))
+        return Response.json({
+          success: true,
+          data: { token: "obo", expiresAt: new Date(Date.now() + 300_000).toISOString() },
+        });
+      const call: Call = {
+        path: String(input).split("/").at(-1)!,
+        body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+      };
+      calls.push(call);
+      const answer =
+        answers(call) ??
+        (call.path === "forget" ? said() : said({ status: "created", nodeId: "n-1" }));
+      return Response.json(answer.body, { status: answer.status });
+    }),
+  );
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+/** The run right after a click: it still knows who clicked. */
+const clicked = () => followMarks({ deciders: new Map([[`note\n${NOTE}`, PERSON]]) });
+
+describe("erased for good: The Brain is always told that the source is gone", () => {
+  it.each([
+    ["nothing left to delete", { deleted: 0 }],
+    ["all deleted", { deleted: 1, kept: 0 }],
+  ])("also when the first answer is clean (%s)", async (_name, data) => {
+    h.state.row = "gone";
+    marked("owner_deleted");
+    answers = (call) => (call.body.reason === "owner_deleted" ? said(data) : null);
+    await clicked();
+    expect(reasons()).toEqual(["owner_deleted", "source_forbids"]);
+    expect(forgets()[1]).not.toHaveProperty("decidedByUserId");
+    expect(h.state.finished).toBe(true);
+  });
+
+  it("a thing that lies in the trash is asked for once", async () => {
+    marked("owner_deleted");
+    await clicked();
+    expect(reasons()).toEqual(["owner_deleted"]);
+    expect(h.state.finished).toBe(true);
+  });
+
+  it("a row nobody could read is not taken for gone", async () => {
+    h.state.row = "unread";
+    marked("owner_deleted");
+    answers = () => said({ deleted: 0, kept: 1 });
+    await clicked();
+    expect(reasons()).toEqual(["owner_deleted"]);
+  });
+
+  it("while The Brain could not check, the second word waits for the next run", async () => {
+    h.state.row = "gone";
+    marked("owner_deleted");
+    answers = () => said({ deleted: 0, kept: 1, warnings: ["WAITING_FOR_PLATFORM"] });
+    await clicked();
+    expect(reasons()).toEqual(["owner_deleted"]);
+    expect(h.state.noted).toMatchObject({ code: null, delayMs: 3_600_000 });
+    expect(h.state.finished).toBe(false);
+  });
+});
