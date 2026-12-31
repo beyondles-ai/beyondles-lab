@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 
 import {
   MARKS_OF_THINGS,
+  NEVER_AGAIN,
   followSoon,
   keyOf,
   markForBrain,
@@ -230,15 +231,16 @@ class Marks {
     const lease = failure.mayArrive
       ? ""
       : ", lease_token = NULL, leased_until = NULL";
+    const next = failure.kept ? NEVER_AGAIN : this.in(failure.delayMs);
     const rows = await this.sql.query(
       `UPDATE brain_marks
-          SET attempts = attempts + 1, next_try_at = ${this.in(failure.delayMs)}, parked_reason = $6,
+          SET attempts = attempts + 1, next_try_at = ${next}, parked_reason = $6,
               narrow_state = COALESCE($7, narrow_state)${lease}
         WHERE ${IS_MINE} AND generation = $5::bigint RETURNING 1`,
       [
         ...this.mine(mark),
         mark.generation,
-        failure.parked ? failure.code : null,
+        failure.parked || failure.kept ? failure.code : null,
         failure.narrowState,
       ],
     );
@@ -254,14 +256,19 @@ class Marks {
 
   async left(
     organisationId: string | null,
-  ): Promise<{ waiting: number; parked: number }> {
-    const [row] = await this.sql.query<{ waiting: number; parked: number }>(
+  ): Promise<{ waiting: number; parked: number; kept?: number }> {
+    const [{ kept, ...open }] = await this.sql.query<{
+      waiting: number;
+      parked: number;
+      kept: number;
+    }>(
       `SELECT count(*) FILTER (WHERE parked_reason IS NULL)::int AS waiting,
-              count(*) FILTER (WHERE parked_reason IS NOT NULL)::int AS parked
+              count(*) FILTER (WHERE parked_reason IS NOT NULL AND next_try_at < ${NEVER_AGAIN})::int AS parked,
+              count(*) FILTER (WHERE next_try_at = ${NEVER_AGAIN})::int AS kept
          FROM brain_marks WHERE ($1::text IS NULL OR organisation_id = $1) AND ${MARKS_OF_THINGS}`,
       [organisationId],
     );
-    return row;
+    return kept > 0 ? { ...open, kept } : open;
   }
 }
 
@@ -273,6 +280,8 @@ class Failure extends Error {
   oneThing = false;
   /** Waits for somebody at The Brain: not counted as a try that went wrong. */
   quiet = false;
+  /** An answer, not a failure: the mark stays and is never sent again. */
+  kept = false;
 
   constructor(
     readonly step: "forget" | "write" | "read",
@@ -583,18 +592,27 @@ function notErased(
     waiting.oneThing = true;
     return waiting;
   }
-  // To the trash of the person, or only his access ends: kept is what was asked.
-  const erased =
-    why.reason === "owner_deleted"
-      ? (result.warnings ?? []).every(
-          (warning) =>
-            warning === "NOT_ALLOWED_TO_DELETE" ||
-            warning === "finished_after_switch",
-        )
-      : isForgotten(result);
-  return erased
-    ? null
-    : new Failure("forget", "KEPT", PARKED_FOR_MS, true, address);
+  if (isForgotten(result)) return null;
+  const codes = (result.warnings ?? []).filter(
+    (warning) => warning !== "finished_after_switch",
+  );
+  // A person who may not delete there, or only his access ends: The Brain
+  // decided. Never a finished deletion, and asking again changes nothing.
+  if (
+    why.reason === "owner_deleted" &&
+    codes.every((code) => code === "NOT_ALLOWED_TO_DELETE")
+  ) {
+    const answer = new Failure(
+      "forget",
+      codes[0] ?? "KEPT",
+      0,
+      false,
+      address,
+    );
+    answer.kept = answer.quiet = answer.oneThing = true;
+    return answer;
+  }
+  return new Failure("forget", "KEPT", PARKED_FOR_MS, true, address);
 }
 
 /** One address, or everything under a start of addresses. */
@@ -637,7 +655,8 @@ async function remove(
 ): Promise<Failure | null> {
   await holds();
   const open = await erase(client, mark, what, why);
-  if (open !== null || !rowGone || why.reason !== "owner_deleted") return open;
+  if ((open !== null && !open.kept) || !rowGone || why.reason !== "owner_deleted")
+    return open;
   await holds();
   return erase(client, mark, what, PLAIN);
 }
@@ -826,11 +845,14 @@ async function workOn(
   let kept: Failure | null = null;
   for (const what of gone) {
     const open = await remove(client, mark, what, why, holds);
-    kept ??= open;
+    // What has to be tried again goes before what was only answered "kept".
+    if (kept === null || (kept.kept && open !== null && !open.kept))
+      kept = open;
   }
   // A kept entry holds every later write of this thing, also the narrowing one.
-  if (kept !== null) throw kept;
+  if (kept !== null && !kept.kept) throw kept;
   if (unread !== null) throw unread;
+  if (kept !== null) throw kept;
   if (now === null) return;
 
   const door = writingDoor(config.baseUrl, holds);
@@ -848,10 +870,10 @@ async function workOn(
   }
 }
 
-function report({ ref }: Mark, { step, code, address }: Failure): void {
+function report({ ref }: Mark, { step, code, address, kept }: Failure): void {
   // Ids and codes only, never a title or a text.
   console.error(
-    `[memory] ${step} failed source=${LAB_KEY} organisation=${ref.organisationId} ref=${address ?? `${ref.type}:${ref.id}`} code=${code}`,
+    `[memory] ${step} ${kept ? "kept" : "failed"} source=${LAB_KEY} organisation=${ref.organisationId} ref=${address ?? `${ref.type}:${ref.id}`} code=${code}`,
   );
 }
 
@@ -898,6 +920,8 @@ export interface FollowOutcome {
   waiting: number;
   /** Marks The Brain, or the check here, refused. Somebody has to look. */
   parked: number;
+  /** Deleted by a person and kept by The Brain: neither done nor open. Left out when 0. */
+  kept?: number;
   /** How many tries of this run went wrong. After several in a row it stops: more than 0 = not complete. */
   failed: number;
 }

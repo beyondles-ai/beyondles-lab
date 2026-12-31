@@ -438,7 +438,7 @@ describe.skipIf(!url)("what a mark says to The Brain", () => {
       expect(await markRow(id)).toMatchObject({ parked_reason: "KEPT" });
     });
 
-    it("kept is a normal answer of owner_deleted", async () => {
+    it("kept is an answer to owner_deleted: not done, never asked again", async () => {
       const id = await mine();
       onRequest = on("forget", () =>
         answer({
@@ -448,7 +448,18 @@ describe.skipIf(!url)("what a mark says to The Brain", () => {
         }),
       );
       await trash(id);
-      expect(await markRow(id)).toBeUndefined();
+      expect(await markRow(id)).toMatchObject({
+        parked_reason: "NOT_ALLOWED_TO_DELETE",
+      });
+      const { brainMarkStates } = await import("@/lib/access/brain-marks");
+      const states = await brainMarkStates(sql, org.id, "note", [id]);
+      expect(states.get(id)).toMatchObject({ state: "kept" });
+      requests = [];
+      expect(await run({ now: inHours(48) })).toMatchObject({
+        parked: 0,
+        kept: 1,
+      });
+      expect(sent("forget")).toEqual([]);
     });
 
     it("no click, no person: the lock or trash of a job sends source_forbids", async () => {

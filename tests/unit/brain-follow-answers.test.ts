@@ -25,7 +25,7 @@ const h = vi.hoisted(() => {
     if (text.includes("SET attempts = attempts + 1")) {
       const next = /next_try_at = (.*?), parked_reason/s.exec(text)![1];
       const intervals = [...next.matchAll(/interval '(-?\d+) milliseconds'/g)];
-      const never = next.includes("'infinity'");
+      const never = next.includes("'9999-01-01'");
       state.noted = {
         never,
         delayMs: never ? Number.POSITIVE_INFINITY : Number(intervals.at(-1)![1]),
@@ -101,6 +101,7 @@ vi.mock("@/lib/access/hooks", async () => {
 });
 
 const { followMarks, brainFollowJob } = await import("@/lib/access/brain-follow");
+const { brainMarkStates } = await import("@/lib/access/brain-marks");
 const { resetBrainClientForTests } = await import("@/lib/platform/memory");
 
 const ORG = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -209,5 +210,84 @@ describe("erased for good: The Brain is always told that the source is gone", ()
     expect(reasons()).toEqual(["owner_deleted"]);
     expect(h.state.noted).toMatchObject({ code: null, delayMs: 3_600_000 });
     expect(h.state.finished).toBe(false);
+  });
+});
+
+describe("kept is an answer to a person who deletes, never a finished deletion", () => {
+  const notAllowed = { deleted: 0, kept: 1, warnings: ["NOT_ALLOWED_TO_DELETE"] };
+
+  it.each([
+    ["NOT_ALLOWED_TO_DELETE", notAllowed],
+    ["NOT_ALLOWED_TO_DELETE", { deleted: 0, warnings: ["NOT_ALLOWED_TO_DELETE"] }],
+    ["KEPT", { deleted: 0, kept: 1 }],
+  ])("the mark stays with %s and is never sent again", async (code, data) => {
+    marked("owner_deleted");
+    answers = () => said(data);
+    const outcome = await clicked();
+    expect(h.state.finished).toBe(false);
+    expect(h.state.noted).toMatchObject({ never: true, code });
+    // Neither done nor a try that went wrong, and nobody has to look.
+    expect(outcome).toEqual({ done: 0, waiting: 0, parked: 0, failed: 0, kept: 1 });
+  });
+
+  it("leaves the night complete", async () => {
+    marked("owner_deleted");
+    answers = () => said(notAllowed);
+    await clicked();
+    h.state.taken = true;
+    expect(await brainFollowJob(new Date())).not.toHaveProperty("complete");
+  });
+
+  it("an answer that finished after the switch is still done", async () => {
+    marked("owner_deleted");
+    answers = () => said({ deleted: 1, warnings: ["finished_after_switch"] });
+    expect(await clicked()).toEqual({ done: 1, waiting: 0, parked: 0, failed: 0 });
+  });
+
+  it("erased for good, the second word ends what the person could not", async () => {
+    h.state.row = "gone";
+    marked("owner_deleted");
+    answers = (call) => (call.body.reason === "owner_deleted" ? said(notAllowed) : null);
+    await clicked();
+    expect(reasons()).toEqual(["owner_deleted", "source_forbids"]);
+    expect(h.state.finished).toBe(true);
+  });
+
+  it("kept although no person decided stays a finding for the night", async () => {
+    marked("source_forbids");
+    answers = () => said(notAllowed);
+    expect(await followMarks()).toMatchObject({ parked: 1, failed: 1 });
+    expect(h.state.noted).toMatchObject({ never: false, code: "KEPT" });
+  });
+
+  it("an address that only waits is not buried under one that was kept", async () => {
+    marked("owner_deleted", { sourceRefs: [ADDRESS, `${ADDRESS}#old`] });
+    answers = (call) =>
+      said(
+        call.body.sourceRef === ADDRESS
+          ? notAllowed
+          : { deleted: 0, warnings: ["WAITING_FOR_PLATFORM"] },
+      );
+    await clicked();
+    expect(h.state.noted).toMatchObject({ never: false, code: null, delayMs: 3_600_000 });
+  });
+
+  it("a page can tell the person", async () => {
+    const rows = [
+      { id: "1", code: "NOT_ALLOWED_TO_DELETE", narrow: null, kept: true },
+      { id: "2", code: "KEPT", narrow: null, kept: false },
+      { id: "3", code: null, narrow: null, kept: false },
+    ];
+    const states = await brainMarkStates(
+      { query: async <R>() => rows as R[] },
+      ORG,
+      "note",
+      ["1", "2", "3"],
+    );
+    expect([...states].map(([id, { state, code }]) => [id, state, code])).toEqual([
+      ["1", "kept", "NOT_ALLOWED_TO_DELETE"],
+      ["2", "parked", "KEPT"],
+      ["3", "waiting", null],
+    ]);
   });
 });

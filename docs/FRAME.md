@@ -663,12 +663,15 @@ contact lists, drafts or e-mail addresses.
   | `retention` | a deadline of the product ran out; never on a mark, and the new store erases nothing for it |
 
   (`tests/db/brain-mark-reason.db.test.ts`, `tests/unit/forget-reason.test.ts`).
-  **`deleted` alone never means all gone:** ask `isForgotten`. `kept` is a
-  normal answer of `owner_deleted` while the row lies in the trash, and it never
-  counts as forgotten. Once the row is gone for good, the address is ALWAYS
-  asked for again as `source_forbids`, also after a clean first answer (what
-  already lies in the trash of The Brain is not reported), and only that answer
-  ends the mark (`tests/unit/brain-follow-answers.test.ts`).
+  **`deleted` alone never means all gone:** ask `isForgotten`. To
+  `owner_deleted`, `kept` and `NOT_ALLOWED_TO_DELETE` are answers, neither done
+  nor a failure: the mark stays, is never sent again, does not turn the night
+  red, and `brainMarkStates` says `kept` with that code, so the page can tell the
+  person. The next change of the thing sets it due again. Once the row is gone
+  for good, the address is ALWAYS asked for again as `source_forbids`, also
+  after a clean first answer (what already lies in the trash of The Brain is not
+  reported), and only that answer ends the mark
+  (`tests/unit/brain-follow-answers.test.ts`).
 - **What an answer ends.** A reader who is not active (`READER_NOT_ACTIVE`) is
   done without him. A reader who is not confirmed (`READER_NOT_CONFIRMED`) leaves
   the mark "narrowed, readers pending": the same call goes out again, and after
@@ -687,7 +690,7 @@ contact lists, drafts or e-mail addresses.
   `npm run check:frame` names every type that uses the word in a note line, so a
   review sees who claims it (`neverWroteNotes`, `tests/unit/memory-door.test.ts`).
 - **What a page may show.** `brainMarkStates(sql, organisationId, type, ids)`
-  says `waiting` or `parked` for ids the caller has already loaded for this
+  says `waiting`, `parked` or `kept` for ids the caller has already loaded for this
   person, and no other: it asks no right. A thing that is not in the answer has
   nothing waiting. That never means "it is stored"
   (`tests/db/brain-prefix.db.test.ts`).

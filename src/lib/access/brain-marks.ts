@@ -115,6 +115,13 @@ const ERASED = "erased_organisation";
 export const MARKS_OF_THINGS = `object_type <> '${ERASED}'`;
 
 /**
+ * The next try of a mark The Brain answered with "kept": there is none. The next
+ * change of the thing sets it due again. A date and not `infinity`, which a
+ * client of the database cannot read.
+ */
+export const NEVER_AGAIN = "'9999-01-01'::timestamptz";
+
+/**
  * Why a deletion happens, as a mark can carry it (contract 24z.23). `retention`
  * cannot stand on a mark: it erases nothing. `owner_deleted` needs the person
  * who decided, who is never kept in a mark, so it is no word a caller chooses:
@@ -320,8 +327,14 @@ export async function markThing(
 }
 
 export interface MarkState {
-  state: "waiting" | "parked";
-  /** Why it is parked. */
+  /**
+   * `kept`: a person deleted the thing and The Brain still has it. That is its
+   * answer, nobody asks again, and the page says so to the person. It ends when
+   * the thing is erased for good (or an admin deletes the entry in The Brain,
+   * of which this mark does not hear).
+   */
+  state: "waiting" | "parked" | "kept";
+  /** Why it is parked or kept: `NOT_ALLOWED_TO_DELETE` = say "not deleted". */
   code: string | null;
   /**
    * How far a circle that got smaller is: `taken_away` = show the thing as not
@@ -347,16 +360,23 @@ export async function brainMarkStates(
     id: string;
     code: string | null;
     narrow: MarkState["narrow"];
+    kept: boolean;
   }>(
-    `SELECT object_id AS id, parked_reason AS code, narrow_state AS narrow FROM brain_marks
+    `SELECT object_id AS id, parked_reason AS code, narrow_state AS narrow,
+            next_try_at = ${NEVER_AGAIN} AS kept
+       FROM brain_marks
       WHERE organisation_id = lower($1) AND object_type = $2 AND object_id = ANY($3::text[])
         AND ${MARKS_OF_THINGS}`,
     [organisationId, type, [...ids]],
   );
   return new Map(
-    rows.map(({ id, code, narrow }) => [
+    rows.map(({ id, code, narrow, kept }) => [
       id,
-      { state: code === null ? "waiting" : "parked", code, narrow },
+      {
+        state: kept ? "kept" : code === null ? "waiting" : "parked",
+        code,
+        narrow,
+      },
     ]),
   );
 }
