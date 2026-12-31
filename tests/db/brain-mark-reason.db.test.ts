@@ -98,7 +98,8 @@ describe.skipIf(!url)("what a mark says to The Brain", () => {
     (
       await client.query(
         `SELECT forget_reason, narrow_state, parked_reason, attempts, next_try_at > now() AS later,
-                extract(epoch FROM next_try_at - now())::int AS wait
+                -- float8: a kept mark waits until year 9999, too long for int4
+                round(extract(epoch FROM next_try_at - now()))::float8 AS wait
            FROM brain_marks WHERE organisation_id = $1 AND object_id = $2`,
         [orgId, id],
       )
