@@ -25,6 +25,7 @@ const registerNotificationTypes = vi.fn(async (definition: unknown) => {
   calls.push("types registered");
   return { ok: true };
 });
+const startAccessOutbox = vi.fn(() => true);
 const NOTIFICATION_TYPES = { definitionVersion: 1, groups: [], types: [] };
 
 vi.mock("@/lib/jwt-guard", () => ({ assertProductionEnvSane: () => {} }));
@@ -37,6 +38,7 @@ vi.mock("@/lib/platform/register", () => ({ registerInBackground }));
 vi.mock("@/lib/platform/function-catalogue", () => ({
   startCataloguePublisher: () => {},
 }));
+vi.mock("@/server/access/outbox", () => ({ startAccessOutbox }));
 vi.mock("@/lib/notifications/core", () => ({ registerNotificationTypes }));
 vi.mock("@/lib/notification-types", () => ({ NOTIFICATION_TYPES }));
 
@@ -49,6 +51,7 @@ describe("src/instrumentation.ts start-up order", () => {
     calls.length = 0;
     registerInBackground.mockClear();
     registerNotificationTypes.mockClear();
+    startAccessOutbox.mockClear();
   });
   afterEach(() => {
     if (runtime === undefined) delete process.env.NEXT_RUNTIME;
@@ -97,11 +100,32 @@ describe("src/instrumentation.ts start-up order", () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
+  it("starts the access outbox once, without waiting for the platform", async () => {
+    const { register } = await import("@/instrumentation");
+    await register();
+    expect(startAccessOutbox).toHaveBeenCalledTimes(1);
+    settleRegistration();
+    await flush();
+  });
+
+  it("an access outbox that cannot start never stops the Lab", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    startAccessOutbox.mockImplementationOnce(() => {
+      throw new TypeError("broken setting");
+    });
+    const { register } = await import("@/instrumentation");
+    await expect(register()).resolves.toBeUndefined();
+    expect(error).toHaveBeenCalledWith("access_outbox=failed reason=TypeError");
+    settleRegistration();
+    await flush();
+  });
+
   it("does nothing outside the Node runtime", async () => {
     process.env.NEXT_RUNTIME = "edge";
     const { register } = await import("@/instrumentation");
     await register();
     expect(registerInBackground).not.toHaveBeenCalled();
     expect(registerNotificationTypes).not.toHaveBeenCalled();
+    expect(startAccessOutbox).not.toHaveBeenCalled();
   });
 });

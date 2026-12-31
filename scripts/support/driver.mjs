@@ -169,6 +169,8 @@ export const SHARED_MODULE_DESTS = {
   "advisor-chat": "src/components/advisor-chat",
   "oauth-door": "src/lib/oauth-door",
   "standards-client": "src/lib/standards-client",
+  // The leak suite and the migration kit of the access lists: tests and scripts only, never the bundle.
+  "access-kit": "tests/access-kit",
 };
 
 /**

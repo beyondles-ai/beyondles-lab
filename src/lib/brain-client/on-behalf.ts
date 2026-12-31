@@ -26,7 +26,7 @@
  * Imports `./types` only. No `next`, no `node:crypto`, no environment.
  */
 
-import type { BrainAgent, BrainCallContext, OnBehalfCredentials } from "./types";
+import type { BrainAgent, BrainCallContext, BrainOrigin, OnBehalfCredentials } from "./types";
 
 /** The product key of The Brain in the platform registry (platform-api migration 017). */
 export const BRAIN_AUDIENCE = "brain";
@@ -34,17 +34,16 @@ export const BRAIN_AUDIENCE = "brain";
 export type OnBehalfAgentLevel = "private" | "collection" | "organisation";
 
 /** The request shape of the template's `OnBehalfTokenRequest`. */
-export interface BrainTokenRequest {
+export type BrainTokenRequest = {
   audience: string;
   organisationId: string;
-  userId: string | null;
   agent: {
     id: string;
     level: OnBehalfAgentLevel;
     ownerUserId?: string;
     collectionId?: string;
   } | null;
-}
+} & ({ userId: null; origin?: undefined } | { userId: string; origin: BrainOrigin });
 
 /** What the template's `createOnBehalfClient` returns, as far as this file uses it. */
 export interface OnBehalfTokenSource {
@@ -60,13 +59,14 @@ const LEVEL_TO_TOKEN: Record<BrainAgent["level"], OnBehalfAgentLevel> = {
 
 /**
  * The token request for one call. The ctx reaching this function was checked by the client
- * (uuids, the owner and collection pairing), so it maps without checking again.
+ * (uuids, the owner and collection pairing, the origin of a person), so it maps without checking
+ * again. The Lab's token helper turns an origin that is a key into the request for a key token.
  */
 export function brainTokenRequest(ctx: BrainCallContext): BrainTokenRequest {
   const request: BrainTokenRequest = {
     audience: BRAIN_AUDIENCE,
     organisationId: ctx.organisationId,
-    userId: ctx.userId ? ctx.userId : null,
+    ...(ctx.userId ? { userId: ctx.userId, origin: ctx.origin } : { userId: null }),
     agent: null,
   };
   if (ctx.agent) {

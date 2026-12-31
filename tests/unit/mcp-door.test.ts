@@ -7,15 +7,13 @@ vi.mock("server-only", () => ({}));
 
 const h = vi.hoisted(() => {
   const apiKey = { findUnique: vi.fn(), update: vi.fn() };
-  const note = { create: vi.fn(), findMany: vi.fn(), findFirst: vi.fn() };
   const organisation = { upsert: vi.fn() };
-  return { apiKey, note, organisation, dbMock: { apiKey, note, organisation } };
+  return { apiKey, organisation, dbMock: { apiKey, organisation } };
 });
 vi.mock("@/lib/db", () => ({ db: h.dbMock }));
 
 import { GET as describeRoute } from "@/app/api/mcp/describe/route";
 import { POST as mcpRoute } from "@/app/api/mcp/route";
-import { GET as listNotesRoute, POST as createNoteRoute } from "@/app/api/v1/notes/route";
 import { callLogSub, mcpEnabled, requireApiKey } from "@/lib/api-auth";
 import { ApiError } from "@/lib/api-errors";
 import { hashApiKey } from "@/lib/api-keys";
@@ -27,7 +25,8 @@ import { __resetRateLimitForTests } from "@/lib/rate-limit";
 /**
  * The token path through the Lab's one machine entry `requireApiKey`, the
  * release gate on the key path, and the two door routes (connection layer
- * contract, stage 6, 2.4, 2.6, 2.7).
+ * contract, stage 6, 2.4, 2.6). What an agent reads and creates behind it is
+ * proven on real rows in `tests/db/agents.db.test.ts`.
  */
 
 const ORG = "11111111-1111-4111-8111-111111111111";
@@ -143,8 +142,6 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   h.organisation.upsert.mockResolvedValue({});
   h.apiKey.update.mockResolvedValue({});
-  h.note.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({ id: "n-new", ...data }));
-  h.note.findMany.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -344,6 +341,7 @@ describe("requireApiKey: configuration and the key path", () => {
             id: "k-1",
             name: "nightly",
             organisationId: ORG,
+            scopes: ["read"],
             keyHash: hashApiKey(WORKER_KEY),
             createdByUserId: null,
             kind: "WORKER",
@@ -411,58 +409,6 @@ describe("requireApiKey: configuration and the key path", () => {
   });
 });
 
-describe("the collection agent at /api/v1/notes", () => {
-  const agentToken = () => signToken({ aud: AUD, org: ORG, agt: { id: "a-2", level: "collection", col: COL } });
-
-  it("creates a note without visibility as COLLECTION in agt.col", async () => {
-    const res = await createNoteRoute(req("/api/v1/notes", bearer(agentToken()), { method: "POST", body: { title: "Agent note" } }));
-    expect(res.status).toBe(201);
-    expect(h.note.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: { organisationId: ORG, title: "Agent note", body: "", visibility: "COLLECTION", collectionId: COL, ownerUserId: "" },
-      }),
-    );
-  });
-
-  it("is refused when it names a visibility", async () => {
-    for (const visibility of ["organisation", "private"]) {
-      const res = await createNoteRoute(
-        req("/api/v1/notes", bearer(agentToken()), { method: "POST", body: { title: "x", visibility } }),
-      );
-      expect(res.status, visibility).toBe(403);
-      expect(((await res.json()) as { error: { code: string } }).error.code).toBe("forbidden");
-    }
-    expect(h.note.create).not.toHaveBeenCalled();
-  });
-
-  it("lists organisation rows and its collection's rows only", async () => {
-    await listNotesRoute(req("/api/v1/notes", bearer(agentToken())));
-    const where = h.note.findMany.mock.calls[0][0].where.AND[0];
-    expect(where).toEqual({
-      organisationId: ORG,
-      OR: [{ visibility: "ORGANISATION" }, { visibility: "COLLECTION", collectionId: { in: [COL] } }],
-    });
-  });
-
-  it("an organisation agent lists organisation rows only (no PRIVATE row, no COLLECTION row)", async () => {
-    const token = signToken({ aud: AUD, org: ORG, agt: { id: "a-1", level: "organisation" } });
-    await listNotesRoute(req("/api/v1/notes", bearer(token)));
-    // Test changed because it pinned the old query shape `{ organisationId, visibility }` (#339, policy P4):
-    // the shared `visibilityWhere` writes the same rows as `OR: [{ visibility: "ORGANISATION" }]`.
-    expect(h.note.findMany.mock.calls[0][0].where.AND[0]).toEqual({
-      organisationId: ORG,
-      OR: [{ visibility: "ORGANISATION" }],
-    });
-  });
-
-  it("a person token without visibility still creates a private note", async () => {
-    const token = signToken({ aud: AUD, org: ORG, sub: USER });
-    const res = await createNoteRoute(req("/api/v1/notes", bearer(token), { method: "POST", body: { title: "Mine" } }));
-    expect(res.status).toBe(201);
-    expect(h.note.create.mock.calls[0][0].data).toMatchObject({ visibility: "PRIVATE", ownerUserId: USER });
-  });
-});
-
 describe("POST /api/mcp", () => {
   const rpc = (method: string, params?: unknown) => ({ jsonrpc: "2.0", id: 1, method, ...(params ? { params } : {}) });
 
@@ -477,6 +423,12 @@ describe("POST /api/mcp", () => {
       "examplelab_create_note",
       "examplelab_update_note",
       "examplelab_delete_note",
+      "examplelab_summarise_note",
+      "examplelab_list_note_sections",
+      "examplelab_get_note_section",
+      "examplelab_create_note_section",
+      "examplelab_update_note_section",
+      "examplelab_delete_note_section",
     ]);
     expect(body.result.tools[0]).toMatchObject({
       title: "List notes",
@@ -553,6 +505,12 @@ describe("GET /api/mcp/describe", () => {
       ["examplelab_create_note", "write", false, null, true],
       ["examplelab_update_note", "write", true, null, true],
       ["examplelab_delete_note", "destructive", false, null, true],
+      ["examplelab_summarise_note", "write", false, null, true],
+      ["examplelab_list_note_sections", "read", true, null, true],
+      ["examplelab_get_note_section", "read", true, null, true],
+      ["examplelab_create_note_section", "write", false, null, true],
+      ["examplelab_update_note_section", "write", true, null, true],
+      ["examplelab_delete_note_section", "destructive", false, null, true],
     ]);
     expect(body.tools[2].title).toEqual({ de: "Notiz anlegen", en: "Create a note" });
   });

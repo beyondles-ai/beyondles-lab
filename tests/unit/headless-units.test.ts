@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { chooseContainer } from "@/lib/access-rules";
 import { machineActor, uiActor, type Actor } from "@/lib/actor";
 import { ApiError } from "@/lib/api-errors";
 import type { ApiKeyContext } from "@/lib/api-auth";
@@ -10,6 +9,10 @@ import { auditActorOf } from "@/lib/audit";
 import {
   agentAccessContext,
   apiKeyAccessContext,
+  companyKeyCaller,
+  emptyGrants,
+  hasProductAccess,
+  personCaller,
   workerAccessContext,
 } from "@/lib/platform/access";
 import { ALL_SCOPES } from "@/lib/scopes";
@@ -28,6 +31,17 @@ const person = apiKeyAccessContext({
   createdByUserId: USER,
 });
 const worker = workerAccessContext(ORG);
+// A context from the machine route is never a session (contract 8.2): the key
+// and the person in front of the screen are two callers.
+const caller = await personCaller(person, {
+  mode: "key",
+  keyId: "k-1",
+  scopes: ["read"],
+});
+const screenCaller = await personCaller(
+  { ...person, source: "platform" },
+  { mode: "session" },
+);
 
 function key(over: Partial<ApiKeyContext>): ApiKeyContext {
   return {
@@ -37,6 +51,7 @@ function key(over: Partial<ApiKeyContext>): ApiKeyContext {
     createdByUserId: USER,
     kind: "user",
     access: person,
+    caller,
     via: "api-key",
     onBehalf: null,
     scopes: ["read"],
@@ -45,40 +60,14 @@ function key(over: Partial<ApiKeyContext>): ApiKeyContext {
   };
 }
 
-describe("chooseContainer", () => {
-  it("defaults to private for a person", () => {
-    expect(chooseContainer(person, undefined)).toEqual({
-      visibility: "PRIVATE",
-      collectionId: null,
+describe("agentAccessContext", () => {
+  it("is a context without a person, with one collection, no grants and no right to share", () => {
+    const agent = agentAccessContext(ORG, "c1");
+    expect(agent).toMatchObject({
+      userId: "", source: "agent", collections: [{ id: "c1", name: "c1", isOwner: false }], grantedIds: emptyGrants(),
+      personalAllowed: false, membersMayShareOrg: false, membersMayCreateCollections: false, orgRole: "member", productRole: "user",
     });
-  });
-
-  it("refuses the default when nobody acts", () => {
-    expect(() => chooseContainer(worker, undefined)).toThrow(ServiceError);
-    try {
-      chooseContainer(worker, undefined);
-    } catch (e) {
-      expect((e as ServiceError).code).toBe("container_required");
-    }
-  });
-
-  it("checks an explicit wish against the allowed containers", () => {
-    expect(chooseContainer(worker, "organisation")).toEqual({
-      visibility: "ORGANISATION",
-      collectionId: null,
-    });
-    expect(() => chooseContainer(worker, "private")).toThrow(
-      /may not use the container 'private'/,
-    );
-  });
-
-  it("puts a collection agent's rows into its collection, and refuses any wish", () => {
-    const agent = agentAccessContext(ORG, "col-1");
-    expect(chooseContainer(agent, undefined)).toEqual({
-      visibility: "COLLECTION",
-      collectionId: "col-1",
-    });
-    expect(() => chooseContainer(agent, "organisation")).toThrow(ServiceError);
+    expect(hasProductAccess(agent)).toBe(true);
   });
 });
 
@@ -86,6 +75,7 @@ describe("the actor and its audit form", () => {
   it("screen: the person's token; all scopes", () => {
     const actor = uiActor({
       access: person,
+      caller: screenCaller,
       organisationId: ORG,
       token: "tok",
     });
@@ -97,7 +87,12 @@ describe("the actor and its audit form", () => {
   it("screen without a token (local mode): the person by id", () => {
     expect(
       auditActorOf(
-        uiActor({ access: person, organisationId: ORG, token: null }),
+        uiActor({
+          access: person,
+          caller: screenCaller,
+          organisationId: ORG,
+          token: null,
+        }),
       ),
     ).toEqual({ actorUserId: USER });
   });
@@ -109,10 +104,21 @@ describe("the actor and its audit form", () => {
   });
 
   it("WORKER key: nobody, so System", () => {
+    const own = companyKeyCaller({
+      id: "k-1",
+      organisationId: ORG,
+      scopes: ["read"],
+    });
     const actor = machineActor(
-      key({ kind: "worker", createdByUserId: null, access: worker }),
+      key({
+        kind: "worker",
+        createdByUserId: null,
+        access: worker,
+        caller: own,
+      }),
     );
     expect(actor).toMatchObject({ door: "worker", personUserId: null });
+    expect(actor.caller).toBe(own);
     expect(auditActorOf(actor)).toEqual({ system: true });
   });
 
@@ -174,9 +180,7 @@ describe("the one error mapping", () => {
       }),
     );
     expect(direct).toEqual(viaHttp);
-    expect(direct.content[0].text).toBe(
-      "not_found (HTTP 404): Not found.",
-    );
+    expect(direct.content[0].text).toBe("not_found (HTTP 404): Not found.");
   });
 
   it("invalid input: the tool text carries the field list, the same on both wirings", () => {
@@ -185,7 +189,11 @@ describe("the one error mapping", () => {
       { path: "tags.0", message: "Too long" },
     ];
     const direct = toToolResult(
-      new ServiceError("invalid_request", "Invalid input. See `fields`.", fields),
+      new ServiceError(
+        "invalid_request",
+        "Invalid input. See `fields`.",
+        fields,
+      ),
     );
     const viaHttp = toolErrorFromHttp(
       400,
@@ -203,7 +211,12 @@ describe("the one error mapping", () => {
     );
     expect(
       toToolResult(
-        new ApiError(400, "invalid_request", "Invalid input. See `fields`.", fields),
+        new ApiError(
+          400,
+          "invalid_request",
+          "Invalid input. See `fields`.",
+          fields,
+        ),
       ),
     ).toEqual(direct);
   });

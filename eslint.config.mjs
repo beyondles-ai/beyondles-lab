@@ -24,6 +24,7 @@ const eslintConfig = [
       "src/lib/brain-client/**",
       "src/lib/doors/**",
       "src/lib/notifications/**",
+      "tests/access-kit/**",
     ],
   },
 ];

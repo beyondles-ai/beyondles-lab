@@ -55,7 +55,11 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 
-import { doorsPinFindings } from "./doors-pin.mjs";
+import {
+  doorsPinFindings,
+  loadDoorsPins,
+  sharedCheckProblem,
+} from "./doors-pin.mjs";
 import {
   AI_PROVIDER_ENV,
   AI_PROVIDER_HOST,
@@ -342,8 +346,19 @@ export function productIo(root) {
   };
 }
 
+/**
+ * Below `app` a folder called `test` is an address of the product, such as
+ * `app/api/mailings/[id]/test/route.ts` that sends a test mail: it is read.
+ * Tests that lie beside the code there are known by the names of their files.
+ */
 const isTest = (rel) =>
-  rel.split("/").some((segment) => TEST_SEGMENTS.has(segment)) ||
+  rel
+    .split("/")
+    .some(
+      (segment, at, segments) =>
+        TEST_SEGMENTS.has(segment) &&
+        !(segment === "test" && segments.slice(0, at).includes("app")),
+    ) ||
   /\.(test|spec)\.[cm]?[jt]sx?$/.test(rel) ||
   rel.includes("__smoke__");
 const isDoc = (rel) => rel.split("/").includes("docs") || rel.endsWith(".md");
@@ -825,7 +840,7 @@ export function coreProfileReport(root) {
           `no workflow runs beyondles-ai/beyondles-shared/check@v${declaredVersion}`,
         );
       for (const { rel, ref } of checks)
-        if (ref !== `v${declaredVersion}`)
+        if (sharedCheckProblem(loadDoorsPins(), declaredVersion, ref) !== null)
           out.push(
             `${rel} runs beyondles-shared/check@${ref}, the declared shared version is v${declaredVersion}`,
           );

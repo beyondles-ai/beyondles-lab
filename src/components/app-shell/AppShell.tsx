@@ -8,7 +8,7 @@
  * Rendered by the product's logged-in layout, usually a server component: every prop is plain
  * data (see types.ts). The stylesheet `app-shell.css` must be imported once in that layout.
  */
-import type { JSX } from 'react';
+import type { JSX, ReactNode } from 'react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { AccountChangeGuard } from './AccountChangeGuard';
@@ -22,6 +22,15 @@ import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
 import type { AppShellProps } from './types';
 import { domId, notificationSettingsHref, productTone } from './util';
+
+/**
+ * Only returns the page. It has to stand between the content `div` and the page: when the page
+ * arrives late, React 19 begins the element above it again, and a DOM element then claims its
+ * server HTML twice (error #418, the whole page is built anew). See HOST-CONTRACT.md, section 13.
+ */
+function PageSlot({ children }: { children?: ReactNode }): ReactNode {
+  return children;
+}
 
 export function AppShell({
   locale,
@@ -122,7 +131,9 @@ export function AppShell({
             />
             <main className="by-app-main" id={mainId} tabIndex={-1}>
               <div className="by-app-glow" aria-hidden="true" />
-              <div className="by-app-content">{children}</div>
+              <div className="by-app-content">
+                <PageSlot>{children}</PageSlot>
+              </div>
             </main>
             <Footer locale={locale} legalBaseUrl={legalBaseUrl} />
           </div>

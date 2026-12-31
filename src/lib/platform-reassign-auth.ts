@@ -17,6 +17,9 @@ import { exportKeyEquals } from "@/lib/platform-export-auth";
  * (`503 REASSIGN_NOT_CONFIGURED`), so the platform reports this Lab as failed
  * instead of believing a hand-over that never happened.
  *
+ * The steps of a departure on the access lists (`/api/platform/offboarding/*`)
+ * and the hand-over of a person's own things carry the same key.
+ *
  * Same constant-time comparison (sha256 digests) as the other two keys. Pure
  * function without `server-only`, so it is testable without mocks.
  */

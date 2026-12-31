@@ -87,6 +87,8 @@ services:
       # The memory door (The Brain API of THIS environment, never the
       # dashboard host). Empty = the Lab writes and reads nothing there.
       BRAIN_API_URL: ${BRAIN_API_URL:-}
+      # Beyondles Connections of THIS environment. Empty = nobody can tell.
+      CONNECTIONS_URL: ${CONNECTIONS_URL:-}
       # MCP over HTTP: override of the base URL for the self-call to /api/v1.
       # Empty is the norm (then http://127.0.0.1:${PORT}).
       MCP_SELF_BASE_URL: ${MCP_SELF_BASE_URL:-}
@@ -110,6 +112,8 @@ services:
       PLATFORM_MAIL_ENABLED: ${PLATFORM_MAIL_ENABLED:-}
       OPS_ALERT_EMAIL: ${OPS_ALERT_EMAIL:-}
       OPS_ALERT_ORGANISATION_ID: ${OPS_ALERT_ORGANISATION_ID:-}
+      # Who may act for the whole platform (src/lib/platform/operator.ts). Empty = nobody.
+      PLATFORM_OPERATOR_ORGANISATION_IDS: ${PLATFORM_OPERATOR_ORGANISATION_IDS:-}
       RETENTION_DRY_RUN: ${RETENTION_DRY_RUN:-true}
       RETENTION_MAX_SHARE: ${RETENTION_MAX_SHARE:-}
       RETENTION_NOTES_DAYS: ${RETENTION_NOTES_DAYS:-}
@@ -151,6 +155,8 @@ services:
       CONTRACT_CHECK: ${CONTRACT_CHECK:-}
       # Jobs that write to or forget in The Brain run here too.
       BRAIN_API_URL: ${BRAIN_API_URL:-}
+      # So do jobs that use a connection of a thing.
+      CONNECTIONS_URL: ${CONNECTIONS_URL:-}
       ON_BEHALF_ISSUER: ${ON_BEHALF_ISSUER:-}
       # Scheduled jobs (src/server/jobs): every run reports to the platform's
       # reporting desk with PLATFORM_API_KEY. OPS_ALERT_*: the emergency mail
@@ -164,6 +170,8 @@ services:
       PLATFORM_MAIL_ENABLED: ${PLATFORM_MAIL_ENABLED:-}
       OPS_ALERT_EMAIL: ${OPS_ALERT_EMAIL:-}
       OPS_ALERT_ORGANISATION_ID: ${OPS_ALERT_ORGANISATION_ID:-}
+      # Who may act for the whole platform (src/lib/platform/operator.ts). Empty = nobody.
+      PLATFORM_OPERATOR_ORGANISATION_IDS: ${PLATFORM_OPERATOR_ORGANISATION_IDS:-}
       RETENTION_DRY_RUN: ${RETENTION_DRY_RUN:-true}
       RETENTION_MAX_SHARE: ${RETENTION_MAX_SHARE:-}
       RETENTION_NOTES_DAYS: ${RETENTION_NOTES_DAYS:-}

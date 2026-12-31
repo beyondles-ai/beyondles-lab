@@ -6,7 +6,7 @@ vi.mock("server-only", () => ({}));
 const h = vi.hoisted(() => ({
   verifiers: [] as unknown[],
   released: true,
-  access: { ok: true } as { ok: boolean; reason?: string },
+  access: { ok: true } as { ok: boolean; reason?: string; roles?: object },
   accessCalls: [] as unknown[],
   ensured: [] as string[],
   named: [] as unknown[],
@@ -37,7 +37,7 @@ vi.mock("@/lib/platform/access", async (importOriginal) => {
     getApiKeyAccessContext: vi.fn(async (input: { organisationId: string; createdByUserId: string }) => {
       h.accessCalls.push(input);
       return h.access.ok
-        ? { ok: true, context: { userId: input.createdByUserId, organisationId: input.organisationId } }
+        ? { ok: true, context: { ...original.apiKeyAccessContext(input), userId: input.createdByUserId, ...h.access.roles } }
         : { ok: false, reason: h.access.reason };
     }),
   };
@@ -55,7 +55,7 @@ import {
 } from "@/lib/bearer-door";
 import { BEARER_VERIFIERS } from "@/lib/bearer-verifiers";
 import { readCredential } from "@/lib/credential";
-import { API_KEY_PREFIX } from "@/lib/lab";
+import { API_KEY_PREFIX, LAB_KEY } from "@/lib/lab";
 import { __resetRateLimitForTests } from "@/lib/rate-limit";
 import { FUNCTIONS } from "@/server/functions.manifest";
 
@@ -200,6 +200,23 @@ describe("a verified token is a person in an organisation with scopes, and every
     expect(h.accessCalls).toHaveLength(1);
   });
 
+  it("a program an admin signed in to is a member; the Suite's own token of the admin stays the admin", async () => {
+    h.access = { ok: true, roles: { productRole: "product_admin", orgRole: "admin" } };
+    const admins = [`group:org-admins:${ORG}`, `group:product-admins:${LAB_KEY}:${ORG}`];
+    const as = (bearer: string) => requireApiKey(req("/api/v1/notes", { authorization: `Bearer ${bearer}` }));
+
+    const program = await as(live);
+    expect(program.access).toMatchObject({ userId: USER, productRole: "user", orgRole: "member" });
+    expect(program.caller).toMatchObject({ callerKind: "human", humanPresent: false, personUserId: USER, keyId: null, scopes: ["read"] });
+    expect(program.caller.principals.filter((one) => admins.includes(one))).toEqual([]);
+    expect(program.caller.principals).toContain(`user:${USER}`);
+
+    const suite = await as(suiteToken());
+    expect(suite.access).toMatchObject({ productRole: "product_admin", orgRole: "admin" });
+    expect(suite.caller.humanPresent).toBe(false);
+    expect(suite.caller.principals).toEqual(expect.arrayContaining(admins));
+  });
+
   it("the function's scope check still runs: a read-only oauth token cannot write", async () => {
     const key = await requireApiKey(req("/api/v1/notes", { authorization: `Bearer ${live}` }, "POST"));
     // One read and one write function of THIS Lab's manifest (any Lab's vocabulary).
@@ -239,6 +256,14 @@ describe("a verified token is a person in an organisation with scopes, and every
     await requireApiKey(req(`/api/v1/notes?organisationId=${OTHER_ORG}`, { authorization: `Bearer ${live}` }, "POST"));
     expect(h.ensured).toEqual([ORG]);
   });
+});
+
+it("a token whose organisation stands in capitals is the same organisation (one spelling, Dev #453)", async () => {
+  const loud = "ABCDEFAB-1111-4111-8111-111111111111";
+  const token = suiteToken({ organisationId: loud });
+  const key = await requireApiKey(req("/api/v1/notes", { authorization: `Bearer ${token}` }, "POST"));
+  expect(key.organisationId).toBe(loud.toLowerCase());
+  expect(h.ensured).toEqual([loud.toLowerCase()]);
 });
 
 describe("organisation name from the verified Suite token", () => {

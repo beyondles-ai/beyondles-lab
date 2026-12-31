@@ -14,7 +14,8 @@ export default defineConfig({
     setupFiles: ["tests/support/ci-env.ts"],
     include: ["tests/**/*.{test,spec}.ts", "src/**/*.{test,spec}.ts"],
     // tests/db needs a real database: `npm run test:db` (tests/db/vitest.config.ts).
-    exclude: ["node_modules", ".next", "mcp", "tests/db/**"],
+    // So does tests/leak: `npm run test:leak` (tests/leak/vitest.config.ts).
+    exclude: ["node_modules", ".next", "mcp", "tests/db/**", "tests/leak/**"],
   },
   resolve: {
     alias: {

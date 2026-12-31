@@ -64,6 +64,19 @@ export interface ShellMessages {
   notificationsImportant: string;
   notificationsUnreadItem: string;
   notificationsJustNow: string;
+  modelLabel: string;
+  modelAutomatic: string;
+  modelSmall: string;
+  modelMedium: string;
+  modelLarge: string;
+  modelFast: string;
+  modelThorough: string;
+  modelOption: string;
+  modelOptionUnavailable: string;
+  modelSlower: string;
+  modelUnavailable: string;
+  modelListUnavailable: string;
+  modelReadOnly: string;
 }
 
 const en: ShellMessages = {
@@ -125,6 +138,20 @@ const en: ShellMessages = {
   notificationsImportant: 'Important',
   notificationsUnreadItem: 'Unread',
   notificationsJustNow: 'Just now',
+  modelLabel: 'Model',
+  modelAutomatic: 'Automatic (recommended)',
+  modelSmall: 'Small: quick and light, for simple tasks',
+  modelMedium: 'Medium: balanced, for everyday work',
+  modelLarge: 'Large: the strongest models, for difficult tasks',
+  modelFast: 'Fast: answers as quickly as possible',
+  modelThorough: 'Thorough: takes more time to think',
+  modelOption: '{model} ({provider})',
+  modelOptionUnavailable: '{model} (currently not available)',
+  modelSlower: 'Some models answer more slowly.',
+  modelUnavailable: 'The chosen model is currently not available. Another model answers meanwhile.',
+  modelListUnavailable:
+    'The list of models cannot be reached right now. The saved choice stays as it is. Please try again later.',
+  modelReadOnly: 'Only people with the right to edit can change this.',
 };
 
 const de: ShellMessages = {
@@ -187,6 +214,20 @@ const de: ShellMessages = {
   notificationsImportant: 'Wichtig',
   notificationsUnreadItem: 'Ungelesen',
   notificationsJustNow: 'Gerade eben',
+  modelLabel: 'Modell',
+  modelAutomatic: 'Automatisch (empfohlen)',
+  modelSmall: 'Klein: schnell und leicht, für einfache Aufgaben',
+  modelMedium: 'Mittel: ausgewogen, für die tägliche Arbeit',
+  modelLarge: 'Groß: die stärksten Modelle, für schwierige Aufgaben',
+  modelFast: 'Schnell: antwortet so rasch wie möglich',
+  modelThorough: 'Gründlich: nimmt sich mehr Zeit zum Nachdenken',
+  modelOption: '{model} ({provider})',
+  modelOptionUnavailable: '{model} (derzeit nicht verfügbar)',
+  modelSlower: 'Manche Modelle antworten langsamer.',
+  modelUnavailable: 'Das gewählte Modell steht derzeit nicht zur Verfügung. Bis dahin antwortet ein anderes Modell.',
+  modelListUnavailable:
+    'Die Liste der Modelle ist gerade nicht erreichbar. Die gespeicherte Wahl bleibt bestehen. Bitte später noch einmal versuchen.',
+  modelReadOnly: 'Ändern können das nur Personen mit dem Recht zum Bearbeiten.',
 };
 
 /** Both dictionaries, for tests and for hosts that need a shell word in their own text. */

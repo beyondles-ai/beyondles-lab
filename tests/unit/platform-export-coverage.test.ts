@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { TENANT_TABLES } from "@/server/services/platform-export";
+import { LEFT_OUT_OF_THE_EXPORT, TENANT_TABLES } from "@/server/services/platform-export";
 
 /**
  * The part of the export test that catches the real bug: every tenant table
@@ -26,7 +26,14 @@ function tenantTablesFromSchema(): string[] {
 }
 
 describe("tenant export coverage", () => {
-  it("exports every tenant table of the schema", () => {
-    expect([...TENANT_TABLES].sort()).toEqual(tenantTablesFromSchema());
+  const leftOut = Object.entries(LEFT_OUT_OF_THE_EXPORT);
+
+  it("exports every tenant table of the schema, but for those left out with a reason", () => {
+    expect([...TENANT_TABLES, ...leftOut.map(([table]) => table)].sort()).toEqual(tenantTablesFromSchema());
+  });
+
+  it("leaves out nothing but the marks for The Brain, and says why", () => {
+    expect(leftOut.map(([table]) => table)).toEqual(["brain_marks"]);
+    for (const [table, reason] of leftOut) expect(reason.length, table).toBeGreaterThanOrEqual(60);
   });
 });

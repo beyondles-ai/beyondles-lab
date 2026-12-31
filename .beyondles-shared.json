@@ -1,5 +1,5 @@
 {
-  "version": "1.18.0",
+  "version": "1.19.0",
   "modules": [
     {
       "name": "share-ui",
@@ -32,6 +32,10 @@
         "core",
         "next"
       ]
+    },
+    {
+      "name": "access-kit",
+      "dest": "tests/access-kit"
     }
   ],
   "messages": {

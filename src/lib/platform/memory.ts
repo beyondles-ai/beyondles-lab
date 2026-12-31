@@ -1,5 +1,5 @@
-import { brainOnBehalfCredentials, checkBrainBaseUrl, createBrainClient, isBrainClientError } from "@/lib/brain-client";
-import type { BrainClient, BrainClientErrorCode } from "@/lib/brain-client";
+import { brainOnBehalfCredentials, checkBrainBaseUrl, createBrainClient, isBrainClientError, isForgotten } from "@/lib/brain-client";
+import type { BrainClient, BrainClientErrorCode, ForgetReason, ForgetResult } from "@/lib/brain-client";
 import { LAB_KEY } from "@/lib/lab";
 import { readDoorConfig } from "@/lib/platform/door";
 import { createOnBehalfClient } from "@/lib/platform/on-behalf";
@@ -68,11 +68,16 @@ export const MEMORY_SOURCE = LAB_KEY;
  * A Lab with more objects adds one helper and one prefix per object type.
  */
 export function noteSourceRef(noteId: string): string {
-  return `note:${noteId}`;
+  return sourceRefOf("note", noteId);
+}
+
+/** The same for a thing of any type of the access registry: `<type>:<id>`. */
+export function sourceRefOf(type: string, id: string): string {
+  return `${type}:${id}`;
 }
 
 /** Every prefix this Lab writes under: the tenant deletion forgets each one. */
-export const MEMORY_REF_PREFIXES: readonly string[] = ["note:"];
+export const MEMORY_REF_PREFIXES: readonly string[] = ["note:", "note_section:"];
 
 export type LabEnvironment = "staging" | "production" | "unknown";
 
@@ -202,8 +207,22 @@ export function resetBrainClientForTests(): void {
   cached = null;
 }
 
-/** Why a forget did not happen: the shared client's code, or `UNKNOWN` for anything else. */
-export type ForgetFailureCode = BrainClientErrorCode | "UNKNOWN";
+/**
+ * Why something is taken out of The Brain (contract 1.5; the words are those of
+ * the shared client, `@/lib/brain-client`). On the new store the word decides
+ * what happens, so every call names one. `owner_deleted` also names the person
+ * who decided, from the Lab's own row or caller, never from a request body.
+ */
+export type ForgetWhy =
+  | { reason: Exclude<ForgetReason, "owner_deleted"> }
+  | { reason: "owner_deleted"; decidedByUserId: string };
+
+/**
+ * Why a forget did not happen: the shared client's code, `UNKNOWN` for anything
+ * else, or what an answer of The Brain says it has not erased: `KEPT` (entries
+ * are still there) and `WAITING_FOR_PLATFORM` (it could not check yet).
+ */
+export type ForgetFailureCode = BrainClientErrorCode | "UNKNOWN" | "KEPT" | "WAITING_FOR_PLATFORM";
 
 export type ForgetOutcome =
   | { status: "forgotten"; deleted: number }
@@ -220,10 +239,24 @@ export type ForgetOutcome =
 
 const REFUSALS: readonly BrainClientErrorCode[] = ["FORBIDDEN", "level_violation"];
 
+/** `deleted` alone never means "all gone": kept entries and warnings say otherwise. */
+function outcomeOf(result: ForgetResult): ForgetOutcome {
+  if (isForgotten(result)) return { status: "forgotten", deleted: result.deleted };
+  const waiting = result.warnings?.includes("WAITING_FOR_PLATFORM");
+  return {
+    status: "failed",
+    code: waiting ? "WAITING_FOR_PLATFORM" : "KEPT",
+    detail: waiting
+      ? "The Brain could not check with the platform yet."
+      : "The Brain kept entries, so not everything is erased.",
+  };
+}
+
 /**
  * Removes the entries this Lab wrote for one object (or one prefix) from
  * every brain of the organisation, copies included. NEVER THROWS: the caller
- * decides what the outcome means (an evidence line, a log line).
+ * decides what the outcome means (an evidence line, a log line). Only an answer
+ * that leaves nothing behind is "forgotten".
  *
  * Called as a Lab job (no person): the Lab already decided that the object
  * goes, and The Brain limits a Lab to its own `source`.
@@ -231,6 +264,7 @@ const REFUSALS: readonly BrainClientErrorCode[] = ["FORBIDDEN", "level_violation
 export async function forgetMemory(
   organisationId: string,
   target: { sourceRef: string } | { sourceRefPrefix: string },
+  why: ForgetWhy,
   env: Env = currentEnv(),
 ): Promise<ForgetOutcome> {
   const config = brainConfigState(env);
@@ -246,13 +280,19 @@ export async function forgetMemory(
     // and a throw there must not undo the caller's deletion either.
     const client = brain(env);
     if (!client) return { status: "not_configured", detail: "The Brain is not configured here." };
-    const { deleted } = await client.forget({ organisationId: organisationId.toLowerCase() }, target);
-    return { status: "forgotten", deleted };
+    // Named one by one: whatever else a caller put into `why` is not sent.
+    const reason =
+      why?.reason === "owner_deleted"
+        ? { reason: why.reason, decidedByUserId: why.decidedByUserId }
+        : { reason: why?.reason };
+    return outcomeOf(await client.forget({ organisationId: organisationId.toLowerCase() }, { ...target, ...reason }));
   } catch (error) {
     if (!isBrainClientError(error)) {
       return { status: "failed", code: "UNKNOWN", detail: "The Brain call failed unexpectedly." };
     }
-    if (REFUSALS.includes(error.code)) return { status: "refused", code: error.code, detail: error.message };
+    // A suspended organisation can be opened again, so its data is not "refused for good" (24z.23 c).
+    if (REFUSALS.includes(error.code) && error.serverCode !== "ORGANISATION_SUSPENDED")
+      return { status: "refused", code: error.code, detail: error.message };
     return { status: "failed", code: error.code, detail: error.message };
   }
 }
@@ -278,7 +318,7 @@ const FORGET_CONCURRENCY = 8;
  * caller's retry covers them. Without this, 10 000 expired notes against a
  * Brain that hangs would hold the worker for hours (10 s per call).
  */
-const EDGE_FAILURES: readonly ForgetFailureCode[] = [
+export const EDGE_FAILURES: readonly ForgetFailureCode[] = [
   "UNREACHABLE",
   "RATE_LIMITED",
   "UNAUTHORIZED",
@@ -292,6 +332,7 @@ const EDGE_FAILURES: readonly ForgetFailureCode[] = [
 export async function forgetMemoryMany(
   organisationId: string,
   sourceRefs: readonly string[],
+  why: ForgetWhy,
   env: Env = currentEnv(),
 ): Promise<ForgetManyOutcome> {
   const outcome: ForgetManyOutcome = { deleted: 0, failed: [], refused: [], notConfigured: null };
@@ -305,7 +346,7 @@ export async function forgetMemoryMany(
         outcome.failed.push({ sourceRef, code: edgeDown });
         continue;
       }
-      const one = await forgetMemory(organisationId, { sourceRef }, env);
+      const one = await forgetMemory(organisationId, { sourceRef }, why, env);
       if (one.status === "forgotten") outcome.deleted += one.deleted;
       else if (one.status === "not_configured") outcome.notConfigured = one.detail;
       else if (one.status === "refused") outcome.refused.push({ sourceRef, code: one.code });
@@ -323,15 +364,22 @@ export async function forgetMemoryMany(
 const MAX_FAILURE_LINES = 20;
 
 /**
- * For deletions a person or a worker makes in the Lab itself: forget, and
- * write one log line per failure (ids and codes only, never content; at most
+ * For something that is no type of the access registry and is deleted in the
+ * Lab itself. What has a list never calls this: its follower sets a mark in the
+ * transaction of the change, and that is tried again until The Brain answers
+ * (src/lib/access/brain-marks.ts, docs/FRAME.md section 4a).
+ *
+ * Forget, and write one log line per failure (ids and codes only, never content; at most
  * 20 lines, then one line with the count). It waits for The Brain at most
  * the client's time limit (10 s), once per wave of calls. The
- * Lab's deletion stands either way. A Lab that WRITES to The Brain routes
- * these failures into its outbox for a retry (docs/FRAME.md, section 4a).
+ * Lab's deletion stands either way, and nothing here is tried again.
  */
-export async function forgetDeletedObjects(organisationId: string, sourceRefs: readonly string[]): Promise<ForgetManyOutcome> {
-  const outcome = await forgetMemoryMany(organisationId, sourceRefs);
+export async function forgetDeletedObjects(
+  organisationId: string,
+  sourceRefs: readonly string[],
+  why: ForgetWhy,
+): Promise<ForgetManyOutcome> {
+  const outcome = await forgetMemoryMany(organisationId, sourceRefs, why);
   const failures = [...outcome.failed, ...outcome.refused];
   for (const failure of failures.slice(0, MAX_FAILURE_LINES)) {
     console.error(

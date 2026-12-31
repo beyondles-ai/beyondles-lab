@@ -17,7 +17,22 @@
  *     deletion, the person deletion, and every service file of a writing
  *     function that deletes rows. The person deletion alone may instead
  *     export `PERSON_DELETION_FORGETS_NOTHING` with a written reason (at
- *     least 60 characters) when no Brain entry holds a person.
+ *     least 60 characters) when no Brain entry holds a person. A thing with an
+ *     access list leaves through the shared package (trash, lock, purge) and
+ *     changes its circle there, so its registry carries hooks that forget. A
+ *     Lab without things (`types: {}`) has none to hook: it exports the reason
+ *     as `NO_TABLES` (at least 60 characters) next to the empty registry. The
+ *     delete paths forget there too.
+ *  5. In a Lab with followers (`brainHooks(` in src/lib/access/hooks.ts) nothing
+ *     but the runner writes into The Brain (`remember`, the outbox, `share`, also
+ *     taken off the client first): it looks at the list first. A file
+ *     with a delivery of its own exports `WRITES_TO_THE_BRAIN_ITSELF` with a
+ *     written reason (at least 60 characters).
+ *  6. Every forget names its reason (contract 1.5): `forgetMemory`,
+ *     `forgetMemoryMany`, `forgetDeletedObjects` and the client's `forget`. The
+ *     words are those of the copy of the Brain client, read from it. This is the
+ *     early sign only: a reason held in a variable is not visible here, the
+ *     type check sees it and the client refuses a missing one at run time.
  *
  * `FUNCTIONS` may be built from spreads (`...CORE_FUNCTIONS`) of constant
  * objects in other files; each is read, and one that cannot be read fails.
@@ -29,12 +44,19 @@
 
 import { resolveImport } from "./design-rules.mjs";
 
-export const MEMORY_KINDS = ["fact", "decision", "event", "task", "text"];
+export const MEMORY_KINDS = ["fact", "decision", "event", "task", "text", "question"];
+/** Kinds the client knows but no company takes yet: the old store of The Brain answers them with a 400. */
+const NOT_TAKEN_YET = {
+  question:
+    "a company on the old store refuses it, and no Lab sends it until The Brain names the commit that takes it (write an open question as a fact)",
+};
 
 const MANIFEST = "src/server/functions.manifest.ts";
 const WRAPPER = "src/lib/platform/memory.ts";
 const CLIENT_DEST = "src/lib/brain-client";
 const PERSON_DELETE_PATH = "src/server/services/platform-delete-member.ts";
+const REGISTRY = "src/lib/access/registry.ts";
+const HOOKS = "src/lib/access/hooks.ts";
 const DELETE_PATHS = ["src/server/services/platform-delete.ts", PERSON_DELETE_PATH];
 
 /**
@@ -49,6 +71,34 @@ export function personDeletionForgetsNothing(source) {
 }
 /** The wrapper's forget functions (src/lib/platform/memory.ts). */
 const FORGET_CALL = /\b(forgetMemory|forgetMemoryMany|forgetDeletedObjects)\s*\(/;
+/** In the hooks of the registry only: the marks of src/lib/access/brain-marks.ts, which forget first. */
+const FOLLOWER_HOOKS = /\bbrainHooks\s*\(/;
+/** In a service: the mark for the runner, set in the transaction that deletes. */
+const MARK_CALL = /\bmarkForBrain\s*\(/;
+/** The one frame file that writes. */
+const RUNNER = "src/lib/access/brain-follow.ts";
+/** On a client, or into the outbox of the shared client. A function of the Lab's own that is called `remember` is neither. */
+const DIRECT_WRITE = /\.\s*remember\s*\(|(?:^|[^\w$])enqueueRemember\s*\(/;
+
+/**
+ * A file that has The Brain in its hands: there `share` (which gives an entry to another brain) and a
+ * function taken off the client write as well. Elsewhere both are ordinary words.
+ */
+const HAS_THE_BRAIN = /\bfrom\s*["'][^"']*\/(?:brain-client|platform\/memory)["']|\bimport\s*\(\s*["'][^"']*\/(?:brain-client|platform\/memory)["']/;
+const TAKEN_OR_SHARED = [
+  /(?<!\bnavigator\s*\??)\.\s*share\b/,
+  /\.\s*remember\b/,
+  /\[\s*["'`](?:remember|share)["'`]\s*\]/,
+  /\{[^{}]*\b(?:remember|share)\b[^{}]*\}\s*=(?![=>])/,
+];
+const writesDirectly = (text) => DIRECT_WRITE.test(text) || (HAS_THE_BRAIN.test(text) && TAKEN_OR_SHARED.some((way) => way.test(text)));
+
+/** The one allowance of rule 5: `export const WRITES_TO_THE_BRAIN_ITSELF = "<reason>"`. */
+function writesItself(source) {
+  const m = /^\s*export\s+const\s+WRITES_TO_THE_BRAIN_ITSELF\b[^=]*=\s*(["'`])([\s\S]*?)\1/m.exec(code(source));
+  return Boolean(m && m[2].trim().length >= 60);
+}
+
 /**
  * A statement that removes rows: any `.deleteMany(`, a `.delete(` with an
  * object argument (`{ where }`), a `.delete(` on a model of the database
@@ -260,6 +310,68 @@ export function constObject(source, name) {
   return at ? balancedObject(text, at.index + at[0].length) : null;
 }
 
+/** `src` with the text of every string blanked to spaces, the quotes kept. For code whose comments are blank. */
+function blankStrings(src) {
+  let out = "";
+  for (let i = 0; i < src.length; ) {
+    const c = src[i];
+    if (c !== '"' && c !== "'" && c !== "`") {
+      out += c;
+      i += 1;
+      continue;
+    }
+    const end = skipString(src, i);
+    out += c + src.slice(i + 1, end - 1).replace(/[^\n]/g, " ") + src.slice(Math.max(end - 1, i + 1), end);
+    i = end;
+  }
+  return out;
+}
+
+/** The members of an object literal, split at the commas of its top level. Comments and strings are blank already. */
+function objectMembers(body) {
+  const members = [];
+  let depth = 0;
+  let from = 1;
+  for (let i = 1; i < body.length - 1; i += 1) {
+    if ("{[(".includes(body[i])) depth += 1;
+    else if ("}])".includes(body[i])) depth -= 1;
+    else if (body[i] === "," && depth === 0) {
+      members.push(body.slice(from, i).trim());
+      from = i + 1;
+    }
+  }
+  return [...members, body.slice(from, -1).trim()].filter(Boolean);
+}
+
+/** The one form this rule reads. Whatever is built in another way is judged like a registry with things. */
+const EXPORTED_REGISTRY = /(?:^|[;}\n])\s*export\s+const\s+accessRegistry\b[^=;]*=\s*defineAccessRegistry\s*\(\s*(?=\{)/;
+const END_OF_STATEMENT = /^\s*,?\s*\)\s*(?:;|$|(?=(?:export|import|const|let|type|interface|function|async|class|enum|declare)\b))/;
+
+/**
+ * A Lab without things (contract 24z.14 a): the registry THIS FILE EXPORTS says
+ * `types: {}`, and the file exports the written reason `NO_TABLES`. The export is
+ * the direct call of `defineAccessRegistry` and the only one in the file, and
+ * every member of the object has a plain name, so nothing can lay types over the
+ * empty ones. `tests/unit/access-wiring.test.ts` asks the loaded registry too.
+ */
+function hasNoThings(source) {
+  const text = blankComments(source);
+  const words = blankStrings(text);
+  const reason = /^[ \t]*export\s+const\s+NO_TABLES\b[^=]*=\s*(["'`])([\s\S]*?)\1/m.exec(text);
+  if (!reason || reason[2].trim().length < 60) return false;
+  // Not a line inside a string.
+  if (!/^[ \t]*export\b/.test(words.slice(reason.index))) return false;
+  const used = words.replace(/\bimport\b[^;"'`]*\bfrom\b/g, "").match(/\bdefineAccessRegistry\b/g) ?? [];
+  const at = EXPORTED_REGISTRY.exec(words);
+  const start = at ? at.index + at[0].length : 0;
+  const registry = at && balancedObject(words, start);
+  if (used.length !== 1 || !registry || !END_OF_STATEMENT.test(words.slice(start + registry.length))) return false;
+  const members = objectMembers(registry).map((member) => /^([A-Za-z_$][\w$]*)\s*(?::([\s\S]*))?$/.exec(member));
+  if (members.includes(null)) return false;
+  const types = members.filter((member) => member[1] === "types");
+  return types.length === 1 && /^\s*\{\s*\}\s*$/.test(types[0][2] ?? "");
+}
+
 /** `{ spec, imported }` of the value import that brings `name` into `source`, or null. */
 function importOf(source, name) {
   for (const m of source.matchAll(/\bimport\s+(?!type\s)\{([^}]*)\}\s*from\s*["']([^"']+)["']/g))
@@ -367,6 +479,8 @@ export function readMemoryDoor(value, manifest, resolve = (name) => constantObje
   const kinds = stringList(writes[1]);
   const unknown = kinds.filter((k) => !MEMORY_KINDS.includes(k));
   if (unknown.length > 0) return { kind: "invalid", writes: kinds, problem: `writes unknown kinds ${unknown.join(", ")} (allowed: ${MEMORY_KINDS.join(", ")})` };
+  const refused = kinds.find((k) => Object.hasOwn(NOT_TAKEN_YET, k));
+  if (refused) return { kind: "invalid", writes: kinds, problem: `writes ${refused}: ${NOT_TAKEN_YET[refused]}` };
   return { kind: "door", writes: kinds };
 }
 
@@ -376,8 +490,118 @@ function code(text) {
 }
 
 /**
+ * The top-level items of the bracket that opens at `open`. `words` is the code
+ * with comments and the inside of strings blank (it gives the structure),
+ * `text` the same code with its strings (it gives the content); both have the
+ * same length. Null when the bracket never closes.
+ */
+function itemsAt(words, text, open) {
+  const items = [];
+  let depth = 0;
+  let from = open + 1;
+  for (let i = open; i < words.length; i += 1) {
+    const c = words[i];
+    if (c === "(" || c === "[" || c === "{") depth += 1;
+    else if (c === ")" || c === "]" || c === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        items.push(text.slice(from, i).trim());
+        return { items: items.filter(Boolean), end: i + 1 };
+      }
+    } else if (c === "," && depth === 1) {
+      items.push(text.slice(from, i).trim());
+      from = i + 1;
+    }
+  }
+  return null;
+}
+
+/** Where the words of the reasons stand, in the copy of the Brain client. */
+const REASONS_FILE = `${CLIENT_DEST}/forget-reasons.ts`;
+
+/** The words of the copy, or null when they cannot be read (rule 1 and the type check speak then). */
+function forgetReasons(io) {
+  if (!io.exists(REASONS_FILE)) return null;
+  const list = /export\s+const\s+FORGET_REASONS\b[^=]*=\s*\[([^\]]*)\]/.exec(blankComments(io.read(REASONS_FILE)));
+  return list ? stringList(list[1]) : null;
+}
+
+/**
+ * What is wrong with the object literal that should name the reason, or null.
+ * A value that is no literal is not judged: only the type check can read it.
+ */
+function reasonProblem(literal, words) {
+  if (!literal.startsWith("{") || !literal.endsWith("}")) return /^(?:undefined|null)$/.test(literal) ? "" : null;
+  const members = itemsAt(blankStrings(literal), literal, 0)?.items ?? [];
+  const named = members.find((member) => /^(?:reason\b|["']reason["'])/.test(member));
+  if (!named) return members.some((member) => member.startsWith("...")) ? null : "";
+  const word = /^[^:]*:\s*(["'`])([^"'`$]*)\1$/.exec(named)?.[2];
+  return word !== undefined && words && !words.includes(word) ? word : null;
+}
+
+/** `forgetMemory(…)` and its two neighbours take the reason as their third argument. */
+const WRAPPER_FORGET = /(?<![\w$])(forgetMemory|forgetMemoryMany|forgetDeletedObjects)\s*(?:\?\.\s*)?\(/g;
+/** `client.forget(who, what)`: the reason stands in the second argument. */
+const CLIENT_FORGET = /\.\s*(forget)\s*(?:\?\.\s*)?\(/g;
+
+/** Rule 6 for one file: one message per forget that names no reason, or a word the copy does not know. */
+function reasonlessForgets(rel, source, words) {
+  if (!source.includes("forget")) return [];
+  const text = blankComments(source);
+  const structure = blankStrings(text);
+  const found = [];
+  const look = (pattern, needed, at) => {
+    for (const call of structure.matchAll(pattern)) {
+      if (/\bfunction\s*\*?\s*$/.test(structure.slice(0, call.index))) continue;
+      const list = itemsAt(structure, text, call.index + call[0].length - 1);
+      // Followed by a block: a definition, not a call.
+      if (!list || /^\s*\{/.test(structure.slice(list.end))) continue;
+      if (list.items.some((item) => item.startsWith("..."))) continue;
+      // Fewer than two arguments is another `forget`, not the client's.
+      if (needed === 2 && list.items.length < 2) continue;
+      const problem = list.items.length < needed ? "" : reasonProblem(list.items[at], words);
+      if (problem === null) continue;
+      const line = text.slice(0, call.index).split("\n").length;
+      const known = words ? ` (one of ${words.join(", ")})` : "";
+      found.push(
+        problem === ""
+          ? `${rel}:${line} calls ${call[1]} without a reason: every deletion in The Brain names why${known}`
+          : `${rel}:${line} calls ${call[1]} with the reason "${problem}", which the Brain client does not know${known}`,
+      );
+    }
+  };
+  look(WRAPPER_FORGET, 3, 2);
+  if (HAS_THE_BRAIN.test(text)) look(CLIENT_FORGET, 2, 1);
+  return found;
+}
+
+/**
+ * One line for every follower that says `neverWrote` (contract 24z.24 c). It is
+ * no finding: the word is allowed, and this is how a review sees who claims it.
+ */
+export function neverWroteNotes(io) {
+  if (!io.exists(HOOKS)) return [];
+  const source = io.read(HOOKS);
+  const followers = constObject(source, "brainFollowers");
+  const named = (followers ? objectEntries(followers) : [])
+    .filter((entry) => entry.props.has("neverWrote"))
+    .map(({ name, props }) => {
+      const reason = props.get("neverWrote").replace(/\s+/g, " ").replace(/^["'`]|["'`],?$/g, "");
+      return `note: ${HOOKS}: the type "${name}" says it never wrote into The Brain (neverWrote: ${reason}). A deletion without The Brain counts it as forgotten: check it in the review.`;
+    });
+  // A claim that stands elsewhere (a follower in a constant) is still said, without its type.
+  const said = (blankStrings(blankComments(source)).match(/\bneverWrote\s*:/g) ?? []).length;
+  if (said > named.length)
+    named.push(
+      `note: ${HOOKS}: ${said - named.length} more use(s) of neverWrote, for a type this check cannot name. Check them in the review.`,
+    );
+  return named;
+}
+
+/**
  * The findings of the memory door rule. `io` = `{ read(rel), exists(rel) }`
- * with paths relative to the repo root.
+ * with paths relative to the repo root, and `files()`, the code files of the
+ * Lab's `src` for rules 5 and 6.
  */
 export function memoryDoorFindings(io) {
   const findings = [];
@@ -439,9 +663,34 @@ export function memoryDoorFindings(io) {
     for (const rel of writingServices) {
       if (!io.exists(rel)) continue;
       const text = code(io.read(rel));
-      if (DELETE_STATEMENT.test(text) && !FORGET_CALL.test(text))
+      if (DELETE_STATEMENT.test(text) && !FORGET_CALL.test(text) && !MARK_CALL.test(text))
         fail(`${rel} writes to The Brain and deletes rows, but never forgets (call forgetDeletedObjects after the delete)`);
     }
+    if (io.exists(REGISTRY) && !hasNoThings(io.read(REGISTRY))) {
+      const registry = code(io.read(REGISTRY));
+      const hooks = io.exists(HOOKS) ? code(io.read(HOOKS)) : "";
+      if (!/\bhooks\b\s*[:,}]/.test(registry) || !(FORGET_CALL.test(`${registry}\n${hooks}`) || FOLLOWER_HOOKS.test(hooks)))
+        fail(`${REGISTRY}: the Lab writes to The Brain, but no type has hooks that forget when a thing is trashed, purged or shared with fewer people (see ${HOOKS})`);
+    }
+  }
+
+  // 5. One way into The Brain, and it looks at the list first.
+  if (io.exists(HOOKS) && FOLLOWER_HOOKS.test(code(io.read(HOOKS)))) {
+    for (const rel of io.files?.() ?? []) {
+      if (rel === RUNNER || rel.startsWith(`${CLIENT_DEST}/`)) continue;
+      const source = io.read(rel);
+      if (writesDirectly(code(source)) && !writesItself(source))
+        fail(
+          `${rel} writes to The Brain past the list (call markForBrain in the transaction of the change and say what is worth knowing in entriesOf, ${HOOKS}; a file with a delivery of its own exports WRITES_TO_THE_BRAIN_ITSELF with the reason)`,
+        );
+    }
+  }
+
+  // 6. Every forget names its reason.
+  const words = forgetReasons(io);
+  for (const rel of io.files?.() ?? []) {
+    if (rel.startsWith(`${CLIENT_DEST}/`)) continue;
+    reasonlessForgets(rel, io.read(rel), words).forEach(fail);
   }
   return findings;
 }

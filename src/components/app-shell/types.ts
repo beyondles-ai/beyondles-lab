@@ -8,6 +8,7 @@
  * Pure module: types only.
  */
 import type { ReactNode } from 'react';
+import type { ModelChoiceOption, ModelChoiceState, ModelChoiceValue } from './model-choice';
 
 /** The two languages of every Beyondles surface. English is the default. */
 export type ShellLocale = 'en' | 'de';
@@ -235,4 +236,33 @@ export interface PanelProps {
   /** Tabs, search field, buttons: right of the title. */
   actions?: ReactNode;
   children?: ReactNode;
+}
+
+export interface ModelChoiceProps {
+  /** The stored choice in the words of the AI door; `null` = automatic. The block keeps no copy. */
+  value: ModelChoiceValue | null;
+  /** What the door offers this organisation; `null` = the list could not be read. */
+  models: readonly ModelChoiceOption[] | null;
+  /** Where the stored choice stands. Without it the block compares `value` with `models`. */
+  state?: ModelChoiceState;
+  /** `false` hides the five lines small, medium, large, fast and thorough. */
+  levels?: boolean;
+  /** The person may see the choice and not change it. */
+  readOnly?: boolean;
+  /** The product is saving: the select is closed meanwhile. */
+  saving?: boolean;
+  /** Why the last save failed, already translated. */
+  error?: ReactNode;
+  /** What to say after a save, already translated ("Saved"). */
+  notice?: ReactNode;
+  /** The heading, already translated ("AI model"). */
+  title?: ReactNode;
+  /** One sentence on what the choice is for, already translated ("for this agent only"). */
+  intro?: ReactNode;
+  /** Who may change it, already translated. Without it a general sentence. */
+  readOnlyHint?: ReactNode;
+  /** Defaults to the shell's locale, then English. */
+  locale?: ShellLocale;
+  /** The next choice, in the words of the door; `null` = automatic. */
+  onChange: (next: ModelChoiceValue | null) => void;
 }

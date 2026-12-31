@@ -13,6 +13,7 @@ import {
   privacyNoteLines,
   RETENTION_BY_ROW_DATE,
   RETENTION_REGISTRY,
+  WORK_LISTS,
 } from "@/server/retention/registry";
 
 const lines = [
@@ -37,6 +38,10 @@ const lines = [
   "## Tenant tables without personal data",
   "",
   ...Object.entries(NO_PERSONAL_DATA).map(([table, why]) => `- \`${table}\`: ${why}`),
+  "",
+  "## Tenant tables that only hold open work",
+  "",
+  ...Object.entries(WORK_LISTS).map(([table, why]) => `- \`${table}\`: ${why}`),
   "",
   "## Backups",
   "",

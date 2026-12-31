@@ -138,10 +138,32 @@ describe("suite links", () => {
     expect(shellLinks({ platformUrl: "https://beyondles.ai", isOrgAdmin: false, startUrl: null }).organisationSettings).toBeUndefined();
   });
 
-  it("falls back to the production Suite only when no Suite is set (empty counts as unset)", () => {
-    expect(suiteBaseUrl(null)).toBe("https://beyondles.ai");
-    expect(suiteBaseUrl("  ")).toBe("https://beyondles.ai");
+  it("has no default Suite: without the setting there is no address (empty counts as unset)", () => {
+    expect(suiteBaseUrl(null)).toBeNull();
+    expect(suiteBaseUrl(undefined)).toBeNull();
+    expect(suiteBaseUrl("  ")).toBeNull();
     expect(suiteBaseUrl("http://localhost:3360//")).toBe("http://localhost:3360");
+  });
+
+  it("leads nowhere instead of into production when no Suite is set", () => {
+    const links = shellLinks({
+      platformUrl: "",
+      isOrgAdmin: true,
+      startUrl: "https://examplelab-staging.beyondles.ai/",
+    });
+    expect(links).toEqual({
+      suite: "",
+      profile: undefined,
+      organisationSettings: undefined,
+      help: "https://docs.beyondles.ai",
+      signOut: "",
+      switchAccount: undefined,
+    });
+  });
+
+  it("shows no link to the Suite on the settings screen without one", () => {
+    const page = source("src/app/(app)/settings/page.tsx");
+    expect(page.match(/\{suite \? \(/g)).toHaveLength(2);
   });
 
   it("sends the person back to the Lab's start page after switching accounts", () => {

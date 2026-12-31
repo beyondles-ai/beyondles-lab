@@ -1,8 +1,9 @@
 import { hostLogger, hostNow, trimmedUrl, type DoorHost } from "../door-host";
 import {
   createOnBehalfVerifier,
-  looksLikeOnBehalfToken,
+  looksLikeAnyOnBehalfToken,
   type OnBehalfClaims,
+  type OnBehalfClaimsAny,
   type OnBehalfDenyReason,
   type OnBehalfVerifier,
 } from "../on-behalf";
@@ -27,7 +28,13 @@ import type { RateCredential } from "../rate-limit";
  *    exchanged for a Beyondles key (it carries `key`) counts per KEY instead (`key:<id>`), so one
  *    runaway key never uses up its organisation's window. The verdict names the subject
  *    (`onBehalfRateSubject`) for the product's own per-door limiter (`rate-limit.ts`), which then
- *    applies the key limits to such a token.
+ *    applies the key limits to such a token. A run of a capability (`cap` token) counts per
+ *    capability, so one that runs wild does not stop the others.
+ *
+ * Which token types the door takes is the product's decision (`accept`, access-core contract 17.5).
+ * The default `"classic"` takes the two types from before the access lists and answers the four of
+ * `on-behalf-run.ts` with `401` (log reason `unsupported`); `"all"` takes all six. A product
+ * switches to `"all"` together with the code that gives those callers their view, never earlier.
  *
  * Moved from the Lab template (`src/lib/tool-door/obo-door.ts`) for #383. The settings come from
  * the product's `DoorHost` instead of `process.env`; the state that was module-level in the
@@ -47,7 +54,8 @@ export function oboDoorState(settings: { platformApiUrl?: string; onBehalfIssuer
 /**
  * null: no on-behalf token in Authorization.
  *
- * Only a bearer that looks like an on-behalf token (its header type) counts; any other bearer
+ * Only a bearer that looks like an on-behalf token (its header type, one of all six, whatever the
+ * door accepts: a type it does not take must be refused, not tried as a key) counts; any other bearer
  * (a product's own key, a Suite token) is left to the product's existing path. A token next to
  * an `x-api-key` header is ambiguous and refused by the caller with `400`.
  */
@@ -56,27 +64,29 @@ export function onBehalfBearer(request: Request): { token: string } | { ambiguou
   const match = /^Bearer\s+(\S+)\s*$/i.exec(header);
   if (!match) return null;
   const token = match[1] ?? "";
-  if (!looksLikeOnBehalfToken(token)) return null;
+  if (!looksLikeAnyOnBehalfToken(token)) return null;
   if ((request.headers.get("x-api-key") ?? "").trim()) return { ambiguous: true };
   return { token };
 }
 
 /**
- * How the product's own rate limiter (`createRateLimiter`) counts a verified token: a token
- * exchanged for a Beyondles key as that key (`key:<id>`, key limits), every other token per calling
- * product and organisation (`cp:<product>:<org>`, on-behalf limits).
+ * How the product's own rate limiter (`createRateLimiter`) counts a verified token: a token of a
+ * Beyondles key (exchanged for a person, or `orgkey`) as that key (`key:<id>`, key limits), a run of
+ * a capability per capability (`cp:<product>:<org>:cap:<id>`), every other token per calling product
+ * and organisation (`cp:<product>:<org>`), both with the on-behalf limits.
  */
-export function onBehalfRateSubject(claims: Pick<OnBehalfClaims, "cp" | "org" | "key">): {
+export function onBehalfRateSubject(claims: { cp: string; org: string; key?: string; cap?: string }): {
   credential: RateCredential;
   subject: string;
 } {
-  return claims.key
-    ? { credential: "key", subject: `key:${claims.key}` }
-    : { credential: "on-behalf", subject: `cp:${claims.cp}:${claims.org}` };
+  if (claims.key) return { credential: "key", subject: `key:${claims.key}` };
+  const caller = `cp:${claims.cp}:${claims.org}`;
+  return { credential: "on-behalf", subject: claims.cap ? `${caller}:cap:${claims.cap}` : caller };
 }
 
-export type OboCheck =
-  | { ok: true; claims: OnBehalfClaims; rate: { credential: RateCredential; subject: string } }
+/** `C`: the claims the door hands on. The default door never answers one of the four run types. */
+export type OboCheck<C = OnBehalfClaims> =
+  | { ok: true; claims: C; rate: { credential: RateCredential; subject: string } }
   | {
       ok: false;
       status: 401 | 429 | 503;
@@ -93,16 +103,29 @@ const REFUSAL_LOG_INTERVAL_MS = 60_000;
 
 const REFUSED_MESSAGE = "The on-behalf token is not valid for this service.";
 
-export interface OboDoor {
+/** Which token types a door takes: the two from before the access lists, or all six. */
+export type OboAccept = "classic" | "all";
+
+function limitMessage(claims: { key?: string; cap?: string }): string {
+  const who = claims.key ? "key" : claims.cap ? "capability" : "product and organisation";
+  return `Too many requests for this ${who} (${OBO_REQUESTS_PER_MINUTE} per minute).`;
+}
+
+export interface OboDoor<C = OnBehalfClaims> {
   /** `ok` when the host has an issuer and a platform address. */
   state(): OboDoorState;
   /** Steps 1 to 3 of the token path. One verifier per audience, built on first use. */
-  check(token: string, audience: string): Promise<OboCheck>;
+  check(token: string, audience: string): Promise<OboCheck<C>>;
   /** Tests only: forget verifiers (and their keys), rate windows and the refusal log memory. */
   reset(): void;
 }
 
-export function createOboDoor(host: DoorHost): OboDoor {
+export function createOboDoor(host: DoorHost, options?: { accept?: "classic" }): OboDoor;
+export function createOboDoor(host: DoorHost, options: { accept: "all" }): OboDoor<OnBehalfClaimsAny>;
+export function createOboDoor(host: DoorHost, options?: { accept?: OboAccept }): OboDoor<OnBehalfClaimsAny>;
+export function createOboDoor(host: DoorHost, options: { accept?: OboAccept } = {}): OboDoor<OnBehalfClaimsAny> {
+  // Only the exact word opens the door wider: a typo from an untyped caller stays "classic".
+  const acceptAll = options.accept === "all";
   const verifiers = new Map<string, OnBehalfVerifier>();
   const windows = new Map<string, { startedAt: number; count: number }>();
   const lastRefusalLogAt = new Map<OnBehalfDenyReason, number>();
@@ -160,7 +183,7 @@ export function createOboDoor(host: DoorHost): OboDoor {
   return {
     state,
 
-    async check(token: string, audience: string): Promise<OboCheck> {
+    async check(token: string, audience: string): Promise<OboCheck<OnBehalfClaimsAny>> {
       if (state() !== "ok") {
         return {
           ok: false,
@@ -171,7 +194,8 @@ export function createOboDoor(host: DoorHost): OboDoor {
         };
       }
 
-      const verdict = await verifierFor(audience).verify(token);
+      const verifier = verifierFor(audience);
+      const verdict = await (acceptAll ? verifier.verifyAny(token) : verifier.verify(token));
       if (!verdict.ok) {
         if (verdict.reason === "keys_unavailable" || verdict.reason === "not_configured") {
           return {
@@ -185,16 +209,15 @@ export function createOboDoor(host: DoorHost): OboDoor {
         return { ok: false, status: 401, code: "unauthorized", message: REFUSED_MESSAGE };
       }
 
-      const subject = onBehalfRateSubject(verdict.claims);
+      const counted: { cp: string; org: string; key?: string; cap?: string } = verdict.claims;
+      const subject = onBehalfRateSubject(counted);
       const rate = hit(subject.subject);
       if (!rate.allowed) {
         return {
           ok: false,
           status: 429,
           code: "rate_limited",
-          message: verdict.claims.key
-            ? `Too many requests for this key (${OBO_REQUESTS_PER_MINUTE} per minute).`
-            : `Too many requests for this product and organisation (${OBO_REQUESTS_PER_MINUTE} per minute).`,
+          message: limitMessage(counted),
           retryAfterSeconds: rate.retryAfterSeconds,
         };
       }

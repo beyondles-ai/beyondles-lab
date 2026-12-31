@@ -105,6 +105,23 @@ describe("export route: streamed ZIP", () => {
     expect(text).toContain('"incomplete":["../escape","b.txt"]');
   });
 
+  it("an id in capitals brings the same files: the Lab looks up in lower case, the answer echoes what was asked", async () => {
+    vi.stubEnv("PLATFORM_EXPORT_KEY", "k");
+    const stored = "aabbccdd-2222-3333-4444-555555555555";
+    const seen: string[] = [];
+    state.files = async function* (organisationId: string) {
+      seen.push(organisationId);
+      yield { organisationId: stored, path: "a.txt", read: async () => new TextEncoder().encode("A") };
+      yield { organisationId: ORG, path: "foreign.txt", read: async () => new TextEncoder().encode("B") };
+    };
+    const url = `http://lab.test/api/platform/export?organisationId=${stored.toUpperCase()}`;
+    const res = await GET(new NextRequest(url, { headers: { "x-api-key": "k" } }));
+    expect(res.headers.get("x-organisation-id")).toBe(stored.toUpperCase());
+    const list = names(Buffer.from(await res.arrayBuffer()));
+    expect(seen).toEqual([stored]);
+    expect(list).toEqual(["export.json", "files/a.txt", "incomplete.json"]);
+  });
+
   it("leaves out a small file that fails half way and names it in incomplete.json", async () => {
     vi.stubEnv("PLATFORM_EXPORT_KEY", "k");
     const half = new Uint8Array(1000).fill(65);

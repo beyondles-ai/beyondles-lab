@@ -30,7 +30,8 @@ function placeholders(text: string): string[] {
     }
     depth += 1;
   }
-  return names.sort();
+  // Which ones, not how often: one language may need a number twice ("… can start it / them").
+  return [...new Set(names)].sort();
 }
 
 const valueAt = (tree: Record<string, unknown>, p: string): unknown =>

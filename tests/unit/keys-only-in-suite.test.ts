@@ -25,6 +25,10 @@ const h = vi.hoisted(() => {
   return { apiKey, dbMock: { apiKey } };
 });
 vi.mock("@/lib/db", () => ({ db: h.dbMock }));
+// The closed writes stand in tests/db/pause.db.test.ts.
+vi.mock("@/lib/access/maintenance", () => ({
+  assertWritesOpen: async () => undefined,
+}));
 
 import {
   createApiKey,

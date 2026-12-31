@@ -5,6 +5,7 @@ import { cookies } from "next/headers";
 import jwt, { type JwtPayload } from "jsonwebtoken";
 
 import { localJwtSecret } from "@/lib/jwt-guard";
+import { organisationIdOf } from "@/lib/organisation-id";
 import { platformUrl } from "@/lib/platform/door";
 import { platformCookieName } from "@/lib/session-cookies";
 
@@ -86,11 +87,8 @@ export async function getAuthToken(): Promise<string | undefined> {
 export function sessionFromPayload(payload: JwtPayload): PlatformSession | null {
   if (payload.type !== "access") return null;
 
-  const organisationId =
-    typeof payload.organisationId === "string" ? payload.organisationId.trim() : "";
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(organisationId)) {
-    return null;
-  }
+  const organisationId = organisationIdOf(payload.organisationId);
+  if (organisationId === null) return null;
 
   const organisationName =
     typeof payload.organisationName === "string" && payload.organisationName.trim()
@@ -231,7 +229,7 @@ export async function introspectState(
         if (candidate && candidate.userId === body.user.id) {
           const org = body.organisation;
           const organisationName =
-            org && org.id === candidate.organisationId && typeof org.name === "string" && org.name.trim()
+            org && organisationIdOf(org.id) === candidate.organisationId && typeof org.name === "string" && org.name.trim()
               ? org.name.trim()
               : candidate.organisationName;
           session = {

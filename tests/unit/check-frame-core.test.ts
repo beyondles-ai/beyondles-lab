@@ -14,6 +14,11 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  loadDoorsPins,
+  unreleasedCommit,
+} from "../../scripts/support/doors-pin.mjs";
+
+import {
   configPathProblem,
   coreProfileReport,
   exclusionsDocEntries,
@@ -450,6 +455,21 @@ describe("profile core", () => {
     ]);
   });
 
+  it("accepts the commit of the digest table in CI while the version has no tag, and no other", () => {
+    const at = (ref: string) =>
+      coreProfileReport(
+        product({
+          ".github/workflows/ci.yml": CI.replace(
+            `@v${DOORS_PIN_VERSION}`,
+            `@${ref}`,
+          ),
+        }),
+      ).findings;
+    const commit = unreleasedCommit(loadDoorsPins(), DOORS_PIN_VERSION);
+    if (commit !== null) expect(at(commit)).toEqual([]);
+    expect(at("f".repeat(40))).toHaveLength(1);
+  });
+
   it("fails a stale exclusions doc in both directions", () => {
     const removed = coreProfileReport(
       product({
@@ -712,6 +732,23 @@ describe("profile core", () => {
     );
     expect(report.findings).toEqual([]);
   });
+
+  it("reads a route in a folder called test: below app that is an address, no test", () => {
+    const key = "export const key = process.env.OPENAI_API_KEY;\n";
+    const report = coreProfileReport(
+      product({
+        "app/api/mailings/[id]/test/send.ts": key,
+        // These stay tests: a folder of tests, also one that copies the app, and a file by its name.
+        "test/setup.ts": key,
+        "tests/app/test/send.ts": key,
+        "app/api/mailings/[id]/test/send.test.ts": key,
+        "app/api/__tests__/send.ts": key,
+      }),
+    );
+    expect(report.findings).toEqual([
+      "[4] app/api/mailings/[id]/test/send.ts:1 reads an AI provider key (keys live on the platform only)",
+    ]);
+  });
 });
 
 describe("the command line", () => {
@@ -763,12 +800,20 @@ describe("the command line", () => {
     const env = { ...process.env };
     delete env.GITHUB_BASE_REF;
     delete env.GITHUB_HEAD_REF;
-    const run = spawnSync(process.execPath, [script], { encoding: "utf8", env });
+    const run = spawnSync(process.execPath, [script], {
+      encoding: "utf8",
+      env,
+    });
     // Red in a Lab while `npm run check:frame` still has findings: fix those
     // first, this case then turns green by itself.
-    expect(run.status, `check:frame has findings (this case is red until they are fixed):\n${run.stdout.slice(-2000)}`).toBe(0);
+    expect(
+      run.status,
+      `check:frame has findings (this case is red until they are fixed):\n${run.stdout.slice(-2000)}`,
+    ).toBe(0);
     // The template skips the real-Lab blocks (8, 10b) and names them.
     // In a Lab block 8 runs, so only 10b is skipped there.
     expect(run.stdout).toMatch(/Frame check passed \(skipped: (8, )?10b\)\./);
-  });
+    // The whole frame check runs here. In a large Lab it takes four to five
+    // seconds, which is the default limit of a test.
+  }, 30_000);
 });

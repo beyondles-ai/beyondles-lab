@@ -6,15 +6,16 @@ import { revalidatePath } from "next/cache";
 import { uiActor, type Actor } from "@/lib/actor";
 import { requireAccessOrNull } from "@/lib/rbac";
 import { actionErrorCode } from "@/lib/service-errors";
-import { noteInputSchema, noteUpdateSchema } from "@/server/schemas/notes";
+import { noteCreateSchema, notePatchSchema } from "@/server/schemas/notes";
+import { summariseNote } from "@/server/services/note-summary";
 import { createNote, deleteNote, updateNote } from "@/server/services/notes";
 
 /**
  * Server actions behind the notes screen — thin adapters, like the routes:
  * check access ITSELF (a layout is not a security boundary), parse with the
  * same schema, build the actor, call the same service, map the error with the
- * one mapping (`actionErrorCode`). Audit and container choice happen in the
- * service, never here.
+ * one mapping (`actionErrorCode`). Audit and ownership happen in the
+ * service, never here. Who sees a note is changed in the share dialog.
  */
 
 async function actor(): Promise<Actor> {
@@ -33,17 +34,11 @@ async function attempt(call: () => Promise<unknown>): Promise<string | null> {
   }
 }
 
-function visibilityOf(formData: FormData): string | undefined {
-  const value = formData.get("visibility");
-  return typeof value === "string" && value ? value : undefined;
-}
-
 export async function createNoteAction(formData: FormData): Promise<void> {
   const who = await actor();
-  const parsed = noteInputSchema.safeParse({
+  const parsed = noteCreateSchema.safeParse({
     title: formData.get("title"),
     body: formData.get("body") ?? "",
-    visibility: visibilityOf(formData),
   });
   if (!parsed.success) redirect("/notes?error=invalid_request");
 
@@ -56,10 +51,9 @@ export async function updateNoteAction(formData: FormData): Promise<void> {
   const who = await actor();
   const noteId = String(formData.get("noteId") ?? "");
   const back = `/notes/${encodeURIComponent(noteId)}`;
-  const parsed = noteUpdateSchema.safeParse({
+  const parsed = notePatchSchema.safeParse({
     title: formData.get("title") ?? undefined,
     body: formData.get("body") ?? undefined,
-    visibility: visibilityOf(formData),
   });
   if (!parsed.success) redirect(`${back}?error=invalid_request`);
 
@@ -75,4 +69,17 @@ export async function deleteNoteAction(formData: FormData): Promise<void> {
   const error = await attempt(() => deleteNote(who, noteId));
   revalidatePath("/notes");
   redirect(error ? `/notes/${encodeURIComponent(noteId)}?error=${error}` : "/notes");
+}
+
+/** Answers instead of going somewhere: the summary is shown on the page and stored nowhere. */
+export async function summariseNoteAction(
+  _previous: { summary: string } | { error: string } | null,
+  formData: FormData,
+): Promise<{ summary: string } | { error: string }> {
+  const who = await actor();
+  try {
+    return { summary: (await summariseNote(who, String(formData.get("noteId") ?? ""))).summary };
+  } catch (error) {
+    return { error: actionErrorCode(error) };
+  }
 }

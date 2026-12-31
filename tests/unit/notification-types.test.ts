@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { LAB_KEY } from "@/lib/lab";
 import { NOTIFICATION_TYPES, NOTIFY_TYPE } from "@/lib/notification-types";
+import { accessNoticeDefinitions } from "@/lib/platform-client/core/access-list";
 import { notifyDefinitionHash, registerNotificationTypes } from "@/lib/notifications/core";
 
 /**
@@ -170,6 +171,8 @@ describe("the type declaration", () => {
 describe("what the Lab sends", () => {
   const registered = new Set(NOTIFICATION_TYPES.types.map((type) => type.key));
   const exampleGroup = "example";
+  /** Sent by the shared outbox loop, never by a notify() call of the Lab. */
+  const access = accessNoticeDefinitions(LAB_KEY);
 
   it("sends only registered types (a send with another type is refused by the door)", () => {
     for (const key of sentTypes()) expect(registered, `type ${key} is not in src/lib/notification-types.ts`).toContain(key);
@@ -178,15 +181,23 @@ describe("what the Lab sends", () => {
   it("registers no type that nothing sends, except the template's example", () => {
     const sent = new Set(sentTypes());
     for (const type of NOTIFICATION_TYPES.types) {
-      if (type.group === exampleGroup) continue;
+      if (type.group === exampleGroup || type.group === access.group.key) continue;
       expect(sent, `type ${type.key} is registered but no notify() call sends it`).toContain(type.key);
     }
+  });
+
+  it("registers the types of the access lists exactly as the shared package sends them", () => {
+    expect(access.types).toHaveLength(9);
+    expect(NOTIFICATION_TYPES.types.filter((type) => type.group === access.group.key)).toEqual(access.types);
+    expect(NOTIFICATION_TYPES.groups).toContainEqual(access.group);
   });
 
   it("has no own call of the door and no own mail or push for members", () => {
     const own = walk(path.join(root, "src"))
       .filter((file) => /\.(ts|tsx)$/.test(file))
       .filter((file) => !file.startsWith(path.join(root, "src", "lib", "notifications") + path.sep))
+      // Synced from beyondles-shared: the access lists send their own requests through the same door.
+      .filter((file) => !file.startsWith(path.join(root, "src", "lib", "platform-client") + path.sep))
       .filter((file) => /\/api\/v1\/notify\b/.test(readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1")));
     expect(own.map((file) => path.relative(root, file))).toEqual([]);
   });

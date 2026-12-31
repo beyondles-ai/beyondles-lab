@@ -473,6 +473,7 @@ describe("createLabToolClient", () => {
       audience: "foreignlab",
       organisationId: ORG,
       userId: USER,
+      origin: "person",
       tool: "booking_list_pages",
       arguments: { limit: 5 },
     });

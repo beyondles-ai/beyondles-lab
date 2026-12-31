@@ -40,16 +40,17 @@ export class LabToolCallError extends Error {
   }
 }
 
-export interface LabToolCallRequest {
-  /** Product key of the target Lab. */
-  audience: string;
-  organisationId: string;
-  userId?: string | null;
-  agent?: OnBehalfTokenRequest["agent"];
+/**
+ * Whom the call is for, and the tool. With `userId` it also says where the call
+ * came from: `origin: originOf(caller, ["<target>:read"])`, taken from the caller
+ * of the door. A personal key then stays a member at the target. A job that a
+ * key started stores the origin with the job.
+ */
+export type LabToolCallRequest = OnBehalfTokenRequest & {
   /** The target's tool name, with its prefix. */
   tool: string;
   arguments?: Record<string, unknown>;
-}
+};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -150,17 +151,12 @@ export function createLabToolClient(config: { platformApiUrl: string; apiKey: st
         throw new LabToolCallError("NO_TOOL_DOOR", 0, `The product "${request.audience}" has no tool door.`);
       }
 
-      const tokenRequest: OnBehalfTokenRequest = {
-        audience: request.audience,
-        organisationId: request.organisationId,
-        userId: request.userId ?? null,
-        agent: request.agent ?? null,
-      };
+      const { tool, arguments: args, ...tokenRequest } = request;
       const payload = {
         jsonrpc: "2.0",
         id: 1,
         method: "tools/call",
-        params: { name: request.tool, arguments: request.arguments ?? {} },
+        params: { name: tool, arguments: args ?? {} },
       };
 
       let response = await post(url, await tokens.getToken(tokenRequest), payload);

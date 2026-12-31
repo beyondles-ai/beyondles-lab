@@ -84,6 +84,26 @@ describe("block 1: mandatory files", () => {
   });
 });
 
+describe("block 1: a check of the frame comes with the test that runs it", () => {
+  it.each([
+    ["tests/support/pause-check.ts", "tests/unit/pause-doors.test.ts"],
+    ["tests/support/hidden-check.ts", "tests/unit/hidden-rows.test.ts"],
+    ["src/server/jobs/access-jobs.ts", "tests/unit/access-jobs.test.ts"],
+  ])("%s wants %s", (check, test) => {
+    const about = (files: Record<string, string>) =>
+      block("1", files).findings.filter((f: string) => f.includes(test));
+    // A Lab that has not taken this part of the frame yet owes nothing.
+    expect(about({})).toEqual([]);
+    expect(about({ [check]: "x" })).toEqual([
+      `missing mandatory file: ${test} (take it from the template): it runs ${check}, which says nothing without it`,
+    ]);
+    expect(about({ [check]: "x", [test]: "" })).toEqual([
+      `mandatory file is empty: ${test} (take the template's file)`,
+    ]);
+    expect(about({ [check]: "x", [test]: "x" })).toEqual([]);
+  });
+});
+
 describe("blocks 5 and 5b: one platform key per purpose", () => {
   const env = [
     "NEXT_PUBLIC_PLATFORM_URL=",

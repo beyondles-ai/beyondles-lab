@@ -26,8 +26,8 @@ export const AREAS = defineAreas([
     id: "notes",
     title: { en: "Notes", de: "Notizen" },
     description: {
-      en: "Read, write and delete the notes of the organisation.",
-      de: "Notizen der Organisation lesen, schreiben und löschen.",
+      en: "Read and write notes and their sections, and move them to the trash.",
+      de: "Notizen und ihre Abschnitte lesen, schreiben und in den Papierkorb legen.",
     },
   },
   {

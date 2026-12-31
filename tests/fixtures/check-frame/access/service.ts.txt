@@ -1,0 +1,14 @@
+import { can, whereAccess } from "@/lib/platform-client/core/access-list";
+import { requireThing } from "@/lib/access/load";
+
+export async function listReports(actor: Actor, search: string) {
+  const mine = whereAccess(actor.caller, reports);
+  return db.report.findMany({ where: { AND: [mine, { OR: [{ title: search }] }] } });
+}
+
+export async function editReport(sql: SqlExecutor, actor: Actor, id: string) {
+  const { thing, parent } = await requireThing(sql, actor.caller, "report", id, "change");
+  const canEdit = can(thing, actor.organisationId, actor.caller, "change", parent);
+  const canPurge = thing.deletedAt !== null;
+  return { ...thing, canEdit, canPurge };
+}

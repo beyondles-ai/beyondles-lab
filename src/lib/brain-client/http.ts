@@ -68,6 +68,8 @@ export interface BrainRequest {
   timeoutMs: number;
   fetch?: FetchLike;
   now: () => number;
+  /** `true` only for a call where "there is nothing" is a full answer (`errorFromAnswer`). */
+  mayBeNothing?: boolean;
 }
 
 /**
@@ -76,7 +78,8 @@ export interface BrainRequest {
  * its registration (`CALLER_NOT_REGISTERED`, `CALLER_NOT_ALLOWED`) or The Brain missing in the
  * registry (`AUDIENCE_UNKNOWN`). A refusal about one organisation or one person (the Lab is not
  * released there, the person or the agent's owner left, the collection is gone) is `FORBIDDEN`:
- * that job is dropped, the other organisations keep writing.
+ * that job is dropped, the other organisations keep writing. One of them is not for ever:
+ * `ORGANISATION_INACTIVE`, a company that is suspended. `retryAdvice` parks that job.
  */
 function tokenRefusal(status: number, serverCode: string | null): BrainClientErrorCode {
   if (status === 0 || status >= 500 || status === 408) return "UNREACHABLE";
@@ -219,5 +222,8 @@ export async function brainRequest(request: BrainRequest): Promise<Record<string
     serverCode: error && typeof error.code === "string" ? error.code : null,
     serverMessage: error && typeof error.message === "string" ? error.message : null,
     retryAfterMs: parseRetryAfter(headerOf(response, "retry-after"), request.now()),
+    details: error?.details,
+    // Only inside The Brain's own error form: anything else may be a proxy or another service.
+    mayBeNothing: request.mayBeNothing === true && isRecord(body) && body.success === false,
   });
 }

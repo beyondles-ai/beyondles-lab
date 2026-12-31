@@ -140,7 +140,7 @@ describe("block 18: frame integrity", () => {
 
   it("accepts ci.yml on another shared release (5e keeps the version one)", () => {
     const other = ci.replace(
-      /beyondles-shared\/check@v\d+\.\d+\.\d+/g,
+      /beyondles-shared\/check@(?:v\d+\.\d+\.\d+|[0-9a-f]{40})/g,
       "beyondles-shared/check@v1.15.0",
     );
     expect(other).not.toBe(ci);

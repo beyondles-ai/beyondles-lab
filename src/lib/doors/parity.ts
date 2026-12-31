@@ -1,3 +1,4 @@
+import { accessManifestProblems, type AccessManifestOptions } from "./access-checks";
 import { manifestProblems, type FunctionCatalogueInput } from "./catalogue";
 import type { FrameServices, FunctionEntry, InfrastructureRoutes, ScreenHelpers } from "./manifest";
 
@@ -71,7 +72,12 @@ export function matchesTemplate(template: string, path: string): boolean {
   return new RegExp(`^${pattern}$`).test(path.split("?")[0] ?? "");
 }
 
-export function parityProblems(manifest: ParityManifest, found: ParitySources): string[] {
+/**
+ * `options` is for products that have moved to access lists: `{ requireAccess: true, registryTypes }`
+ * adds the lines of `accessManifestProblems` (`access-checks.ts`) after the parity lines. Without
+ * it the result is what it always was.
+ */
+export function parityProblems(manifest: ParityManifest, found: ParitySources, options?: AccessManifestOptions): string[] {
   const problems: string[] = [];
   const workerPrefix = manifest.workerPathPrefix ?? DEFAULT_WORKER_PATH_PREFIX;
   const entries = Object.entries(manifest.functions);
@@ -171,6 +177,7 @@ export function parityProblems(manifest: ParityManifest, found: ParitySources): 
   for (const action of found.actions) {
     if (!knownActions.has(action)) problems.push(`(iii) action ${action} is not in the functions manifest`);
   }
+  if (options) problems.push(...accessManifestProblems(manifest.functions, options));
   return problems;
 }
 

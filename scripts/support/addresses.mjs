@@ -5,9 +5,8 @@
  *
  * Why 6: a Lab that asks the production Suite who somebody is, or falls back
  * to it when a setting is missing, signs staging people in against
- * production. The Suite address comes from NEXT_PUBLIC_PLATFORM_URL only;
- * `DEFAULT_SUITE_URL` in src/lib/suite-url.ts is the named constant of the
- * back-to-Suite links and is not matched.
+ * production. The Suite address comes from NEXT_PUBLIC_PLATFORM_URL only,
+ * with no default, also for the back-to-Suite links (src/lib/suite-url.ts).
  *
  * Why 29: the Host and X-Forwarded-* headers are set by whoever sends the
  * request. A callback, link or redirect built from them can point anywhere;

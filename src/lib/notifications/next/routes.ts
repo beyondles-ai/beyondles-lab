@@ -48,7 +48,16 @@ export interface NotificationRoutesOptions {
 }
 
 type Params = { path?: string[] };
-export type RouteHandler = (request: Request, context: { params: Params | Promise<Params> }) => Promise<Response>;
+/**
+ * Two calls and no union: `next build` of Next 15 reads the last one and refuses `params` that may
+ * be a plain object, so the handlers can be exported from a route file as they are.
+ */
+export interface RouteHandler {
+  /** Next 14, or a test. */
+  (request: Request, context: { params: Params }): Promise<Response>;
+  /** Next 15. */
+  (request: Request, context: { params: Promise<Params> }): Promise<Response>;
+}
 
 type Method = "GET" | "POST" | "PUT" | "DELETE";
 
@@ -247,7 +256,7 @@ export function createNotificationRoutes(options: NotificationRoutesOptions): {
 } {
   const handle =
     (method: Method): RouteHandler =>
-    async (request, context) => {
+    async (request: Request, context: { params: Params | Promise<Params> }) => {
       try {
         return await route(method, request, context, options);
       } catch {

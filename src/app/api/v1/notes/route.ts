@@ -1,6 +1,6 @@
 import { apiJson, readJson, withErrorEnvelope, zodToApiError } from "@/lib/api-errors";
 import { openMachineDoor } from "@/server/machine-door";
-import { listNotesQuerySchema, noteInputSchema } from "@/server/schemas/notes";
+import { listNotesQuerySchema, noteCreateSchema } from "@/server/schemas/notes";
 import { createNote, listNotes } from "@/server/services/notes";
 
 /**
@@ -28,7 +28,7 @@ export async function GET(request: Request): Promise<Response> {
 export async function POST(request: Request): Promise<Response> {
   return withErrorEnvelope(async () => {
     const actor = await openMachineDoor(request, "createNote");
-    const parsed = noteInputSchema.safeParse(await readJson(request));
+    const parsed = noteCreateSchema.safeParse(await readJson(request));
     if (!parsed.success) throw zodToApiError(parsed.error);
     return apiJson({ data: await createNote(actor, parsed.data) }, 201);
   });

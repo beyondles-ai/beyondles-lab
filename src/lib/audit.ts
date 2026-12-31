@@ -1,4 +1,5 @@
 import { LAB_KEY } from "@/lib/lab";
+import { accessRegistry } from "@/lib/access/registry";
 import type { Actor } from "@/lib/actor";
 import { readDoorConfig } from "@/lib/platform/door";
 import { createProtocolClient } from "@/lib/platform-client/core/protocol";
@@ -8,7 +9,11 @@ import type { AuditActor, AuditLine } from "@/lib/platform-client/core/types";
  * The audit trail (platform protocol) of this Lab. Written by the SERVICE,
  * never by an action or a route, so every door produces the same line.
  *
- * The line (action, object, title, details) is identical whichever door was
+ * No title of a thing that has an access list: an organisation admin reads the
+ * protocol, also about things he may not see. The Suite asks this Lab for the
+ * title, and it answers only for somebody who may see the thing.
+ *
+ * The line (action, object, details) is identical whichever door was
  * used. Only the actor form differs, because the platform needs it so:
  *
  *   ui                          { token }           the person's Suite token
@@ -37,10 +42,12 @@ export function auditActorOf(actor: Actor): AuditActor {
   return { system: true };
 }
 
+const DEFAULT_TYPE = "note";
+
 const client = createProtocolClient({
   productKey: LAB_KEY,
   door: () => readDoorConfig(),
-  defaultObjectType: "note",
+  defaultObjectType: DEFAULT_TYPE,
 });
 
 type Writer = (actor: AuditActor, line: AuditLine) => Promise<boolean>;
@@ -51,9 +58,12 @@ export async function recordAudit(
   actor: Actor,
   input: AuditInput,
 ): Promise<boolean> {
+  const { objectTitle, ...line } = input;
+  const hasList = (input.objectType ?? DEFAULT_TYPE) in accessRegistry.types;
   try {
     return await writer(auditActorOf(actor), {
-      ...input,
+      ...line,
+      ...(hasList || objectTitle === undefined ? {} : { objectTitle }),
       organisationId: actor.organisationId,
     });
   } catch {

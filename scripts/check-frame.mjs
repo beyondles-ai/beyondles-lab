@@ -57,7 +57,10 @@ import { alertCallFindings } from "./support/alert-calls.mjs";
 import { informalAddressFindings } from "./support/informal-address.mjs";
 import { jobReportingFindings } from "./support/job-reporting.mjs";
 import { keyAreaFindings } from "./support/key-areas.mjs";
-import { memoryDoorFindings } from "./support/memory-door.mjs";
+import {
+  memoryDoorFindings,
+  neverWroteNotes,
+} from "./support/memory-door.mjs";
 import { notificationFindings } from "./support/notifications.mjs";
 import { personalKeyFindings } from "./support/personal-keys.mjs";
 import { labExtensionFindings } from "./support/lab-extensions.mjs";
@@ -1048,7 +1051,12 @@ export function labBlocks(manifest) {
     {
       id: "14",
       title: "memory door",
-      run: (ctx) => memoryDoorFindings({ read: ctx.read, exists: ctx.exists }),
+      run: (ctx) =>
+        memoryDoorFindings({
+          read: ctx.read,
+          exists: ctx.exists,
+          files: () => codeFilesIn(ctx, ["src"], /\.(ts|tsx|mjs|js)$/),
+        }),
     },
     { id: "15", title: "customer surfaces", run: customerSurfaces },
     { id: "16", title: "jobs report to the reporting desk", run: jobReporting },
@@ -1129,6 +1137,8 @@ if (isMainModule(import.meta.url)) {
     console.error(
       `note: no base branch (--base <branch> or GITHUB_BASE_REF), so block 24 does not check that ${MIGRATION_BASELINE} lists only merged migrations; the pull request does`,
     );
+  // No finding: the types that claim they never wrote into The Brain, for the review.
+  for (const line of neverWroteNotes(ctx)) console.error(line);
   const results = runBlocks(ctx, labBlocks(loadFrameManifest()));
   if (args.json) {
     console.log(jsonReport(results, ctx));

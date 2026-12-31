@@ -39,7 +39,9 @@ import { DOOR_HOST } from "@/lib/tool-door/host";
  *     <PLATFORM_API_KEY>` and `{ key, audience }`.
  *
  * The answers: unknown, revoked or malformed key, an owner without access, a
- * key without a scope for this Lab: `401` (negative-cached). This Lab not
+ * key without a scope for this Lab: `401` (negative-cached). A frozen key:
+ * `401 key_frozen`; a key that goes on after its person left, but not for this
+ * Lab: `403 key_audience_ended` (Dev #453, both negative-cached). This Lab not
  * released for the key's organisation: `403 lab_not_released`
  * (negative-cached; the release gate in `api-auth.ts` says the same for a
  * key token). The platform's limit: `429`. No settings, the platform
@@ -71,6 +73,8 @@ export type KeyExchangeDenial = {
   status: 401 | 403 | 429 | 503;
   code:
     | "unauthorized"
+    | "key_frozen"
+    | "key_audience_ended"
     | "lab_not_released"
     | "rate_limited"
     | "not_configured"
@@ -100,14 +104,48 @@ const NOT_RELEASED =
 const UNAVAILABLE =
   "The Beyondles key could not be checked right now; try again later.";
 
-/** Platform refusal codes that are about the KEY (negative-cached, `401`). */
-const KEY_DENIALS: Readonly<Record<string, string>> = {
-  KEY_INVALID: INVALID_KEY,
-  KEY_NO_SCOPE_FOR_PRODUCT: NO_SCOPE,
-  KEY_OWNER_NOT_MEMBER: OWNER_WITHOUT_ACCESS,
-  ORGANISATION_INACTIVE: OWNER_WITHOUT_ACCESS,
-  ORG_NOT_ALLOWED_FOR_KEY: INVALID_KEY,
+// No reason and no person in these two: whoever holds a key learns nothing about who left.
+const FROZEN =
+  "This Beyondles key is frozen. Create a new one in the Beyondles Suite (Settings, Access).";
+const AUDIENCE_ENDED =
+  "This Beyondles key no longer works for this Lab. Create a new one with scopes for it in the Beyondles Suite (Settings, Access).";
+const TOO_MANY_SCOPES =
+  "This Beyondles key carries too many scopes for this Lab. Create one with fewer in the Beyondles Suite (Settings, Access).";
+
+type KeyDenial = Pick<KeyExchangeDenial, "status" | "code" | "message">;
+
+const unauthorized = (message: string): KeyDenial => ({
+  status: 401,
+  code: "unauthorized",
+  message,
+});
+
+/**
+ * Platform refusal codes that are about the KEY (negative-cached), each with
+ * the door's own status, code and sentence. `KEY_AUDIENCE_NOT_CALLER` is not
+ * one of them: that is a wrong setting of this Lab.
+ */
+const KEY_DENIALS: Readonly<Record<string, KeyDenial>> = {
+  KEY_INVALID: unauthorized(INVALID_KEY),
+  KEY_NO_SCOPE_FOR_PRODUCT: unauthorized(NO_SCOPE),
+  KEY_OWNER_NOT_MEMBER: unauthorized(OWNER_WITHOUT_ACCESS),
+  ORGANISATION_INACTIVE: unauthorized(OWNER_WITHOUT_ACCESS),
+  ORG_NOT_ALLOWED_FOR_KEY: unauthorized(INVALID_KEY),
+  KEY_FROZEN: { status: 401, code: "key_frozen", message: FROZEN },
+  KEY_AUDIENCE_ENDED: {
+    status: 403,
+    code: "key_audience_ended",
+    message: AUDIENCE_ENDED,
+  },
+  TOKEN_TOO_LARGE: unauthorized(TOO_MANY_SCOPES),
 };
+
+/** The entry for a code of the platform. Only an own entry counts, never a member every object has. */
+function keyDenialOf(status: number, code: string | null): KeyDenial | null {
+  if (status !== 400 && status !== 401 && status !== 403) return null;
+  if (code === null || !Object.hasOwn(KEY_DENIALS, code)) return null;
+  return KEY_DENIALS[code] ?? null;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -265,14 +303,11 @@ export function createKeyExchange(options: {
       return remember(cacheKey, deny(403, "lab_not_released", NOT_RELEASED));
     }
 
-    if (
-      (response.status === 401 || response.status === 403) &&
-      code !== null &&
-      code in KEY_DENIALS
-    ) {
+    const denial = keyDenialOf(response.status, code);
+    if (denial) {
       return remember(
         cacheKey,
-        deny(401, "unauthorized", KEY_DENIALS[code] ?? INVALID_KEY),
+        deny(denial.status, denial.code, denial.message),
       );
     }
 

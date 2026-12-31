@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { TENANT_TABLES } from "@/server/services/platform-export";
+import { LEFT_OUT_OF_THE_EXPORT, TENANT_TABLES } from "@/server/services/platform-export";
 import { assertNotRedacted, REDACTED_TEXT, redactedValues } from "@/server/retention/redaction";
 import { PERSON_PLAN } from "@/server/services/platform-delete-member";
 import {
@@ -15,6 +15,7 @@ import {
   privacyNoteLines,
   RETENTION_BY_ROW_DATE,
   RETENTION_REGISTRY,
+  WORK_LISTS,
   rowDateProblems,
   type LifecycleEntry,
   type RetentionEntry,
@@ -285,6 +286,13 @@ describe("retention registry", () => {
   it("docs/RETENTION.md carries the generated privacy-note lines", () => {
     const doc = readFileSync(path.join(root, "docs", "RETENTION.md"), "utf8");
     for (const line of privacyNoteLines()) expect(doc).toContain(line);
+  });
+
+  it("a table left out of the export is a work list with its end, so no tenant table is missing here", () => {
+    expect(Object.keys(WORK_LISTS).sort()).toEqual(Object.keys(LEFT_OUT_OF_THE_EXPORT).sort());
+    const doc = readFileSync(path.join(root, "docs", "RETENTION.md"), "utf8").replace(/\r\n/g, "\n");
+    const reasons = { ...NO_PERSONAL_DATA, ...WORK_LISTS };
+    for (const [table, why] of Object.entries(reasons)) expect(doc).toContain(`\n- \`${table}\`: ${why}\n`);
   });
 
   it("the period follows the setting, never 0 or forever", () => {

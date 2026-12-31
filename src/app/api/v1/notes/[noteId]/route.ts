@@ -1,6 +1,6 @@
 import { apiJson, readJson, withErrorEnvelope, zodToApiError } from "@/lib/api-errors";
 import { openMachineDoor } from "@/server/machine-door";
-import { noteUpdateSchema } from "@/server/schemas/notes";
+import { notePatchSchema } from "@/server/schemas/notes";
 import { deleteNote, getNote, updateNote } from "@/server/services/notes";
 
 /**
@@ -25,7 +25,7 @@ export async function PATCH(request: Request, context: Context): Promise<Respons
   return withErrorEnvelope(async () => {
     const actor = await openMachineDoor(request, "updateNote");
     const { noteId } = await context.params;
-    const parsed = noteUpdateSchema.safeParse(await readJson(request));
+    const parsed = notePatchSchema.safeParse(await readJson(request));
     if (!parsed.success) throw zodToApiError(parsed.error);
     return apiJson({ data: await updateNote(actor, noteId, parsed.data) });
   });

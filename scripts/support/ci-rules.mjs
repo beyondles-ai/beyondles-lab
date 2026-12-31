@@ -8,7 +8,9 @@
  *                                   pull_request (no `branches:` filter, so a
  *                                   stacked PR gets CI too); jobs `app` and
  *                                   `migrations` exist; `app` runs typecheck,
- *                                   lint, unit tests, build and check:frame.
+ *                                   lint, unit tests, build and check:frame;
+ *                                   the step of the shared check names the
+ *                                   Node of package.json (`node:`).
  *
  * An indentation reader, not a YAML parser: comment lines are ignored and only
  * the keys under `on.pull_request` and `jobs` are looked at.
@@ -66,6 +68,51 @@ export const APP_STEPS = [
   "npm run check:frame",
 ];
 
+/** The first number of `engines.node` in package.json, with the text itself; null when there is none. */
+function engineNode(ctx) {
+  if (!ctx.exists("package.json")) return null;
+  try {
+    const range = JSON.parse(ctx.read("package.json"))?.engines?.node;
+    const major = /\d+/.exec(String(range ?? ""))?.[0];
+    return major ? { major, range } : null;
+  } catch {
+    return null; // block 19 reports a package.json without engines
+  }
+}
+
+/**
+ * The step of the shared check names the Node of production (`node:`), the
+ * same major as package.json: without it the action looks for no function that
+ * this Node does not have.
+ */
+function sharedNodeFindings(ctx, rel, lines) {
+  const out = [];
+  const engine = engineNode(ctx);
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!/\buses:\s*["']?beyondles-ai\/beyondles-shared\/check@/.test(lines[i].line))
+      continue;
+    // The step: from its `- ` to the next line that is not indented deeper.
+    let start = i;
+    while (
+      start > 0 &&
+      !(/^\s*-\s/.test(lines[start].line) && indentOf(lines[start].line) <= indentOf(lines[i].line))
+    )
+      start -= 1;
+    const step = [lines[start], ...childLines(lines, start)].map((l) => l.line).join("\n");
+    const named = /(?:^[ \t]*(?:-[ \t]+)?|[{,][ \t]*)node:[ \t]*["']?([^\s"',}]*)/m.exec(step)?.[1];
+    const at = `${rel}:${lines[i].n}: the shared check step`;
+    if (!named)
+      out.push(
+        `${at} names no Node: add \`with: { node: "${engine?.major ?? "22"}" }\`, so it finds calls that the Node of production does not have`,
+      );
+    else if (engine && /^\d*/.exec(named)[0] !== engine.major)
+      out.push(
+        `${at} runs with node "${named}", package.json engines.node is "${engine.range}": use node: "${engine.major}"`,
+      );
+  }
+  return out;
+}
+
 export function ciFindings(ctx) {
   const out = [];
   for (const rel of ctx.under(".github/workflows", /\.ya?ml$/)) {
@@ -97,6 +144,7 @@ export function ciFindings(ctx) {
     out.push(
       `${rel}: job is not named "Quality Gates · app" (required-check context)`,
     );
+  out.push(...sharedNodeFindings(ctx, rel, lines));
 
   // on: pull_request without a branch filter.
   const onIndex = lines.findIndex(({ line }) => /^["']?on["']?:/.test(line));

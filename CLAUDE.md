@@ -24,9 +24,9 @@ not deliver its result, it is built wrong.
 ## 1. What you may change and what you must not
 
 Change freely (this is the product):
-- `prisma/schema.prisma` — your own objects. Keep the three container columns
-  (`visibility`, `ownerUserId`, `collectionId`) on every top-level object and
-  `organisationId` on every tenant table. Add a migration under
+- `prisma/schema.prisma` — your own objects. Give every top-level object the
+  access fields of migration `0004_access_lists` (never written by hand, only
+  by the shared package) and `organisationId` to every tenant table. Add a migration under
   `prisma/migrations/` for every schema change.
 - `src/server/services/*.ts` — one function per operation, each taking an
   `Actor`. This is where the product lives.
@@ -63,11 +63,14 @@ Change freely (this is the product):
 - `src/server/services/platform-export-files.ts` — `EXPORT_FILES`, the
   Lab's stored files for the tenant export as a streamed ZIP (filter by
   `organisationId`, read through your storage service; check 35b).
-- `src/lib/access-extra.ts` — `SEE_ONLY_RULES`: a narrow extra "may see"
-  rule per object type (`where` + `matches`), plain data with only
-  `import type`, never edit, person with product access only, organisation
-  bound by the frame (block 31; the helpers in `access-rules.ts` stay
-  unchanged).
+- `src/lib/access/registry.ts` — which things of the Lab carry an access
+  list: table, title, link, the thing it lies in, who may stand on the list
+  and how high. `src/lib/access/lab-principals.ts` — the groups only this Lab
+  knows. `src/lib/access/labels.ts` (the badge in a list) and
+  `src/lib/access/hooks.ts` (what follows when a list changes). Block 31.
+- `src/server/access-exclusions.ts`, `src/server/access-unfiltered.ts` — the
+  functions without a level and the queries without the access filter, each
+  with its reason. The shorter, the better.
 - `src/lib/lab-error-codes.ts` — `LAB_ERROR_CODES`: the Lab's own stable
   error codes (`owner_required: 409`), status 400, 403, 409, 422 or 503,
   never a frame code; thrown as `ServiceError(code, …)`; and
@@ -121,7 +124,7 @@ Change freely (this is the product):
 
 Never change (this is the frame, reviewed centrally):
 - `src/lib/auth.ts`, `src/middleware.ts`, `src/lib/jwt-guard.ts`,
-  `src/instrumentation.ts`, `src/lib/rbac.ts`, `src/lib/access-rules.ts`,
+  `src/instrumentation.ts`, `src/lib/rbac.ts`, `src/lib/access/**` (except the four files above),
   `src/lib/platform-access.ts`, `src/lib/platform/**`, `src/lib/api-auth.ts`,
   `src/lib/api-keys.ts`, `src/lib/credential.ts`, `src/lib/bearer-door.ts`, `src/lib/lab-platform-door.ts`, `src/lib/request-host.ts`, `src/lib/customer-host.ts`, `src/lib/self-address.ts`, `src/lib/customer-colour.ts`, `src/lib/confirm.ts`, `src/components/frame/**`, `src/lib/public-paths-rules.ts`, `src/lib/embed-framing.ts`, `src/lib/mcp/legacy-tools.ts`, `src/lib/zip-stream.ts`, `src/lib/api-errors.ts`, `src/lib/service-errors.ts`,
   `src/lib/scopes.ts` (except `LAB_SCOPES` and `LAB_SCOPE_FLAGS`), `src/lib/rate-limit.ts`, `src/lib/actor.ts`,
@@ -177,9 +180,15 @@ Never change (this is the frame, reviewed centrally):
   `src/lib/platform/mail.ts` (always with an `idempotencyKey`). Never
   `openai`, `@anthropic-ai/sdk`, `resend`, `nodemailer` or an API key of any
   provider anywhere.
-- **Every query is scoped.** Reads go through `visibleWhere(actor, …)`,
-  writes through `canEdit` and `chooseContainer`. `organisationId` comes
+- **Every query asks the access list.** One thing through `requireThing(sql,
+  actor.caller, type, id, level)`, a list, count or export through
+  `whereAccess(...)` inside `AND: [...]`, a new thing through `ownershipOfNew`
+  and `writeThing`. Not visible is 404, too low a level 403; never a title, a
+  count or an owner of a thing the caller may not see. `organisationId` comes
   from the actor, never from a request body.
+- **Who sees a thing changes in the share dialog only**, by a person at the
+  screen. No service, tool or form field changes a list, and nothing outside
+  the shared package writes the access tables and fields.
 - **One function, three doors.** Each service export is in the manifest with
   a screen door, a REST route and an MCP tool, or a written exclusion. The
   parity test fails otherwise.
@@ -280,8 +289,10 @@ Never change (this is the frame, reviewed centrally):
   (block 29). No production Suite address as a fallback (block 6).
 - **No staff mail, no own push.** Alerts go through the frame's reporting
   desk, never a mail to a Beyondles address; no `web-push` (block 30).
-- **No own access code.** Never define `canSee`, `canEdit`, `visibleWhere`
-  or `chooseContainer` yourself; import them (block 31).
+- **No own access code.** Never define `levelOf`, `whereAccess`, `canSee`,
+  `canEdit` or another name of the rule yourself, never import the old
+  `access-rules.ts`, never spread `...whereAccess(` (block 31). A Lab that
+  still has the old columns: `docs/ACCESS-LISTS.md`.
 - **Build and deploy.** Fonts are bundled through `next/font/local`, never
   downloaded (block 20). `engines` in `package.json` match the Dockerfile
   and CI Node major (block 19). Migrations are folders with a unique leading
@@ -382,8 +393,8 @@ Never change (this is the frame, reviewed centrally):
 
 1. Schema: `src/server/schemas/<object>.ts` (zod, input and output).
 2. Service: `src/server/services/<object>.ts` — `async function
-   <verb><Object>(actor: Actor, input)`: permission check, container choice,
-   write, `recordAudit`. Throw `ServiceError(code, message)` for every
+   <verb><Object>(actor: Actor, input)`: `assertWritesOpen`, permission check
+   (`requireThing`), for a new thing `ownershipOfNew`, write, `recordAudit`. Throw `ServiceError(code, message)` for every
    failure.
 3. Screen: a server action in `src/server/actions/<object>.ts` that builds
    `uiActor`, parses with the schema, calls the service, maps errors with
