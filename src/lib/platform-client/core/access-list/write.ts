@@ -1411,7 +1411,8 @@ async function trash(at: Locked, input: Op<"trash">, caller: Caller): Promise<Wr
     },
   });
   await insertEvents(at, ref, [{ action: "access.trashed", before: null, after: { byOwner } }]);
-  if (!again) await declared.hooks?.onHidden?.(at.tx, ref, askedBy(caller));
+  // Also when the owner confirms: what follows outside may have refused who put it there.
+  await declared.hooks?.onHidden?.(at.tx, ref, askedBy(caller));
   return { ...done(at, version, true), purgeAfter };
 }
 

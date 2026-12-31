@@ -431,7 +431,8 @@ export interface ColumnMap {
 export interface ThingHooks {
   /**
    * Trash or lock: stop schedules, close the public door. Called for the thing itself, not for what
-   * it contains.
+   * it contains. Called a second time when the owner confirms what somebody else put there, with the
+   * owner as `by`: the hook has to stand that.
    *
    * `by` (24z.23 d): who put it there, the same as `by` of `beforeChange`. `null` = no person: an
    * offboarding or the deletion of a person. A run or a company key is a caller, and nobody clicked:
