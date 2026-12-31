@@ -675,8 +675,10 @@ contact lists, drafts or e-mail addresses.
 - **A store that moves.** `STORE_MIGRATING` and `STORE_MODE_UNKNOWN`, as a
   warning or as a refusal, are waited for exactly like a reader who is not
   confirmed: nothing is parked or taken away, the same call goes out again after
-  15 minutes, then hourly, and after seven days somebody looks. Unlike that
-  answer they say nothing about the circle
+  15 minutes, then hourly at the earliest (the runner starts once a night and
+  after a click). The mark is parked after 168 tries, which counts tries and not
+  days. A night that finds such a mark is not complete (`marks_waiting`). Unlike
+  that answer they say nothing about the circle
   (`tests/unit/brain-follow-answers.test.ts`).
 - **What an answer ends.** A reader who is not active (`READER_NOT_ACTIVE`) is
   done without him. A reader who is not confirmed (`READER_NOT_CONFIRMED`) leaves
@@ -1561,8 +1563,8 @@ it true by construction; `npm run check:frame` and the unit tests keep it so.
   a product with a nightly job of its own around `purgeDue` has to end as failed
   the same way when the answer says `overdue`, because the package only counts;
   `brain-follow` works off the marks for
-  The Brain that a click could not finish, and fails with `marks_parked` or
-  `marks_failed`. The host's cron runs all three through
+  The Brain that a click could not finish, and fails with `marks_parked`,
+  `marks_failed` or `marks_waiting`. The host's cron runs all three through
   `ops/cron/access-nightly.sh`, one after the other; a failed one never
   keeps the next from running. A Lab with a worker calls
   `registerAccessJobs(queue)` (`src/server/jobs/access-jobs.ts`) at its start,

@@ -335,11 +335,26 @@ describe("kept is an answer to a person who deletes, never a finished deletion",
   });
 });
 
-/** Exactly like a reader who is not confirmed: nothing irreversible, asked again later. */
+describe("a reader who is not confirmed yet", () => {
+  it("leaves the night complete", async () => {
+    h.state.row = "live";
+    follower.entries = [{ sourceRef: ADDRESS, kind: "fact", content: "text" }];
+    marked("source_forbids");
+    answers = (call) =>
+      call.path === "remember"
+        ? stored({ warnings: ["READER_NOT_CONFIRMED:user:dddddddd-dddd-4ddd-8ddd-dddddddddddd"] })
+        : null;
+    expect(await brainFollowJob(new Date())).toEqual({
+      counts: { done: 0, waiting: 1, parked: 0, failed: 0 },
+    });
+  });
+});
+
+/** Like a reader who is not confirmed: nothing irreversible, asked again later. */
 describe.each(["STORE_MIGRATING", "STORE_MODE_UNKNOWN"])("%s is waited for", (word) => {
   const QUARTER = 900_000;
   const waits = { never: false, code: null, delayMs: QUARTER };
-  const quiet = { done: 0, waiting: 1, parked: 0, failed: 0 };
+  const quiet = { done: 0, waiting: 1, parked: 0, failed: 0, held: 1 };
   const refused = (status: number): Answer => ({
     status,
     body: { success: false, error: { code: word, message: word } },
@@ -363,6 +378,16 @@ describe.each(["STORE_MIGRATING", "STORE_MODE_UNKNOWN"])("%s is waited for", (wo
     expect(vi.mocked(console.error).mock.calls.join()).toContain(`code=${word}`);
     expect(outcome).toEqual(quiet);
     expect(h.state.noted).toMatchObject({ ...waits, delayMs });
+  });
+
+  it("the night that finds it is not complete: it says that marks wait", async () => {
+    writing();
+    answers = (call) => (call.path === "forget" ? refused(503) : null);
+    expect(await brainFollowJob(new Date())).toEqual({
+      counts: quiet,
+      complete: false,
+      reason: "marks_waiting",
+    });
   });
 
   it("said with a write for seven days, somebody has to look", async () => {

@@ -282,6 +282,8 @@ class Failure extends Error {
   quiet = false;
   /** An answer, not a failure: the mark stays and is never sent again. */
   kept = false;
+  /** Waits for the store of the company: quiet, but the night is not complete. */
+  held = false;
 
   constructor(
     readonly step: "forget" | "write" | "read",
@@ -327,6 +329,7 @@ function waitedFor(
   );
   failure.oneThing = true;
   failure.quiet = !failure.parked;
+  failure.held = STORE_STATES.includes(code) && !failure.parked;
   return failure;
 }
 
@@ -960,6 +963,8 @@ export interface FollowOutcome {
   kept?: number;
   /** How many tries of this run went wrong. After several in a row it stops: more than 0 = not complete. */
   failed: number;
+  /** Marks this run found waiting for the store of their company: more than 0 = not complete. Left out when 0. */
+  held?: number;
 }
 
 /**
@@ -986,6 +991,7 @@ export async function followMarks(
   const failures = new Map<string, number>();
   let inARow = 0;
   const count = { done: 0, failed: 0 };
+  let held = 0;
   // Each goes ahead once. One that somebody changes all the time then waits like every other.
   const ahead = (options.first ?? [])
     .map((ref) => ({ ...ref, organisationId: ref.organisationId.toLowerCase() }))
@@ -1016,6 +1022,7 @@ export async function followMarks(
       inARow = 0;
     } else if (end !== "gone" && end !== "paused") {
       if (!end.quiet) count.failed += 1;
+      if (end.held) held += 1;
       if (!ofOneThing(end))
         failures.set(
           mark.ref.organisationId,
@@ -1024,7 +1031,11 @@ export async function followMarks(
       inARow = OF_THE_EDGE.includes(end.code) ? inARow + 1 : 0;
     }
   }
-  return { ...count, ...(await marks.left(organisationId)) };
+  return {
+    ...count,
+    ...(held > 0 ? { held } : {}),
+    ...(await marks.left(organisationId)),
+  };
 }
 
 /**
@@ -1122,5 +1133,7 @@ export async function brainFollowJob(now: Date): Promise<JobOutcome> {
     return { counts, complete: false, reason: "marks_parked" };
   if (counts.failed > 0)
     return { counts, complete: false, reason: "marks_failed" };
+  if ((counts.held ?? 0) > 0)
+    return { counts, complete: false, reason: "marks_waiting" };
   return { counts };
 }
