@@ -2,7 +2,11 @@
  * The contract test of the template with The Brain (Dev #453, T8b). The notes of
  * the template stay raw material and go nowhere, so the whole way is shown by a
  * test type of its own: a `specimen` with an access list and a follower that
- * writes its title and text. Its table is made here and dropped again.
+ * writes its title and text. A `specimen_part` lies inside it and has no owner of
+ * its own. Both tables are made here and dropped again.
+ *
+ * A Lab with a thing inside another one keeps a case for it: such a thing has
+ * its owner from the one around it.
  *
  * A Lab copies this file, names its own cases and writes its own two request
  * files (tests/support/brain-contract.ts says how).
@@ -43,7 +47,7 @@ vi.mock("@/lib/access/registry", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/access/registry")>();
   const { defineAccessRegistry } =
     await import("@/lib/platform-client/core/access-list");
-  const { note } = real.accessRegistry.types;
+  const { note, note_section } = real.accessRegistry.types;
   return {
     ...real,
     accessRegistry: defineAccessRegistry({
@@ -53,8 +57,15 @@ vi.mock("@/lib/access/registry", async (importOriginal) => {
         specimen: {
           ...note,
           table: "contract_specimens",
-          parts: undefined,
+          parts: ["specimen_part"],
           link: (id: string) => `/specimens/${encodeURIComponent(id)}`,
+        },
+        specimen_part: {
+          ...note_section,
+          table: "contract_specimen_parts",
+          // The column keeps the name of the table it is copied from.
+          parent: { ...note_section.parent!, type: "specimen" },
+          link: (id: string) => `/specimens/parts/${encodeURIComponent(id)}`,
         },
       },
     }),
@@ -176,6 +187,23 @@ describe.skipIf(!url)("the specimen of the template", async () => {
         ];
       },
     } satisfies BrainFollower,
+    specimen_part: {
+      addressesOf: async (_sql, { id }) => [`specimen_part:${id}`],
+      entriesOf: async (sql, { ref }) => {
+        const [row] = await sql.query<{ title: string; body: string }>(
+          `SELECT title, body FROM contract_specimen_parts WHERE id = $1`,
+          [ref.id],
+        );
+        return [
+          {
+            sourceRef: `specimen_part:${ref.id}`,
+            kind: "decision",
+            title: row.title,
+            content: row.body,
+          },
+        ];
+      },
+    } satisfies BrainFollower,
   });
 
   const client = new Client({ connectionString: url });
@@ -183,6 +211,8 @@ describe.skipIf(!url)("the specimen of the template", async () => {
   let restoreAudit: () => void = () => undefined;
   /** The run in hand: every `arrange` makes a company and a thing of its own. */
   let now: { org: string; anna: string; specimen: string };
+  /** The part inside the thing of that run, where the case has one. */
+  let part = "";
 
   const ref = () => ({
     type: "specimen",
@@ -271,6 +301,25 @@ describe.skipIf(!url)("the specimen of the template", async () => {
     );
   };
 
+  const partRef = () => ({
+    type: "specimen_part",
+    id: part,
+    organisationId: now.org,
+  });
+  /** A part without a list and an owner of its own: it follows the thing around it. */
+  const arrangePart = async (
+    entries: (ids: Record<string, string>) => [string, string][],
+  ) => {
+    const ids = await arrange(entries);
+    part = randomUUID();
+    await client.query(
+      `INSERT INTO contract_specimen_parts (id, "organisationId", "noteId", title, body, "createdBy", "updatedAt")
+       VALUES ($1, $2, $3, $4, $5, $6, now())`,
+      [part, ids.org, ids.specimen, TITLE, CONTENT, ids.anna],
+    );
+    return { ...ids, part };
+  };
+
   let shared = "";
   const specimen = {
     sourceRef: "specimen:{specimen}",
@@ -312,6 +361,23 @@ describe.skipIf(!url)("the specimen of the template", async () => {
       narrow: () => remove(shared),
       narrowed: { finds: ["anna"], hidden: ["ben", "cara"] },
     },
+    {
+      name: "a part inside a thing of a team",
+      sourceRef: "specimen_part:{part}",
+      arrange: () => arrangePart((made) => [[`team:${made.harbour}`, "see"]]),
+      trigger: () =>
+        withAccessTx(async (tx) => {
+          await markThing(tx, lab.followers as never, partRef());
+        }),
+      takeBack: async () => {
+        const { caller } = await asAnna();
+        await withAccessTx((tx) =>
+          writeThing(tx, { ref: partRef(), caller, op: "trash" }),
+        );
+      },
+      finds: ["anna", "ben"],
+      hidden: ["cara"],
+    },
   ];
 
   beforeAll(async () => {
@@ -319,6 +385,10 @@ describe.skipIf(!url)("the specimen of the template", async () => {
     await client.query(`DROP TABLE IF EXISTS contract_specimens`);
     await client.query(
       `CREATE TABLE contract_specimens (LIKE notes INCLUDING ALL)`,
+    );
+    await client.query(`DROP TABLE IF EXISTS contract_specimen_parts`);
+    await client.query(
+      `CREATE TABLE contract_specimen_parts (LIKE note_sections INCLUDING ALL)`,
     );
     restoreAudit = __setAuditWriterForTests(async () => true);
   });
@@ -330,6 +400,7 @@ describe.skipIf(!url)("the specimen of the template", async () => {
       ]);
       await dropOrg(client, org);
     }
+    await client.query(`DROP TABLE IF EXISTS contract_specimen_parts`);
     await client.query(`DROP TABLE IF EXISTS contract_specimens`);
     await client.end();
     await db.$disconnect();
