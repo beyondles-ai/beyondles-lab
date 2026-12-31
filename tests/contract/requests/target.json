@@ -2,8 +2,8 @@
   "about": "What a Lab built from the template sends for a test type of its own, a specimen with an access list: who may read it, a smaller circle, and taking it back. Every name and text is made up.",
   "lab": "examplelab",
   "part": "target",
-  "commit": "61c72ec4c2e4646250490c6cc482e424db782cd9",
-  "written": "written by the real builder of examplelab at 61c72ec4c2e4646250490c6cc482e424db782cd9",
+  "commit": "417cb409ff0b72dac1c478d83652b0b627d68be4",
+  "written": "written by the real builder of examplelab at 417cb409ff0b72dac1c478d83652b0b627d68be4",
   "people": {
     "anna": {
       "teams": ["harbour"]
@@ -13,7 +13,7 @@
     },
     "cara": {}
   },
-  "ids": ["harbour", "specimen"],
+  "ids": ["harbour", "specimen", "part"],
   "calls": {
     "a-thing-with-the-list-anna-and-ben.send1": {
       "path": "/api/memory/forget",
@@ -141,6 +141,38 @@
         "reason": "owner_deleted",
         "decidedByUserId": "{anna}"
       }
+    },
+    "a-part-inside-a-thing-of-a-team.send1": {
+      "path": "/api/memory/forget",
+      "body": {
+        "source": "examplelab",
+        "sourceRef": "specimen_part:{part}"
+      }
+    },
+    "a-part-inside-a-thing-of-a-team.send2": {
+      "path": "/api/memory/remember",
+      "body": {
+        "source": "examplelab",
+        "sourceRef": "specimen_part:{part}",
+        "kind": "decision",
+        "content": "Decided at the harbour round: green, not white.",
+        "title": "The pilot boat gets a green hull before the regatta.",
+        "target": "own-level",
+        "object": {
+          "visibility": "collection",
+          "collectionId": "{harbour}"
+        },
+        "readersMode": "replace"
+      }
+    },
+    "a-part-inside-a-thing-of-a-team.back1": {
+      "path": "/api/memory/forget",
+      "body": {
+        "source": "examplelab",
+        "sourceRef": "specimen_part:{part}",
+        "reason": "owner_deleted",
+        "decidedByUserId": "{anna}"
+      }
     }
   },
   "table": [
@@ -201,6 +233,20 @@
       ],
       "finds": ["anna"],
       "hidden": ["ben", "cara"]
+    },
+    {
+      "name": "a part inside a thing of a team",
+      "calls": [
+        "a-part-inside-a-thing-of-a-team.send1",
+        "a-part-inside-a-thing-of-a-team.send2"
+      ],
+      "repeat": [
+        "a-part-inside-a-thing-of-a-team.send1",
+        "a-part-inside-a-thing-of-a-team.send2"
+      ],
+      "finds": ["anna", "ben"],
+      "hidden": ["cara"],
+      "withdraw": ["a-part-inside-a-thing-of-a-team.back1"]
     }
   ]
 }
