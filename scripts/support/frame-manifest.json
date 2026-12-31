@@ -157,7 +157,7 @@
     "src/server/jobs/run-job.ts": "b4bb00f99a6222be8de7ee2b655634c976a302221184767b7ddcd3a92527d509",
     "src/server/machine-door.ts": "de313388da31fbd63028797e7ce2e8b907bd9ab72ba059d5446d725fd26c266a",
     "tests/support/brain-after-move.ts": "49aaad37194f3c16d1d625f3f70c3091c01b77641cc0c0524dd919e172a1453a",
-    "tests/support/brain-contract.ts": "ea568cf65cdbc43fd22779cf5f874c496084657ca67d8d737113794aa39414d5",
+    "tests/support/brain-contract.ts": "72714cd40de5999ee723cd1ceb1527128831a02a965ad2d7d4e1227bcc887d17",
     "tests/support/brain-wiring-check.ts": "2d78740b9cfc5bb81fbf08ef66de4b8aaa34913bcccbae5a78cb12bfacd3dda2",
     "tests/support/fake-brain.ts": "5d4c28f44c125cc92404a4cfa3dd937c61aa9104a3fa8a75ddc5f4f9ddff93da",
     "tests/support/hidden-check.ts": "629c1ea770a7ecd22ab74b557ba0f2e03ab316be0b44745194a4deee6404e1ed",

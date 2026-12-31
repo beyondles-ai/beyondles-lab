@@ -55,6 +55,12 @@ export interface ContractCase {
   takeBack(): Promise<void>;
   /** The address the case writes under, with `{name}` for the ids. */
   sourceRef: string;
+  /**
+   * The further addresses of the same thing, when it stands under more than one
+   * (also a start of addresses). A deletion and a smaller circle cover every one
+   * of them, and no call may go to an address that is not named here.
+   */
+  otherRefs?: readonly string[];
   /** People of `people` who can read it after the trigger, and who cannot. Together all of them. */
   finds: readonly string[];
   hidden: readonly string[];
@@ -201,6 +207,35 @@ function readersAmong(
     .map(([name]) => name);
 }
 
+/** A deletion may name a start of addresses in place of one address. */
+const addressOf = ({ body }: SentToBrain) =>
+  String(body.sourceRef ?? body.sourceRefPrefix);
+
+/** The last body of `path` for each address. The order between addresses says nothing. */
+const perAddress = (calls: readonly SentToBrain[], path: SentToBrain["path"]) =>
+  new Map(
+    calls
+      .filter((call) => call.path === path)
+      .map((call) => [addressOf(call), call.body]),
+  );
+
+/** Every address of the thing got its call, and no other address did. Empty = so. */
+export function addressProblems(
+  calls: readonly SentToBrain[],
+  path: SentToBrain["path"],
+  refs: readonly string[],
+): string[] {
+  const got = perAddress(calls, path);
+  return [
+    ...refs
+      .filter((ref) => !got.has(ref))
+      .map((ref) => `no ${path} for ${ref}`),
+    ...[...got.keys()]
+      .filter((ref) => !refs.includes(ref))
+      .map((ref) => `${path} for ${ref}, which the thing does not have`),
+  ];
+}
+
 /** Why a run does not come to what the file says. Empty = equal. */
 export function differences(file: RequestFile, built: BuiltFile): string[] {
   const found: string[] = [];
@@ -344,8 +379,29 @@ export function defineBrainContract(options: BrainContractOptions): void {
         return brain.sent.slice(from);
       };
       const drained = async (at: Date) => sentBy(async () => undefined, at);
-      const last = (calls: readonly SentToBrain[], path: SentToBrain["path"]) =>
-        calls.filter((call) => call.path === path).at(-1);
+      /**
+       * The address of the first call of `path`, the one a faked answer meets,
+       * and the last body that went there.
+       */
+      const asked = (
+        calls: readonly SentToBrain[],
+        path: SentToBrain["path"],
+      ) => {
+        const first = calls.find((call) => call.path === path);
+        expect(first).toBeDefined();
+        const address = addressOf(first!);
+        return { address, body: perAddress(calls, path).get(address)! };
+      };
+      /** Sent again: for every address it went to before, the very same body. */
+      const sameAgain = (
+        before: readonly SentToBrain[],
+        after: readonly SentToBrain[],
+        path: SentToBrain["path"],
+      ) => {
+        const again = perAddress(after, path);
+        for (const [address, body] of perAddress(before, path))
+          expect(again.get(address), address).toEqual(body);
+      };
 
       /** The whole run of every case, as the request file holds it. */
       const build = async (): Promise<BuiltFile> => {
@@ -441,8 +497,44 @@ export function defineBrainContract(options: BrainContractOptions): void {
       describe.each(cases.map((one) => [one.name, one] as const))(
         "%s",
         (_name, one) => {
-          const readers = (made: Readonly<Record<string, string>>) =>
-            readersAmong(brain, people, made, one.sourceRef);
+          const readers = (
+            made: Readonly<Record<string, string>>,
+            address = one.sourceRef,
+          ) => readersAmong(brain, people, made, address);
+          /** Every address of the thing, with the ids of this run. */
+          const refsOf = (made: Readonly<Record<string, string>>) =>
+            [one.sourceRef, ...(one.otherRefs ?? [])].map((ref) =>
+              filled(ref, made),
+            );
+          /** Nothing stands for anyone, under any address. */
+          const gone = (made: Readonly<Record<string, string>>) => {
+            for (const ref of refsOf(made))
+              expect(readers(made, ref), ref).toEqual([]);
+          };
+          /** A write that did not get through: sent again, and to the thing only. */
+          const writtenAgain = async (
+            made: Readonly<Record<string, string>>,
+            before: readonly SentToBrain[],
+          ) => {
+            const after = await drained(later(NEXT_DAY_MS));
+            const { address, body } = asked(before, "remember");
+            expect(perAddress(after, "remember").get(address)).toEqual(body);
+            sameAgain(before, after, "remember");
+            const refs = refsOf(made);
+            for (const sent of perAddress(after, "remember").keys())
+              expect(refs).toContain(sent);
+            expect(readers(made)).toEqual(one.finds);
+          };
+          /** A deletion that did not get through: every address, as before. */
+          const erasedAgain = async (
+            made: Readonly<Record<string, string>>,
+            before: readonly SentToBrain[],
+          ) => {
+            const after = await drained(later(NEXT_DAY_MS));
+            expect(addressProblems(after, "forget", refsOf(made))).toEqual([]);
+            sameAgain(before, after, "forget");
+            gone(made);
+          };
           /** Arranged, triggered and worked through. */
           const written = async () => {
             const made = await one.arrange();
@@ -477,22 +569,37 @@ export function defineBrainContract(options: BrainContractOptions): void {
                 Object.keys(people).sort(),
               );
               const made = await written();
+              const refs = refsOf(made);
+              const stood = refs.filter(
+                (ref) => brain.readersOf(ref).length > 0,
+              );
               const sent = await sentBy(() => one.narrow!());
+              expect(addressProblems(sent, "forget", refs)).toEqual([]);
               expect(readers(made)).toEqual(finds);
+              const forgets = perAddress(sent, "forget");
+              const remembers = perAddress(sent, "remember");
+              for (const ref of remembers.keys()) expect(refs).toContain(ref);
               // A smaller circle is no deletion: no reason, then the whole new circle.
-              expect(last(sent, "forget")?.body.reason).toBeUndefined();
-              expect(last(sent, "remember")?.body.readersMode).toBe("replace");
+              for (const ref of new Set([refs[0], ...stood])) {
+                expect(forgets.get(ref)?.reason, ref).toBeUndefined();
+                expect(remembers.get(ref)?.readersMode, ref).toBe("replace");
+                expect(readers(made, ref), ref).toEqual(finds);
+              }
+              for (const ref of refs.slice(1))
+                if (!stood.includes(ref))
+                  for (const name of readers(made, ref))
+                    expect(finds, ref).toContain(name);
             });
           }
 
           it("taking it back removes it, and names why", async () => {
             const made = await written();
             const sent = await sentBy(() => one.takeBack());
-            expect(readers(made)).toEqual([]);
-            const forgets = sent.filter((call) => call.path === "forget");
-            expect(forgets).not.toEqual([]);
-            for (const { body } of forgets)
-              expect(body.reason).toEqual(expect.any(String));
+            gone(made);
+            expect(addressProblems(sent, "forget", refsOf(made))).toEqual([]);
+            for (const { path, body } of sent)
+              if (path === "forget")
+                expect(body.reason).toEqual(expect.any(String));
           });
 
           const answers = Object.entries(AFTER) as [
@@ -505,14 +612,14 @@ export function defineBrainContract(options: BrainContractOptions): void {
             async (answer, after) => {
               const made = await one.arrange();
               brain.answerNext(answer, "remember");
-              const asked = last(await sentBy(() => one.trigger()), "remember");
-              expect(asked).toBeDefined();
+              const sent = await sentBy(() => one.trigger());
+              const { body } = asked(sent, "remember");
               // A write for the whole company names no reader, so no warning about one can come back.
-              const object = asked!.body.object as { visibility?: string };
+              const object = body.object as { visibility?: string };
               if (
                 answer.startsWith("reader_not") &&
                 object.visibility === "organisation" &&
-                asked!.body.readers === undefined
+                body.readers === undefined
               )
                 return;
               // Never at once: a job that is kept waits.
@@ -522,9 +629,7 @@ export function defineBrainContract(options: BrainContractOptions): void {
                 if (answer === "flow_off") expect(readers(made)).toEqual([]);
                 return;
               }
-              const again = last(await drained(later(NEXT_DAY_MS)), "remember");
-              expect(again?.body).toEqual(asked!.body);
-              expect(readers(made)).toEqual(one.finds);
+              await writtenAgain(made, sent);
             },
           );
 
@@ -533,42 +638,40 @@ export function defineBrainContract(options: BrainContractOptions): void {
             async (answer, after) => {
               const made = await written();
               brain.answerNext(answer, "forget");
-              const asked = last(await sentBy(() => one.takeBack()), "forget");
-              expect(asked).toBeDefined();
+              const sent = await sentBy(() => one.takeBack());
+              const { body } = asked(sent, "forget");
               expect(await drained(new Date())).toEqual([]);
               // To the trash of the person who deleted, or only his access ends.
               const keptAsAsked =
                 (answer === "forget_kept" ||
                   answer === "not_allowed_to_delete") &&
-                asked!.body.reason === "owner_deleted";
+                body.reason === "owner_deleted";
               if (after.forget === "done" || keptAsAsked) {
+                // Nothing is sent again, so every address has had its call by now.
+                expect(addressProblems(sent, "forget", refsOf(made))).toEqual(
+                  [],
+                );
                 expect(await drained(later(A_WEEK_ON_MS))).toEqual([]);
                 return;
               }
-              const again = last(await drained(later(NEXT_DAY_MS)), "forget");
-              expect(again?.body).toEqual(asked!.body);
-              expect(readers(made)).toEqual([]);
+              await erasedAgain(made, sent);
             },
           );
 
           it("a write whose answer got lost is sent again and stands once", async () => {
             const made = await one.arrange();
             brain.loseNextAnswer("remember");
-            const asked = last(await sentBy(() => one.trigger()), "remember");
+            const sent = await sentBy(() => one.trigger());
             expect(await drained(new Date())).toEqual([]);
-            const again = last(await drained(later(NEXT_DAY_MS)), "remember");
-            expect(again?.body).toEqual(asked!.body);
-            expect(readers(made)).toEqual(one.finds);
+            await writtenAgain(made, sent);
           });
 
           it("a deletion whose answer got lost is sent again", async () => {
             const made = await written();
             brain.loseNextAnswer("forget");
-            const asked = last(await sentBy(() => one.takeBack()), "forget");
+            const sent = await sentBy(() => one.takeBack());
             expect(await drained(new Date())).toEqual([]);
-            const again = last(await drained(later(NEXT_DAY_MS)), "forget");
-            expect(again?.body).toEqual(asked!.body);
-            expect(readers(made)).toEqual([]);
+            await erasedAgain(made, sent);
           });
 
           if (store === "target") {

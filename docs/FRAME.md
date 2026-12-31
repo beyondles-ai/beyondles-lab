@@ -708,7 +708,10 @@ contact lists, drafts or e-mail addresses.
   `fake-brain.ts`) and import it in a file under `tests/db`. Each case runs over
   the old and the new store. The two request files say what the Lab sends; they
   are written with `BRAIN_CONTRACT_WRITE=1`, never by hand, and the switch is
-  refused in CI and on a tree that is not clean.
+  refused in CI and on a tree that is not clean. A thing that stands under more
+  than one address names the further ones in `otherRefs` of its case: a deletion
+  and a smaller circle have to reach each, and a call to an address that is not
+  named fails (`tests/unit/brain-contract-addresses.test.ts`).
 - **Deleting an object forgets it.** The trash, a lock and the final delete set
   the same mark through the hooks of the registry. The tenant deletion erases the
   marks and forgets one prefix after the other (`MEMORY_REF_PREFIXES` and
