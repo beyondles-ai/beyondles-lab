@@ -36,6 +36,8 @@ const h = vi.hoisted(() => {
       return [state.mark];
     }
     if (text.includes("SET attempts = attempts + 1")) {
+      // Somebody marked the thing again meanwhile: nothing is noted.
+      if (params[4] !== state.mark!.generation) return [];
       const next = /next_try_at = ([\s\S]*?), parked_reason/.exec(text)![1];
       const intervals = [...next.matchAll(/interval '(-?\d+) milliseconds'/g)];
       const never = next.includes("'9999-01-01'");
@@ -484,6 +486,21 @@ describe("released or kept is not done", () => {
     answers = (call) => (call.body.decidedByUserId === OWNER ? null : said({ deleted: 0, kept: 1, warnings: ["NOT_ALLOWED_TO_DELETE"] }));
     await followMarks();
     expect(forgets().map((body) => body.decidedByUserId)).toEqual([OWNER]);
+    expect(h.state.finished).toBe(true);
+  });
+
+  it("the owner confirms while the member's try is running: the next try is the owner's", async () => {
+    marked("owner_deleted");
+    answers = (call) => {
+      if (call.body.decidedByUserId === OWNER) return null;
+      // The click lands while The Brain still thinks: a date on the row, a new mark.
+      h.state.confirmed = true;
+      h.state.mark = { ...h.state.mark!, generation: "2" };
+      return said({ deleted: 0, kept: 1, warnings: ["NOT_ALLOWED_TO_DELETE"] });
+    };
+    await clicked();
+    expect(forgets().map((body) => body.decidedByUserId)).toEqual([PERSON, OWNER]);
+    expect(h.state.noted).toBeNull();
     expect(h.state.finished).toBe(true);
   });
 
