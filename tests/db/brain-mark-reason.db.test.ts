@@ -510,7 +510,13 @@ describe.skipIf(!url)("what a mark says to The Brain", () => {
           reason: "owner_deleted",
           decidedByUserId: anna,
         }),
+        // Gone for good: the source is named as gone too, and nobody decides that.
+        expect.objectContaining({
+          sourceRef: `note:${id}`,
+          reason: "source_forbids",
+        }),
       ]);
+      expect(sent("forget")[1]).not.toHaveProperty("decidedByUserId");
     });
 
     it("attack: no person is kept in the mark", async () => {
