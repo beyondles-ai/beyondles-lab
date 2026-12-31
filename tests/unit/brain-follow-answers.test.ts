@@ -30,6 +30,10 @@ const h = vi.hoisted(() => {
     confirmed: false,
     /** The thing lies inside another one and has no owner of its own: `owner` is that of the one around it. */
     inside: false,
+    /** It lies inside a thing of this person and keeps its own owner or place. */
+    around: null as string | null,
+    /** The thing belongs to the company (`managedBy`), not to a person. */
+    place: null as string | null,
   };
   const query = async (text: string, params: readonly unknown[] = []): Promise<unknown[]> => {
     if (text.includes("WITH picked")) {
@@ -104,13 +108,17 @@ vi.mock("@/lib/platform-client/core/access-list", async (original) => ({
     if (h.state.row === "gone") return null;
     return {
       thing: {
-        ownerUserId: h.state.inside ? null : h.state.owner,
-        managedBy: null,
+        ownerUserId: h.state.inside || h.state.place ? null : h.state.owner,
+        managedBy: h.state.place,
         deletedAt: h.state.row === "trash" ? new Date() : null,
         purgeAfter: h.state.confirmed ? new Date() : null,
         deletedBy: h.state.row === "trash" ? "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" : null,
       },
-      parent: h.state.inside ? { ownerUserId: h.state.owner, managedBy: null } : null,
+      parent: h.state.inside
+        ? { ownerUserId: h.state.owner, managedBy: null }
+        : h.state.around
+          ? { ownerUserId: h.state.around, managedBy: null }
+          : null,
     };
   },
 }));
@@ -184,7 +192,7 @@ function marked(
 }
 
 beforeEach(() => {
-  Object.assign(h.state, { row: "trash", failRead: 0, reads: 0, mark: null, taken: false, owner: OWNER, noted: null, finished: false, confirmed: false, inside: false });
+  Object.assign(h.state, { row: "trash", failRead: 0, reads: 0, mark: null, taken: false, owner: OWNER, noted: null, finished: false, confirmed: false, inside: false, around: null, place: null });
   follower.entries = [];
   calls = [];
   answers = () => null;
@@ -533,6 +541,21 @@ describe("released or kept is not done", () => {
 
   it("inside a thing that nobody owns, nothing more is sent by itself", async () => {
     Object.assign(h.state, { owner: null, inside: true });
+    ownerTurn();
+    expect(await followMarks()).toMatchObject({ done: 0, parked: 1, unsettled: 1 });
+    expect(h.state.noted).toMatchObject({ stuck: true, code: "NO_OWNER" });
+    expect(calls).toEqual([]);
+  });
+
+  it("a thing with its own owner inside somebody else's: its own owner is named", async () => {
+    h.state.around = PERSON;
+    ownerTurn();
+    expect(await followMarks()).toMatchObject({ done: 1 });
+    expect(deciders()).toEqual([OWNER]);
+  });
+
+  it("a thing of the company inside a person's thing does not become that person's", async () => {
+    Object.assign(h.state, { place: "group:marketing", around: OWNER });
     ownerTurn();
     expect(await followMarks()).toMatchObject({ done: 0, parked: 1, unsettled: 1 });
     expect(h.state.noted).toMatchObject({ stuck: true, code: "NO_OWNER" });
