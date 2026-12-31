@@ -272,6 +272,30 @@ export function limitNames({ limits }: Pick<AccessConsentView, 'limits'>): strin
   return Array.isArray(names) ? names.map(String) : undefined;
 }
 
+/** The entry of `limits.names` that stands for every tool, where accounts are named beside it. */
+const ALL_TOOLS = 'tools:all';
+
+/**
+ * Is the yes cut down to some of what the thing can do? Then the sentence of the question does not promise
+ * all of it. A list that names every tool is not cut down: the sentence never says less than the yes covers.
+ */
+export function isLimited(consent: Pick<AccessConsentView, 'limits'>): boolean {
+  const names = limitNames(consent);
+  return Array.isArray(names) && !names.includes(ALL_TOOLS);
+}
+
+/**
+ * The words of the connection service in `limits.names` (Dev #453): `tools:all`, `account:@name` and
+ * `account.new:@name` (added to the connection later). `null` for any other entry, the name of a tool
+ * among them: it stays as it is, and none is ever left out.
+ */
+export function limitWords(entry: string): { key: string; values?: { name: string } } | null {
+  if (entry === ALL_TOOLS) return { key: 'access.consent.allTools' };
+  const [, kind, name] = /^(account|account\.new):(.*)$/.exec(entry) ?? [];
+  if (name === undefined) return null;
+  return { key: kind === 'account' ? 'access.consent.account' : 'access.consent.accountNew', values: { name } };
+}
+
 /** The sentence for a change that did not go through. */
 export function errorKey(error: unknown): string {
   switch (codeOf(error)) {

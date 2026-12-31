@@ -146,6 +146,7 @@ function OpenDialog({
   const [chosen, setChosen] = useState<PeopleResult[]>([]);
   const [chosenLevel, setChosenLevel] = useState<StoredLevel | null>(null);
   const [refused, setRefused] = useState<AccessWarning[]>([]);
+  const [refusedHandOver, setRefusedHandOver] = useState<{ principal: string; warnings: AccessWarning[] } | null>(null);
   const [discardPrompt, setDiscardPrompt] = useState(false);
 
   /** The list the next write is decided on. A ref, because writes wait in a row. */
@@ -863,13 +864,22 @@ function OpenDialog({
           {slots?.beforeMore}
 
           <AccessMore
+            thing={thing}
             state={full}
             endpoint={endpoint}
             saving={isBusy('more')}
+            refused={refusedHandOver}
             onChange={(changes, name) =>
               change({
                 key: 'more',
                 changes,
+                // Shown at the hand-over itself, where the new owner is named (like a refused share).
+                ...(changes.transferTo
+                  ? {
+                      onRefused: (warnings) =>
+                        setRefusedHandOver({ principal: changes.transferTo as string, warnings }),
+                    }
+                  : {}),
                 done: () =>
                   changes.transferTo
                     ? t('access.transferred', { name: name ?? t('access.unnamed.person') })

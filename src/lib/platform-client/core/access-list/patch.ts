@@ -124,8 +124,9 @@ function read(body: unknown): AccessPatch {
   }
   if (body.transferTo !== undefined) {
     if (!isName(body.transferTo)) throw new Invalid('"transferTo" is a principal.');
-    if (Object.keys(patch).length > 1 || body.confirm !== undefined || body.slotChoices !== undefined) {
-      throw new Invalid('"transferTo" stands alone with "expectedVersion".');
+    // `confirm` and `slotChoices` are answers about this very change (13.8), not a second change.
+    if (Object.keys(patch).length > 1) {
+      throw new Invalid('"transferTo" changes nothing else: it goes with "expectedVersion" and the answers to its warnings.');
     }
     patch.transferTo = body.transferTo;
   }
@@ -738,7 +739,9 @@ export function planAccessChange(input: PlanAccessChangeInput): PlanAccessChange
   if (levelOf(changed, thing.organisationId, caller, parent) === null) {
     warnings.push({ kind: "loses_access", needsConfirm: true });
   }
-  const adds = raised.length > 0 || publicRaised || inherited.length > 0;
+  // A new owner gets in like a new entry, with everything the thing works with.
+  const handsOver = target !== null && target.id !== thing.ownerUserId;
+  const adds = raised.length > 0 || publicRaised || inherited.length > 0 || handsOver;
   if (adds && unconfirmed(warnings, patch).length > 0) return refuse(409, "CONFIRM_REQUIRED", { warnings });
 
   // 9. The effect.

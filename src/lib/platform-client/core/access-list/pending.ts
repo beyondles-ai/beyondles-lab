@@ -21,7 +21,7 @@ import { isPersonId, loadEntries, loadThing, loadWaiting, lockThing } from "./ex
 import { levelOf } from "./levels";
 import { recordAccessEvent } from "./notices";
 import { P, parsePrincipal } from "./principals";
-import { loadCircle, sendCircle } from "./run-circle";
+import { loadCircle, sendUnclicked } from "./run-circle";
 import type {
   AccessPlatformClient,
   AccessRegistry,
@@ -218,7 +218,8 @@ async function release(input: RecheckPendingInput, entry: Waiting, asker: Caller
   const { products } = input.sources;
   const stands = products === undefined ? null : await loadCircle(input, ref);
   if (products !== undefined && stands !== null) {
-    await sendCircle({ registry, products, ref, userId: entry.askedBy, log: input.log, ...stands, circle: [...stands.circle, principal] });
+    // A timer, not a click: nothing of the sharer's own. Other owners' slots go with their own limits.
+    await sendUnclicked({ registry, products, ref, userId: entry.askedBy, log: input.log, ...stands, circle: [...stands.circle, principal] });
   }
   return input.transaction(async (tx) => {
     const locked = await lockThing(tx, registry, ref);

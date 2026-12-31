@@ -6,21 +6,42 @@
  * any content is not drawn.
  */
 import type { JSX, ReactNode } from 'react';
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/share-primitives/Button';
 import { cx } from '../cx';
 import { AccessSearch } from './AccessSearch';
+import { AccessWarnings } from './AccessWarnings';
 import type { AccessEndpoint } from './endpoint';
-import { isContainer, levelKey } from './model';
-import type { AccessPatch, AccessUsedThing, FullAccessState, PeopleResult } from './types';
+import {
+  NO_ANSWERS,
+  allAnswered,
+  answersPatch,
+  errorKey,
+  isContainer,
+  levelKey,
+  mergeWarnings,
+  type WarningAnswers,
+} from './model';
+import type {
+  AccessPatch,
+  AccessPreview,
+  AccessThingRef,
+  AccessUsedThing,
+  AccessWarning,
+  FullAccessState,
+  PeopleResult,
+} from './types';
 import { usePrincipalName } from './use-principal-name';
 
 export interface AccessMoreProps {
+  thing: AccessThingRef;
   state: FullAccessState;
   endpoint: AccessEndpoint;
   saving: boolean;
+  /** warnings the server sent with a refused hand-over, on top of the preview */
+  refused?: { principal: string; warnings: AccessWarning[] } | null;
   /** `name` is the new owner, for the message afterwards */
   onChange(patch: Omit<AccessPatch, 'expectedVersion'>, name?: string): void;
 }
@@ -28,9 +49,11 @@ export interface AccessMoreProps {
 const BUTTON = 'min-h-[44px] w-full min-[760px]:min-h-0 min-[760px]:w-auto';
 
 export function AccessMore({
+  thing,
   state,
   endpoint,
   saving,
+  refused,
   onChange,
 }: AccessMoreProps): JSX.Element | null {
   const t = useTranslations('share');
@@ -59,7 +82,15 @@ export function AccessMore({
   }
   if (may('transfer')) {
     parts.push(
-      <Transfer key="transfer" state={state} endpoint={endpoint} saving={saving} onChange={onChange} />
+      <Transfer
+        key="transfer"
+        thing={thing}
+        state={state}
+        endpoint={endpoint}
+        saving={saving}
+        refused={refused}
+        onChange={onChange}
+      />
     );
   }
   if (state.public.offered && may('public')) {
@@ -260,14 +291,58 @@ function BackToParent({ state, saving, onChange }: PartProps): JSX.Element {
   );
 }
 
+/**
+ * A new owner gets everything the thing works with. As soon as somebody is chosen the server is asked
+ * what that is, like for a share, and the button stays inactive until every question is answered.
+ */
 function Transfer({
+  thing,
   state,
   endpoint,
   saving,
+  refused,
   onChange,
-}: PartProps & { endpoint: AccessEndpoint }): JSX.Element {
+}: PartProps & Pick<AccessMoreProps, 'thing' | 'endpoint' | 'refused'>): JSX.Element {
   const t = useTranslations('share');
   const [target, setTarget] = useState<PeopleResult | null>(null);
+  /** `question` says which choice the answer belongs to. */
+  const [preview, setPreview] = useState<{ question: string; answer: AccessPreview } | null>(null);
+  const [failed, setFailed] = useState<{ question: string; key: string } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [given, setGiven] = useState<{ question: string; answers: WarningAnswers } | null>(null);
+
+  const question = target ? JSON.stringify([state.version, target.principal]) : '';
+  const latest = useRef({ thing, endpoint });
+  useEffect(() => {
+    latest.current = { thing, endpoint };
+  });
+
+  useEffect(() => {
+    if (question === '') return undefined;
+    let outdated = false;
+    const [expectedVersion, transferTo] = JSON.parse(question) as [number, string];
+    setFailed(null);
+    latest.current.endpoint.preview(latest.current.thing, { expectedVersion, transferTo }).then(
+      (answer) => {
+        if (!outdated) setPreview({ question, answer });
+      },
+      (error: unknown) => {
+        if (!outdated) setFailed({ question, key: errorKey(error) });
+      }
+    );
+    return () => {
+      outdated = true;
+    };
+  }, [question, attempt]);
+
+  const current = preview?.question === question ? preview.answer : null;
+  const problem = failed?.question === question ? failed.key : null;
+  const answers = given?.question === question ? given.answers : NO_ANSWERS;
+  const warnings = mergeWarnings(
+    current?.warnings ?? [],
+    target && refused?.principal === target.principal ? refused.warnings : []
+  );
+  const ready = current !== null && allAnswered(warnings, answers);
 
   function blockedBecause(result: PeopleResult): string | null {
     if (state.owner && result.principal === `user:${state.owner.userId}`) return t('access.owner');
@@ -281,6 +356,27 @@ function Transfer({
           <p className="break-words text-xs text-content-secondary">
             {t('access.transfer', { name: target.label })}
           </p>
+          <AccessWarnings
+            warnings={warnings}
+            pending={current?.pending}
+            names={[target.label]}
+            newOwner={target.label}
+            ownerName={target.label}
+            answers={answers}
+            onAnswers={(next) => setGiven({ question, answers: next })}
+          />
+          {problem && (
+            <p role="alert" className="text-xs text-content-error">
+              {t(problem)}{' '}
+              <button
+                type="button"
+                onClick={() => setAttempt(attempt + 1)}
+                className="font-medium underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              >
+                {t('access.tryAgain')}
+              </button>
+            </p>
+          )}
           <div className="flex flex-col gap-2 min-[760px]:flex-row">
             <Button
               type="button"
@@ -297,9 +393,12 @@ function Transfer({
               variant="danger"
               size="sm"
               className={BUTTON}
-              disabled={saving}
+              disabled={saving || !ready}
               onClick={() =>
-                onChange({ transferTo: target.principal }, target.label)
+                onChange(
+                  { transferTo: target.principal, ...answersPatch(warnings, answers) },
+                  target.label
+                )
               }
             >
               {t('access.transferButton', { name: target.label })}

@@ -18,6 +18,8 @@ export interface AccessWarningsProps {
   names: string[];
   /** the owner of the thing, for "only … can give it back" */
   ownerName: string | null;
+  /** the change is a new owner: the sentences about used things then speak of this person */
+  newOwner?: string;
   answers: WarningAnswers;
   onAnswers(answers: WarningAnswers): void;
 }
@@ -27,6 +29,7 @@ export function AccessWarnings({
   pending = [],
   names,
   ownerName,
+  newOwner,
   answers,
   onAnswers,
 }: AccessWarningsProps): JSX.Element | null {
@@ -40,10 +43,21 @@ export function AccessWarnings({
     const owner = warning.ownerName ?? t('access.unnamed.other');
     switch (warning.kind) {
       case 'fixed_connection':
+        if (newOwner) {
+          return warning.label
+            ? t('access.note.transferConnection', { account: warning.label, name: newOwner })
+            : t('access.note.transferConnectionPlain', { name: newOwner });
+        }
         return warning.label
           ? t('access.note.connection', { account: warning.label, team, count })
           : t('access.note.connectionPlain', { team, count });
       case 'foreign_thing':
+        // A new owner is there at once, so "nothing changes until then" would not be true.
+        if (newOwner) {
+          return warning.label
+            ? t('access.note.transferForeign', { thing: warning.label, owner, name: newOwner })
+            : t('access.note.transferForeignPlain', { owner, name: newOwner });
+        }
         if (warning.ref?.type === 'mailbox') {
           return t('access.note.foreignMailbox', { owner, team, count });
         }

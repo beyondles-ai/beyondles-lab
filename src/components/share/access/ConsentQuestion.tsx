@@ -16,7 +16,7 @@ import {
   consentAnswer,
   errorKey,
   isGone,
-  limitNames,
+  isLimited,
   refusalText,
 } from './model';
 import type { AccessConsentView } from './types';
@@ -186,7 +186,7 @@ export function ConsentQuestion({
               count: consent.guests ? names.length + 1 : names.length,
               what: used.type,
               level: consent.requestedLevel ?? 'use',
-              limited: limitNames(consent) ? 'yes' : 'no',
+              limited: isLimited(consent) ? 'yes' : 'no',
             })}
       </p>
       <ConsentTerms consent={consent} />

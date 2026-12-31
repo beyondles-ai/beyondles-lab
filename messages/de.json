@@ -307,6 +307,10 @@
       "note": {
         "connection": "Hier steckt Ihr {account}-Konto drin. {count, plural, one {{team} arbeitet dann in Ihrem Namen.} other {{team} arbeiten dann in Ihrem Namen.}}",
         "connectionPlain": "Hier steckt ein Konto von Ihnen drin. {count, plural, one {{team} arbeitet dann in Ihrem Namen.} other {{team} arbeiten dann in Ihrem Namen.}}",
+        "transferConnection": "Damit erhalten auch {name} und alle, mit denen dies geteilt ist, Zugriff auf Ihr eigenes {account}-Konto.",
+        "transferConnectionPlain": "Damit erhalten auch {name} und alle, mit denen dies geteilt ist, Zugriff auf ein Konto von Ihnen.",
+        "transferForeign": "Hier steckt „{thing}“ von {owner} drin. Wir fragen {owner}, ob {name} es nutzen darf. Bis dahin kann {name} es nicht nutzen.",
+        "transferForeignPlain": "Hier steckt etwas drin, das {owner} gehört. Wir fragen {owner}, ob {name} es nutzen darf. Bis dahin kann {name} es nicht nutzen.",
         "shareAnyway": "Trotzdem teilen",
         "bringOwn": "Jeder bringt sein eigenes mit",
         "confirm": "Das ist mir bewusst",
@@ -375,6 +379,9 @@
         "limits": "Begrenzt auf: {names}",
         "limitsNone": "Ohne Grenzen",
         "limitsNothing": "Begrenzt auf: nichts",
+        "allTools": "alle Werkzeuge",
+        "account": "Konto {name}",
+        "accountNew": "Konto {name} (neu)",
         "changed": "Die Frage hat sich geändert. Bitte noch einmal ansehen.",
         "waiting": "Für Sie noch nicht bereit. {owner} muss noch zustimmen."
       },

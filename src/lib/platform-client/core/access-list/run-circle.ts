@@ -9,7 +9,15 @@
 import { listedPrincipals, usingPrincipal, worksAlone } from "./consents";
 import { loadThing } from "./executor";
 import { typeOf } from "./registry";
-import type { AccessProductClient, AccessRegistry, Log, RunInTransaction, ThingRef, UsedThing } from "./types";
+import type {
+  AccessProductClient,
+  AccessRegistry,
+  ConsentsCheckAnswer,
+  Log,
+  RunInTransaction,
+  ThingRef,
+  UsedThing,
+} from "./types";
 import { loadReleasedPair, usingThings, type UsingThing } from "./write";
 
 export interface CircleQuestion {
@@ -59,8 +67,6 @@ function notSent(log: Log, ref: ThingRef, error: string, product?: string): void
 export async function sendCircle(
   question: CircleQuestion,
   wanted: (item: UsedThing, by: UsingThing["by"]) => boolean = () => true,
-  /** `false` = only who is in it now. The limits of the slots stay what the other product stored. */
-  limits = true,
 ): Promise<boolean> {
   let sent = false;
   for (const { by, type, usedBy, product, whole, items } of elsewhere(question)) {
@@ -71,7 +77,8 @@ export async function sendCircle(
       usedBy,
       usedByLabel: (by === undefined ? question.title : null) ?? typeOf(question.registry, type).labels.en,
       circle: whole,
-      items: its.map(({ type: usedType, id, slot, scope }) => ({ type: usedType, id, slot, ...(scope === undefined || !limits ? {} : { scope }) })),
+      // Always with the limits of the slot: the connection service reads none as "all tools".
+      items: its.map(({ type: usedType, id, slot, scope }) => ({ type: usedType, id, slot, ...(scope === undefined ? {} : { scope }) })),
     });
     if (!answer.ok) notSent(question.log, question.ref, answer.code, product);
   }
@@ -98,11 +105,49 @@ export async function loadCircle(
   });
 }
 
+type SlotAnswers = ConsentsCheckAnswer["items"];
+
+/**
+ * The send that nobody clicks: a change that lets nobody in, and a waiting entry that comes in later.
+ * A register by the owner of a used thing IS his yes (12.1), and the other product cannot tell this
+ * call from a click. So a slot with anything of `userId`'s own stays out: only his own act creates,
+ * widens or brings back his yes. So does a slot that was not answered. The slots of other owners go
+ * with exactly their own limits: somebody else gives nothing by a register, and naming none would ask
+ * the owner for everything. Limits wider than his yes stay his to answer. `wanted` picks further, by
+ * the answers about one slot and about the used thing in it.
+ *
+ * Silence throws `AccessUnavailableError`. A refused check is logged and sends nothing to that product.
+ */
+export async function sendUnclicked(
+  question: CircleQuestion,
+  wanted: (its: SlotAnswers, itself: SlotAnswers) => boolean = () => true,
+): Promise<void> {
+  const { products, ref, userId, log } = question;
+  const open = new Set<string>();
+  const placeOf = (by: UsingThing["by"], { product, type, id, slot }: UsedThing): string =>
+    JSON.stringify([by?.type, by?.id, product, type, id, slot]);
+  for (const { by, usedBy, product, whole, items } of elsewhere(question)) {
+    const refs = items.map(({ type, id, slot }) => ({ type, id, slot }));
+    const checked = await products.checkConsents(product, ref.organisationId, { usedBy, circle: whole, actorUserId: userId, refs });
+    if (!checked.ok) {
+      notSent(log, ref, checked.code, product);
+      continue;
+    }
+    for (const item of items) {
+      const its = checked.answer.items.filter((one) => one.slot === item.slot);
+      const itself = its.filter((one) => one.ref.type === item.type && one.ref.id === item.id);
+      if (its.length > 0 && !its.some((one) => one.actorIsOwner) && wanted(its, itself)) open.add(placeOf(by, item));
+    }
+  }
+  await sendCircle(question, (item, by) => open.has(placeOf(by, item)));
+}
+
 /**
  * After a change that let nobody in: the circle as it is now, when somebody of `before` is not in
  * it any more. Taking away never asks anybody (12.2), so a slot where that would happen is left
- * out; its question comes with the next share. For the same reason no limits are sent: wider ones would
- * be a question to the owner (24z.22 q). It never throws: the change is saved already.
+ * out; its question comes with the next share. A slot that was widened beyond its owner's yes can still
+ * put that question (24z.22 q). Nothing of `userId`'s own is sent (`sendUnclicked`). It never throws: the
+ * change is saved already.
  */
 export async function resendCircle(
   sources: { transaction: RunInTransaction; registry: AccessRegistry; products?: AccessProductClient | null; log: Log },
@@ -116,26 +161,14 @@ export async function resendCircle(
     if (now === null || now.circle.length === 0) return;
     const still = new Set(now.circle);
     if (before !== null && [...before()].every((principal) => still.has(principal))) return;
-    const question = { registry, products, ref, userId, log: sources.log, ...now };
-    const quiet = new Set<string>();
-    const placeOf = (by: UsingThing["by"], { product, type, id, slot }: UsedThing): string =>
-      JSON.stringify([by?.type, by?.id, product, type, id, slot]);
-    for (const { by, usedBy, product, whole, items } of elsewhere(question)) {
-      const refs = items.map(({ type, id, slot }) => ({ type, id, slot }));
-      const checked = await products.checkConsents(product, ref.organisationId, { usedBy, circle: whole, actorUserId: userId, refs });
-      if (!checked.ok) {
-        notSent(sources.log, ref, checked.code, product);
-        continue;
-      }
-      for (const item of items) {
-        const its = checked.answer.items.filter((one) => one.slot === item.slot);
-        const itself = its.filter((one) => one.ref.type === item.type && one.ref.id === item.id);
-        // Without a name the thing itself only waits for the new circle. A source waits for its owner.
-        const free = itself.length > 0 && itself.every((one) => one.principals.length === 0);
-        if (free && its.every((one) => one.status === "covered" || itself.includes(one))) quiet.add(placeOf(by, item));
-      }
-    }
-    await sendCircle(question, (item, by) => quiet.has(placeOf(by, item)), false);
+    // Without a name the thing itself only waits for the new circle. A source waits for its owner.
+    await sendUnclicked(
+      { registry, products, ref, userId, log: sources.log, ...now },
+      (its, itself) =>
+        itself.length > 0 &&
+        itself.every((one) => one.principals.length === 0) &&
+        its.every((one) => one.status === "covered" || itself.includes(one)),
+    );
   } catch (error) {
     notSent(sources.log, ref, error instanceof Error ? error.name : "unknown");
   }

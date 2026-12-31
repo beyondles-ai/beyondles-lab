@@ -307,6 +307,10 @@
       "note": {
         "connection": "This uses your {account} account. {count, plural, one {{team} will work in your name.} other {{team} will work in your name.}}",
         "connectionPlain": "This uses an account of yours. {count, plural, one {{team} will work in your name.} other {{team} will work in your name.}}",
+        "transferConnection": "This also gives {name} and everyone this is shared with access to your own {account} account.",
+        "transferConnectionPlain": "This also gives {name} and everyone this is shared with access to an account of yours.",
+        "transferForeign": "This uses \"{thing}\" of {owner}. We will ask {owner} if {name} may use it. Until then {name} cannot use it.",
+        "transferForeignPlain": "This uses something that belongs to {owner}. We will ask {owner} if {name} may use it. Until then {name} cannot use it.",
         "shareAnyway": "Share anyway",
         "bringOwn": "Let everyone bring their own",
         "confirm": "I understand this",
@@ -375,6 +379,9 @@
         "limits": "Limited to: {names}",
         "limitsNone": "Without limits",
         "limitsNothing": "Limited to: nothing",
+        "allTools": "all tools",
+        "account": "account {name}",
+        "accountNew": "account {name} (new)",
         "changed": "The question has changed. Please look again.",
         "waiting": "Not ready for you yet. {owner} still has to agree."
       },

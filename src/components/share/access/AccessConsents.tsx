@@ -4,7 +4,7 @@
 import type { JSX } from 'react';
 import { useFormatter, useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/share-primitives/Button';
-import { circleNames, levelKey, limitNames } from './model';
+import { circleNames, levelKey, limitNames, limitWords } from './model';
 import type { AccessConsentView } from './types';
 
 export interface AccessConsentsProps {
@@ -23,6 +23,10 @@ export function ConsentTerms({ consent }: { consent: AccessConsentView }): JSX.E
   const { requestedLevel } = consent;
   const names = limitNames(consent);
   if (requestedLevel === undefined && names === undefined) return null;
+  const said = (entry: string): string => {
+    const words = limitWords(entry);
+    return words ? t(words.key, words.values) : entry;
+  };
   return (
     <div className="space-y-1 text-xs text-content-secondary">
       {requestedLevel !== undefined && (
@@ -34,7 +38,7 @@ export function ConsentTerms({ consent }: { consent: AccessConsentView }): JSX.E
             ? t('access.consent.limitsNone')
             : names.length === 0
               ? t('access.consent.limitsNothing')
-              : t('access.consent.limits', { names: format.list(names, { type: 'conjunction' }) })}
+              : t('access.consent.limits', { names: format.list(names.map(said), { type: 'conjunction' }) })}
         </p>
       )}
     </div>
