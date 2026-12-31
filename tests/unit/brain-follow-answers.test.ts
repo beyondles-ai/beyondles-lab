@@ -28,6 +28,8 @@ const h = vi.hoisted(() => {
     finished: false,
     /** The owner started or confirmed the 30 days (`purgeAfter`). */
     confirmed: false,
+    /** The thing lies inside another one and has no owner of its own: `owner` is that of the one around it. */
+    inside: false,
   };
   const query = async (text: string, params: readonly unknown[] = []): Promise<unknown[]> => {
     if (text.includes("WITH picked")) {
@@ -102,12 +104,13 @@ vi.mock("@/lib/platform-client/core/access-list", async (original) => ({
     if (h.state.row === "gone") return null;
     return {
       thing: {
-        ownerUserId: h.state.owner,
+        ownerUserId: h.state.inside ? null : h.state.owner,
+        managedBy: null,
         deletedAt: h.state.row === "trash" ? new Date() : null,
         purgeAfter: h.state.confirmed ? new Date() : null,
         deletedBy: h.state.row === "trash" ? "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" : null,
       },
-      parent: null,
+      parent: h.state.inside ? { ownerUserId: h.state.owner, managedBy: null } : null,
     };
   },
 }));
@@ -181,7 +184,7 @@ function marked(
 }
 
 beforeEach(() => {
-  Object.assign(h.state, { row: "trash", failRead: 0, reads: 0, mark: null, taken: false, owner: OWNER, noted: null, finished: false, confirmed: false });
+  Object.assign(h.state, { row: "trash", failRead: 0, reads: 0, mark: null, taken: false, owner: OWNER, noted: null, finished: false, confirmed: false, inside: false });
   follower.entries = [];
   calls = [];
   answers = () => null;
@@ -511,6 +514,29 @@ describe("released or kept is not done", () => {
     expect(forgets()).toEqual([
       expect.objectContaining({ reason: "owner_deleted", decidedByUserId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" }),
     ]);
+  });
+
+  it("a thing inside another one: the owner's turn names the owner of the one around it", async () => {
+    h.state.inside = true;
+    ownerTurn();
+    expect(await followMarks()).toMatchObject({ done: 1 });
+    expect(deciders()).toEqual([OWNER]);
+  });
+
+  it("a confirmed trash of a thing inside another one is asked in the name of that owner", async () => {
+    marked("owner_deleted", { attempts: 1 });
+    Object.assign(h.state, { confirmed: true, inside: true });
+    await followMarks();
+    expect(deciders()).toEqual([OWNER]);
+    expect(h.state.finished).toBe(true);
+  });
+
+  it("inside a thing that nobody owns, nothing more is sent by itself", async () => {
+    Object.assign(h.state, { owner: null, inside: true });
+    ownerTurn();
+    expect(await followMarks()).toMatchObject({ done: 0, parked: 1, unsettled: 1 });
+    expect(h.state.noted).toMatchObject({ stuck: true, code: "NO_OWNER" });
+    expect(calls).toEqual([]);
   });
 
   it("nothing there at all is done", async () => {

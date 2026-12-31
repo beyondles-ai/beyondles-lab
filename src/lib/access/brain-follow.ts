@@ -42,6 +42,7 @@ import { LAB_KEY } from "@/lib/lab";
 import {
   fromPrisma,
   loadThing,
+  type LoadedThing,
   type SqlExecutor,
   type ThingRef,
 } from "@/lib/platform-client/core/access-list";
@@ -601,6 +602,17 @@ interface Why {
 }
 
 /**
+ * Who owns the thing, by the rule of the shared package: one inside another that
+ * has no owner and no place of its own belongs to the owner of the one around it.
+ * `null` = nobody.
+ */
+const ownerOf = ({ thing, parent }: LoadedThing): string | null =>
+  (thing.ownerUserId === null && thing.managedBy === null && parent !== null
+    ? parent
+    : thing
+  ).ownerUserId;
+
+/**
  * The word of the mark, checked against the thing as it is now. `owner_deleted`
  * names who deleted: the person of the write while this process knows him, else
  * whoever put the thing into the trash. A mark keeps no person. What merely lies
@@ -644,7 +656,7 @@ async function whyForget(mark: Mark, deciders?: Deciders): Promise<Why> {
     if (unread !== undefined) throw failureOf("read", unread, mark, null);
     if (loaded) {
       // Who owns it now: a hand-over has put the successor here.
-      const owner = loaded.thing.ownerUserId;
+      const owner = ownerOf(loaded);
       if (!owner || !UUID.test(owner)) throw leftOpen("NO_OWNER", null);
       return {
         why: { reason: word, decidedByUserId: owner },
@@ -658,7 +670,7 @@ async function whyForget(mark: Mark, deciders?: Deciders): Promise<Why> {
   // them, and The Brain may refuse them. A thing of a place has no owner person: then they stay.
   const thing = loaded?.thing;
   const by =
-    (thing?.deletedBy && thing.purgeAfter ? thing.ownerUserId : null) ??
+    (thing?.deletedBy && thing.purgeAfter ? ownerOf(loaded!) : null) ??
     deciders?.get(keyOf(mark.ref)) ??
     thing?.deletedBy;
   return {
