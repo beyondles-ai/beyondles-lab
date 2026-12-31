@@ -11,6 +11,9 @@ const h = vi.hoisted(() => {
   const state = {
     /** `undefined` = the row is gone, "unread" = the database did not answer. */
     row: "trash" as "trash" | "live" | "gone" | "unread",
+    /** Only this read of the row fails, counted from 1. 0 = none. */
+    failRead: 0,
+    reads: 0,
     mark: null as null | Record<string, unknown>,
     taken: false,
     noted: null as null | { never: boolean; delayMs: number; code: unknown; narrow: unknown },
@@ -74,7 +77,8 @@ vi.mock("@/lib/access/brain-target", () => ({
 vi.mock("@/lib/platform-client/core/access-list", async (original) => ({
   ...(await original<typeof import("@/lib/platform-client/core/access-list")>()),
   loadThing: async () => {
-    if (h.state.row === "unread") throw new Error("no database");
+    h.state.reads += 1;
+    if (h.state.row === "unread" || h.state.reads === h.state.failRead) throw new Error("no database");
     if (h.state.row === "gone") return null;
     return {
       thing: {
@@ -150,7 +154,7 @@ function marked(reason: string, more: { attempts?: number; sourceRefs?: string[]
 }
 
 beforeEach(() => {
-  Object.assign(h.state, { row: "trash", mark: null, taken: false, noted: null, finished: false });
+  Object.assign(h.state, { row: "trash", failRead: 0, reads: 0, mark: null, taken: false, noted: null, finished: false });
   follower.entries = [];
   calls = [];
   answers = () => null;
@@ -215,6 +219,31 @@ describe("erased for good: The Brain is always told that the source is gone", ()
     await clicked();
     expect(reasons()).toEqual(["owner_deleted"]);
   });
+
+  it.each([
+    ["clean", { deleted: 1 }],
+    ["kept", { deleted: 0, kept: 1 }],
+  ])(
+    "a row nobody could read leaves the mark open after a %s answer: the next run says it is gone",
+    async (_name, data) => {
+      // Gone for good. The first read is for what is written again, the second asks why.
+      Object.assign(h.state, { row: "gone", failRead: 2 });
+      marked("owner_deleted");
+      answers = () => said(data);
+      expect(await clicked()).toMatchObject({ done: 0, waiting: 1, failed: 1 });
+      expect(h.state.finished).toBe(false);
+      expect(h.state.noted).toMatchObject({ never: false, code: null });
+      expect(vi.mocked(console.error).mock.calls.join()).toContain("read failed");
+
+      // The night: the database answers again, and nobody knows who clicked.
+      Object.assign(h.state, { failRead: 0, taken: false });
+      calls = [];
+      answers = () => null;
+      await followMarks();
+      expect(reasons()).toEqual(["source_forbids"]);
+      expect(h.state.finished).toBe(true);
+    },
+  );
 
   it("while The Brain could not check, the second word waits for the next run", async () => {
     h.state.row = "gone";

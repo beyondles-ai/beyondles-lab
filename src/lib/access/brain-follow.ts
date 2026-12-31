@@ -553,6 +553,8 @@ interface Why {
   why: ForgetWhy;
   /** No row of the thing was found: nothing can bring it back, so nothing may be kept of it. */
   rowGone: boolean;
+  /** The row could not be read. The mark stays open until somebody can tell whether it is gone. */
+  unread?: unknown;
 }
 
 /**
@@ -574,14 +576,14 @@ async function whyForget(mark: Mark, deciders?: Deciders): Promise<Why> {
     };
   // `undefined` = nobody can tell whether the thing is still there.
   let loaded;
-  let unread = false;
+  let unread: unknown;
   if (Object.hasOwn(accessRegistry.types, mark.ref.type))
     try {
       loaded = await withAccessTx((sql) =>
         loadThing(sql, accessRegistry, mark.ref),
       );
     } catch (error) {
-      unread = true;
+      unread = error;
       // The deletion goes out all the same, with the word that fits every case.
       console.error(
         `[memory] reason=unread source=${LAB_KEY} organisation=${mark.ref.organisationId} ref=${mark.ref.type}:${mark.ref.id} code=${error instanceof Error ? error.name : "unknown"}`,
@@ -591,13 +593,15 @@ async function whyForget(mark: Mark, deciders?: Deciders): Promise<Why> {
     return {
       why: loaded === null ? { reason: word } : PLAIN,
       rowGone: false,
+      unread,
     };
   if (loaded && !loaded.thing.deletedAt) return { why: PLAIN, rowGone: false };
   const by = deciders?.get(keyOf(mark.ref)) ?? loaded?.thing.deletedBy;
   return {
     why: by && UUID.test(by) ? { reason: word, decidedByUserId: by } : PLAIN,
     // A row that could not be read may still lie in the trash.
-    rowGone: !loaded && !unread,
+    rowGone: !loaded && unread === undefined,
+    unread,
   };
 }
 
@@ -871,6 +875,9 @@ async function workOn(
       .map((sourceRef) => ({ sourceRef })),
   ];
   const why = await whyForget(mark, deciders);
+  // Unread, the row may be gone for good and `source_forbids` still owed: never done, never kept.
+  if (why.unread !== undefined)
+    unread ??= failureOf("read", why.unread, mark, null);
   let kept: Failure | null = null;
   for (const what of gone) {
     const open = await remove(client, mark, what, why, holds);
